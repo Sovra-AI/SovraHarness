@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use crate::workflow_builder::{OpenAsk, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
+use crate::workflows::WorkflowId;
 use crate::{ChatMessage, MessageRole, teams::TranscriptLine};
 
 pub const MAX_CONTEXT_MESSAGES: usize = 24;
@@ -129,6 +130,7 @@ pub struct ConversationContext {
     expected_project: Option<String>,
     current: Option<ConversationInput>,
     open_ask: Option<OpenAsk>,
+    open_workflow: Option<WorkflowId>,
 }
 impl ConversationContext {
     /// The latest user message is the new request and is sent separately.
@@ -223,6 +225,17 @@ impl ConversationContext {
     pub fn open_ask(&self) -> Option<&OpenAsk> {
         self.open_ask.as_ref()
     }
+    /// The workflow the person had open beside this chat when they sent the
+    /// current message. It says which one "this workflow" is, and allows
+    /// nothing.
+    #[must_use]
+    pub fn beside_workflow(mut self, open: Option<&WorkflowId>) -> Self {
+        self.open_workflow = open.cloned();
+        self
+    }
+    pub fn open_workflow(&self) -> Option<&WorkflowId> {
+        self.open_workflow.as_ref()
+    }
     pub fn shortened(&self) -> bool {
         self.shortened
     }
@@ -307,7 +320,7 @@ mod tests {
     }
     fn workflow_line(text: &str) -> ChatMessage {
         crate::workflow_chat::workflow_chat_line(
-            &crate::workflows::WorkflowId::from("tidy-invoices"),
+            &WorkflowId::from("tidy-invoices"),
             "line-1",
             text,
             crate::Timestamp(1),

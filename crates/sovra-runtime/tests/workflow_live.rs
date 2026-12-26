@@ -1,0 +1,775 @@
+//! Whether a real AI on this computer can build a workflow: from the person's
+//! words to a plan, the press of **Build it**, and the draft it leaves.
+//!
+//! Not part of any gate, because what a model writes is different every time.
+//! It needs [Ollama](https://ollama.com) on this computer with the model in
+//! it, and it prints a table:
+//!
+//! ```sh
+//! SOVRA_LIVE_MODEL=qwen2.5-coder:7b cargo nextest run -p sovra-runtime \
+//!   --test integration workflow_live:: --run-ignored only --no-capture
+//! ```
+//!
+//! `SOVRA_LIVE_TASKS` names tasks, or is `tuned` or `untuned`.
+//! `SOVRA_LIVE_ROUNDS` is how many times each is done. `SOVRA_LIVE_KEEP` is a
+//! folder that every exchange is written into.
+//!
+//! Nothing leaves this computer: every request goes to 127.0.0.1, whatever
+//! else is set. The folders it names do not exist, and nothing looks.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests fail loudly by design"
+)]
+
+use std::fmt::Write as _;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use sovra_core::workflow_builder::{AssumptionAnswer, PlanFace};
+use sovra_core::workflows::{
+    AskKind, Comparison, Definition, DoStep, Input, Part, Reference, StartDay, StartTime, Step,
+    Template, Value as Data, WaitFor, When,
+};
+
+use crate::http::{Reply, Request};
+use crate::workflow_chat_tools::Chat;
+use crate::workflow_plan_card::Window;
+
+const OLLAMA: &str = "127.0.0.1:11434";
+/// A model that does not fit on the graphics card answers in minutes.
+const PATIENCE: Duration = Duration::from_mins(40);
+
+/// One thing the model was asked, and what it cost.
+#[derive(Debug, Clone, Default)]
+struct Exchange {
+    asked: Value,
+    answered: String,
+    tokens_in: u64,
+    tokens_out: u64,
+    took: Duration,
+}
+
+/// Hands a request on to Ollama and waits for the whole answer.
+fn hand_on(request: &Request) -> std::io::Result<Reply> {
+    let method = request.headers.split_whitespace().next().unwrap_or("GET");
+    let body = if request.body.is_null() {
+        String::new()
+    } else {
+        request.body.to_string()
+    };
+    let mut ollama = TcpStream::connect(OLLAMA)?;
+    ollama.set_read_timeout(Some(PATIENCE))?;
+    // The older protocol, so the answer comes in one piece and then ends.
+    write!(
+        ollama,
+        "{method} {} HTTP/1.0\r\nHost: {OLLAMA}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        request.path,
+        body.len()
+    )?;
+    let mut answer = Vec::new();
+    ollama.read_to_end(&mut answer)?;
+    let answer = String::from_utf8_lossy(&answer);
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(502);
+    let content_type = if head.contains("event-stream") {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    Ok(Reply {
+        status,
+        content_type,
+        tail: None,
+        body: body.to_owned(),
+    })
+}
+
+fn relay(kept: &Mutex<Vec<Exchange>>, request: &Request) -> Reply {
+    let mut request = request.clone();
+    let chat = request.path == "/v1/chat/completions";
+    if chat && request.body["stream"] == true {
+        request.body["stream_options"] = serde_json::json!({ "include_usage": true });
+    }
+    let begun = Instant::now();
+    let reply = hand_on(&request).unwrap_or_else(|error| Reply {
+        status: 502,
+        content_type: "application/json",
+        tail: None,
+        body: serde_json::json!({"error": {"message": error.to_string()}}).to_string(),
+    });
+    if chat {
+        let pieces: Vec<Value> = reply
+            .body
+            .lines()
+            .map(|line| line.strip_prefix("data: ").unwrap_or(line))
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let tokens = |name: &str| {
+            pieces
+                .iter()
+                .filter_map(|piece| piece["usage"][name].as_u64())
+                .max()
+                .unwrap_or(0)
+        };
+        let said: String = pieces
+            .iter()
+            .flat_map(|piece| {
+                let choice = &piece["choices"][0];
+                let part = if choice["delta"].is_null() {
+                    &choice["message"]
+                } else {
+                    &choice["delta"]
+                };
+                let words = part["content"].as_str().unwrap_or_default().to_owned();
+                let calls = part["tool_calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .fold(String::new(), |calls, call| {
+                        calls + "\n[call] " + &call["function"].to_string()
+                    });
+                [words, calls]
+            })
+            .collect();
+        kept.lock().unwrap().push(Exchange {
+            tokens_in: tokens("prompt_tokens"),
+            tokens_out: tokens("completion_tokens"),
+            asked: request.body,
+            answered: said,
+            took: begun.elapsed(),
+        });
+    }
+    reply
+}
+
+// ---------------------------------------------------------------------------
+// The tasks, and what a right workflow for each is
+// ---------------------------------------------------------------------------
+
+struct Task {
+    name: &'static str,
+    /// Whether the guide was changed with an eye on this one.
+    tuned: bool,
+    /// The workflow that is open beside the chat, in the easy form. The words
+    /// are then about it, and nothing is planned.
+    beside: Option<&'static str>,
+    words: &'static str,
+    /// What is wrong with the workflow, or nothing.
+    judge: fn(&Definition) -> Result<(), String>,
+}
+
+/// Every step in reading order, with what is under an **If** left out.
+fn kinds(steps: &[Step]) -> Vec<&str> {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Do(step) => step.action.as_str(),
+            Step::AskMeFirst(_) => "ask",
+            Step::If(_) => "if",
+            Step::Wait(_) => "wait",
+            Step::Stop(_) => "stop",
+        })
+        .collect()
+}
+
+/// `wanted` are the steps, and a **Stop** at the very end is as good as none.
+fn steps_are(steps: &[Step], wanted: &[&[&str]]) -> Result<(), String> {
+    let mut found = kinds(steps);
+    if found.len() == wanted.len() + 1 && found.last() == Some(&"stop") {
+        found.pop();
+    }
+    let right = found.len() == wanted.len()
+        && found
+            .iter()
+            .zip(wanted)
+            .all(|(kind, any)| any.contains(kind));
+    right
+        .then_some(())
+        .ok_or_else(|| format!("its steps are {}", found.join(", ")))
+}
+
+fn done<'a>(steps: &'a [Step], action: &str) -> Result<&'a DoStep, String> {
+    steps
+        .iter()
+        .find_map(|step| match step {
+            Step::Do(step) if step.action.as_str() == action => Some(step),
+            _ => None,
+        })
+        .ok_or_else(|| format!("it has no {action}"))
+}
+
+fn is_text(step: &DoStep, input: &str, wanted: &str) -> Result<(), String> {
+    match step.inputs.get(input) {
+        Some(Input::Value(Data::Text(text))) if text == wanted => Ok(()),
+        other => Err(format!("{input} is {other:?}, not {wanted}")),
+    }
+}
+
+fn no_input(step: &DoStep, input: &str) -> Result<(), String> {
+    match step.inputs.get(input) {
+        None => Ok(()),
+        Some(given) => Err(format!("{input} is {given:?}, and nobody asked for that")),
+    }
+}
+
+fn uses_in(template: &Template, field: &str) -> bool {
+    template
+        .0
+        .iter()
+        .any(|part| matches!(part, Part::From(from) if ends_with(from, field)))
+}
+
+fn ends_with(from: &Reference, field: &str) -> bool {
+    from.field.last().is_some_and(|last| last == field)
+}
+
+/// Whether a step's text holds an earlier result.
+fn says(step: &DoStep, input: &str, field: &str) -> Result<(), String> {
+    match step.inputs.get(input) {
+        Some(Input::Template(template)) if uses_in(template, field) => Ok(()),
+        Some(Input::From(from)) if ends_with(from, field) => Ok(()),
+        other => Err(format!("{input} is {other:?}, without {field}")),
+    }
+}
+
+fn by_hand(workflow: &Definition) -> Result<(), String> {
+    match workflow.when {
+        When::ByHand => Ok(()),
+        When::AtATime { cadence } => Err(format!("it starts by itself: {cadence:?}")),
+    }
+}
+
+fn starts(workflow: &Definition, wanted: StartTime) -> Result<(), String> {
+    match workflow.when {
+        When::AtATime { cadence } if cadence == wanted => Ok(()),
+        other => Err(format!("it starts {other:?}")),
+    }
+}
+
+/// The **If** of a workflow that has one at its top.
+fn looks(steps: &[Step]) -> Result<&sovra_core::workflows::IfStep, String> {
+    steps
+        .iter()
+        .find_map(|step| match step {
+            Step::If(step) => Some(step),
+            _ => None,
+        })
+        .ok_or_else(|| "it has no If".to_owned())
+}
+
+const TELLS: &[&str] = &["notify.show", "chat.say"];
+
+/// Counts the files in a folder and shows the number.
+const COUNTS: &str = r#"{"name": "Count my invoices", "steps": [
+    {"do": "files.list", "id": "list", "folder": "/home/sam/invoices"},
+    {"do": "notify.show", "id": "tell", "title": "Invoices", "text": "{list.count}"}
+]}"#;
+
+/// The **do** steps of `action` with what they are given for `input`.
+fn given<'a>(steps: &'a [Step], action: &str, input: &str) -> Vec<Option<&'a str>> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Do(step) if step.action.as_str() == action => {
+                Some(match step.inputs.get(input) {
+                    Some(Input::Value(Data::Text(text))) => Some(text.as_str()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn tasks() -> Vec<Task> {
+    vec![
+        Task {
+            name: "count",
+            tuned: true,
+            beside: None,
+            words: "Count the files in /home/sam/invoices, ask me whether the number is right, \
+                    and then show me a notification with the number.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.list"], &["ask"], &["notify.show"]])?;
+                let list = done(steps, "files.list")?;
+                is_text(list, "folder", "/home/sam/invoices")?;
+                no_input(list, "ending")?;
+                let Step::AskMeFirst(ask) = &steps[1] else {
+                    return Err("the second step asks nothing".into());
+                };
+                if ask.answer != AskKind::Approval || !uses_in(&ask.question, "count") {
+                    return Err(format!("it asks {ask:?}"));
+                }
+                says(done(steps, "notify.show")?, "text", "count")
+            },
+        },
+        Task {
+            name: "daily",
+            tuned: true,
+            beside: None,
+            words: "Every weekday at nine in the morning, count the files in /home/sam/orders \
+                    and tell me how many there are.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                starts(workflow, StartTime::Weekdays { hour: 9, minute: 0 })?;
+                steps_are(steps, &[&["files.list"], TELLS])?;
+                let list = done(steps, "files.list")?;
+                is_text(list, "folder", "/home/sam/orders")?;
+                no_input(list, "ending")?;
+                done(steps, "notify.show")
+                    .or_else(|_| done(steps, "chat.say"))
+                    .and_then(|tell| says(tell, "text", "count"))
+            },
+        },
+        Task {
+            name: "word",
+            tuned: true,
+            beside: None,
+            words: "Read the file list.txt in /home/sam/shopping. If it contains the word milk, \
+                    say so in the chat. Otherwise stop.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.read_text"], &["if"]])?;
+                let read = done(steps, "files.read_text")?;
+                is_text(read, "folder", "/home/sam/shopping")?;
+                is_text(read, "file", "list.txt")?;
+                let look = looks(steps)?;
+                let milk = |text: &str| text.eq_ignore_ascii_case("milk");
+                match &look.test {
+                    Comparison::Contains {
+                        value: Input::Value(Data::Text(text)),
+                    } if milk(text) && ends_with(&look.left, "text") => {}
+                    other => return Err(format!("it looks at {:?}, {other:?}", look.left)),
+                }
+                steps_are(&look.then, &[&["chat.say"]])?;
+                if look.otherwise.is_empty() {
+                    return Ok(());
+                }
+                steps_are(&look.otherwise, &[&["stop"]])
+            },
+        },
+        Task {
+            name: "copy",
+            tuned: true,
+            beside: None,
+            words: "Copy the file report.pdf from /home/sam/work into /home/sam/backup, and then \
+                    save a note that says it was copied.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.copy"], &["note.save"]])?;
+                let copy = done(steps, "files.copy")?;
+                is_text(copy, "file", "report.pdf")?;
+                is_text(copy, "from", "/home/sam/work")?;
+                is_text(copy, "into", "/home/sam/backup")?;
+                is_text(copy, "name", "report.pdf")
+            },
+        },
+        Task {
+            name: "move",
+            tuned: true,
+            beside: None,
+            words: "Wait 5 minutes. Then ask me first, and move the file old.txt from \
+                    /home/sam/desk into /home/sam/archive.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                let moved = if steps_are(steps, &[&["wait"], &["ask"], &["files.move"]]).is_ok() {
+                    done(steps, "files.move")?
+                } else {
+                    // The yes may be looked at by an If of its own.
+                    steps_are(steps, &[&["wait"], &["ask"], &["if"]])?;
+                    done(&looks(steps)?.then, "files.move")?
+                };
+                match &steps[0] {
+                    Step::Wait(wait) if wait.wait == (WaitFor::Duration { ms: 300_000 }) => {}
+                    other => return Err(format!("it waits {other:?}")),
+                }
+                is_text(moved, "file", "old.txt")?;
+                is_text(moved, "from", "/home/sam/desk")?;
+                is_text(moved, "into", "/home/sam/archive")?;
+                no_input(moved, "replace")
+            },
+        },
+        Task {
+            name: "folder",
+            tuned: false,
+            beside: None,
+            words: "Make a folder called 2027 in /home/sam/photos, and tell me in the chat that \
+                    it is there.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.make_folder"], &["chat.say"]])?;
+                let make = done(steps, "files.make_folder")?;
+                is_text(make, "folder", "/home/sam/photos")?;
+                is_text(make, "name", "2027")
+            },
+        },
+        Task {
+            name: "choice",
+            tuned: false,
+            beside: None,
+            words: "Every Monday at 8:30, ask me whether I work at home or in the office, and \
+                    save a note with my answer.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                starts(
+                    workflow,
+                    StartTime::Weekly {
+                        weekday: StartDay::Monday,
+                        hour: 8,
+                        minute: 30,
+                    },
+                )?;
+                steps_are(steps, &[&["ask"], &["note.save"]])?;
+                match &steps[0] {
+                    Step::AskMeFirst(ask) => match &ask.answer {
+                        AskKind::Choice { options } if options.len() == 2 => {}
+                        other => return Err(format!("its answer is {other:?}")),
+                    },
+                    other => return Err(format!("it starts with {other:?}")),
+                }
+                let note = done(steps, "note.save")?;
+                says(note, "text", "choice").or_else(|_| says(note, "title", "choice"))
+            },
+        },
+        Task {
+            name: "many",
+            tuned: false,
+            beside: None,
+            words: "Count the PDF files in /home/sam/scans. If there are more than 20, show me a \
+                    notification that the folder is getting full. Otherwise do nothing.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.list"], &["if"]])?;
+                let list = done(steps, "files.list")?;
+                is_text(list, "folder", "/home/sam/scans")?;
+                match list.inputs.get("ending") {
+                    Some(Input::Value(Data::Text(ending)))
+                        if ending.trim_start_matches('.').eq_ignore_ascii_case("pdf") => {}
+                    other => return Err(format!("ending is {other:?}")),
+                }
+                let look = looks(steps)?;
+                match &look.test {
+                    Comparison::IsMoreThan {
+                        value: Input::Value(number),
+                    } if *number == Data::number(20) && ends_with(&look.left, "count") => {}
+                    other => return Err(format!("it looks at {:?}, {other:?}", look.left)),
+                }
+                steps_are(&look.then, &[&["notify.show"]])?;
+                if look.otherwise.is_empty() {
+                    return Ok(());
+                }
+                steps_are(&look.otherwise, &[&["stop"]])
+            },
+        },
+        Task {
+            name: "morning",
+            tuned: true,
+            beside: None,
+            words: "Every weekday at nine, count the files in /home/sam/invoices and show me a \
+                    notification with the number.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                starts(workflow, StartTime::Weekdays { hour: 9, minute: 0 })?;
+                steps_are(steps, &[&["files.list"], &["notify.show"]])?;
+                is_text(done(steps, "files.list")?, "folder", "/home/sam/invoices")?;
+                says(done(steps, "notify.show")?, "text", "count")
+            },
+        },
+        Task {
+            name: "open-add",
+            tuned: true,
+            beside: Some(COUNTS),
+            words: "In this workflow, also list the files in /home/sam/paid, as a new step before \
+                    the notification.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                steps_are(steps, &[&["files.list"], &["files.list"], &["notify.show"]])?;
+                let folders = given(steps, "files.list", "folder");
+                if folders != [Some("/home/sam/invoices"), Some("/home/sam/paid")] {
+                    return Err(format!("it lists {folders:?}"));
+                }
+                says(done(steps, "notify.show")?, "text", "count")
+            },
+        },
+        Task {
+            name: "open-when",
+            tuned: true,
+            beside: Some(COUNTS),
+            words: "Start it every Monday at ten.",
+            judge: |workflow| {
+                steps_are(&workflow.steps, &[&["files.list"], &["notify.show"]])?;
+                starts(
+                    workflow,
+                    StartTime::Weekly {
+                        weekday: StartDay::Monday,
+                        hour: 10,
+                        minute: 0,
+                    },
+                )
+            },
+        },
+        Task {
+            name: "open-ask",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "Ask me if the number is right before it shows the notification.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                steps_are(steps, &[&["files.list"], &["ask"], &["notify.show"]])?;
+                match &steps[1] {
+                    Step::AskMeFirst(ask) if ask.answer == AskKind::Approval => Ok(()),
+                    other => Err(format!("it asks {other:?}")),
+                }
+            },
+        },
+        Task {
+            name: "open-text",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "Take the notification out of this workflow and write the number in the chat \
+                    instead.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                steps_are(steps, &[&["files.list"], &["chat.say"]])?;
+                is_text(done(steps, "files.list")?, "folder", "/home/sam/invoices")?;
+                says(done(steps, "chat.say")?, "text", "count")
+            },
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// One task, from the words to the draft
+// ---------------------------------------------------------------------------
+
+/// One line of the table.
+struct Row {
+    task: &'static str,
+    tuned: bool,
+    /// Whether there was a plan, when there should be one.
+    planned: &'static str,
+    /// Whether the reply that builds came to its end, and what is wrong with
+    /// what it left.
+    came: Result<(), String>,
+    calls: usize,
+    refusals: usize,
+    asked: Vec<Exchange>,
+}
+
+/// What the tools answered since the person's last message.
+fn answers_in(exchanges: &[Exchange]) -> Vec<Value> {
+    let Some(messages) = exchanges
+        .last()
+        .and_then(|last| last.asked["messages"].as_array())
+    else {
+        return Vec::new();
+    };
+    let from = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")
+        .unwrap_or(0);
+    messages[from..]
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| match &message["content"] {
+            Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+/// What the person who runs this set for it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "run by hand, and told what to do as its description says"
+)]
+fn set(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Every exchange as text: the whole of what was asked where the person did
+/// something, and otherwise the last answer of a tool.
+fn written(exchanges: &[Exchange], before: usize) -> String {
+    let mut text = String::new();
+    for (at, exchange) in exchanges.iter().enumerate() {
+        let messages = exchange.asked["messages"].as_array().unwrap();
+        if at == 0 || at == before {
+            let _ = writeln!(text, "######## asked {at}");
+            for message in messages {
+                let role = message["role"].as_str().unwrap_or_default();
+                let said = match &message["content"] {
+                    Value::String(words) => words.clone(),
+                    other => other.to_string(),
+                };
+                let _ = writeln!(text, "---- {role}\n{said}");
+            }
+            let _ = writeln!(text, "---- tools\n{}", exchange.asked["tools"]);
+        } else if let Some(last) = messages.last() {
+            let _ = writeln!(text, "######## told {at}\n{}", last["content"]);
+        }
+        let _ = writeln!(
+            text,
+            "======== answered {at} ({} in, {} out, {:.1} s)\n{}",
+            exchange.tokens_in,
+            exchange.tokens_out,
+            exchange.took.as_secs_f64(),
+            exchange.answered
+        );
+    }
+    text
+}
+
+async fn does(task: &Task, model: &str, round: u128) -> Row {
+    let kept: Arc<Mutex<Vec<Exchange>>> = Arc::default();
+    let relayed = Arc::clone(&kept);
+    let chat =
+        Chat::start_with_a_real_ai(model, PATIENCE, move |request| relay(&relayed, request)).await;
+    let mut window = Window::new(900 + round);
+    let mut before = 0;
+    let (planned, came, made) = if let Some(open) = task.beside {
+        let id = chat.persons(open).await;
+        window.state.workflow_beside = Some((window.session(), id.clone()));
+        let came = window.says_to_a_real_ai(&chat, task.words).await;
+        ("-", came, Some(chat.open(&id).await))
+    } else {
+        let mut came = window
+            .says_to_a_real_ai(&chat, &format!("/workflows {}", task.words))
+            .await;
+        if came.is_ok() && window.cards().is_empty() {
+            // It asked something. Everything is in the words already.
+            came = window
+                .says_to_a_real_ai(
+                    &chat,
+                    "Everything is in my first message. Please show me the plan.",
+                )
+                .await;
+        }
+        before = kept.lock().unwrap().len();
+        let planned = window.cards().pop();
+        if let Some(card) = &planned {
+            let answers = vec![AssumptionAnswer::AsItWas; card.assumptions.len()];
+            came = window.builds_with_a_real_ai(&chat, answers).await;
+        }
+        let made = match window.faces().pop() {
+            Some(PlanFace::Built { workflow, .. } | PlanFace::StoppedShort { workflow, .. }) => {
+                Some(chat.open(&workflow).await)
+            }
+            _ => None,
+        };
+        (if planned.is_some() { "yes" } else { "no" }, came, made)
+    };
+    let asked = kept.lock().unwrap()[before..].to_vec();
+    let told = answers_in(&asked);
+    let came = came.and_then(|()| match (planned, &made) {
+        ("no", _) => Err("there was no plan".to_owned()),
+        (_, None) => Err("no workflow was made".to_owned()),
+        (_, Some(view)) => {
+            (task.judge)(&view.definition)?;
+            match view.report.errors().next() {
+                None => Ok(()),
+                Some(finding) => Err(finding.message.clone()),
+            }
+        }
+    });
+    if let Some(folder) = set("SOVRA_LIVE_KEEP") {
+        let mut text = written(&kept.lock().unwrap(), before);
+        if let Some(view) = &made {
+            let _ = writeln!(text, "######## made\n{}", view.definition.canonical_json());
+        }
+        let _ = writeln!(text, "######## {came:?}");
+        let name = format!("{}-{round}.txt", task.name);
+        std::fs::write(std::path::Path::new(&folder).join(name), text).unwrap();
+    }
+    chat.stop().await;
+    Row {
+        task: task.name,
+        tuned: task.tuned,
+        planned,
+        came,
+        calls: told.len(),
+        refusals: told
+            .iter()
+            .filter(|answer| answer["result"] == "refused")
+            .count(),
+        asked,
+    }
+}
+
+fn line(text: &str) {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{text}").unwrap();
+    out.flush().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "asks a real AI on this computer, which takes minutes and answers differently each time"]
+async fn a_real_ai_plans_and_builds() {
+    let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen2.5-coder:7b".to_owned());
+    let which = set("SOVRA_LIVE_TASKS").unwrap_or_else(|| "tuned".to_owned());
+    let rounds: u128 = set("SOVRA_LIVE_ROUNDS")
+        .and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(1);
+    line(&format!(
+        "\n{model}, from the press of Build it, or from the words about an open workflow:\n"
+    ));
+    line(
+        "| Task | Round | Plan | Right | Tool calls | Refusals | Tokens in | Tokens out | Seconds | What is wrong |",
+    );
+    line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    let mut rows = Vec::new();
+    for task in tasks() {
+        let wanted = match which.as_str() {
+            "all" => true,
+            "tuned" => task.tuned,
+            "untuned" => !task.tuned,
+            names => names.split(',').any(|name| name.trim() == task.name),
+        };
+        if !wanted {
+            continue;
+        }
+        for round in 1..=rounds {
+            let row = does(&task, &model, round).await;
+            let sum = |count: fn(&Exchange) -> u64| row.asked.iter().map(count).sum::<u64>();
+            let took: Duration = row.asked.iter().map(|asked| asked.took).sum();
+            line(&format!(
+                "| {} | {round} | {} | {} | {} | {} | {} | {} | {:.0} | {} |",
+                row.task,
+                row.planned,
+                if row.came.is_ok() { "yes" } else { "no" },
+                row.calls,
+                row.refusals,
+                sum(|asked| asked.tokens_in),
+                sum(|asked| asked.tokens_out),
+                took.as_secs_f64(),
+                row.came.as_ref().err().map_or("", String::as_str)
+            ));
+            rows.push(row);
+        }
+    }
+    for (tuned, name) in [(true, "tuned on"), (false, "not tuned on")] {
+        let these: Vec<&Row> = rows.iter().filter(|row| row.tuned == tuned).collect();
+        if !these.is_empty() {
+            let right = these.iter().filter(|row| row.came.is_ok()).count();
+            line(&format!(
+                "\n{right} of {} right, of those {name}.",
+                these.len()
+            ));
+        }
+    }
+}

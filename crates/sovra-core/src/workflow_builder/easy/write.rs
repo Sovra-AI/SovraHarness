@@ -1,0 +1,222 @@
+//! Writing a workflow's steps in the easy form.
+//!
+//! Every step is read back as it is written. One that would not come back
+//! exactly as it was, because this form has no words for a part of it, is
+//! given in the form Sovra saves, which is read as well. So nothing a person
+//! put into a workflow is lost by a helper that reads it and writes it again.
+
+use serde::Serialize;
+use serde_json::{Map, Value as Json, json};
+
+use super::read::{Known, Reader};
+use super::words::{braced, length_words, name_of, plain, start_words};
+use crate::Timestamp;
+use crate::time_zone::LocalZone;
+use crate::workflows::{
+    ActionCatalogue, AskKind, Comparison, Definition, FieldKind, Input, OnExpiry, Step, Value,
+    WaitFor, When, Who,
+};
+
+/// A workflow in the easy form.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct EasyWorkflow {
+    /// What starts it.
+    pub when: Json,
+    pub steps: Vec<Json>,
+}
+
+impl EasyWorkflow {
+    pub fn of(definition: &Definition, catalogue: &ActionCatalogue) -> Self {
+        Self {
+            when: easy_start(definition.when),
+            steps: easy_steps(definition, catalogue),
+        }
+    }
+
+    /// The step called `id`, wherever it is.
+    pub fn step(&self, id: &str) -> Option<&Json> {
+        found(&self.steps, id)
+    }
+}
+
+fn found<'a>(steps: &'a [Json], id: &str) -> Option<&'a Json> {
+    steps.iter().find_map(|step| {
+        // A step with no easy form has its parts one level further in.
+        let inside = step.as_object()?;
+        let parts = match inside.values().next() {
+            Some(Json::Object(parts)) if inside.len() == 1 => parts,
+            Some(_) | None => inside,
+        };
+        if parts.get("id").and_then(Json::as_str) == Some(id) {
+            return Some(step);
+        }
+        ["then", "otherwise"]
+            .iter()
+            .find_map(|branch| found(parts.get(*branch)?.as_array()?, id))
+    })
+}
+
+/// The steps of `definition`, in order.
+pub(super) fn easy_steps(definition: &Definition, catalogue: &ActionCatalogue) -> Vec<Json> {
+    let empty = Definition::draft(definition.id.clone(), "");
+    let mut reader = Reader::new(catalogue, &empty);
+    all(&definition.steps, &mut reader, catalogue)
+}
+
+/// One step of `definition`, with every step under it.
+pub(super) fn easy_step(step: &Step, before: Vec<Known>, catalogue: &ActionCatalogue) -> Json {
+    let empty = Definition::draft(String::new().as_str().into(), "");
+    let mut reader = Reader::new(catalogue, &empty);
+    reader.before = before;
+    one(step, &mut reader, catalogue)
+}
+
+/// What starts a workflow, in words when there are words for it.
+pub(super) fn easy_start(when: When) -> Json {
+    let zone = LocalZone::utc();
+    start_words(when)
+        .map(Json::String)
+        .filter(|words| super::words::start(words, Timestamp(0), &zone) == Ok(when))
+        .or_else(|| serde_json::to_value(when).ok())
+        .unwrap_or(Json::Null)
+}
+
+fn all(steps: &[Step], reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> Vec<Json> {
+    steps
+        .iter()
+        .map(|step| {
+            let written = one(step, reader, catalogue);
+            reader.before.extend(Known::of(step, catalogue));
+            written
+        })
+        .collect()
+}
+
+fn one(step: &Step, reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> Json {
+    let before = reader.before.clone();
+    let written = in_words(step, reader, catalogue);
+    reader.before = before;
+    written
+        .map(Json::Object)
+        .filter(|written| {
+            let mut again = reader.clone();
+            again.called.clear();
+            again.step(written, "", 0).as_ref() == Some(step) && again.wrong.is_empty()
+        })
+        .or_else(|| serde_json::to_value(step).ok())
+        .unwrap_or(Json::Null)
+}
+
+fn value(value: &Value) -> Option<Json> {
+    Some(match value {
+        Value::Text(text) => json!(plain(text)),
+        Value::Number(number) => json!(number.words()),
+        Value::YesNo(yes) => json!(yes),
+        Value::List(items) => Json::Array(
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Text(text) => Some(json!(text)),
+                    Value::Number(number) => Some(json!(number.words())),
+                    Value::YesNo(yes) => Some(json!(yes)),
+                    Value::List(_) | Value::Record(_) => None,
+                })
+                .collect::<Option<_>>()?,
+        ),
+        Value::Record(_) => return None,
+    })
+}
+
+fn input(given: &Input) -> Option<Json> {
+    Some(match given {
+        Input::Value(fixed) => value(fixed)?,
+        Input::From(from) => json!(format!("{{{}}}", name_of(from))),
+        Input::Template(template) => json!(braced(template)),
+        Input::Blank { ask } => json!({ "blank": ask }),
+    })
+}
+
+/// `step` in the easy form. `None` when there are no words for a part of it.
+fn in_words(
+    step: &Step,
+    reader: &mut Reader<'_>,
+    catalogue: &ActionCatalogue,
+) -> Option<Map<String, Json>> {
+    let mut said = Map::new();
+    let mut say = |name: &str, value: Json| {
+        said.insert(name.to_owned(), value);
+    };
+    say("id", json!(step.id()));
+    match step {
+        Step::Do(step) => {
+            say("do", json!(step.action));
+            for (name, given) in &step.inputs {
+                say(name, input(given)?);
+            }
+        }
+        Step::AskMeFirst(step) => {
+            say("ask", json!(braced(&step.question)));
+            match &step.answer {
+                AskKind::Approval => {}
+                AskKind::Choice { options } => say("choices", json!(options)),
+                AskKind::Form { fields } => {
+                    let fields: Vec<Json> = fields
+                        .iter()
+                        .map(|field| {
+                            let kind = match field.kind {
+                                FieldKind::Text => "text",
+                                FieldKind::Number => "number",
+                                FieldKind::YesNo => "yes_no",
+                            };
+                            json!({ "name": field.name, "label": field.label, "kind": kind })
+                        })
+                        .collect();
+                    say("details", Json::Array(fields));
+                }
+            }
+            say("within", json!(length_words(step.expires_after_ms)));
+            match &step.on_expiry {
+                OnExpiry::Refuse => {}
+                OnExpiry::Skip => say("without_answer", json!("go on")),
+                OnExpiry::AskSomeoneElse { .. } => return None,
+            }
+            if step.who != [Who::Me] {
+                let who: Vec<&str> = step.who.iter().map(Who::words).collect();
+                say("who", json!(who));
+            }
+        }
+        Step::If(step) => {
+            say("if", json!(format!("{{{}}}", name_of(&step.left))));
+            match &step.test {
+                Comparison::Equals { value } => say("equals", input(value)?),
+                Comparison::Contains { value } => say("contains", input(value)?),
+                Comparison::IsMoreThan { value } => say("is_more_than", input(value)?),
+                Comparison::IsEmpty => say("is_empty", json!(true)),
+                Comparison::IsOneOf { values } => {
+                    let values: Option<Vec<Json>> = values
+                        .iter()
+                        .map(|one| match one {
+                            Value::Text(text) => Some(json!(text)),
+                            other => value(other),
+                        })
+                        .collect();
+                    say("is_one_of", Json::Array(values?));
+                }
+            }
+            for (word, branch) in [("then", &step.then), ("otherwise", &step.otherwise)] {
+                let before = reader.before.clone();
+                let steps = all(branch, reader, catalogue);
+                reader.before = before;
+                if !steps.is_empty() {
+                    say(word, Json::Array(steps));
+                }
+            }
+        }
+        Step::Wait(step) => match step.wait {
+            WaitFor::Duration { ms } => say("wait", json!(length_words(ms))),
+            WaitFor::Until { .. } => return None,
+        },
+        Step::Stop(step) => say("stop", json!(braced(&step.message))),
+    }
+    Some(said)
+}

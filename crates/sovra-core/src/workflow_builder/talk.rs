@@ -25,6 +25,64 @@ const NO_PLAN: &str = "Note: No plan was made yet. Say more about what the workf
 const NO_CHANGE: &str = "Note: The plan was not changed. Say more about what should be \
                          different, or start a new chat for something else.";
 
+/// What Sovra answers when the person types yes to a plan that waits.
+pub const PRESS_BUILD_IT: &str = "Press Build it on the plan to start.";
+
+/// Words that agree. One of them has to be there.
+const AGREES: [&str; 22] = [
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "ok",
+    "okay",
+    "sure",
+    "go",
+    "do",
+    "build",
+    "start",
+    "make",
+    "create",
+    "proceed",
+    "continue",
+    "approve",
+    "approved",
+    "agreed",
+    "confirm",
+    "confirmed",
+    "good",
+    "right",
+];
+/// Words that may stand beside them without saying anything else.
+const BESIDE_A_YES: [&str; 33] = [
+    "please", "ahead", "it", "that", "this", "the", "plan", "workflow", "now", "for", "me", "then",
+    "and", "with", "on", "thanks", "thank", "you", "great", "perfect", "fine", "looks", "sounds",
+    "is", "all", "i", "am", "im", "thats", "its", "lets", "just", "so",
+];
+/// A longer message says something the helper has to read.
+const MAX_YES_WORDS: usize = 8;
+
+/// Whether the whole of `message` is a plain yes, such as "yes, build it" or
+/// "go ahead". Anything more, a question or a "but", is for the helper.
+fn says_only_yes(message: &str) -> bool {
+    let plain = message
+        .trim()
+        .to_lowercase()
+        .replace(['\u{2019}', '\''], "");
+    if plain.contains(['?', '/', '\n']) || plain.chars().any(|letter| letter.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = plain
+        .split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    (1..=MAX_YES_WORDS).contains(&words.len())
+        && words.iter().any(|word| AGREES.contains(word))
+        && words
+            .iter()
+            .all(|word| AGREES.contains(word) || BESIDE_A_YES.contains(word))
+}
+
 /// What a turn that plans a workflow is to end with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanAsk {
@@ -136,6 +194,59 @@ fn settles_it(line: &ChatMessage) -> bool {
     !is_workflow_line(line) && (line.speaker.is_some() || line.widgets.iter().any(brought_on))
 }
 
+/// Whether `message` is a plain yes to the plan that waits in `chat`, so that
+/// Sovra can say itself where the plan is started. A yes to a question the
+/// helper asked after that, about something else, is the helper's to read.
+pub fn answers_the_plan(message: &str, chat: &[ChatMessage]) -> bool {
+    if !says_only_yes(message) {
+        return false;
+    }
+    let begun = chat
+        .iter()
+        .rposition(|line| line.role == MessageRole::User)
+        .map_or(0, |at| at + 1);
+    let reply = &chat[begun..];
+    latest_plan(reply).is_some()
+        || !reply
+            .iter()
+            .any(|line| !is_workflow_line(line) && asks_something(&line.text))
+}
+
+fn asks_something(reply: &str) -> bool {
+    reply.contains(['?', '？', '؟'])
+}
+
+/// The longest reply that is only a question.
+const MAX_QUESTION_CHARS: usize = 400;
+
+/// Whether `reply` is a question for the person and nothing more. A plan that
+/// was written out as text and ends with "Shall I go on?" is none, and neither is
+/// "There are 12 files. Is that right?": nothing was looked at.
+pub fn only_asks(reply: &str) -> bool {
+    let is_listed = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with(['-', '*', '\u{2022}', '{', '[', '<', '`'])
+            || line
+                .trim_start_matches(|letter: char| letter.is_ascii_digit())
+                .strip_prefix(['.', ')'])
+                .is_some_and(|rest| rest.len() < line.len() - 1)
+    };
+    let claims_a_number = || {
+        reply
+            .split_inclusive(['.', '!', '?', '？', '؟', '\n'])
+            .any(|sentence| {
+                !asks_something(sentence)
+                    && sentence
+                        .split_whitespace()
+                        .any(|word| word.trim_matches(',').parse::<f64>().is_ok())
+            })
+    };
+    asks_something(reply)
+        && !claims_a_number()
+        && reply.trim().chars().count() <= MAX_QUESTION_CHARS
+        && !reply.lines().any(is_listed)
+}
+
 fn latest_plan(chat: &[ChatMessage]) -> Option<&PlanCard> {
     chat.iter()
         .rev()
@@ -157,7 +268,7 @@ fn is_answered(card: &PlanCard) -> bool {
 /// plan it was asked for nor a build. `None` when it asks the person something:
 /// then the next step is theirs, and they can see which.
 pub fn note_without_a_plan(ask: PlanAsk, reply: &str) -> Option<String> {
-    if reply.contains(['?', '？', '؟']) {
+    if asks_something(reply) {
         return None;
     }
     let note = match ask {

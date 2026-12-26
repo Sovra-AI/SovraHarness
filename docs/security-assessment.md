@@ -998,7 +998,35 @@ Three of these only put another back and cannot be steps.
   `a_model_that_wants_to_build_without_the_press_never_does`,
   `after_a_newer_plan_the_earlier_yes_builds_nothing`,
   `the_card_says_what_was_built_once_the_helper_is_done`.
-- **A turn that plans or builds has six tools.** For a message sent with the shortcut of
+- **The easy form says nothing that an edit cannot.** The helper writes steps in a short
+  form, because a small AI on the person's own computer cannot write the saved one. A pure
+  function turns the call into the same `Edit`s
+  ([`easy.rs`](../crates/sovra-core/src/workflow_builder/easy.rs)), and those go through the
+  same check of places, the same checker, the same look for what widens and the same limits.
+  A name in braces is read only in what the helper writes in that call. A result with braces
+  in it is never read so, and a folder cannot be an earlier result. A part nobody reads is
+  refused, not dropped. Tests: `what_is_read_is_the_edits_every_other_change_is_made_of`,
+  `any_workflow_read_in_the_easy_form_is_written_back_the_same`,
+  `a_folder_is_never_guessed_or_worked_out`,
+  `words_that_come_from_outside_are_never_read_for_braces`,
+  `an_edit_with_a_part_that_is_not_read_is_refused`,
+  `it_goes_through_the_same_checker`.
+- **Asking the model once more allows nothing.** When a turn that plans or fills a workflow
+  brings no call, the same model is asked once more with the same tools. A call it then
+  makes goes through every check a first one does. A call is read more forgivingly only on
+  a turn that has the workflow tools and no others. Tests:
+  `a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown`,
+  `a_turn_is_asked_once_more_and_not_again`,
+  `a_turn_with_the_workflow_tools_alone_reads_a_call_that_is_not_quite_one`.
+- **Sovra makes the empty draft, on the press.** The approval is used up by it as by the
+  helper's own request, and the turn that fills it has no tool that plans or makes
+  another. Tests: `sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it`,
+  `a_turn_that_fills_a_workflow_has_three_tools_and_all_it_needs_in_front_of_it`.
+- **A typed yes starts nothing.** While a plan waits, a message that is only a yes is
+  answered by Sovra with "Press Build it on the plan to start." and reaches no AI. Test:
+  `a_plain_yes_to_a_plan_is_answered_by_sovra_and_starts_nothing`,
+  `only_a_message_that_is_nothing_but_a_yes_is_a_plain_yes`.
+- **A turn that plans or builds has six tools at most.** For a message sent with the shortcut of
   **Automate a task**, for **Change the plan** and **Ask for it again**, and for the one
   **Build it** or **Carry on** sends, the helper is given the workflow tools and no others: no commands, files, web, messages, saved work or connected
   services, no skills and no specialist to hand over to. This is not asked of the model. Every

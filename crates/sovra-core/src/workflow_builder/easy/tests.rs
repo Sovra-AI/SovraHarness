@@ -1,0 +1,1745 @@
+use serde_json::json;
+
+use super::*;
+use crate::workflows::{
+    AskKind, AskStep, Comparison, DoStep, FieldKind, FormField, IfStep, Number, OnExpiry, Part,
+    Reference, StartDay, StartTime, StopStep, Template, Value, WaitFor, WaitStep, WorkflowId,
+    builtin_actions, pickable_actions,
+};
+use crate::workflows::{Input, Who};
+
+// ---------------------------------------------------------------------------
+// Building and reading
+// ---------------------------------------------------------------------------
+
+fn empty() -> Definition {
+    Definition::draft(WorkflowId::from("art-1-0"), "Invoices")
+}
+
+fn text(words: &str) -> Input {
+    Input::Value(Value::text(words))
+}
+
+fn from(step: &str, field: &str) -> Input {
+    Input::From(Reference::new(step, [field]))
+}
+
+fn blank(ask: &str) -> Input {
+    Input::Blank {
+        ask: ask.to_owned(),
+    }
+}
+
+fn act(id: &str, action: &str, inputs: &[(&str, Input)]) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(id),
+        action: action.into(),
+        connection: None,
+        inputs: inputs
+            .iter()
+            .map(|(name, input)| ((*name).to_owned(), input.clone()))
+            .collect(),
+    })
+}
+
+fn ask(id: &str, question: Vec<Part>) -> Step {
+    Step::AskMeFirst(AskStep {
+        id: StepId::from(id),
+        question: Template(question),
+        answer: AskKind::Approval,
+        who: vec![Who::Me],
+        expires_after_ms: 3_600_000,
+        on_expiry: OnExpiry::Refuse,
+    })
+}
+
+fn stop(id: &str, words: &str) -> Step {
+    Step::Stop(StopStep {
+        id: StepId::from(id),
+        message: Template::plain(words),
+    })
+}
+
+fn wait(id: &str, ms: u64) -> Step {
+    Step::Wait(WaitStep {
+        id: StepId::from(id),
+        wait: WaitFor::Duration { ms },
+    })
+}
+
+/// "There are {list.count} files."
+fn there_are() -> Template {
+    Template(vec![
+        Part::Text("There are ".to_owned()),
+        Part::From(Reference::new("list", ["count"])),
+        Part::Text(" files.".to_owned()),
+    ])
+}
+
+/// The number of files where a text is wanted.
+fn count_in_words() -> Input {
+    Input::Template(Template(vec![Part::From(Reference::new(
+        "list",
+        ["count"],
+    ))]))
+}
+
+/// What the tools would hand over.
+fn asked(call: &Json) -> ChangeAsked {
+    ChangeAsked::of(call.as_object().expect("a call has named parts"))
+}
+
+fn read_on(workflow: &Definition, call: &Json) -> Result<Vec<Edit>, Refused> {
+    edits_asked(
+        &asked(call),
+        &On {
+            workflow,
+            catalogue: &builtin_actions(),
+            now: Timestamp(1_800_000_000_000),
+            zone: &LocalZone::utc(),
+        },
+    )
+}
+
+/// The workflow a call makes out of `workflow`, by the way every change goes.
+#[track_caller]
+fn changed(workflow: &Definition, call: &Json) -> Definition {
+    let edits = read_on(workflow, call).unwrap_or_else(|refused| panic!("{refused:#?}"));
+    apply_edits(workflow, &edits, &builtin_actions())
+        .expect("what the easy form reads, the desk takes")
+        .definition
+}
+
+#[track_caller]
+fn steps(call: &Json) -> Vec<Step> {
+    changed(&empty(), &json!({ "steps": call })).steps
+}
+
+/// The one mistake in these steps.
+#[track_caller]
+fn wrong(call: &Json) -> Wrong {
+    let refused = read_on(&empty(), &json!({ "steps": call })).expect_err("this is refused");
+    assert_eq!(refused.wrong.len(), 1, "{refused:#?}");
+    assert_eq!(refused.reasons, vec![refused.wrong[0].words()]);
+    refused.wrong[0].clone()
+}
+
+fn list_step() -> Json {
+    json!({ "do": "files.list", "id": "list", "folder": "/home/sam/Invoices" })
+}
+
+fn listed_files() -> Step {
+    act(
+        "list",
+        "files.list",
+        &[("folder", text("/home/sam/Invoices"))],
+    )
+}
+
+// ---------------------------------------------------------------------------
+// A whole workflow in one call
+// ---------------------------------------------------------------------------
+
+#[test]
+fn one_call_writes_a_whole_workflow() {
+    let made = changed(
+        &empty(),
+        &json!({
+            "name": "Count my invoices",
+            "when": "every weekday at 9:00",
+            "steps": [
+                list_step(),
+                { "ask": "There are {list.count} files." },
+                { "if": "{list.count}", "is_more_than": 10,
+                  "then": [{ "do": "notify.show", "title": "Many", "text": "{list.count}" }],
+                  "otherwise": [{ "stop": "There is nothing to do." }] },
+                { "wait": "5 minutes" },
+                { "do": "notify.show", "title": "Invoices", "text": "There are {list.count} files." },
+            ],
+        }),
+    );
+    assert_eq!(made.title, "Count my invoices");
+    assert_eq!(
+        made.when,
+        When::AtATime {
+            cadence: StartTime::Weekdays { hour: 9, minute: 0 }
+        }
+    );
+    assert_eq!(
+        made.steps,
+        vec![
+            listed_files(),
+            ask("ask", there_are().0),
+            Step::If(IfStep {
+                id: "check".into(),
+                left: Reference::new("list", ["count"]),
+                test: Comparison::IsMoreThan {
+                    value: Input::Value(Value::number(10)),
+                },
+                then: vec![act(
+                    "show",
+                    "notify.show",
+                    &[("title", text("Many")), ("text", count_in_words())],
+                )],
+                otherwise: vec![stop("stop", "There is nothing to do.")],
+            }),
+            wait("wait", 300_000),
+            act(
+                "show-2",
+                "notify.show",
+                &[
+                    ("title", text("Invoices")),
+                    ("text", Input::Template(there_are())),
+                ],
+            ),
+        ]
+    );
+    assert_eq!(check(&made, &builtin_actions()).errors().count(), 0);
+}
+
+#[test]
+fn what_is_read_is_the_edits_every_other_change_is_made_of() {
+    let edits = read_on(
+        &empty(),
+        &json!({ "name": "Count", "when": "every day at 7", "steps": [list_step()] }),
+    )
+    .unwrap();
+    assert_eq!(
+        edits,
+        vec![
+            Edit::Rename {
+                title: Some("Count".to_owned()),
+                description: None
+            },
+            Edit::AddStep {
+                at: Slot::new(SequenceRef::Top, 0),
+                step: listed_files()
+            },
+            Edit::SetWhen {
+                when: When::AtATime {
+                    cadence: StartTime::Daily { hour: 7, minute: 0 }
+                }
+            },
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Forgiving where the meaning is certain
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_same_step_written_in_other_ways_is_the_same_step() {
+    let told = act(
+        "show",
+        "notify.show",
+        &[("title", text("Hello")), ("text", text("Good morning"))],
+    );
+    for way in [
+        json!([{ "do": "notify.show", "title": "Hello", "text": "Good morning" }]),
+        // One step and not a list.
+        json!({ "do": "notify.show", "title": "Hello", "text": "Good morning" }),
+        // Sent as a text.
+        json!(r#"[{"do":"notify.show","title":"Hello","text":"Good morning"}]"#),
+        json!([r#"{"do":"notify.show","title":"Hello","text":"Good morning"}"#]),
+        json!([{ "action": "notify.show", "title": "Hello", "text": "Good morning" }]),
+        json!([{ "do": "notify.show", "inputs": { "title": "Hello", "text": "Good morning" } }]),
+        json!([{ "step": { "do": "notify.show", "title": "Hello", "text": "Good morning" } }]),
+        json!([{ "do": { "action": "notify.show", "title": "Hello", "text": "Good morning" } }]),
+        json!([{ "do": { "action": "notify.show",
+                         "inputs": { "title": "Hello", "text": "Good morning" } } }]),
+        // What the box is called on the page.
+        json!([{ "do": "notify.show", "title": "Hello", "message": "Good morning" }]),
+        json!([{ "do": "Notify_Show", "Title": "Hello", "Text": "Good morning" }]),
+        // As it is saved.
+        json!([{ "do": { "id": "show", "action": "notify.show", "inputs": {
+            "title": { "value": { "text": "Hello" } },
+            "text": { "value": { "text": "Good morning" } } } } }]),
+        json!([{ "do": "notify.show", "title": { "value": { "text": "Hello" } },
+                 "text": "Good morning" }]),
+    ] {
+        assert_eq!(steps(&way), vec![told.clone()], "{way}");
+    }
+}
+
+#[test]
+fn an_earlier_result_is_named_in_a_few_ways() {
+    for named in [
+        "{list.count}",
+        "{{list.count}}",
+        "{ list.count }",
+        "{files.list.count}",
+        "{count}",
+        "{List.count}",
+    ] {
+        let read = steps(&json!([
+            list_step(),
+            { "do": "chat.say", "text": named },
+            { "do": "chat.say", "text": format!("{named} files") },
+        ]));
+        // It is a number, and what is said is a text: the text of it.
+        assert_eq!(
+            read[1],
+            act("say", "chat.say", &[("text", count_in_words())]),
+            "{named}"
+        );
+        let Step::Do(said) = &read[2] else {
+            panic!("a Do step")
+        };
+        assert_eq!(
+            said.inputs["text"],
+            Input::Template(Template(vec![
+                Part::From(Reference::new("list", ["count"])),
+                Part::Text(" files".to_owned()),
+            ]))
+        );
+    }
+}
+
+#[test]
+fn two_braces_around_nothing_that_exists_are_plain_braces() {
+    let read = steps(
+        &json!([list_step(), { "do": "chat.say", "text": "{{not a step} is {{list.count}}" }]),
+    );
+    let Step::Do(said) = &read[1] else {
+        panic!("a Do step")
+    };
+    assert_eq!(
+        said.inputs["text"],
+        Input::Template(Template(vec![
+            Part::Text("{not a step} is ".to_owned()),
+            Part::From(Reference::new("list", ["count"])),
+        ]))
+    );
+}
+
+#[test]
+fn an_answer_is_used_by_the_name_of_its_question() {
+    let read = steps(&json!([
+        { "ask": "Where to?", "choices": ["Home", "Work"], "id": "where" },
+        { "do": "chat.say", "text": "{where}" },
+        { "do": "chat.say", "text": "{where.answer}" },
+        { "if": "{where}", "equals": "Home", "then": [{ "stop": "Home it is." }] },
+    ]));
+    let Step::AskMeFirst(question) = &read[0] else {
+        panic!("a question")
+    };
+    assert_eq!(
+        question.answer,
+        AskKind::Choice {
+            options: vec!["Home".to_owned(), "Work".to_owned()]
+        }
+    );
+    for step in &read[1..3] {
+        let Step::Do(said) = step else {
+            panic!("a Do step")
+        };
+        assert_eq!(said.inputs["text"], from("where", "choice"));
+    }
+    let Step::If(found) = &read[3] else {
+        panic!("an If")
+    };
+    assert_eq!(found.left, Reference::new("where", ["choice"]));
+}
+
+#[test]
+fn a_question_is_read_with_every_part_of_it() {
+    let read = steps(&json!([
+        { "ask": "Go on?", "choices": ["yes", "no"], "within": "30 minutes" },
+        { "ask": "How much is it?", "without_answer": "go on",
+          "details": [{ "name": "amount", "label": "How much?", "kind": "number" }, "Paid by whom"] },
+        { "ask_me_first": { "question": "Really?" } },
+        { "do": "ask", "question": "Sure?" },
+    ]));
+    let question = |step: &Step| match step {
+        Step::AskMeFirst(step) => step.clone(),
+        other => panic!("not a question: {other:?}"),
+    };
+    let first = question(&read[0]);
+    assert_eq!(first.answer, AskKind::Approval);
+    assert_eq!(first.expires_after_ms, 1_800_000);
+    let second = question(&read[1]);
+    assert_eq!(second.on_expiry, OnExpiry::Skip);
+    let AskKind::Form { fields } = &second.answer else {
+        panic!("a form")
+    };
+    assert_eq!(
+        fields[0],
+        FormField {
+            name: "amount".to_owned(),
+            label: "How much?".to_owned(),
+            kind: FieldKind::Number,
+        }
+    );
+    assert_eq!(fields[1].label, "Paid by whom");
+    assert_eq!(fields[1].name, "paid_by_whom");
+    assert_eq!(question(&read[2]), {
+        let mut same = question(&ask("ask-3", vec![Part::Text("Really?".to_owned())]));
+        same.expires_after_ms = 3_600_000;
+        same
+    });
+    assert_eq!(question(&read[3]).question, Template::plain("Sure?"));
+}
+
+/// A small AI has its own names for the answer to a yes-or-no question. There is
+/// only one answer, so each of them is that one.
+#[test]
+fn the_yes_of_a_question_is_known_by_the_names_it_is_given() {
+    for written in [
+        json!({ "if": "{sure.choice}" }),
+        json!({ "if": "{sure.response} == 'yes'" }),
+        json!({ "if": "{sure.answer} is yes" }),
+        json!({ "if": "{sure.result}", "equals": "yes" }),
+        json!({ "if": "{sure.approved}", "equals": true }),
+        json!({ "if": "{sure}" }),
+    ] {
+        let mut written = written;
+        written["then"] = json!([{ "stop": "Done." }]);
+        let read = steps(&json!([{ "ask": "Is that right?", "id": "sure" }, written.clone()]));
+        let Step::If(found) = &read[1] else {
+            panic!("an If")
+        };
+        assert_eq!(
+            found.left,
+            Reference::new("sure", ["approved"]),
+            "{written}"
+        );
+        assert_eq!(
+            found.test,
+            Comparison::Equals {
+                value: Input::Value(Value::YesNo(true))
+            },
+            "{written}"
+        );
+    }
+    // Who answered is something else, and it is not made into the answer.
+    let refused = wrong(&json!([
+        { "ask": "Is that right?", "id": "sure" },
+        { "do": "chat.say", "text": "{sure.person}" },
+    ]));
+    assert_eq!(refused.at, "Step 2");
+}
+
+/// Seen live with qwen2.5-coder:7b.
+#[test]
+fn an_otherwise_that_stands_alone_goes_with_the_if_before_it() {
+    let together = steps(&json!([
+        list_step(),
+        { "if": "{list.count}", "is_more_than": 1, "then": [{ "stop": "Many." }],
+          "otherwise": [{ "stop": "Few." }] },
+    ]));
+    for word in ["otherwise", "else"] {
+        let mut alone = json!([
+            list_step(),
+            { "if": "{list.count}", "is_more_than": 1, "then": [{ "stop": "Many." }] },
+            {},
+        ]);
+        alone[2][word] = json!([{ "stop": "Few." }]);
+        assert_eq!(steps(&alone), together, "{word}");
+    }
+    // After anything else it says nothing.
+    let refused = wrong(&json!([list_step(), { "otherwise": [{ "stop": "Few." }] }]));
+    assert_eq!(refused.at, "Step 2");
+}
+
+/// Seen live with qwen2.5-coder:7b: a file was to be read, and its folder was
+/// listed.
+#[test]
+fn words_looked_for_in_a_list_of_files_are_told_where_they_are_read() {
+    let refused = wrong(&json!([
+        list_step(),
+        { "if": "{list.files}", "contains": "milk", "then": [{ "stop": "Milk." }] },
+    ]));
+    assert_eq!(refused.at, "Step 2");
+    assert_eq!(
+        refused.why,
+        "looks for a text in {list.files}, which is a list of files and not what is in them. \
+         files.read_text reads one file. Use it in place of files.list, or before this step."
+    );
+    assert_eq!(
+        refused.write,
+        Some(json!([
+            { "do": "files.read_text", "id": "read", "folder": "/home/sam/Invoices",
+              "file": { "blank": "Which file?" } },
+            { "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] },
+        ]))
+    );
+    let named = wrong(&json!([list_step(), { "do": "chat.say", "text": "{list.text}" }]));
+    assert!(
+        named
+            .why
+            .ends_with("It can use {list.count}, {list.shortened}. files.read_text gives a text."),
+        "{named:?}"
+    );
+}
+
+#[test]
+fn an_if_is_read_the_ways_it_is_said() {
+    let more = Comparison::IsMoreThan {
+        value: Input::Value(Value::number(10)),
+    };
+    let holds = Comparison::Contains {
+        value: text("milk"),
+    };
+    for (written, test) in [
+        (json!({ "if": "{list.count}", "is_more_than": 10 }), &more),
+        (json!({ "if": "{list.count}", "is_more_than": "10" }), &more),
+        (json!({ "if": "list.count", "more_than": 10 }), &more),
+        (json!({ "if": "{list.count} > 10" }), &more),
+        (json!({ "if": "{list.count} is more than 10" }), &more),
+        (json!({ "if": "{read.text}", "contains": "milk" }), &holds),
+        (json!({ "if": "{read.text} contains milk" }), &holds),
+        (json!({ "if": "{read.text} contains 'milk'" }), &holds),
+        (
+            json!({ "if": "{read.text}", "is_empty": true }),
+            &Comparison::IsEmpty,
+        ),
+        (
+            json!({ "if": "{read.text} is empty" }),
+            &Comparison::IsEmpty,
+        ),
+    ] {
+        let mut written = written;
+        written["then"] = json!({ "stop": "Done." });
+        let read = steps(&json!([
+            list_step(),
+            { "do": "files.read_text", "id": "read", "file": "a.txt", "folder": "/home/sam" },
+            written.clone(),
+        ]));
+        let Step::If(found) = &read[2] else {
+            panic!("an If")
+        };
+        assert_eq!(&found.test, test, "{written}");
+        assert_eq!(found.then, vec![stop("stop", "Done.")]);
+    }
+}
+
+#[test]
+fn a_yes_or_no_needs_nothing_to_look_for() {
+    let read = steps(&json!([
+        { "do": "files.make_folder", "id": "make", "folder": "/home/sam", "name": "Paid" },
+        { "if": "{make.made}", "then": { "stop": "It is new." }, "else": { "stop": "It was there." } },
+    ]));
+    let Step::If(found) = &read[1] else {
+        panic!("an If")
+    };
+    assert_eq!(
+        found.test,
+        Comparison::Equals {
+            value: Input::Value(Value::YesNo(true))
+        }
+    );
+    assert_eq!(found.otherwise, vec![stop("stop-2", "It was there.")]);
+}
+
+#[test]
+fn what_starts_a_workflow_is_read_from_words() {
+    let when =
+        |words: &str| changed(&empty(), &json!({ "when": words, "steps": [list_step()] })).when;
+    let at = |cadence| When::AtATime { cadence };
+    for (words, start) in [
+        ("by hand", When::ByHand),
+        ("", When::ByHand),
+        (
+            "Every weekday at 9:00",
+            at(StartTime::Weekdays { hour: 9, minute: 0 }),
+        ),
+        (
+            "every weekday at nine",
+            at(StartTime::Weekdays { hour: 9, minute: 0 }),
+        ),
+        (
+            "every day at 18:30",
+            at(StartTime::Daily {
+                hour: 18,
+                minute: 30,
+            }),
+        ),
+        (
+            "every Monday at 17:05",
+            at(StartTime::Weekly {
+                weekday: StartDay::Monday,
+                hour: 17,
+                minute: 5,
+            }),
+        ),
+        ("every 2 hours", at(StartTime::EveryHours { hours: 2 })),
+        (
+            "every 30 minutes",
+            at(StartTime::EveryMinutes { minutes: 30 }),
+        ),
+    ] {
+        assert_eq!(when(words), start, "{words}");
+    }
+    // Put into a step, where it can only mean the workflow.
+    let made = steps_and_when(&json!([
+        { "do": "files.list", "id": "list", "folder": "/home/sam/Invoices", "when": "every day at 8:00" },
+    ]));
+    assert_eq!(made.1, at(StartTime::Daily { hour: 8, minute: 0 }));
+    assert_eq!(made.0, vec![listed_files()]);
+    let made = steps_and_when(&json!([{ "when": "every day at 8:00" }, list_step()]));
+    assert_eq!(made.1, at(StartTime::Daily { hour: 8, minute: 0 }));
+    assert_eq!(made.0, vec![listed_files()]);
+}
+
+#[track_caller]
+fn steps_and_when(call: &Json) -> (Vec<Step>, When) {
+    let made = changed(&empty(), &json!({ "steps": call }));
+    (made.steps, made.when)
+}
+
+#[test]
+fn a_time_sovra_cannot_read_is_never_taken_for_another() {
+    for words in [
+        "every weekday at half past nine",
+        "every day at twenty to ten",
+        "when a file arrives",
+        "every day at 25:00",
+        "every day",
+        "every Monday in the morning",
+        "every day at 9:75",
+    ] {
+        let refused =
+            read_on(&empty(), &json!({ "when": words, "steps": [list_step()] })).expect_err(words);
+        assert!(refused.reasons[0].starts_with("\"when\" "), "{refused:?}");
+    }
+    let twice = json!({ "when": "every day at 8:00", "steps": [
+        { "do": "files.list", "folder": "/home/sam", "when": "every day at 9:00" },
+    ] });
+    let refused = read_on(&empty(), &twice).unwrap_err();
+    assert!(refused.reasons[0].contains("is given twice"), "{refused:?}");
+}
+
+#[test]
+fn what_is_certain_is_filled_in() {
+    // A title is the workflow's name, and a copy keeps the name of its file.
+    let read = steps(&json!([
+        { "do": "notify.show", "text": "Done" },
+        { "do": "files.copy", "file": "a.pdf", "from": "/home/sam/In/", "into": "/home/sam/Out" },
+    ]));
+    assert_eq!(
+        read[0],
+        act(
+            "show",
+            "notify.show",
+            &[("title", text("Invoices")), ("text", text("Done"))]
+        )
+    );
+    assert_eq!(
+        read[1],
+        act(
+            "copy",
+            "files.copy",
+            &[
+                ("file", text("a.pdf")),
+                ("name", text("a.pdf")),
+                ("from", text("/home/sam/In")),
+                ("into", text("/home/sam/Out")),
+            ]
+        )
+    );
+}
+
+/// Seen live with qwen2.5-coder:7b.
+#[test]
+fn what_a_small_ai_adds_without_meaning_anything_is_left_out() {
+    let pause = steps(&json!([{ "do": "wait", "id": "pause", "wait": "5 minutes" }]));
+    assert_eq!(pause, vec![wait("pause", 300_000)]);
+    for ending in [
+        json!(null),
+        json!(""),
+        json!("*"),
+        json!("*.*"),
+        json!(".*"),
+    ] {
+        let read = steps(&json!([
+            { "do": "files.list", "folder": "/home/sam/Invoices", "ending": ending },
+        ]));
+        assert_eq!(read, vec![listed_files()], "{ending}");
+    }
+    // One more object around a place, and it is still written out in full.
+    let read = steps(&json!([
+        { "do": "files.list", "folder": { "folder": "/home/sam/Invoices" } },
+    ]));
+    assert_eq!(read, vec![listed_files()]);
+}
+
+// ---------------------------------------------------------------------------
+// Never where it is not, and never for a folder
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_folder_is_never_guessed_or_worked_out() {
+    let missing = wrong(&json!([{ "do": "files.list", "ending": ".pdf" }]));
+    assert_eq!(missing.at, "Step 1");
+    assert_eq!(missing.why, "(files.list) its \"folder\" is missing.");
+    assert_eq!(
+        missing.write,
+        Some(json!({ "do": "files.list", "ending": ".pdf",
+                     "folder": { "blank": "Which folder?" } }))
+    );
+    for folder in ["Invoices", "~/Invoices", "{home}/Invoices", "{list.files}"] {
+        let refused = wrong(&json!([{ "do": "files.list", "folder": folder }]));
+        assert!(refused.why.contains("\"folder\""), "{refused:?}");
+        assert_eq!(
+            refused.write,
+            Some(json!({ "do": "files.list", "folder": { "blank": "Which folder?" } })),
+            "{folder}"
+        );
+    }
+    let worked_out = wrong(&json!([
+        { "do": "files.make_folder", "id": "make", "folder": "/home/sam", "name": "Paid" },
+        { "do": "files.list", "folder": "{make.folder}" },
+    ]));
+    assert_eq!(worked_out.at, "Step 2");
+    assert!(
+        worked_out
+            .why
+            .contains("a place is always written out in full"),
+        "{worked_out:?}"
+    );
+}
+
+/// The examples a small AI is shown hold a folder nobody has.
+#[test]
+fn the_folder_of_an_example_is_never_taken_for_the_persons() {
+    for folder in ["/home/somebody", "/home/somebody/photos/"] {
+        let refused = wrong(&json!([{ "do": "files.list", "folder": folder }]));
+        assert_eq!(
+            refused.why,
+            "(files.list) its \"folder\" is the folder of an example. Write the full location the \
+             person gave, or leave it blank with a question.",
+        );
+        assert_eq!(
+            refused.write,
+            Some(json!({ "do": "files.list", "folder": { "blank": "Which folder?" } }))
+        );
+    }
+    let theirs = steps(&json!([{ "do": "files.list", "folder": "/home/somebody2" }]));
+    assert_eq!(
+        theirs[0],
+        act("list", "files.list", &[("folder", text("/home/somebody2"))])
+    );
+}
+
+/// Seen live with qwen3-coder:30b.
+#[test]
+fn parts_that_only_another_action_takes_are_told_with_that_action() {
+    let refused = wrong(&json!([
+        { "do": "files.list", "file": "list.txt", "folder": "/home/sam/Lists" },
+    ]));
+    assert_eq!(
+        refused.why,
+        "(files.list) has no part \"file\". files.read_text takes all that was given: use it if \
+         that is what you mean."
+    );
+    assert_eq!(
+        refused.write,
+        Some(json!({ "do": "files.read_text", "file": "list.txt", "folder": "/home/sam/Lists" }))
+    );
+}
+
+#[test]
+fn a_blank_is_kept_with_its_question() {
+    let read = steps(&json!([
+        { "do": "files.list", "folder": { "blank": "Which folder holds your invoices?" } },
+    ]));
+    assert_eq!(
+        read,
+        vec![act(
+            "list",
+            "files.list",
+            &[("folder", blank("Which folder holds your invoices?"))]
+        )]
+    );
+}
+
+#[test]
+fn a_file_given_with_its_folder_is_shown_apart() {
+    let refused = wrong(&json!([{ "do": "files.read_text", "file": "/home/sam/Lists/a.txt" }]));
+    assert_eq!(
+        refused.write,
+        Some(json!({ "do": "files.read_text", "file": "a.txt", "folder": "/home/sam/Lists" }))
+    );
+}
+
+#[test]
+fn an_opposite_is_shown_the_other_way_round_and_never_read_as_its_opposite() {
+    for written in [
+        json!({ "if": "{list.count} is not 10" }),
+        json!({ "if": "{list.count} < 10" }),
+        json!({ "if": "{list.count}", "is_empty": false }),
+        json!({ "if": "{list.count}", "is_less_than": 10 }),
+    ] {
+        let mut written = written;
+        written["then"] = json!([{ "stop": "Done." }]);
+        let refused = wrong(&json!([list_step(), written.clone()]));
+        assert_eq!(refused.at, "Step 2", "{written}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A refusal shows the right way
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_result_that_does_not_exist_is_told_with_the_ones_that_do() {
+    let refused = wrong(&json!([list_step(), { "ask": "Are {list.total} files right?" }]));
+    assert_eq!(refused.at, "Step 2");
+    assert_eq!(
+        refused.why,
+        "has {list.total}, which names nothing that comes before this step. It can use \
+         {list.count}, {list.shortened}."
+    );
+    // Not in the branch it was made in, and not before it was made.
+    let outside = wrong(&json!([
+        list_step(),
+        { "if": "{list.count}", "is_more_than": 1, "then": [
+            { "do": "files.read_text", "id": "read", "file": "a.txt", "folder": "/home/sam" }] },
+        { "do": "chat.say", "text": "{read.text}" },
+    ]));
+    assert_eq!(outside.at, "Step 3");
+    let early = wrong(&json!([{ "ask": "Are {list.count} files right?" }, list_step()]));
+    assert!(
+        early.why.contains("No step before it gives anything back"),
+        "{early:?}"
+    );
+}
+
+#[test]
+fn a_mistake_inside_an_if_is_placed_there() {
+    let refused = wrong(&json!([
+        list_step(),
+        { "if": "{list.count}", "is_more_than": 10, "then": [
+            { "do": "chat.say", "text": "Many." }, { "do": "chat.shout", "text": "Many!" }] },
+    ]));
+    assert_eq!(refused.at, "Step 2 under \"then\" of step 2");
+    assert!(
+        refused
+            .why
+            .starts_with("asks for \"chat.shout\", which is not an action. The actions are: "),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn two_things_in_one_step_are_shown_as_two_steps() {
+    let refused = wrong(&json!([
+        { "do": "chat.say", "text": "Hello", "wait": "5 minutes" },
+    ]));
+    assert_eq!(
+        refused.write,
+        Some(json!([{ "do": "chat.say", "text": "Hello" }, { "wait": "5 minutes" }]))
+    );
+}
+
+#[test]
+fn at_most_two_mistakes_are_told_and_nothing_is_changed() {
+    let refused = read_on(
+        &empty(),
+        &json!({ "steps": [{ "do": "a" }, { "do": "b" }, { "do": "c" }, { "do": "d" }] }),
+    )
+    .unwrap_err();
+    assert_eq!(refused.wrong.len(), 2);
+    assert_eq!(refused.wrong[0].at, "Step 1");
+    assert_eq!(
+        refused.fix.as_deref(),
+        Some(
+            "Put this right and send the whole call again. There are 2 more mistakes after these."
+        )
+    );
+}
+
+#[test]
+fn a_step_that_could_be_saved_and_never_run_is_a_mistake() {
+    // A person may leave this half done. A helper is told.
+    let refused = wrong(&json!([
+        list_step(),
+        { "if": "{list.count}", "contains": "milk", "then": [{ "stop": "Done." }] },
+    ]));
+    assert_eq!(refused.at, "Step 2");
+}
+
+#[test]
+fn a_step_that_cannot_be_undone_is_told_to_ask_first() {
+    let moving = json!({ "do": "files.move", "file": "a.pdf", "from": "/home/sam/In",
+                         "into": "/home/sam/Out", "replace": true });
+    let refused = wrong(&json!([moving]));
+    assert_eq!(refused.at, "Step 1");
+    assert!(
+        refused
+            .write
+            .is_some_and(|write| write.get("ask").is_some())
+    );
+    // With the question directly before it, it is taken.
+    assert_eq!(steps(&json!([{ "ask": "Move it?" }, moving])).len(), 2);
+}
+
+#[test]
+fn words_that_come_from_outside_are_never_read_for_braces() {
+    // What a saved edit gives is as it stands: a person's text, or a file's.
+    let edits = read_on(
+        &changed(&empty(), &json!({ "steps": [list_step()] })),
+        &json!({ "edits": [{ "add_step": {
+            "at": { "sequence": "top", "index": 1 },
+            "step": { "do": { "id": "say", "action": "chat.say", "inputs": {
+                "text": { "value": { "text": "{list.count}" } } } } },
+        } }] }),
+    )
+    .unwrap();
+    let Edit::AddStep { step, .. } = &edits[0] else {
+        panic!("a new step")
+    };
+    assert_eq!(
+        *step,
+        act("say", "chat.say", &[("text", text("{list.count}"))])
+    );
+    // Read back in the easy form it is still a plain brace.
+    let made = changed(&empty(), &json!({ "steps": [list_step(), step] }));
+    let again = easy_steps(&made, &builtin_actions());
+    assert_eq!(again[1]["text"], "{{list.count}");
+    assert_eq!(steps(&Json::Array(again)), made.steps);
+}
+
+// ---------------------------------------------------------------------------
+// Changing a workflow that is there
+// ---------------------------------------------------------------------------
+
+fn there() -> Definition {
+    changed(
+        &empty(),
+        &json!({ "steps": [
+            list_step(),
+            { "ask": "There are {list.count} files." },
+            { "do": "notify.show", "id": "tell", "title": "Files", "text": "{list.count}" },
+        ] }),
+    )
+}
+
+fn ids(definition: &Definition) -> Vec<&str> {
+    definition
+        .outline()
+        .iter()
+        .map(|row| row.step.id().as_str())
+        .collect()
+}
+
+#[test]
+fn a_part_of_a_step_is_changed_and_the_rest_stays() {
+    let there = there();
+    let call = json!({ "edits": [{ "change": "list", "folder": "/home/sam/Bills" }] });
+    assert_eq!(
+        read_on(&there, &call).unwrap(),
+        vec![Edit::SetInput {
+            step: "list".into(),
+            input: "folder".to_owned(),
+            give: text("/home/sam/Bills"),
+        }]
+    );
+    // By its number, with the parts in an object of their own.
+    let call = json!({ "edits": { "change": 3, "to": { "title": "Bills" } } });
+    let made = changed(&there, &call);
+    assert_eq!(
+        made.steps[2],
+        act(
+            "tell",
+            "notify.show",
+            &[("title", text("Bills")), ("text", count_in_words())]
+        )
+    );
+    let call = json!({ "edits": [{ "change": "ask", "ask": "Are {list.count} right?" }] });
+    let Step::AskMeFirst(question) = &changed(&there, &call).steps[1] else {
+        panic!("a question")
+    };
+    assert_eq!(question.id, "ask".into());
+    assert!(matches!(
+        &question.question.0[..],
+        [Part::Text(_), Part::From(_), Part::Text(_)]
+    ));
+    // A mistake in it is shown as the same change.
+    let refused = read_on(
+        &there,
+        &json!({ "edits": [{ "change": "list", "folder": "Bills" }] }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.wrong[0].write,
+        Some(json!({ "do": "files.list", "change": "list",
+                     "folder": { "blank": "Which folder?" } }))
+    );
+}
+
+#[test]
+fn steps_are_taken_out_moved_and_added() {
+    let there = there();
+    let made = |call: Json| ids(&changed(&there, &call)).join(" ");
+    assert_eq!(made(json!({ "edits": [{ "remove": "ask" }] })), "list tell");
+    assert_eq!(
+        made(json!({ "edits": [{ "move": "ask", "after": "tell" }] })),
+        "list tell ask"
+    );
+    assert_eq!(
+        made(json!({ "edits": [{ "move": "tell", "before": "ask" }] })),
+        "list tell ask"
+    );
+    assert_eq!(
+        made(json!({ "steps": [{ "wait": "1 minute" }], "after": "list" })),
+        "list wait ask tell"
+    );
+    assert_eq!(
+        made(json!({ "steps": [{ "wait": "1 minute" }], "before": "list" })),
+        "wait list ask tell"
+    );
+    assert_eq!(
+        made(
+            json!({ "edits": [{ "add": { "wait": "1 minute" }, "after": "ask" },
+                               { "remove": "tell" }] })
+        ),
+        "list ask wait"
+    );
+    assert_eq!(
+        made(json!({ "steps": [{ "wait": "1 minute" }] })),
+        "list ask tell wait"
+    );
+    let named = changed(
+        &there,
+        &json!({ "edits": [{ "rename": "Bills" }, { "when": "every day at 9:00" }] }),
+    );
+    assert_eq!(named.title, "Bills");
+    assert_ne!(named.when, When::ByHand);
+}
+
+#[test]
+fn a_new_step_uses_only_what_comes_before_the_place_it_goes_to() {
+    let there = there();
+    let call = json!({ "steps": [{ "do": "chat.say", "text": "{list.count}" }], "before": "list" });
+    let refused = read_on(&there, &call).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("names nothing that comes before"),
+        "{refused:?}"
+    );
+    let call = json!({ "steps": [{ "do": "chat.say", "text": "{list.count}" }], "after": "list" });
+    assert!(read_on(&there, &call).is_ok());
+}
+
+#[test]
+fn a_step_that_is_not_there_is_told_with_the_ones_that_are() {
+    let refused = read_on(&there(), &json!({ "edits": [{ "remove": "tidy" }] })).unwrap_err();
+    assert_eq!(
+        refused.reasons,
+        vec![
+            "Edit 1 names \"tidy\", and there is no such step. The steps are: \"list\", \"ask\", \
+             \"tell\"."
+        ]
+    );
+}
+
+#[test]
+fn the_same_steps_sent_again_are_not_there_twice() {
+    let there = there();
+    let again = json!({ "steps": [
+        { "do": "files.list", "folder": "/home/sam/Invoices" },
+        { "ask": "There are {list.count} files. Is that right?" },
+    ] });
+    let refused = read_on(&there, &again).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("in the workflow already"),
+        "{refused:?}"
+    );
+    // By a name that is taken, the way to change that step is shown.
+    let refused = read_on(&there, &json!({ "steps": [list_step()] })).unwrap_err();
+    assert_eq!(
+        refused.wrong[0].write,
+        Some(json!({ "do": "files.list", "folder": "/home/sam/Invoices", "change": "list" }))
+    );
+}
+
+#[test]
+fn edits_as_sovra_saves_them_are_still_read_and_mix_with_easy_ones() {
+    let there = there();
+    let saved = json!([{ "remove_step": { "step": "ask" } }, { "rename": { "title": "A" } }]);
+    assert_eq!(
+        read_on(&there, &json!({ "edits": saved })).unwrap(),
+        parse_edits(&saved).unwrap()
+    );
+    let mixed = json!({ "edits": [{ "remove_step": { "step": "ask" } }, { "rename": "A" }] });
+    let made = changed(&there, &mixed);
+    assert_eq!(
+        (made.title.as_str(), ids(&made).join(" ")),
+        ("A", "list tell".to_owned())
+    );
+}
+
+#[test]
+fn a_call_with_nothing_in_it_and_one_that_is_too_large_are_refused() {
+    let nothing = read_on(&there(), &json!({})).unwrap_err();
+    assert_eq!(nothing.reasons, vec!["This call changes nothing."]);
+    let large = json!({ "steps": [{ "stop": "a".repeat(MAX_EDITS_BYTES) }] });
+    let refused = read_on(&there(), &large).unwrap_err();
+    assert!(refused.reasons[0].contains("too large"), "{refused:?}");
+}
+
+/// The easy form says nothing the saved form cannot, so nothing passes here
+/// that the desk would hold back.
+#[test]
+fn it_goes_through_the_same_checker() {
+    let deep = |depth: usize| {
+        let mut step = json!({ "stop": "Done." });
+        for _ in 0..depth {
+            step = json!({ "if": "{list.count}", "is_more_than": 1, "then": [step] });
+        }
+        json!({ "steps": [list_step(), step] })
+    };
+    assert!(read_on(&empty(), &deep(40)).is_err());
+    let many: Vec<Json> = (0..500).map(|_| json!({ "wait": "1 minute" })).collect();
+    assert!(read_on(&empty(), &json!({ "steps": many })).is_err());
+    let secret = json!({ "steps": [{ "do": "chat.say",
+        "text": "Use ghp_0123456789abcdefghijABCDEFGHIJ012345" }] });
+    let easy = read_on(&empty(), &secret).is_err();
+    let saved = apply_edits(
+        &empty(),
+        &[Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: act(
+                "say",
+                "chat.say",
+                &[("text", text("Use ghp_0123456789abcdefghijABCDEFGHIJ012345"))],
+            ),
+        }],
+        &builtin_actions(),
+    )
+    .is_err();
+    assert_eq!(easy, saved);
+}
+
+// ---------------------------------------------------------------------------
+// There and back
+// ---------------------------------------------------------------------------
+
+/// Numbers that look random and are the same on every run.
+struct Seeded(u64);
+
+impl Seeded {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^= mixed >> 31;
+        usize::try_from(mixed % u64::try_from(limit).unwrap()).unwrap()
+    }
+
+    fn pick<T: Clone>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())].clone()
+    }
+}
+
+/// Text with everything in it that could be taken for something else.
+const TEXTS: [&str; 14] = [
+    "Good morning",
+    "{list.count}",
+    "{{list.count}}",
+    "a { b",
+    "}{",
+    "{{{",
+    "ends with {",
+    " spaces around ",
+    "true",
+    "12",
+    "é — 日本語",
+    "[\"not a list\"]",
+    "{\"not\":\"an object\"}",
+    "two\nlines",
+];
+
+/// The results a step here can use, as it is written in a [`Reference`].
+type Results = Vec<(String, &'static str, &'static str)>;
+
+fn some_text(rng: &mut Seeded, before: &Results) -> Vec<Part> {
+    (0..=rng.below(4))
+        .map(|_| {
+            if rng.below(2) == 0 && !before.is_empty() {
+                let (step, field, _) = rng.pick(before);
+                Part::From(Reference::new(step.as_str(), [field]))
+            } else {
+                Part::Text(rng.pick(&TEXTS).to_owned())
+            }
+        })
+        .collect()
+}
+
+fn some_input(rng: &mut Seeded, before: &Results) -> Input {
+    match rng.below(5) {
+        0 => blank(rng.pick(&TEXTS)),
+        1 if !before.is_empty() => {
+            let (step, field, _) = rng.pick(before);
+            from(&step, field)
+        }
+        2 => Input::Template(Template(some_text(rng, before))),
+        3 => Input::Value(rng.pick(&[
+            Value::number(7),
+            Value::YesNo(false),
+            Value::List(vec![Value::text("a"), Value::text("{b}")]),
+            Value::text(""),
+        ])),
+        _ => text(rng.pick(&TEXTS)),
+    }
+}
+
+/// A step of any kind, right or wrong: a person may leave one half done.
+fn some_step(rng: &mut Seeded, before: &mut Results, next: &mut usize, depth: usize) -> Step {
+    *next += 1;
+    let id = match rng.below(3) {
+        0 => format!("s{next}"),
+        1 => format!("step-{next}-list"),
+        _ => format!("Step_{next}"),
+    };
+    let folder = |rng: &mut Seeded| {
+        rng.pick(&[
+            text("/home/sam/In"),
+            text("/home/sam/{In}"),
+            text("/home/sam/In/"),
+            text("Bills"),
+            blank("Which folder?"),
+        ])
+    };
+    match rng.below(9) {
+        0 => {
+            let step = act(
+                &id,
+                "files.list",
+                &[("folder", folder(rng)), ("ending", some_input(rng, before))],
+            );
+            before.push((id.clone(), "count", "number"));
+            before.push((id, "files", "list"));
+            step
+        }
+        1 => {
+            let step = act(
+                &id,
+                "files.read_text",
+                &[("file", text("a.txt")), ("folder", folder(rng))],
+            );
+            before.push((id, "text", "text"));
+            step
+        }
+        2 => act(
+            &id,
+            rng.pick(&["notify.show", "chat.say", "mystery.tool", "files.put_back"]),
+            &[
+                ("text", some_input(rng, before)),
+                ("title", some_input(rng, before)),
+            ],
+        ),
+        3 | 4 if depth < 3 => {
+            let left = if before.is_empty() || rng.below(5) == 0 {
+                Reference::new("nobody", ["count"])
+            } else {
+                let (step, field, _) = rng.pick(before);
+                Reference::new(step.as_str(), [field])
+            };
+            let test = match rng.below(5) {
+                0 => Comparison::Equals {
+                    value: some_input(rng, before),
+                },
+                1 => Comparison::Contains {
+                    value: some_input(rng, before),
+                },
+                2 => Comparison::IsMoreThan {
+                    value: rng.pick(&[
+                        Input::Value(Value::number(3)),
+                        text("3"),
+                        blank("How many?"),
+                    ]),
+                },
+                3 => Comparison::IsEmpty,
+                _ => Comparison::IsOneOf {
+                    values: vec![
+                        Value::text(rng.pick(&TEXTS)),
+                        rng.pick(&[
+                            Value::text("b"),
+                            Value::Number(Number::parse("1.5").unwrap()),
+                        ]),
+                    ],
+                },
+            };
+            let branch = |rng: &mut Seeded, next: &mut usize| -> Vec<Step> {
+                let mut inside = before.clone();
+                (0..rng.below(3))
+                    .map(|_| some_step(rng, &mut inside, next, depth + 1))
+                    .collect()
+            };
+            let (then, otherwise) = (branch(rng, next), branch(rng, next));
+            Step::If(IfStep {
+                id: id.as_str().into(),
+                left,
+                test,
+                then,
+                otherwise,
+            })
+        }
+        5 => Step::Wait(WaitStep {
+            id: id.as_str().into(),
+            wait: rng.pick(&[
+                WaitFor::Duration { ms: 300_000 },
+                WaitFor::Duration { ms: 0 },
+                WaitFor::Duration { ms: 5_400_001 },
+                WaitFor::Until {
+                    at: Timestamp(1_800_000_000_000),
+                    at_most_ms: 60_000,
+                },
+            ]),
+        }),
+        6 => Step::Stop(StopStep {
+            id: id.as_str().into(),
+            message: Template(some_text(rng, before)),
+        }),
+        _ => {
+            let answer = match rng.below(4) {
+                0 => AskKind::Choice {
+                    options: rng.pick(&[
+                        vec!["Home".to_owned(), "Work".to_owned()],
+                        vec!["Yes".to_owned(), "No".to_owned()],
+                        vec!["{list.count}".to_owned()],
+                        Vec::new(),
+                    ]),
+                },
+                1 => AskKind::Form {
+                    fields: vec![FormField {
+                        name: rng.pick(&["amount", "Who has them"]).to_owned(),
+                        label: rng.pick(&TEXTS).to_owned(),
+                        kind: rng.pick(&[FieldKind::Text, FieldKind::Number, FieldKind::YesNo]),
+                    }],
+                },
+                _ => AskKind::Approval,
+            };
+            let sam = Who::Person {
+                name: "Sam".to_owned(),
+            };
+            let step = Step::AskMeFirst(AskStep {
+                id: id.as_str().into(),
+                question: Template(some_text(rng, before)),
+                answer: answer.clone(),
+                who: rng.pick(&[
+                    vec![Who::Me],
+                    vec![Who::Me, sam.clone()],
+                    vec![Who::Person {
+                        name: "me".to_owned(),
+                    }],
+                    Vec::new(),
+                ]),
+                expires_after_ms: rng.pick(&[3_600_000, 60_001, 0]),
+                on_expiry: rng.pick(&[
+                    OnExpiry::Refuse,
+                    OnExpiry::Skip,
+                    OnExpiry::AskSomeoneElse {
+                        who: vec![sam],
+                        expires_after_ms: 60_000,
+                    },
+                ]),
+            });
+            if answer == AskKind::Approval {
+                before.push((id, "approved", "yes_no"));
+            }
+            step
+        }
+    }
+}
+
+fn some_workflow(seed: u64) -> Definition {
+    let mut rng = Seeded(seed);
+    let (mut before, mut next) = (Vec::new(), 0);
+    let mut definition = empty();
+    definition.steps = (0..=rng.below(6))
+        .map(|_| some_step(&mut rng, &mut before, &mut next, 0))
+        .collect();
+    definition
+}
+
+#[test]
+fn any_workflow_read_in_the_easy_form_is_written_back_the_same() {
+    let catalogue = builtin_actions();
+    let mut kinds: std::collections::BTreeMap<&str, (usize, usize)> =
+        std::collections::BTreeMap::default();
+    for seed in 0..3_000 {
+        let there = some_workflow(seed);
+        let written = easy_steps(&there, &catalogue);
+        let sent: Vec<Json> =
+            serde_json::from_str(&serde_json::to_string(&written).unwrap()).unwrap();
+        // Read as a call is, without the judgement a new workflow meets: half
+        // of these are not finished, and one that is there may be.
+        let empty = empty();
+        let mut reader = Reader::new(&catalogue, &empty);
+        let read = reader.steps(&sent, &|number| format!("Step {number}"), 0);
+        assert_eq!(reader.wrong, Vec::new(), "seed {seed}: {written:#?}");
+        assert_eq!(read, there.steps, "seed {seed}: {written:#?}");
+        assert_eq!(
+            easy_steps(
+                &Definition {
+                    steps: read,
+                    ..empty.clone()
+                },
+                &catalogue
+            ),
+            written
+        );
+        for (step, written) in there.steps.iter().zip(&written) {
+            let kind = match step {
+                Step::Do(_) => "do",
+                Step::AskMeFirst(_) => "ask",
+                Step::If(_) => "if",
+                Step::Wait(_) => "wait",
+                Step::Stop(_) => "stop",
+            };
+            let (flat, all) = kinds.entry(kind).or_default();
+            *all += 1;
+            *flat += usize::from(written.as_object().is_some_and(|step| step.len() > 1));
+        }
+    }
+    // Many of each kind have words, or the test would show nothing.
+    for (flat, all) in kinds.values() {
+        assert!(*flat > 100 && all > flat, "{kinds:?}");
+    }
+}
+
+#[test]
+fn a_finished_workflow_goes_there_and_back_through_a_whole_call() {
+    let catalogue = builtin_actions();
+    let mut taken = 0;
+    for seed in 0..3_000 {
+        let there = some_workflow(seed);
+        let sent = json!({ "steps": easy_steps(&there, &catalogue) });
+        if let Ok(edits) = read_on(&empty(), &sent) {
+            taken += 1;
+            let made = apply_edits(&empty(), &edits, &catalogue)
+                .unwrap()
+                .definition;
+            assert_eq!(made.steps, there.steps, "seed {seed}");
+        }
+    }
+    assert!(taken > 50, "{taken}");
+}
+
+#[test]
+fn every_start_goes_there_and_back() {
+    let zone = LocalZone::utc();
+    let mut starts = vec![When::ByHand];
+    starts.extend(
+        [
+            StartTime::Daily { hour: 0, minute: 0 },
+            StartTime::Daily {
+                hour: 12,
+                minute: 5,
+            },
+            StartTime::Weekdays {
+                hour: 23,
+                minute: 59,
+            },
+            StartTime::EveryHours { hours: 1 },
+            StartTime::EveryHours { hours: 5 },
+            StartTime::EveryMinutes { minutes: 1 },
+            StartTime::EveryMinutes { minutes: 45 },
+        ]
+        .map(|cadence| When::AtATime { cadence }),
+    );
+    for weekday in [
+        StartDay::Monday,
+        StartDay::Tuesday,
+        StartDay::Wednesday,
+        StartDay::Thursday,
+        StartDay::Friday,
+        StartDay::Saturday,
+        StartDay::Sunday,
+    ] {
+        starts.push(When::AtATime {
+            cadence: StartTime::Weekly {
+                weekday,
+                hour: 8,
+                minute: 30,
+            },
+        });
+    }
+    for when in starts {
+        let written = write::easy_start(when);
+        assert!(written.is_string(), "{written}");
+        assert_eq!(
+            words::start(&written, Timestamp(0), &zone),
+            Ok(when),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn a_length_of_time_goes_there_and_back() {
+    use super::words::{length, length_words};
+    for ms in [
+        1,
+        1_000,
+        60_000,
+        300_000,
+        5_400_000,
+        90_061_001,
+        604_800_000,
+    ] {
+        assert_eq!(length(&length_words(ms)), Some(ms), "{}", length_words(ms));
+    }
+    for (words, ms) in [
+        ("5 minutes", 300_000),
+        ("5min", 300_000),
+        ("an hour", 3_600_000),
+        ("1 hour and 30 minutes", 5_400_000),
+        ("1h 30m", 5_400_000),
+        ("90 seconds", 90_000),
+    ] {
+        assert_eq!(length(words), Some(ms), "{words}");
+    }
+    for words in ["", "5", "soon", "until 9:00", "-5 minutes", "5 minutes ago"] {
+        assert_eq!(length(words), None, "{words}");
+    }
+}
+
+/// What is not read must not look done, least of all something only the person
+/// may do.
+#[test]
+fn an_edit_with_a_part_that_is_not_read_is_refused() {
+    let there = changed(&empty(), &json!({ "steps": [list_step()] }));
+    for edit in [
+        json!({ "remove": "list", "turn_on": true }),
+        json!({ "move": "list", "before": "list", "accept": 0 }),
+        json!({ "rename": "Mine", "on": true }),
+        json!({ "when": "by hand", "run": {} }),
+        json!({ "schema_version": 1, "id": "art-1", "title": "Mine", "when": "by_hand",
+                "steps": [], "limits": {} }),
+        json!({ "add": [{ "wait": "1 minute" }], "limits": {} }),
+    ] {
+        let refused = read_on(&there, &json!({ "edits": [edit] })).unwrap_err();
+        assert!(
+            refused.reasons[0].contains("has a part Sovra does not know"),
+            "{edit}: {refused:?}"
+        );
+    }
+    // A whole call that was put inside "edits" is one all the same.
+    let inside = json!({ "edits": {
+        "name": "Count", "when": "every day at 9:00", "steps": [{ "wait": "1 minute" }],
+    } });
+    let beside = json!({
+        "name": "Count", "when": "every day at 9:00", "steps": [{ "wait": "1 minute" }],
+    });
+    assert_eq!(changed(&there, &inside), changed(&there, &beside));
+}
+
+#[test]
+fn a_step_is_found_by_its_name_in_whichever_form_it_is() {
+    let mut there = changed(
+        &empty(),
+        &json!({ "steps": [
+            list_step(),
+            { "if": "{list.count}", "is_more_than": 1, "id": "check", "then": [
+                { "wait": "1 minute", "id": "pause" }] },
+        ] }),
+    );
+    let Step::If(inside) = &mut there.steps[1] else {
+        panic!("an If")
+    };
+    let until = WaitFor::Until {
+        at: Timestamp(1_800_000_000_000),
+        at_most_ms: 60_000,
+    };
+    inside.otherwise.push(Step::Wait(WaitStep {
+        id: "until".into(),
+        wait: until,
+    }));
+    let easy = EasyWorkflow::of(&there, &builtin_actions());
+    assert_eq!(easy.when, "by hand");
+    assert_eq!(easy.step("list"), Some(&easy.steps[0]));
+    assert_eq!(
+        easy.step("pause"),
+        Some(&json!({ "id": "pause", "wait": "1 minute" }))
+    );
+    // There are no words for a moment on the clock, so it is as it is saved.
+    assert_eq!(
+        easy.step("until"),
+        Some(&json!(there.find(&"until".into())))
+    );
+    assert_eq!(easy.step("nobody"), None);
+}
+
+// ---------------------------------------------------------------------------
+// The guide
+// ---------------------------------------------------------------------------
+
+/// The examples of the guide in a folder that somebody could have.
+fn examples(lines: &[EasyLine]) -> Vec<Json> {
+    lines
+        .iter()
+        .map(|line| {
+            let written = line
+                .write
+                .to_string()
+                .replace("/home/somebody", "/home/sam");
+            serde_json::from_str(&written).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn the_examples_are_steps_and_edits_sovra_reads() {
+    let guide = easy_guide(&builtin_actions(), &pickable_actions(), None);
+    // Everything there is, one after the other, is a workflow.
+    let made = changed(&empty(), &json!({ "steps": examples(&guide.steps) }));
+    assert_eq!(made.steps.len(), guide.steps.len());
+    let of_each: Vec<&str> = made
+        .outline()
+        .iter()
+        .map(|row| match row.step {
+            Step::Do(_) => "do",
+            Step::AskMeFirst(_) => "ask",
+            Step::If(_) => "if",
+            Step::Wait(_) => "wait",
+            Step::Stop(_) => "stop",
+        })
+        .collect();
+    assert!(
+        KINDS.iter().all(|kind| of_each.contains(kind)),
+        "{of_each:?}"
+    );
+    for edit in examples(&guide.edits) {
+        assert!(
+            changed(&made, &json!({ "edits": [edit] })) != made,
+            "{edit}"
+        );
+    }
+}
+
+/// A small AI copies what it is shown, so no folder in an example can be used.
+#[test]
+fn a_folder_of_an_example_is_refused() {
+    let guide = easy_guide(&builtin_actions(), &pickable_actions(), None);
+    let with_a_folder: Vec<&EasyLine> = guide
+        .steps
+        .iter()
+        .filter(|line| line.write.to_string().contains("/home"))
+        .collect();
+    assert!(with_a_folder.len() >= 5, "{with_a_folder:#?}");
+    for line in with_a_folder {
+        let refused = wrong(&json!([line.write]));
+        assert!(refused.why.contains("is the folder of an example"));
+    }
+}
+
+#[test]
+fn every_action_a_person_may_pick_is_in_the_guide_with_its_inputs() {
+    let catalogue = builtin_actions();
+    let guide = easy_guide(&catalogue, &pickable_actions(), None);
+    let actions: Vec<&EasyLine> = guide
+        .steps
+        .iter()
+        .filter(|line| line.write.get("do").is_some())
+        .collect();
+    assert_eq!(actions.len(), catalogue.pickable().count());
+    for spec in catalogue.pickable() {
+        let line = actions
+            .iter()
+            .find(|line| line.write["do"] == json!(spec.name))
+            .unwrap_or_else(|| panic!("{}", spec.name.as_str()));
+        let note = line.note.as_deref().unwrap_or_default();
+        for name in spec.inputs.keys() {
+            assert!(
+                line.write.get(name).is_some() || note.contains(&format!("\"{name}\"")),
+                "{line:?}"
+            );
+        }
+    }
+    let line = |action: &str| {
+        let found = actions.iter().find(|line| line.write["do"] == action);
+        (*found.unwrap()).clone()
+    };
+    assert_eq!(
+        line("files.list"),
+        EasyLine {
+            to: "List the files in a folder".to_owned(),
+            write: json!({ "do": "files.list", "id": "list", "folder": "/home/somebody/letters" }),
+            note: Some(
+                "Gives {list.count} (a number) and {list.files} (a list). May take \"ending\", \
+                 like .pdf."
+                    .to_owned()
+            ),
+        }
+    );
+    assert_eq!(
+        line("files.move").note.unwrap(),
+        "May take \"replace\", true or false. With replace true it cannot be undone, and needs \
+         an \"ask\" step directly before it."
+    );
+    let one = easy_guide(&catalogue, &pickable_actions(), Some("note"));
+    assert!(one.steps.len() < guide.steps.len());
+    assert!(one.steps.iter().any(|line| line.write["do"] == "note.save"));
+}
+
+/// A token is about four letters of such text. The long guide is some ten
+/// times the size.
+#[test]
+fn the_guide_is_short_enough_for_a_small_ai() {
+    let guide = easy_guide(&builtin_actions(), &pickable_actions(), None);
+    let whole = serde_json::to_string(&guide).unwrap();
+    for (words, most) in [
+        (whole, 4_200),
+        (guide.words(false), 3_600),
+        (guide.words(true), 4_000),
+        (guide.can_do(), 700),
+    ] {
+        assert!(words.len() < most, "{} letters:\n{words}", words.len());
+    }
+}
+
+/// For a plan it is enough to know what there is. How a step is written would
+/// only be repeated to the person.
+#[test]
+fn a_plan_is_made_from_what_a_workflow_can_do_in_plain_words() {
+    let can = easy_guide(&builtin_actions(), &pickable_actions(), None).can_do();
+    for said in [
+        "- Show a notification",
+        "- List the files in a folder",
+        "- Ask the person, and go on after a yes",
+        "- Go one of two ways, depending on an earlier result",
+        "- Wait",
+        "- Start by hand, every few minutes or hours, every day",
+    ] {
+        assert!(can.contains(said), "{said}\n{can}");
+    }
+    assert!(
+        !can.contains(['{', '}']) && !can.contains("files.list"),
+        "{can}"
+    );
+}
+
+/// The schema names what the reader takes: every example fits it, and so does
+/// every name in it mean something.
+#[test]
+fn the_schema_of_a_step_names_what_is_read() {
+    let catalogue = builtin_actions();
+    let schema = easy_step_schema(&catalogue, &pickable_actions());
+    let guide = easy_guide(&catalogue, &pickable_actions(), None);
+    for line in &guide.steps {
+        assert!(jsonschema::is_valid(&schema, &line.write), "{line:?}");
+    }
+    let parts = schema["properties"].as_object().unwrap();
+    for kind in KINDS {
+        assert!(parts.contains_key(kind), "{kind}");
+    }
+    let actions = parts["do"]["enum"].as_array().unwrap();
+    assert_eq!(actions.len(), catalogue.pickable().count());
+    for spec in catalogue.pickable() {
+        assert!(actions.contains(&json!(spec.name)));
+        assert!(spec.inputs.keys().all(|name| parts.contains_key(name)));
+    }
+    for (name, part) in parts {
+        assert!(part.get("type").is_some(), "{name}: {part}");
+    }
+    assert!(
+        schema.to_string().len() < 2_400,
+        "{}",
+        schema.to_string().len()
+    );
+}

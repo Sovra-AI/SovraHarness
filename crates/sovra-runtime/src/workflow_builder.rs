@@ -20,6 +20,13 @@
 //!   nothing here can turn a workflow on, accept a change, undo, restore,
 //!   delete or run one. Whether a change is made, refused or kept for the
 //!   person is reported as the desk decided it.
+//! - **The easy form is read here, and decides nothing.** A call is read as the
+//!   edits it means on the workflow as it is ([`edits_asked`]), and from there on
+//!   it is any other change.
+//! - **Sovra makes the empty workflow of an approved plan itself**
+//!   ([`WorkflowTurn::made_ready`]), so that a helper has one call to make and
+//!   not three. It takes the person's approval for that exactly as a helper's
+//!   own call does, and only on the message that a press on **Build it** sends.
 //! - **Reading is quiet.** A workflow and the list are read with
 //!   [`DeskReader::read`] and [`DeskReader::list`], which tell no screen, so
 //!   what the helper reads never changes what the person has open.
@@ -38,13 +45,14 @@ use async_channel::Sender;
 use async_trait::async_trait;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
-    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, MAX_PLANS_KEPT, NamedWorkflow,
-    PlaceCheck, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning,
-    TurnFacts, WorkflowBuilder, asks_for_a_plan, guide, place_faults,
+    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, EasyWorkflow,
+    MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
+    PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
+    easy_step_schema, edits_asked, guide, place_faults,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
-use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowRow};
-use sovra_core::workflows::{Edit, WorkflowId, pickable_actions};
+use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
+use sovra_core::workflows::{WorkflowId, pickable_actions};
 use sovra_core::{ConversationContext, Event};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
@@ -201,6 +209,26 @@ impl Shared {
         BuilderAnswer::PlanNoted { plan: id }
     }
 
+    /// What the desk answered, in the words of the list of actions it decides
+    /// with.
+    fn in_words(&self, answer: HelperAnswer) -> BuilderAnswer {
+        BuilderAnswer::from_desk(answer, &self.desk.catalogue())
+    }
+
+    /// One workflow as it is now. No screen is told that it was read.
+    async fn read(&self, workflow: &WorkflowId) -> Result<Box<WorkflowView>, BuilderAnswer> {
+        match self.desk.read(workflow).await {
+            HelperAnswer::Opened { view } => Ok(view),
+            // The desk says in its own words why it cannot be read.
+            other @ (HelperAnswer::Listed { .. }
+            | HelperAnswer::Created { .. }
+            | HelperAnswer::Changed { .. }
+            | HelperAnswer::WaitingForPerson { .. }
+            | HelperAnswer::Refused(_)
+            | HelperAnswer::Failed { .. }) => Err(self.in_words(other)),
+        }
+    }
+
     /// Makes the one workflow plan `id` was approved for, and settles the
     /// approval by what the desk did.
     async fn make(
@@ -228,7 +256,7 @@ impl Shared {
             if let Some(planning) = self.plans().get_mut(session) {
                 planning.not_made(&id);
             }
-            return BuilderAnswer::from_desk(answer);
+            return self.in_words(answer);
         };
         let made = {
             let mut plans = self.plans();
@@ -309,13 +337,14 @@ impl ChatBuilders {
             let open = context
                 .and_then(ConversationContext::open_ask)
                 .filter(|_| asks_for_a_plan(prompt, None).is_none());
+            let goes_on = prompt.trim() == BUILD_IT;
+            let beside = context.and_then(ConversationContext::open_workflow);
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id)),
+                builder: Arc::new(self.port(session_id, goes_on, beside.cloned())),
                 words: asked_for(skills, prompt),
                 plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
                 before: open.map(|open| open.said.clone()),
                 message: prompt.to_owned(),
-                goes_on: prompt.trim() == BUILD_IT,
             }
         })
     }
@@ -407,13 +436,15 @@ impl ChatBuilders {
         }
     }
 
-    fn port(&self, session_id: &str) -> ChatPort {
+    fn port(&self, session_id: &str, goes_on: bool, beside: Option<WorkflowId>) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
             session: session_id.to_owned(),
             turn: Arc::new(Turn {
                 number: self.shared.next(),
                 over: AtomicBool::new(false),
+                goes_on,
+                beside,
             }),
         }
     }
@@ -425,6 +456,12 @@ struct Turn {
     number: u64,
     /// Whether its reply is over. Set and read while the plans are held.
     over: AtomicBool,
+    /// Whether this is the message a press on **Build it** or **Carry on**
+    /// sends. It approves nothing: it says which message an approval is for.
+    goes_on: bool,
+    /// The workflow that was on the screen beside the chat when the message
+    /// was sent.
+    beside: Option<WorkflowId>,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -476,9 +513,6 @@ pub(crate) struct WorkflowTurn {
     /// What the person wrote since they asked, when this is such an answer.
     before: Option<String>,
     message: String,
-    /// Whether this is the message a press on **Build it** or **Carry on**
-    /// sends. It approves nothing: it says which message an approval is for.
-    goes_on: bool,
 }
 
 impl WorkflowTurn {
@@ -563,7 +597,7 @@ impl WorkflowTurn {
             port: Arc::clone(&self.builder),
             well: false,
         };
-        if self.goes_on {
+        if self.builder.turn.goes_on {
             self.builder.worked_on(true).await;
         }
         writing
@@ -573,7 +607,9 @@ impl WorkflowTurn {
     /// An approval whose workflow was not made stays, and a later message
     /// about something else is not one to build it.
     fn to_build(&self) -> Option<ApprovedPlan> {
-        self.goes_on
+        self.builder
+            .turn
+            .goes_on
             .then(|| {
                 self.builder
                     .shared
@@ -584,43 +620,98 @@ impl WorkflowTurn {
             .flatten()
     }
 
+    /// Makes the empty workflow of the plan the person has just approved, when
+    /// this message is the one their press sent. The helper is then handed the
+    /// workflow, the plan and how steps are written at once, and has one call
+    /// to make. When the desk makes none, the approval stands and the helper
+    /// can still ask for it with `workflow_create`.
+    ///
+    /// Called when it is known that an AI with tools is about to answer:
+    /// nothing is made for one that could not fill it.
+    pub(crate) async fn made_ready(&self) {
+        let name = {
+            let plans = self.builder.shared.plans();
+            plans
+                .get(&self.builder.session)
+                .filter(|_| self.builder.turn.goes_on)
+                .and_then(|planning| planning.approved().map(ApprovedPlan::name))
+        };
+        let Some(name) = name else { return };
+        // Its words are the plan's first line, or the helper's, or the
+        // person's: a name the desk will not have is given up for a plain one.
+        for name in [name, "New workflow".to_owned()] {
+            match self.builder.create(name, String::new()).await {
+                BuilderAnswer::Refused(_) => {}
+                BuilderAnswer::Failed { message } => {
+                    tracing::warn!(%message, "the workflow of an approved plan was not made");
+                    return;
+                }
+                BuilderAnswer::Created { .. }
+                | BuilderAnswer::Listed { .. }
+                | BuilderAnswer::Read { .. }
+                | BuilderAnswer::Actions(_)
+                | BuilderAnswer::SavedForms(_)
+                | BuilderAnswer::PlanNoted { .. }
+                | BuilderAnswer::Applied { .. }
+                | BuilderAnswer::WaitingForPerson { .. } => return,
+            }
+        }
+    }
+
     /// What is true of this chat as the turn begins, for the helper: the plan
-    /// as the person left it, and the workflow a chat is about. The list is
-    /// read only for a chat that has a workflow, and tells no screen.
+    /// as the person left it, and the workflows "it" can mean, each as it is
+    /// now. The desk is asked only for a chat that has a workflow, and tells no
+    /// screen.
     pub(crate) async fn facts(&self) -> TurnFacts {
-        let ChatPort {
-            shared, session, ..
-        } = &*self.builder;
+        let ChatPort { shared, turn, .. } = &*self.builder;
         let plan = self.builder.fact();
-        let made = if let Some(PlanFact::Built { workflow, .. }) = &plan {
-            Some(workflow.clone())
-        } else {
-            None
+        let made = match &plan {
+            Some(PlanFact::Built { workflow, .. }) => Some(workflow.clone()),
+            Some(PlanFact::Waiting(_) | PlanFact::Approved(_) | PlanFact::Declined(_)) | None => {
+                None
+            }
         };
-        let mut rows = Vec::new();
-        if (is_workflow_chat(session) || made.is_some())
-            && let HelperAnswer::Listed { workflows } = shared.desk.list().await
-        {
-            rows = workflows;
-        }
-        let named = |wanted: &dyn Fn(&WorkflowRow) -> bool| {
-            rows.iter()
-                .find(|row| wanted(row))
-                .map(|row| NamedWorkflow {
-                    id: row.id.clone(),
-                    title: row.title.clone(),
-                })
-        };
-        let belongs_to = named(&|row| workflow_chat_id(&row.id) == *session);
-        let made_here = named(&|row| Some(&row.id) == made.as_ref())
-            .filter(|made| belongs_to.as_ref() != Some(made));
-        TurnFacts {
+        let build_now = self.to_build().is_some();
+        let own = self.builder.own_workflow().await;
+        let catalogue = shared.desk.catalogue();
+        let easy = |view: &WorkflowView| EasyWorkflow::of(&view.definition, &catalogue);
+        let mut facts = TurnFacts {
             plans: self.plans,
-            build_now: self.to_build().is_some(),
+            build_now,
             plan,
-            belongs_to,
-            made_here,
+            ..TurnFacts::default()
+        };
+        if build_now
+            && let Some(workflow) = &made
+            && let Ok(view) = shared.read(workflow).await
+        {
+            facts.to_fill = Some(easy(&view));
         }
+        let known = |workflow: Option<WorkflowId>| async {
+            let view = shared.read(&workflow?).await.ok()?;
+            Some(NamedWorkflow {
+                is: Some(easy(&view)),
+                title: view.definition.title.clone(),
+                id: view.id,
+            })
+        };
+        facts.belongs_to = known(own).await;
+        facts.open = known(turn.beside.clone()).await;
+        facts.made_here = known(made).await;
+        // A plan is made on these turns, or steps are likely to be written. On
+        // any other the helper asks for this with a tool, and most need none of
+        // it.
+        if facts.planning().is_some()
+            || facts.to_fill.is_some()
+            || facts.belongs_to.is_some()
+            || facts.open.is_some()
+        {
+            facts.guide = Some(easy_guide(&catalogue, &pickable_actions(), None));
+        }
+        if facts.guide.is_some() || facts.only_workflows() {
+            facts.step_schema = Some(easy_step_schema(&catalogue, &pickable_actions()));
+        }
+        facts
     }
 }
 
@@ -692,35 +783,114 @@ impl ChatPort {
         })
     }
 
-    /// A place the helper made up is refused before the desk is asked. The
-    /// workflow is read only when an edit names a step that is already in it.
-    async fn made_up_place(&self, workflow: &WorkflowId, edits: &[Edit]) -> Option<BuilderAnswer> {
-        // The list of actions the desk will decide this change with.
-        let catalogue = self.shared.desk.catalogue();
-        let check = match place_faults(None, edits, &catalogue) {
-            PlaceCheck::NeedsWorkflow => {
-                // Read quietly: checking a change opens nothing on a screen.
-                match self.shared.desk.read(workflow).await {
-                    HelperAnswer::Opened { view } => {
-                        place_faults(Some(&view.definition), edits, &catalogue)
-                    }
-                    // The desk says in its own words why it cannot be read.
-                    other @ (HelperAnswer::Listed { .. }
-                    | HelperAnswer::Created { .. }
-                    | HelperAnswer::Changed { .. }
-                    | HelperAnswer::WaitingForPerson { .. }
-                    | HelperAnswer::Refused(_)
-                    | HelperAnswer::Failed { .. }) => {
-                        return Some(BuilderAnswer::from_desk(other));
+    /// The workflow whose own chat this is.
+    async fn own_workflow(&self) -> Option<WorkflowId> {
+        if !is_workflow_chat(&self.session) {
+            return None;
+        }
+        let HelperAnswer::Listed { workflows } = self.shared.desk.list().await else {
+            return None;
+        };
+        workflows
+            .into_iter()
+            .map(|row| row.id)
+            .find(|id| workflow_chat_id(id) == self.session)
+    }
+
+    /// The workflow a call is for: the one it names, and otherwise the only one
+    /// "it" can mean here. When this chat has two, the helper has to say which.
+    async fn meant(&self, named: Option<WorkflowId>) -> Result<Box<WorkflowView>, BuilderAnswer> {
+        let made = self
+            .shared
+            .plans()
+            .get(&self.session)
+            .and_then(|planning| planning.workflow().cloned());
+        let read = match named {
+            Some(named) => {
+                let read = self.shared.read(&named).await;
+                if read.is_ok() || !self.turn.goes_on || made.is_none() {
+                    return read;
+                }
+                // This turn is there to fill one workflow, and no other has the
+                // name that was given: an id is long, and easily copied wrong.
+                return match made {
+                    Some(made) => self.shared.read(&made).await,
+                    None => read,
+                };
+            }
+            None if self.turn.goes_on && made.is_some() => made.into_iter().collect(),
+            None => {
+                let mut meant: Vec<WorkflowId> = Vec::new();
+                let own = self.own_workflow().await;
+                for one in [own, self.turn.beside.clone(), made].into_iter().flatten() {
+                    if !meant.contains(&one) {
+                        meant.push(one);
                     }
                 }
+                meant
             }
-            check @ (PlaceCheck::Clear | PlaceCheck::Refused(_)) => check,
         };
-        match check {
-            PlaceCheck::Refused(refused) => Some(BuilderAnswer::Refused(refused)),
-            PlaceCheck::Clear | PlaceCheck::NeedsWorkflow => None,
+        match read.as_slice() {
+            [one] => self.shared.read(one).await,
+            several => {
+                let reason = if several.is_empty() {
+                    "This chat has no workflow of its own, and the call does not say which one \
+                     it is for in \"workflow\"."
+                } else {
+                    "This chat has more than one workflow, and the call does not say which one \
+                     it is for in \"workflow\"."
+                };
+                Err(BuilderAnswer::Refused(Refused::plain(reason).with_fix(
+                    "Give the workflow's id, which workflow_list gives back.",
+                )))
+            }
         }
+    }
+
+    /// Makes one change: the call is read as the edits it means, a place the
+    /// helper made up is refused, and the desk decides the rest.
+    async fn change(&self, named: Option<WorkflowId>, asked: &ChangeAsked) -> BuilderAnswer {
+        let view = match self.meant(named).await {
+            Ok(view) => view,
+            Err(answer) => return answer,
+        };
+        let desk = &self.shared.desk;
+        // The list of actions the desk will decide this change with.
+        let catalogue = desk.catalogue();
+        let on = On {
+            workflow: &view.definition,
+            catalogue: &catalogue,
+            now: crate::now(),
+            zone: &crate::local_zone().unwrap_or_else(sovra_core::LocalZone::utc),
+        };
+        let edits = match edits_asked(asked, &on) {
+            Ok(edits) => edits,
+            Err(refused) => return BuilderAnswer::Refused(refused),
+        };
+        if let Err(refused) = place_faults(&view.definition, &edits, &catalogue) {
+            return BuilderAnswer::Refused(refused);
+        }
+        let workflow = view.id;
+        let answer = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: workflow.clone(),
+                edits,
+            })
+            .await;
+        if matches!(answer, HelperAnswer::Changed { .. }) {
+            let own = self
+                .shared
+                .plans()
+                .get_mut(&self.session)
+                .is_some_and(|planning| {
+                    planning.changed(&workflow);
+                    planning.workflow() == Some(&workflow)
+                });
+            if own {
+                self.worked_on(false).await;
+            }
+        }
+        self.shared.in_words(answer)
     }
 }
 
@@ -728,42 +898,26 @@ impl ChatPort {
 impl WorkflowBuilder for ChatPort {
     async fn ask(&self, request: BuilderRequest) -> BuilderAnswer {
         let desk = &self.shared.desk;
+        let listed = || (desk.catalogue(), pickable_actions());
         match request {
             // Both read quietly: the screens are told nothing, so what the
             // person has open stays open.
-            BuilderRequest::List => BuilderAnswer::from_desk(desk.list().await),
-            BuilderRequest::Read { workflow } => {
-                BuilderAnswer::from_desk(desk.read(&workflow).await)
+            BuilderRequest::List => self.shared.in_words(desk.list().await),
+            BuilderRequest::Read { workflow } => match self.meant(workflow).await {
+                Ok(view) => self.shared.in_words(HelperAnswer::Opened { view }),
+                Err(answer) => answer,
+            },
+            BuilderRequest::Actions { find, saved } => {
+                let ((actions, pickable), find) = (listed(), find.as_deref());
+                if saved {
+                    BuilderAnswer::SavedForms(Box::new(guide(&actions, &pickable, find)))
+                } else {
+                    BuilderAnswer::Actions(Box::new(easy_guide(&actions, &pickable, find)))
+                }
             }
-            BuilderRequest::Actions { find } => BuilderAnswer::Actions(Box::new(guide(
-                &desk.catalogue(),
-                &pickable_actions(),
-                find.as_deref(),
-            ))),
             BuilderRequest::Plan(plan) => self.shared.note(&self.session, plan).await,
             BuilderRequest::Create { name, description } => self.create(name, description).await,
-            BuilderRequest::Edit { workflow, edits } => {
-                if let Some(refused) = self.made_up_place(&workflow, &edits).await {
-                    return refused;
-                }
-                let answer = desk
-                    .ask(HelperRequest::ApplyEdits {
-                        id: workflow.clone(),
-                        edits,
-                    })
-                    .await;
-                let plans_own = |planning: &Planning| planning.workflow() == Some(&workflow);
-                if matches!(answer, HelperAnswer::Changed { .. })
-                    && self
-                        .shared
-                        .plans()
-                        .get(&self.session)
-                        .is_some_and(plans_own)
-                {
-                    self.worked_on(false).await;
-                }
-                BuilderAnswer::from_desk(answer)
-            }
+            BuilderRequest::Change { workflow, asked } => self.change(workflow, &asked).await,
         }
     }
 }

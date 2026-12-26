@@ -15,7 +15,13 @@
 //!
 //! On a turn that is there to plan or build a workflow the helper has these
 //! tools and nothing else ([`Given`]). It is not asked to leave the others
-//! alone: they are not there.
+//! alone: they are not there. On one that is there to fill a workflow Sovra has
+//! made, it has only what fills it.
+//!
+//! What a call holds is read twice. Here it is taken out of whatever a model
+//! wrapped around it, and a part no tool takes is refused. What the parts mean
+//! is `sovra_core::workflow_builder::edits_asked`'s to say, for whoever holds
+//! the workflow.
 //!
 //! `workflow_plan` answers with the card the chat shows ([`widgets`]), as
 //! `ask_about_screen` does with its form.
@@ -26,14 +32,14 @@ use adk_core::{Tool, ToolContext};
 use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::workflow_builder::{
-    BuilderAnswer, BuilderRequest, MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS,
-    MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts,
-    WorkflowBuilder, listing, parse_edits, reading,
+    BuilderAnswer, BuilderRequest, ChangeAsked, MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS,
+    MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard, ReadAsk, Refused,
+    TurnFacts, WorkflowBuilder, listing, reading,
 };
-use sovra_core::workflow_desk::MAX_EDITS_PER_CHANGE;
-use sovra_core::workflows::{StepId, WorkflowId, in_quotes};
+use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
+use sovra_core::workflows::{FindingKind, Severity, StepId, WorkflowId, in_quotes};
 
-use crate::required_delegation::FirstCall;
+use crate::asked_again::Wanted;
 
 pub(crate) const LIST: &str = "workflow_list";
 pub(crate) const ACTIONS: &str = "workflow_actions";
@@ -44,14 +50,17 @@ pub(crate) const EDIT: &str = "workflow_edit";
 
 /// Every workflow tool, in the order a model uses them.
 pub(crate) const TOOL_NAMES: [&str; 6] = [LIST, ACTIONS, READ, PLAN, CREATE, EDIT];
+/// The tools of a turn that fills the workflow Sovra made for a plan. It is
+/// known which one, it is made, and it is planned.
+const FILLING: [&str; 3] = [ACTIONS, READ, EDIT];
 
 /// How the helper works with these tools. Added to its instruction only while
 /// it has them. This is advice: the engine's checks are what hold.
 pub(crate) const GUIDANCE: &str = "\
 Workflows. When the person describes something they want done the same way every time, offer \
 to build a workflow for it.
-- Call workflow_actions first to see what a workflow can do. If it cannot do what they ask, say \
-so plainly.
+- Call workflow_actions first to see what a workflow can do and how its steps are written. If it \
+cannot do what they ask, say so plainly.
 - Plan before you build: call workflow_plan with three to seven plain lines and, separately, \
 what you assumed. Sovra shows the person that plan on a card with the buttons Build it, Change \
 the plan and Not now. Do not write the plan out again: say in one short sentence that it is on \
@@ -60,13 +69,15 @@ the card, and end your reply.
 chat do not start it, not even yes, and you have no tool that does. When they type yes, tell \
 them to press Build it on the card. After Not now, do not bring the plan up again by yourself.
 - A workflow that is already made needs no plan to change: use workflow_edit.
-- Build in small edits with workflow_edit, and read the result of each before the next.
+- Build it with one call of workflow_edit that holds the name, what starts it and every step. \
+All of a call is made, or nothing.
 - Put a yes-or-no question directly before any step that cannot be undone, in the same change. \
 Sovra refuses the step otherwise and says so.
 - Leave a blank with a question for anything you do not know. Never make up a folder or a \
 place: unless the person gave its full location, leave it blank and ask, like \"Which folder \
 holds your invoices?\".
-- When an edit is refused, read the reason and the fix, and fix that.
+- When a call is refused, read the reason and the fix, put that right and send the whole call \
+again.
 - When a change is waiting for the person, tell them it is on the Workflows page for them to \
 accept or decline, and stop. Do not send it again.
 - A workflow you built is a draft, and it is off. Never say a workflow is on or will run. Only \
@@ -87,9 +98,9 @@ const FAILED_NEXT: &str =
 const WAITING_SAY: &str = "This change lets the workflow do more than it could, so it was not \
      made. It is on the Workflows page for the person to accept or decline. Tell them that, say \
      what it would let the workflow do, and stop. Do not send this change again.";
-const DRAFT_NEXT: &str = "It is an empty draft, and it is off. Add its steps with workflow_edit, \
-     a few edits at a time. Build what quoted.approved_plan says: it is the plan as the person \
-     left it, and it counts over anything you remember. Do not build on what is under \
+const DRAFT_NEXT: &str = "It is an empty draft, and it is off. Add all of its steps with one call \
+     of workflow_edit. Build what quoted.approved_plan says: it is the plan as the person left \
+     it, and it counts over anything you remember. Do not build on what is under \
      taken_out_by_the_person. Only the person can turn the workflow on, from the Workflows page.";
 const PLAN_NEXT: &str = "Sovra is showing the person this plan on a card, with the buttons Build \
      it, Change the plan and Not now. Do not write the plan out again. Say in one short sentence \
@@ -107,18 +118,34 @@ pub(crate) enum Given {
     /// The workflow tools: no other tool, no specialist to hand over to, no
     /// web search and no passages from the person's folders.
     OnlyWorkflows {
-        /// The plan the turn is to end with, when it is not there to build. A
-        /// first reply that calls no tool is then made up for with a look at
-        /// what a workflow can do, and an end without one is told.
+        /// The plan the turn is to end with, when it is not there to build. An
+        /// end without one is told.
         planning: Option<PlanAsk>,
+        /// Whether a reply that shows no plan and asks nothing is asked for
+        /// one once more.
+        ask_again: bool,
+    },
+    /// What fills the workflow Sovra has made for an approved plan: [`FILLING`].
+    ToFillOne {
+        /// Whether there is no step in it yet, so that a reply that adds none
+        /// cannot be right.
+        empty: bool,
     },
 }
 
 impl Given {
     fn on(facts: &TurnFacts) -> Self {
-        if facts.only_workflows() {
+        if facts.fills() {
+            Self::ToFillOne {
+                empty: facts
+                    .to_fill
+                    .as_ref()
+                    .is_some_and(|workflow| workflow.steps.is_empty()),
+            }
+        } else if facts.only_workflows() {
             Self::OnlyWorkflows {
                 planning: facts.planning(),
+                ask_again: facts.planning().is_some() && facts.say_it_all(),
             }
         } else {
             Self::Everything
@@ -128,31 +155,63 @@ impl Given {
     pub(crate) fn is_everything(self) -> bool {
         match self {
             Self::Everything => true,
-            Self::OnlyWorkflows { .. } => false,
+            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } => false,
         }
     }
 
     /// Takes out of `tools` what this turn is not given.
     pub(crate) fn keep(self, tools: &mut Vec<Arc<dyn Tool>>) {
-        tools.retain(|tool| self.is_everything() || TOOL_NAMES.contains(&tool.name()));
+        let given: &[&str] = match self {
+            Self::Everything => return,
+            Self::OnlyWorkflows { .. } => &TOOL_NAMES,
+            Self::ToFillOne { .. } => &FILLING,
+        };
+        tools.retain(|tool| given.contains(&tool.name()));
     }
 
-    /// The call Sovra makes when the helper opens such a turn without one.
-    pub(crate) fn first_call(self) -> Option<FirstCall> {
+    /// The call this turn is there for. Without it, the helper is asked once
+    /// more.
+    pub(crate) fn wanted(self) -> Option<Wanted> {
         match self {
-            Self::OnlyWorkflows { planning: Some(_) } => Some(FirstCall::Tool {
-                name: ACTIONS,
-                args: |_| json!({}),
+            Self::OnlyWorkflows {
+                ask_again: true, ..
+            } => Some(Wanted {
+                tool: PLAN,
+                not_called: Some("Sovra: nobody has seen a plan yet, because workflow_plan was not \
+                             called. Reply with that call and nothing else, like \
+                             {\"name\":\"workflow_plan\",\"arguments\":{\"lines\":[\"…\",\"…\",\"…\"],\
+                             \"assumptions\":[\"…\"]}} If a workflow cannot do this, say that in one \
+                             sentence instead."),
+                refused: "Sovra: that plan was refused, so nobody has seen it. Put right what the \
+                          answer says and send the whole plan again. Reply with the call and \
+                          nothing else.",
+                may_ask: true,
+                instead: "I could not put this into a plan.",
             }),
-            Self::OnlyWorkflows { planning: None } | Self::Everything => None,
+            Self::ToFillOne { empty } => Some(Wanted {
+                tool: EDIT,
+                not_called: empty.then_some("Sovra: the workflow is still empty, because workflow_edit was not \
+                             called. Reply with that call and nothing else, like \
+                             {\"name\":\"workflow_edit\",\"arguments\":{\"name\":\"…\",\"when\":\"by \
+                             hand\",\"steps\":[{\"do\":\"…\"},{\"ask\":\"…\"}]}}"),
+                refused: "Sovra: that call was refused, so nothing was made. Put right what the \
+                          answer says and send the whole call again. Reply with the call and \
+                          nothing else.",
+                may_ask: false,
+                instead: "I could not write the steps of this workflow.",
+            }),
+            Self::OnlyWorkflows {
+                ask_again: false, ..
+            }
+            | Self::Everything => None,
         }
     }
 
     /// The plan this turn is to end with.
     pub(crate) fn planning(self) -> Option<PlanAsk> {
         match self {
-            Self::OnlyWorkflows { planning } => planning,
-            Self::Everything => None,
+            Self::OnlyWorkflows { planning, .. } => planning,
+            Self::ToFillOne { .. } | Self::Everything => None,
         }
     }
 }
@@ -170,7 +229,9 @@ impl crate::AdkHarness {
     /// turn begins. Earlier tool calls are never replayed to a model, so what
     /// the person approved, and which workflow is open, reach it here. They
     /// also decide whether the turn is for workflows alone. Then every tool it
-    /// already has is taken away, and none that is added later is kept.
+    /// already has is taken away, and none that is added later is kept. A turn
+    /// that makes a plan or fills a workflow is told what to do by the facts, in
+    /// place of the advice that is for every other.
     pub fn with_workflow_builder(
         &self,
         builder: &Arc<dyn WorkflowBuilder>,
@@ -192,13 +253,14 @@ impl crate::AdkHarness {
             tools.push(Arc::new(WorkflowTool {
                 builder: Arc::clone(builder),
                 job,
+                step: facts.step_schema.clone(),
             }));
         }
-        let mut instruction = if self.base_instruction.contains(GUIDANCE) {
-            self.base_instruction.clone()
-        } else {
-            format!("{}\n\n{GUIDANCE}", self.base_instruction)
-        };
+        let advice = format!("\n\n{GUIDANCE}");
+        let mut instruction = self.base_instruction.replace(&advice, "");
+        if !facts.say_it_all() {
+            instruction.push_str(&advice);
+        }
         let mut base = self.clone();
         base.given = Given::on(facts);
         if !base.given.is_everything() {
@@ -273,11 +335,23 @@ impl Job {
     /// never smuggle in a part this tool does not read.
     const fn takes(self) -> &'static [&'static str] {
         match self {
-            Self::List | Self::Actions => &["find"],
-            Self::Read => &["workflow", "step", "skip"],
+            Self::List => &["find"],
+            Self::Actions => &["find", "form"],
+            Self::Read => &["workflow", "step", "skip", "form"],
             Self::Plan => &["lines", "assumptions"],
             Self::Create => &["name", "description"],
-            Self::Edit => &["workflow", "edits"],
+            Self::Edit => &[
+                "workflow", "name", "when", "steps", "after", "before", "edits",
+            ],
+        }
+    }
+
+    /// The part a model means by another word for it.
+    fn means(self, name: &str) -> &str {
+        match (self, name) {
+            (Self::Edit, "title") => "name",
+            (Self::Edit, "step" | "add") => "steps",
+            _ => name,
         }
     }
 }
@@ -285,6 +359,9 @@ impl Job {
 struct WorkflowTool {
     builder: Arc<dyn WorkflowBuilder>,
     job: Job,
+    /// What a step looks like in a call, on a turn that is likely to write
+    /// some.
+    step: Option<Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -297,6 +374,16 @@ fn refused(refusal: &Refused) -> Value {
         "changed": false,
         "reason": refusal.reasons.join(" "),
     });
+    // The right way, with what was right in the call: a model copies better
+    // than it follows advice.
+    let right: serde_json::Map<String, Value> = refusal
+        .wrong
+        .iter()
+        .filter_map(|wrong| Some((wrong.at.clone(), wrong.write.clone()?)))
+        .collect();
+    if !right.is_empty() {
+        told["write"] = Value::Object(right);
+    }
     if let Some(fix) = &refusal.fix {
         told["fix"] = json!(fix);
     }
@@ -314,14 +401,26 @@ fn failed(message: &str) -> Value {
     json!({ "result": "failed", "changed": false, "reason": message, "next": FAILED_NEXT })
 }
 
-/// Whether `answer` is one of these tools saying no, or that it could not. Only their own
-/// answers are read so: a connected service may mean something else by the same word.
-pub(crate) fn turned_down(tool: &str, answer: &Value) -> bool {
-    TOOL_NAMES.contains(&tool)
-        && answer
-            .get("result")
-            .and_then(Value::as_str)
-            .is_some_and(|result| matches!(result, "refused" | "failed"))
+/// How a call of one of these tools went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Went {
+    Well,
+    /// It was refused with its reason, and the model is expected to put it
+    /// right with another.
+    TurnedDown,
+    /// Something could not be read or saved.
+    Badly,
+}
+
+/// How the call that `answer` is for went. Only these tools' own answers are read so: a
+/// connected service may mean something else by the same word.
+pub(crate) fn went(tool: &str, answer: &Value) -> Went {
+    let result = answer.get("result").and_then(Value::as_str);
+    match result.filter(|_| TOOL_NAMES.contains(&tool)) {
+        Some("refused") => Went::TurnedDown,
+        Some("failed") => Went::Badly,
+        _ => Went::Well,
+    }
 }
 
 /// The workflow as it now is, under the result that led to it.
@@ -333,16 +432,50 @@ fn with_reading(result: &str, mut told: Value, extra: Value) -> Value {
     told
 }
 
+/// What comes after a change that was made. The workflow is done when nothing
+/// in it is wrong, and then the person is told and the reply ends: a model that
+/// is not told so changes it once more.
+fn applied_next(view: &WorkflowView, newly: bool) -> String {
+    let wrong = view.report.findings.iter().any(|finding| {
+        finding.severity == Severity::Error
+            && !matches!(finding.kind, FindingKind::Blank | FindingKind::NoSteps)
+    });
+    if wrong {
+        return "The change is made. Something in the workflow still has to be put right: see \
+                what is under quoted.findings, and do that with one more call."
+            .to_owned();
+    }
+    let blank = view
+        .report
+        .findings
+        .iter()
+        .any(|finding| finding.kind == FindingKind::Blank);
+    let mut next = "The change is made. Tell the person in one or two short sentences what the \
+                    workflow does now"
+        .to_owned();
+    if newly {
+        next.push_str(", with what it is newly let do as newly_lets_it says it");
+    }
+    if blank {
+        next.push_str(", and ask them for what is under quoted.still_blank");
+    }
+    next.push_str(". Then end your reply, unless they asked for more than this.");
+    if !view.on {
+        next.push_str(" The workflow is off. Only they can turn it on, from the Workflows page.");
+    }
+    next
+}
+
 fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Value {
     match answer {
         BuilderAnswer::Listed { workflows } => {
             with_reading("listed", listing(&workflows, find), json!({}))
         }
-        BuilderAnswer::Read { view } => with_reading("read", reading(&view, ask), json!({})),
-        BuilderAnswer::Actions(guide) => {
-            let told = serde_json::to_value(&*guide).unwrap_or_else(|_| json!({}));
-            with_reading("actions", told, json!({}))
+        BuilderAnswer::Read { view, easy } => {
+            with_reading("read", reading(&view, Some(&easy), ask), json!({}))
         }
+        BuilderAnswer::Actions(guide) => with_reading("actions", json!(guide), json!({})),
+        BuilderAnswer::SavedForms(guide) => with_reading("actions", json!(guide), json!({})),
         // The card itself is added by the call that holds the plan.
         BuilderAnswer::PlanNoted { .. } => json!({
             "result": "plan_noted",
@@ -351,7 +484,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
         BuilderAnswer::Created { view, from } => {
             let mut told = with_reading(
                 "created",
-                reading(&view, ask),
+                reading(&view, None, ask),
                 json!({ "changed": true, "next": DRAFT_NEXT }),
             );
             // A model wrote the plan and a person may have changed it: content
@@ -364,25 +497,16 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
                 .iter()
                 .map(|widening| widening.words.as_str())
                 .collect();
+            let next = applied_next(&view, !newly.is_empty());
             with_reading(
                 "applied",
-                reading(&view, ask),
-                json!({
-                    "changed": true,
-                    "newly_lets_it": newly,
-                    "next": if newly.is_empty() {
-                        "The change is made. Read what is still blank and what was found before \
-                         the next edit."
-                    } else {
-                        "The change is made. Tell the person what it newly lets the workflow \
-                         do, in the words of newly_lets_it."
-                    },
-                }),
+                reading(&view, None, ask),
+                json!({ "changed": true, "newly_lets_it": newly, "next": next }),
             )
         }
         BuilderAnswer::WaitingForPerson { view } => with_reading(
             "waiting_for_person",
-            reading(&view, ask),
+            reading(&view, None, ask),
             json!({ "changed": false, "say": WAITING_SAY }),
         ),
         BuilderAnswer::Refused(refusal) => refused(&refusal),
@@ -394,10 +518,52 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
 // Reading a call
 // ---------------------------------------------------------------------------
 
+/// The call out of what a model put around it: a text that holds the JSON, the
+/// tool's own name, or a word for "the arguments".
+fn unwrapped(job: Job, args: &Value) -> Value {
+    let mut call = args.clone();
+    for _ in 0..3 {
+        let inner = match &call {
+            Value::String(text) => serde_json::from_str(text).ok(),
+            Value::Object(parts) => {
+                let named = parts.get("name").and_then(Value::as_str) == Some(job.name());
+                let around = |name: &str| {
+                    name == job.name()
+                        || ["arguments", "parameters", "args", "input"].contains(&name)
+                };
+                parts
+                    .iter()
+                    .find(|(name, _)| around(name))
+                    .filter(|_| parts.len() == 1 || (named && parts.len() == 2))
+                    .map(|(_, inner)| inner.clone())
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => None,
+        };
+        match inner {
+            Some(inner @ (Value::Object(_) | Value::String(_))) => call = inner,
+            _ => break,
+        }
+    }
+    call
+}
+
 /// The call's parts, when it holds nothing this tool does not take.
 fn parts(job: Job, args: &Value) -> Result<serde_json::Map<String, Value>, Refused> {
-    let parts = match args {
-        Value::Object(parts) => parts.clone(),
+    let parts: serde_json::Map<String, Value> = match unwrapped(job, args) {
+        Value::Object(parts) => {
+            let mut meant = serde_json::Map::new();
+            for (name, part) in parts {
+                let known = job.means(&name).to_owned();
+                // Said twice in two words, it is not known which is meant.
+                let name = if meant.contains_key(&known) {
+                    name
+                } else {
+                    known
+                };
+                meant.insert(name, part);
+            }
+            meant
+        }
         Value::Null => serde_json::Map::new(),
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
             return Err(Refused::plain(format!(
@@ -418,8 +584,8 @@ fn parts(job: Job, args: &Value) -> Result<serde_json::Map<String, Value>, Refus
             job.takes().join(", ")
         ))
         .with_fix(
-            "Send only those parts. A workflow is changed through edits, and only the person \
-             can turn one on, accept a change, undo, restore, delete or run one.",
+            "Send only those parts. Only the person can turn a workflow on, accept a change, \
+             undo, restore, delete or run one.",
         ));
     }
     Ok(parts)
@@ -489,8 +655,21 @@ fn bounded(name: &str, text: &str, most: usize) -> Result<(), Refused> {
     Ok(())
 }
 
-const WHICH_WORKFLOW: &str =
-    "Give the workflow's id, which workflow_list and workflow_create give back.";
+/// The workflow a call names. Left out, it is the one of this chat, when there
+/// is one.
+fn named(job: Job, parts: &serde_json::Map<String, Value>) -> Result<Option<WorkflowId>, Refused> {
+    let id = words(job, parts, "workflow")?;
+    Ok((!id.is_empty()).then(|| WorkflowId::from(id.as_str())))
+}
+
+/// Whether a call asks for things exactly as Sovra saves them.
+fn as_saved(job: Job, parts: &serde_json::Map<String, Value>) -> Result<bool, Refused> {
+    match words(job, parts, "form")?.as_str() {
+        "" | "easy" => Ok(false),
+        "saved" => Ok(true),
+        _ => Err(Refused::plain("\"form\" is \"easy\" or \"saved\".").with_fix("Leave it out.")),
+    }
+}
 
 impl WorkflowTool {
     async fn run(&self, args: &Value) -> Result<Value, Refused> {
@@ -504,11 +683,14 @@ impl WorkflowTool {
             }
             Job::Actions => {
                 let find = Some(words(job, &parts, "find")?).filter(|find| !find.is_empty());
-                let answer = self.builder.ask(BuilderRequest::Actions { find }).await;
+                let saved = as_saved(job, &parts)?;
+                let ask = BuilderRequest::Actions { find, saved };
+                let answer = self.builder.ask(ask).await;
                 Ok(answered(answer, &ReadAsk::default(), None))
             }
             Job::Read => {
-                let workflow = required(job, &parts, "workflow", WHICH_WORKFLOW)?;
+                let workflow = named(job, &parts)?;
+                let saved = as_saved(job, &parts)?;
                 let step = Some(words(job, &parts, "step")?)
                     .filter(|step| !step.is_empty())
                     .map(|step| StepId::from(step.as_str()));
@@ -524,15 +706,11 @@ impl WorkflowTool {
                             )
                         })?,
                 };
-                let answer = self
-                    .builder
-                    .ask(BuilderRequest::Read {
-                        workflow: WorkflowId::from(workflow.as_str()),
-                    })
-                    .await;
+                let answer = self.builder.ask(BuilderRequest::Read { workflow }).await;
                 let ask = ReadAsk {
                     skip,
                     step: step.as_ref(),
+                    saved,
                 };
                 Ok(answered(answer, &ask, None))
             }
@@ -570,14 +748,11 @@ impl WorkflowTool {
                 Ok(answered(answer, &ReadAsk::default(), None))
             }
             Job::Edit => {
-                let workflow = required(job, &parts, "workflow", WHICH_WORKFLOW)?;
-                let edits = parse_edits(parts.get("edits").unwrap_or(&Value::Null))?;
+                let workflow = named(job, &parts)?;
+                let asked = Box::new(ChangeAsked::of(&parts));
                 let answer = self
                     .builder
-                    .ask(BuilderRequest::Edit {
-                        workflow: WorkflowId::from(workflow.as_str()),
-                        edits,
-                    })
+                    .ask(BuilderRequest::Change { workflow, asked })
                     .await;
                 Ok(answered(answer, &ReadAsk::default(), None))
             }
@@ -599,14 +774,13 @@ impl Tool for WorkflowTool {
                  Use an id from here with the other workflow tools."
             }
             Job::Actions => {
-                "See what a workflow can be built from, before you plan or build one: the kinds \
-                 of step, the actions a step can use with every input, how a value is given, \
-                 and the exact saved form of every edit. Call it once in a conversation, before \
-                 workflow_plan."
+                "See what a workflow can be built from, before you plan or build one: every \
+                 action with its inputs, and how a step is written. Call it once in a reply, \
+                 before workflow_plan."
             }
             Job::Read => {
                 "Read one workflow as it is now: its steps as the numbered sentences the person \
-                 sees, its saved form with every step's id, what is still blank, what the \
+                 sees, the same steps as workflow_edit takes them, what is still blank, what the \
                  checker found, whether it is on or has ever been, and whether a change is \
                  waiting for the person."
             }
@@ -620,36 +794,49 @@ impl Tool for WorkflowTool {
                 "Make a new, empty workflow with a name and one line about it. It is refused \
                  until the person has pressed Build it on the card of a plan from workflow_plan, \
                  and one approved plan makes one workflow. What it makes is a draft that is off; \
-                 build the approved plan it gives back, step by step, with workflow_edit."
+                 build the approved plan it gives back with one call of workflow_edit."
             }
             Job::Edit => {
-                "Change one workflow with a short list of edits, made together or not at all. \
-                 Write each edit exactly as workflow_actions shows. The result is one of: \
-                 applied, with the new steps, what is still blank and what the change newly \
-                 lets the workflow do; refused, with the reason and the fix, which you act on; \
-                 or waiting_for_person, which means the change lets the workflow do more and \
-                 the person must accept it, so tell them and do not send it again. Never give a \
-                 folder you were not told in full: leave a blank with a question, like \"Which \
-                 folder holds your invoices?\". This cannot turn a workflow on: only the person \
-                 can, from the Workflows page."
+                "Fill or change one workflow. One call holds everything: the name, what starts \
+                 it, all new steps in \"steps\", and changes to steps it has in \"edits\". All of \
+                 it is made, or nothing. Each step is a flat object, written as \
+                 workflow_actions shows. The result is one of: applied, with the steps as they \
+                 are now; refused, with the reason and what to write, so send the whole call \
+                 again put right; or waiting_for_person, which means the change lets the \
+                 workflow do more and the person must accept it, so tell them and do not send \
+                 it again. Never give a folder you were not told in full: write \
+                 {\"blank\":\"Which folder holds your invoices?\"}."
             }
         }
     }
 
     fn parameters_schema(&self) -> Option<Value> {
         let text = |what: &str| json!({ "type": "string", "description": what });
-        let workflow = text("The workflow's id, from workflow_list or workflow_create.");
-        let find = |what: &str| json!({ "type": "object", "additionalProperties": false, "properties": { "find": text(what) } });
+        let workflow = text("The workflow's id. Leave it out for the workflow this chat is about.");
+        let form = json!({
+            "type": "string", "enum": ["easy", "saved"],
+            "description": "Leave it out. \"saved\" gives the long form Sovra keeps, for the few things the easy one cannot say."
+        });
         Some(match self.job {
-            Job::List => find("Only workflows whose name holds this word. Leave out for all."),
-            Job::Actions => {
-                find("Only actions whose name or description holds this word. Leave out for all.")
-            }
+            Job::List => json!({
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "find": text("Only workflows whose name holds this word. Leave out for all.")
+                }
+            }),
+            Job::Actions => json!({
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "find": text("Only actions whose name or description holds this word. Leave out for all."),
+                    "form": form
+                }
+            }),
             Job::Read => json!({
-                "type": "object", "additionalProperties": false, "required": ["workflow"],
+                "type": "object", "additionalProperties": false,
                 "properties": {
                     "workflow": workflow,
-                    "step": text("A step's id, to get that step's saved form by itself."),
+                    "step": text("A step's id, to get that step by itself."),
+                    "form": form,
                     "skip": { "type": "integer", "minimum": 0, "description": "How many lines of steps to leave out, when told there are more." }
                 }
             }),
@@ -664,7 +851,7 @@ impl Tool for WorkflowTool {
                     "assumptions": {
                         "type": "array", "maxItems": MAX_ASSUMPTIONS,
                         "items": { "type": "string" },
-                        "description": "What you assumed, one line each, like \"I assumed invoices means PDF files\"."
+                        "description": "What you took for granted, one short line each. Leave it out when there is nothing."
                     }
                 }
             }),
@@ -675,17 +862,38 @@ impl Tool for WorkflowTool {
                     "description": text("One line on what it does.")
                 }
             }),
-            Job::Edit => json!({
-                "type": "object", "additionalProperties": false, "required": ["workflow", "edits"],
-                "properties": {
-                    "workflow": workflow,
-                    "edits": {
-                        "type": "array", "minItems": 1, "maxItems": MAX_EDITS_PER_CHANGE,
-                        "items": { "type": "object" },
-                        "description": "The edits, in order. Each is one kind's name around its parts, exactly as workflow_actions shows, like {\"remove_step\":{\"step\":\"tell\"}}. Write the edit with no parts as {\"tidy\":null}."
+            Job::Edit => {
+                let step = self
+                    .step
+                    .clone()
+                    .unwrap_or_else(|| json!({ "type": "object" }));
+                json!({
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                        "workflow": workflow,
+                        "name": text("A short, plain name for the workflow."),
+                        "when": text("What starts it, like \"by hand\" or \"every weekday at 9:00\"."),
+                        "steps": {
+                            "type": "array", "items": step,
+                            "description": "The steps to add, in order. They go to the end."
+                        },
+                        "after": text("Adds the steps after the step with this id instead."),
+                        "before": text("Adds the steps before the step with this id instead."),
+                        "edits": {
+                            "type": "array", "maxItems": MAX_EDITS_PER_CHANGE,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "change": text("The id of a step. Its new parts stand beside this."),
+                                    "remove": text("The id of a step."),
+                                    "move": text("The id of a step, with \"before\" or \"after\" and another step's id.")
+                                }
+                            },
+                            "description": "Changes to steps the workflow has, like {\"change\":\"list\",\"ending\":\".pdf\"} or {\"remove\":\"wait\"}."
+                        }
                     }
-                }
-            }),
+                })
+            }
         })
     }
 
@@ -699,8 +907,8 @@ impl Tool for WorkflowTool {
     async fn execute(&self, _ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
         // A refusal is an answer the model acts on, never a failed tool call, which
         // could switch the tool off for the rest of the turn. The person's step list
-        // still says that the step did not work (`turned_down`): the model may claim
-        // that it did.
+        // still says that the step did not work ([`went`]), unless a later call puts it
+        // right: the model may claim that it did.
         Ok(match self.run(&args).await {
             Ok(told) => told,
             Err(refusal) => refused(&refusal),

@@ -1592,7 +1592,7 @@ with a plan. In the [`messages`](#record-reads-data) read, that message has a fi
 
 - The message's `text` still has the plan written out in words, with where it stands
   now, for a phone that does not know this field. A phone that draws the card shows `reply` instead of `text`.
-- Title the card "Here is the plan". Number the `lines`, 3 to 7 of them. Put the
+- Title the card "Here is the plan". Number the `lines`, 2 to 7 of them. Put the
   `assumptions`, at most 10, under "What I assumed", each with a way to change it and
   to take it out.
 - When `can_answer` is true, show **Build it**, **Change the plan** and **Not now**.

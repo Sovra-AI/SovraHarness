@@ -1,0 +1,354 @@
+//! How to write a workflow in the easy form, short enough for a small AI.
+//!
+//! The actions come from the catalogue, a line for each, so a new action is
+//! in here without a word written for it. The examples are real steps, and a
+//! test reads them.
+
+use serde::Serialize;
+use serde_json::{Map, Value as Json, json};
+
+use super::super::guide::{chosen, plain_value};
+use super::read::{NOBODYS_HOME, may_be_left_out, short_name};
+use crate::workflows::{
+    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, PickableAction,
+    Shape, TextRule, Value,
+};
+
+/// What a workflow can be built from, in the easy form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EasyGuide {
+    /// Every step there is, each written out once.
+    pub steps: Vec<EasyLine>,
+    /// Said when there are more actions than are described here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more_actions: Option<String>,
+    pub how: [&'static str; 3],
+    /// Changes to a workflow that is there.
+    pub edits: Vec<EasyLine>,
+}
+
+/// One thing a workflow can do. A small AI copies what it sees written, so the
+/// example stands right beside what it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EasyLine {
+    pub to: String,
+    pub write: Json,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl EasyLine {
+    fn new(to: &str, write: Json, note: Option<&str>) -> Self {
+        Self {
+            to: to.to_owned(),
+            write,
+            note: note.map(str::to_owned),
+        }
+    }
+
+    /// "- Wait: {"wait":"10 minutes"}"
+    fn words(&self) -> String {
+        let note = self.note.as_deref().map(|note| format!(" {note}"));
+        format!("- {}: {}{}", self.to, self.write, note.unwrap_or_default())
+    }
+}
+
+const HOW: [&str; 3] = [
+    "\"id\" is a short name for a step. A later text uses what the step gave by that name, like \
+     \"There are {list.count} files\".",
+    "A folder is its full location, exactly as the person gave it. For what the person did not \
+     say, write {\"blank\":\"the question for them\"} as the value. Never make up a folder.",
+    "\"when\" stands beside \"steps\": \"by hand\", \"every day at 9:00\", \"every weekday at \
+     9:00\", \"every Monday at 9:00\", \"every 2 hours\" or \"every 30 minutes\".",
+];
+/// What starts a workflow, for a plan.
+const STARTS: &str = "Start by hand, every few minutes or hours, every day, every weekday or once \
+                      a week, at a set time";
+
+/// The steps that are no action.
+fn other_steps() -> Vec<EasyLine> {
+    vec![
+        EasyLine::new(
+            "Ask the person, and go on after a yes",
+            json!({ "ask": "Shall I copy the letter?" }),
+            Some(
+                "A no ends the workflow by itself, so write no \"if\" for the answer. To show an \
+                 earlier result, put it in the question.",
+            ),
+        ),
+        EasyLine::new(
+            "Ask the person to choose",
+            json!({ "ask": "Where are you today?", "id": "ask", "choices": ["Home", "Work"] }),
+            Some("Gives {ask.choice}."),
+        ),
+        EasyLine::new(
+            "Go one of two ways, depending on an earlier result",
+            json!({
+                "if": "{read.text}", "contains": "urgent",
+                "then": [{ "do": "chat.say", "text": "It is urgent." }],
+                "otherwise": [{ "stop": "Nothing is urgent." }],
+            }),
+            Some(
+                "Only where an \"if\" is asked for. In place of \"contains\" it can have \"equals\", \"is_more_than\", \"is_one_of\" or \
+                 \"is_empty\":true.",
+            ),
+        ),
+        EasyLine::new("Wait", json!({ "wait": "10 minutes" }), None),
+        EasyLine::new(
+            "End early and say why",
+            json!({ "stop": "There is nothing to do." }),
+            Some("After its last step a workflow ends by itself."),
+        ),
+    ]
+}
+
+fn edits() -> Vec<EasyLine> {
+    vec![
+        EasyLine::new(
+            "Change parts of a step",
+            json!({ "change": "list", "ending": ".png" }),
+            None,
+        ),
+        EasyLine::new("Take a step out", json!({ "remove": "wait" }), None),
+        EasyLine::new(
+            "Move a step",
+            json!({ "move": "ask", "before": "list" }),
+            None,
+        ),
+    ]
+}
+
+/// What stands for an input in an example, when its kind does not say it well.
+const EXAMPLES: [(&str, &str, &str); 2] = [
+    ("files.list", "ending", ".pdf"),
+    ("files.make_folder", "name", "Letters"),
+];
+/// What a step gives that says something of the step itself. A small AI takes
+/// it for the result.
+const OF_ITSELF: [&str; 1] = ["shortened"];
+
+fn example_of(action: &ActionName, name: &str) -> Option<&'static str> {
+    EXAMPLES
+        .iter()
+        .find(|(of, input, _)| action.as_str() == *of && name == *input)
+        .map(|(.., example)| *example)
+}
+
+/// An example of an input. `folders` is how many places the step has so far.
+fn example(action: &ActionName, name: &str, spec: &InputSpec, folders: &mut usize) -> Json {
+    if let Some(example) = example_of(action, name) {
+        return json!(example);
+    }
+    match (spec.rule, &spec.shape) {
+        (Some(TextRule::FolderLocation), _) => {
+            *folders += 1;
+            let named = if *folders == 1 { "letters" } else { "backup" };
+            json!(format!("{NOBODYS_HOME}/{named}"))
+        }
+        (Some(TextRule::FileName), _) => json!("letter.txt"),
+        (Some(TextRule::EmailAddress), _) => json!("somebody@example.com"),
+        (None, Shape::YesNo) => json!(true),
+        (None, Shape::Number) => json!(10),
+        (None, Shape::List(_)) => json!([]),
+        (None, Shape::Text | Shape::Record(_)) => json!("…"),
+    }
+}
+
+/// An input that may be left out: "\"ending\", like .pdf".
+fn may_take(action: &ActionName, name: &str, spec: &InputSpec) -> String {
+    let like = match (example_of(action, name), spec.rule, &spec.shape) {
+        (Some(example), ..) => format!(", like {example}"),
+        (None, None, Shape::YesNo) => ", true or false".to_owned(),
+        (None, Some(TextRule::FileName), _) => ", for another name".to_owned(),
+        (None, Some(TextRule::FolderLocation), _) => ", a folder".to_owned(),
+        (None, Some(TextRule::EmailAddress), _) => ", an email address".to_owned(),
+        (None, None, Shape::Text) => String::new(),
+        (None, None, other) => format!(", {}", other.words()),
+    };
+    format!("\"{name}\"{like}")
+}
+
+/// One action, written out as a step.
+fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
+    const ASK_FIRST: &str = "it cannot be undone, and needs an \"ask\" step directly before it.";
+    let id = short_name(&spec.name);
+    let mut write = Map::new();
+    write.insert("do".to_owned(), json!(spec.name));
+    let mut notes: Vec<String> = Vec::new();
+    // Something that only reads is there for what it gives.
+    if spec.class() == EffectClass::Reads {
+        write.insert("id".to_owned(), json!(id));
+        let gives: Vec<String> = spec
+            .output
+            .iter()
+            .filter(|(name, _)| !pick.action.is_a_mark(name) && !OF_ITSELF.contains(&name.as_str()))
+            .map(|(name, shape)| match shape {
+                Shape::Text => format!("{{{}.{name}}}", id.as_str()),
+                other => format!("{{{}.{name}}} ({})", id.as_str(), other.words()),
+            })
+            .collect();
+        notes.push(format!("Gives {}.", gives.join(" and ")));
+    }
+    let mut folders = 0;
+    let (needed, others): (Vec<_>, Vec<_>) = spec
+        .inputs
+        .iter()
+        .partition(|(name, input)| input.required && !may_be_left_out(&spec.name, name));
+    for (name, input) in needed {
+        write.insert(name.clone(), example(&spec.name, name, input, &mut folders));
+    }
+    let others: Vec<String> = others
+        .into_iter()
+        .map(|(name, input)| may_take(&spec.name, name, input))
+        .collect();
+    if !others.is_empty() {
+        notes.push(format!("May take {}.", others.join(" and ")));
+    }
+    if spec.class() == EffectClass::Final {
+        notes.push(format!("Careful: {ASK_FIRST}"));
+    }
+    for call in &spec.stricter {
+        if call.class == EffectClass::Final {
+            let when = match &call.when {
+                CallTest::InputIs {
+                    input,
+                    value: Value::YesNo(yes),
+                } => format!("With {input} {yes}"),
+                CallTest::InputIs { input, value } => {
+                    format!("With {input} {}", plain_value(value))
+                }
+                CallTest::InputGiven { input } => format!("With {input} given"),
+            };
+            notes.push(format!("{when} {ASK_FIRST}"));
+        }
+    }
+    EasyLine {
+        to: pick.title.to_owned(),
+        write: Json::Object(write),
+        note: (!notes.is_empty()).then(|| notes.join(" ")),
+    }
+}
+
+/// How to write a workflow in the easy form. `find` keeps only some actions,
+/// as it does for the long guide.
+pub fn easy_guide(
+    catalogue: &ActionCatalogue,
+    pickable: &[PickableAction],
+    find: Option<&str>,
+) -> EasyGuide {
+    let (shown, more_actions) = chosen(catalogue, pickable, find);
+    let mut steps: Vec<EasyLine> = shown
+        .into_iter()
+        .map(|(pick, spec)| action_line(pick, spec))
+        .collect();
+    steps.extend(other_steps());
+    EasyGuide {
+        steps,
+        more_actions,
+        how: HOW,
+        edits: edits(),
+    }
+}
+
+impl EasyGuide {
+    /// The guide as plain text, for a turn that writes steps. `changes` adds
+    /// how a workflow is changed that is there.
+    pub fn words(&self, changes: bool) -> String {
+        let mut said = vec![
+            "How to write the steps. Each step is one flat JSON object, and \"steps\" is the list \
+             of them in the order they happen. These are all the steps there are. Take the one \
+             that does what is asked:"
+                .to_owned(),
+        ];
+        said.extend(self.steps.iter().map(EasyLine::words));
+        said.extend(self.more_actions.iter().map(|more| format!("- {more}")));
+        said.extend(self.how.iter().map(|line| (*line).to_owned()));
+        if changes {
+            said.push(
+                "New steps go in \"steps\", with \"after\" or \"before\" beside it and the id of a \
+                 step that is there. In \"edits\" you can:"
+                    .to_owned(),
+            );
+            said.extend(self.edits.iter().map(EasyLine::words));
+        }
+        said.join("\n")
+    }
+
+    /// What a workflow can do at all, for a turn that plans one.
+    pub fn can_do(&self) -> String {
+        let mut said = vec!["What a workflow can do:".to_owned()];
+        said.extend(
+            self.steps
+                .iter()
+                .map(|line| line.to.as_str())
+                .chain(self.more_actions.as_deref())
+                .chain([STARTS])
+                .map(|can| format!("- {can}")),
+        );
+        said.join("\n")
+    }
+}
+
+/// A step of the easy form as a JSON schema, so that a model that is held to
+/// one, or only reads it, meets the names it may use.
+///
+/// Kept to what every service takes: no condition between parts, one level of
+/// steps, and a type for everything.
+pub fn easy_step_schema(catalogue: &ActionCatalogue, pickable: &[PickableAction]) -> Json {
+    let specs: Vec<&ActionSpec> = pickable
+        .iter()
+        .filter_map(|pick| catalogue.get(&ActionName::from(pick.action.name())))
+        .collect();
+    let names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
+    let mut parts = Map::new();
+    let mut say = |name: &str, schema: Json| {
+        parts.entry(name.to_owned()).or_insert(schema);
+    };
+    say(
+        "do",
+        json!({ "type": "string", "enum": names,
+                "description": "One action, with its inputs beside it." }),
+    );
+    say(
+        "id",
+        json!({ "type": "string", "description": "A short name for the step." }),
+    );
+    for (name, input) in specs.iter().flat_map(|spec| &spec.inputs) {
+        say(
+            name,
+            match input.shape {
+                Shape::YesNo => json!({ "type": "boolean" }),
+                // A text, or {"blank":"…"}.
+                Shape::Text | Shape::Number | Shape::List(_) | Shape::Record(_) => {
+                    json!({ "type": ["string", "object"] })
+                }
+            },
+        );
+    }
+    let text = |what: &str| json!({ "type": "string", "description": what });
+    let steps =
+        |what: &str| json!({ "type": "array", "items": { "type": "object" }, "description": what });
+    say(
+        "ask",
+        text("A question for the person. A no ends the workflow."),
+    );
+    say(
+        "choices",
+        json!({ "type": "array", "items": { "type": "string" },
+                "description": "The answers to pick from, when it is not yes or no." }),
+    );
+    say("if", text("One earlier result, like {list.count}."));
+    say("contains", json!({ "type": "string" }));
+    say("equals", json!({ "type": ["string", "number", "boolean"] }));
+    say("is_more_than", json!({ "type": "number" }));
+    say(
+        "is_one_of",
+        json!({ "type": "array", "items": { "type": "string" } }),
+    );
+    say("is_empty", json!({ "type": "boolean" }));
+    say("then", steps("The steps when it is so."));
+    say("otherwise", steps("The steps when it is not."));
+    say("wait", text("A length of time, like 5 minutes."));
+    say("stop", text("Ends the workflow and says why."));
+    json!({ "type": "object", "properties": parts })
+}

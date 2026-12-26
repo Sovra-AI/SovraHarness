@@ -729,7 +729,7 @@ time of its own.
    after it.
 2. Type what you want done, in your own words, and press Enter.
 3. Sovra's helper answers with a plan on a card. Nothing is built yet.
-4. Press **Build it**. The helper makes a draft and fills in its steps. You
+4. Press **Build it**. Sovra makes a draft, and the helper fills in its steps. You
    type nothing more.
 
 Typing `/workflows file my invoices` in any chat does the same in one step, and
@@ -778,9 +778,10 @@ The card has three buttons:
 | **Change the plan** | Puts "Change the plan:" in the message box, with what you rewrote on the card, for you to finish and send. The helper answers with a new plan |
 | **Not now** | Closes the plan. The helper does not bring it up again by itself |
 
-**Only the button starts it.** If you type "yes, build it", the helper asks you
-to press **Build it** on the card. Words in a chat can come from an email or a
-page you pasted, so words alone never start it. One press builds one workflow.
+**Only the button starts it.** If you type "yes, build it", Sovra answers "Press
+Build it on the plan to start." and brings the card into view. Words in a chat can
+come from an email or a page you pasted, so words alone never start it. One press
+builds one workflow.
 
 Afterwards the card says what became of the plan:
 
@@ -818,7 +819,8 @@ the card instead. If you are in another chat with a workflow open, that one
 stays. While the helper is at it, the pane says "Sovra's helper is building this
 now", and does not ask you to put right what is still missing.
 
-In the chat where it was built, and in the workflow's own chat, the helper knows
+With a workflow open beside the chat, "this workflow" is that one. In the chat where it
+was built, and in the workflow's own chat, the helper knows
 which workflow you mean: "make it 300 instead of 500" changes that one. Changing
 a workflow needs no plan.
 

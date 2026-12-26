@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use sovra_core::chat_history::ChatThread;
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
+    AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
@@ -29,7 +29,9 @@ use sovra_core::{
 };
 
 use crate::http::Request;
-use crate::workflow_chat_tools::{Chat, Says, edits, folder, persons_draft, top};
+use crate::workflow_chat_tools::{
+    Chat, FILLING, Says, change, folder, offered_in, persons_draft, top,
+};
 
 const WORDS: &str = "Every weekday morning, tell me how many invoices I have.";
 
@@ -168,6 +170,47 @@ impl Window {
             .unwrap();
     }
 
+    /// The person sends a message to an AI that has no script. What went wrong
+    /// is given back, because a real one may do anything.
+    pub(crate) async fn says_to_a_real_ai(
+        &mut self,
+        chat: &Chat,
+        words: &str,
+    ) -> Result<(), String> {
+        let prompt = self.state.submit_prompt(words).expect("it is sent");
+        chat.client
+            .send(self.state.prompt_command(&prompt))
+            .unwrap();
+        self.until_a_real_ai_ends(chat).await
+    }
+
+    /// The person presses **Build it**, and an AI that has no script builds.
+    pub(crate) async fn builds_with_a_real_ai(
+        &mut self,
+        chat: &Chat,
+        answers: Vec<AssumptionAnswer>,
+    ) -> Result<(), String> {
+        self.presses_build(chat, answers, Vec::new());
+        let ended = self.until_a_real_ai_ends(chat).await;
+        self.until_the_building_ends(chat).await;
+        ended
+    }
+
+    async fn until_a_real_ai_ends(&mut self, chat: &Chat) -> Result<(), String> {
+        let ended = self
+            .until(chat, |event| {
+                matches!(
+                    event,
+                    Event::AgentCompleted { .. } | Event::AgentError { .. }
+                )
+            })
+            .await;
+        match ended {
+            Event::AgentError { message, .. } => Err(message),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn cards(&self) -> Vec<PlanCard> {
         self.state
             .messages
@@ -180,7 +223,7 @@ impl Window {
             .collect()
     }
 
-    fn faces(&self) -> Vec<PlanFace> {
+    pub(crate) fn faces(&self) -> Vec<PlanFace> {
         self.cards()
             .iter()
             .map(|card| {
@@ -278,9 +321,11 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
                 AssumptionAnswer::TakenOut,
             ],
             vec![
-                create("Count my invoices"),
-                edits(json!([{"add_step": {"at": top(0), "step": say_step("one", "Counting")}}])),
-                edits(json!([{"add_step": {"at": top(1), "step": say_step("two", "Done")}}])),
+                change(json!({
+                    "name": "Count my invoices",
+                    "steps": [{ "do": "chat.say", "text": "Counting" }]
+                })),
+                change(json!({ "steps": [{ "do": "chat.say", "text": "Done" }] })),
                 Says::Words("It is a draft, and it is off."),
             ],
         )
@@ -294,24 +339,35 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         .collect();
     assert_eq!(sent, [&*format!("/workflows {WORDS}"), BUILD_IT]);
 
-    // The model was given the plan as the person left it, at the start of the
-    // turn, and again with the empty draft.
+    // The model was given the plan as the person left it, the workflow Sovra
+    // made for it, and how its steps are written, before it called anything.
     let requests = chat.requests();
     let told = read_by_the_model(&requests[before]);
-    assert!(told.contains("The person pressed Build it on the plan below"));
+    assert!(told.contains("The person approved the plan below by pressing Build it"));
     assert!(told.contains(&folder("Invoices").replace('\\', "\\\\")));
     assert!(
         told.contains("\"taken_out_by_the_person\":[\"You want this at nine\"]"),
         "{told}"
     );
-    let made = read_by_the_model(&requests[before + 1]);
-    assert!(made.contains("approved_plan") && made.contains("changed_by_the_person"));
+    assert!(told.contains("Sovra has made its workflow, which is empty"));
+    assert!(told.contains("\"do\":\"files.list\""), "{told}");
+    assert_eq!(
+        offered_in(&requests[before]),
+        FILLING.map(str::to_owned).into()
+    );
+
+    // The answer to the first call says what is left to do.
+    let applied = read_by_the_model(&requests[before + 1]);
+    assert!(applied.contains("Then end your reply"), "{applied}");
 
     // The draft is there with its steps, off, and the card says which it is.
     window.until_the_building_ends(&chat).await;
     let rows = chat.workflows().await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].steps, Some(2));
+    assert_eq!(
+        (&*rows[0].title, rows[0].steps),
+        ("Count my invoices", Some(2))
+    );
     assert_eq!(
         window.faces(),
         [PlanFace::Built {
@@ -337,6 +393,10 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     let told = read_by_the_model(&chat.requests()[before]);
     assert!(told.contains("You made the workflow below from the plan in this chat."));
     assert!(told.contains(&format!("\"workflow\":\"{}\"", rows[0].id)));
+    assert!(
+        told.contains("\"text\":\"Counting\""),
+        "as it is now: {told}"
+    );
     chat.stop().await;
 }
 
@@ -448,11 +508,23 @@ async fn a_model_that_wants_to_build_without_the_press_never_does() {
             &chat,
             kept(),
             vec![
-                create("Count my invoices"),
+                create("On a used approval"),
+                plan(),
+                change(json!({ "name": "Count my invoices" })),
+                Says::Words("One is made."),
+            ],
+        )
+        .await;
+    assert_eq!(last_result(&chat)["result"], "applied");
+    window
+        .says(
+            &chat,
+            "Make another one like it.",
+            vec![
                 create("On a used approval"),
                 plan(),
                 create("On an unanswered plan"),
-                Says::Words("One is made."),
+                Says::Words("The plan is on the card."),
             ],
         )
         .await;
@@ -460,6 +532,15 @@ async fn a_model_that_wants_to_build_without_the_press_never_does() {
     let rows = chat.workflows().await;
     assert_eq!(rows.len(), 1, "one approval, one workflow: {rows:?}");
     assert_eq!(rows[0].title, "Count my invoices");
+
+    // Nothing but a yes is answered by Sovra itself. No AI is asked what it
+    // makes of it, and nothing starts.
+    let before = chat.requests().len();
+    assert_eq!(window.state.submit_prompt("Yes, build it"), None);
+    let lines = &window.state.messages;
+    assert_eq!(lines.last().unwrap().text, PRESS_BUILD_IT);
+    assert_eq!(chat.requests().len(), before);
+    assert_eq!(chat.workflows().await.len(), 1);
     chat.stop().await;
 }
 
@@ -476,8 +557,7 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
         &chat,
         vec![AssumptionAnswer::AsItWas; 2],
         vec![
-            create("Count my invoices"),
-            edits(json!([{"add_step": {"at": top(0), "step": say_step("one", "Counting")}}])),
+            change(json!({ "steps": [{ "do": "chat.say", "id": "one", "text": "Counting" }] })),
             Says::Fails,
         ],
     );
@@ -527,13 +607,10 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
             &chat,
             BUILD_IT,
             vec![
-                Says::Call(
-                    "workflow_edit",
-                    json!({
-                        "workflow": rows[0].id.as_str(),
-                        "edits": [{"add_step": {"at": top(1), "step": say_step("two", "Done")}}]
-                    }),
-                ),
+                change(json!({
+                    "workflow": rows[0].id.as_str(),
+                    "steps": [{ "do": "chat.say", "id": "two", "text": "Done" }]
+                })),
                 Says::Words("It is finished."),
             ],
         )
@@ -546,6 +623,7 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
         .unwrap();
     assert!(told.contains("go on building the workflow below"), "{told}");
     assert!(told.contains(rows[0].id.as_str()) && told.contains("Count the files in it"));
+    assert!(told.contains("\"id\":\"one\""), "with what it has: {told}");
     let after = chat.workflows().await;
     assert_eq!((after.len(), after[0].steps), (1, Some(2)));
     assert_eq!(after[0].id, rows[0].id);
@@ -666,23 +744,18 @@ async fn a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_th
     window
         .says(&chat, WORDS, vec![plan(), Says::Words("On the card.")])
         .await;
-    let read = json!({"do": {"id": "read", "action": "files.read_text", "inputs": {
-        "file": {"value": {"text": "letter.txt"}},
-        "folder": {"value": {"text": folder("Private")}}
-    }}});
-    let say = json!({"do": {"id": "say", "action": "chat.say", "inputs": {
-        "text": {"from": {"step": "read", "field": ["text"]}}
-    }}});
     window
         .builds(
             &chat,
             vec![AssumptionAnswer::AsItWas; 2],
             vec![
-                create("Read my letter"),
-                edits(json!([
-                    {"add_step": {"at": top(0), "step": read}},
-                    {"add_step": {"at": top(1), "step": say}}
-                ])),
+                change(json!({ "name": "Read my letter", "steps": [
+                    {
+                        "do": "files.read_text", "id": "read",
+                        "file": "letter.txt", "folder": folder("Private")
+                    },
+                    { "do": "chat.say", "text": "{read.text}" },
+                ] })),
                 Says::Words("It is a draft."),
             ],
         )
@@ -888,6 +961,77 @@ async fn in_a_workflows_own_chat_the_helper_knows_which_one_is_meant() {
             .contains("over 300")
     );
     assert_eq!(chat.open(&other).await.definition.steps, Vec::new());
+    chat.stop().await;
+}
+
+/// The person has a workflow open on the screen and writes in the chat beside
+/// it. The helper is told which one that is, as it is now, with the message.
+#[tokio::test]
+async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
+    let chat = Chat::start().await;
+    let (_, other) = persons_draft(&chat, 1, "Another one").await;
+    let (_, id) = persons_draft(&chat, 2, "Count my invoices").await;
+    let mut window = Window::new(7);
+    window.state.workflow_beside = Some((window.session(), id.clone()));
+    let steps = json!([
+        { "do": "files.list", "id": "list", "folder": folder("Invoices") },
+        { "do": "notify.show", "id": "tell", "title": "Invoices", "text": "{list.count}" },
+    ]);
+    window
+        .says(
+            &chat,
+            "In this workflow, count the invoices and tell me.",
+            vec![change(json!({ "steps": steps })), Says::Words("Done.")],
+        )
+        .await;
+    let more = json!([{ "do": "files.list", "id": "paid", "folder": folder("Paid") }]);
+    let before = chat.requests().len();
+    window
+        .says(
+            &chat,
+            "In this workflow, also list the files in Paid, before the notification.",
+            vec![
+                change(json!({ "steps": more, "before": "tell" })),
+                Says::Words("Done."),
+            ],
+        )
+        .await;
+    let requests = chat.requests();
+    let told = read_by_the_model(&requests[before]);
+    assert!(told.contains("is open on the screen beside this chat"));
+    assert!(
+        told.contains(id.as_str()) && told.contains("\"id\":\"tell\""),
+        "{told}"
+    );
+    assert!(told.contains("In \"edits\" you can"), "how it is changed");
+    assert!(!told.contains(other.as_str()));
+    // It is an ordinary message: the helper can still look something up.
+    assert_eq!(offered_in(&requests[before]), offered_in(&requests[0]));
+    let steps: Vec<String> = chat
+        .open(&id)
+        .await
+        .definition
+        .steps
+        .iter()
+        .map(|step| step.id().to_string())
+        .collect();
+    assert_eq!(steps, ["list", "paid", "tell"]);
+    assert_eq!(chat.open(&other).await.definition.steps, Vec::new());
+
+    // Closed again, "this workflow" is nobody's guess: nothing is changed.
+    window.state.workflow_beside = None;
+    window
+        .says(
+            &chat,
+            "In this workflow, take the last step out.",
+            vec![
+                change(json!({ "edits": [{ "remove": "tell" }] })),
+                Says::Words("Which workflow?"),
+            ],
+        )
+        .await;
+    assert_eq!(last_result(&chat)["result"], "refused");
+    assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
     chat.stop().await;
 }
 

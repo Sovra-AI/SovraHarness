@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use async_channel::Receiver;
+use serde_json::json;
 use sovra_core::Event;
 use sovra_core::workflow_builder::{BuildReply, Plan};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, MAX_PROPOSALS, PersonAt, Proposer, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionName, AskKind, AskStep, DoStep, FindingKind, Input, OnExpiry, Part, Reference,
+    ActionName, AskKind, AskStep, DoStep, Edit, FindingKind, Input, OnExpiry, Part, Reference,
     SequenceRef, Slot, StartTime, Step, StepId, Template, Value, When, Who, Widening,
 };
 
@@ -57,7 +58,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat))
+        Arc::new(self.builders.port(chat, false, None))
     }
 
     /// The person sends a message in the chat.
@@ -273,10 +274,15 @@ fn ask_first() -> Step {
     })
 }
 
-fn edit(view: &WorkflowView, edits: Vec<Edit>) -> BuilderRequest {
-    BuilderRequest::Edit {
-        workflow: view.id.clone(),
-        edits,
+fn edit(view: &WorkflowView, edits: &[Edit]) -> BuilderRequest {
+    change(Some(&view.id), &json!({ "edits": edits }))
+}
+
+/// What one call of `workflow_edit` asks.
+fn change(workflow: Option<&WorkflowId>, asked: &serde_json::Value) -> BuilderRequest {
+    BuilderRequest::Change {
+        workflow: workflow.cloned(),
+        asked: Box::new(ChangeAsked::of(asked.as_object().expect("named parts"))),
     }
 }
 
@@ -464,11 +470,13 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     assert!(facts.build_now);
     let words = facts.words().unwrap();
     assert!(
-        words.contains("go on building the workflow below"),
+        words.contains("The person asks you to go on building the workflow below"),
         "{words}"
     );
     assert!(words.contains(view.id.as_str()));
     assert!(refused(&carried.port()).await.contains("already been used"));
+    let step = act("hello", "chat.say", &[("text", text("Hello"))]);
+    carried.port().ask(edit(&view, &[add(0, step)])).await;
     writing.ended(true);
     assert_eq!(told_next(&fixture).await, built(BuildReply::Ended));
 
@@ -487,13 +495,234 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     // Finished: a later change to it is only a change.
     let later = turn(&fixture, "Add a step");
     let writing = later.writing().await;
-    let changed = later.port().ask(edit(&view, vec![add(0, tell())])).await;
+    let changed = later.port().ask(edit(&view, &[add(0, tell())])).await;
     assert!(
         matches!(changed, BuilderAnswer::Applied { .. }),
         "{changed:?}"
     );
     writing.ended(false);
     assert_eq!(fixture.plans_told(), []);
+    fixture.desk.stop().await;
+}
+
+/// The turn a press on **Build it** begins, with the workflow Sovra made for
+/// it.
+async fn filling(fixture: &Fixture) -> (WorkflowTurn, Writing, Box<WorkflowView>) {
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let builds = turn(fixture, BUILD_IT);
+    let writing = builds.writing().await;
+    builds.made_ready().await;
+    let made = all(&builds.port()).await;
+    let [made] = made.as_slice() else {
+        panic!("one workflow was made: {made:?}");
+    };
+    let view = fixture.open(&made.id).await;
+    (builds, writing, view)
+}
+
+async fn all(port: &Arc<dyn WorkflowBuilder>) -> Vec<sovra_core::workflow_desk::WorkflowRow> {
+    match port.ask(BuilderRequest::List).await {
+        BuilderAnswer::Listed { workflows } => workflows,
+        other => panic!("listed: {other:?}"),
+    }
+}
+
+/// An AI on the person's own computer can take minutes for a call. So Sovra
+/// makes the workflow itself, and one call holds everything that goes into it.
+#[tokio::test]
+async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
+    let fixture = Fixture::new();
+    let (builds, writing, view) = filling(&fixture).await;
+    assert_eq!(
+        view.definition.title,
+        "Every weekday at nine, look in your invoices folder"
+    );
+    assert!(view.definition.steps.is_empty() && !view.on && view.helper_built);
+    let facts = builds.facts().await;
+    assert!(facts.fills() && facts.step_schema.is_some());
+    let words = facts.words().unwrap();
+    assert!(words.contains("Fill it now") && words.contains(view.id.as_str()));
+    assert!(
+        words.contains("- files.list: "),
+        "and how a step is written"
+    );
+    // The approval is used, and nothing further can be made with it.
+    let port = builds.port();
+    assert!(refused(&port).await.contains("already been used"));
+    builds.made_ready().await;
+
+    let whole = json!({
+        "name": "Count my invoices",
+        "when": "every weekday at 9:00",
+        "steps": [
+            { "do": "files.list", "id": "list", "folder": folder("Invoices") },
+            { "ask": "There are {list.count} files. Is that right?" },
+            { "do": "notify.show", "title": "Invoices", "text": "{list.count}" },
+        ],
+    });
+    // Nobody has to copy a long name to fill the one workflow there is, and
+    // one that was copied wrong is still about it.
+    let wrong = WorkflowId::from("art-0-0");
+    let BuilderAnswer::Applied { view: filled, .. } = port.ask(change(Some(&wrong), &whole)).await
+    else {
+        panic!("one call fills it");
+    };
+    assert_eq!(filled.id, view.id);
+    assert_eq!(filled.definition.title, "Count my invoices");
+    assert_eq!(filled.definition.steps.len(), 3);
+    assert!(filled.report.is_ready(), "{:?}", filled.report.findings);
+    assert!(!filled.on, "building it turns nothing on");
+    // The same call once more does not put every step in twice.
+    let again = port.ask(change(None, &whole)).await;
+    assert!(matches!(again, BuilderAnswer::Refused(_)), "{again:?}");
+    assert_eq!(fixture.open(&view.id).await.hash, filled.hash);
+
+    let _ = fixture.plans_told();
+    writing.ended(true);
+    let ended = PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply: BuildReply::Ended,
+    };
+    assert_eq!(told_next(&fixture).await, ended);
+    assert_eq!(all(&port).await.len(), 1);
+    fixture.desk.stop().await;
+}
+
+#[tokio::test]
+async fn a_reply_that_fills_nothing_leaves_carry_on_and_that_goes_on_with_the_same_one() {
+    let fixture = Fixture::new();
+    let (builds, writing, view) = filling(&fixture).await;
+    let mistake = change(None, &json!({ "steps": [{ "do": "files.count" }] }));
+    let BuilderAnswer::Refused(refused) = builds.port().ask(mistake).await else {
+        panic!("there is no such action");
+    };
+    assert_eq!(refused.wrong.len(), 1);
+    let _ = fixture.plans_told();
+    writing.ended(true);
+    let built = |reply| PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply,
+    };
+    assert_eq!(told_next(&fixture).await, built(BuildReply::BrokeOff));
+
+    let carried = turn(&fixture, BUILD_IT);
+    let writing = carried.writing().await;
+    carried.made_ready().await;
+    assert!(carried.facts().await.fills());
+    let step = json!({ "steps": [{ "do": "chat.say", "text": "Hello" }] });
+    let answer = carried.port().ask(change(None, &step)).await;
+    assert!(
+        matches!(&answer, BuilderAnswer::Applied { view: now, .. } if now.id == view.id),
+        "{answer:?}"
+    );
+    assert_eq!(all(&carried.port()).await.len(), 1);
+    writing.ended(true);
+    fixture.builders.stop().await;
+    let told = fixture.plans_told();
+    assert_eq!(told.last().unwrap().1, built(BuildReply::Ended));
+    fixture.desk.stop().await;
+}
+
+/// Only the message a press on **Build it** sends makes a workflow, and a plan
+/// whose first line can be no name is not left without one.
+#[tokio::test]
+async fn sovra_makes_a_workflow_for_a_press_alone_and_has_a_name_for_it() {
+    let fixture = Fixture::new();
+    let lines = ["Use sk-live-4f9a8b7c6d5e4f3a2b1c", "Look", "Tell you"].map(str::to_owned);
+    let secret = BuilderRequest::Plan(Plan::checked(&lines, &[]).unwrap());
+    let port = fixture.port(CHAT);
+    let BuilderAnswer::PlanNoted { plan } = port.ask(secret).await else {
+        panic!("noted");
+    };
+    // The same words typed before the press, and another message after it.
+    turn(&fixture, BUILD_IT).made_ready().await;
+    fixture.press_build(CHAT, &plan).await;
+    turn(&fixture, "What is the weather?").made_ready().await;
+    assert_eq!(all(&port).await.len(), 0);
+
+    turn(&fixture, BUILD_IT).made_ready().await;
+    let made = all(&port).await;
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title, "New workflow");
+    fixture.desk.stop().await;
+}
+
+/// "In this workflow, also …": the person looks at one, and the helper is told
+/// which, with its steps. It has to ask for nothing first.
+#[tokio::test]
+async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
+    let fixture = Fixture::new();
+    let (port, view) = made(&fixture).await;
+    let first = add(0, list(text(&folder("Invoices"))));
+    port.ask(edit(&view, &[first])).await;
+    let skills = SkillCatalog::default();
+    let writes = |chat: &str, beside: Option<&WorkflowId>| {
+        let context = ConversationContext::default().beside_workflow(beside);
+        fixture
+            .builders
+            .for_turn(chat, &skills, false, "add a step", Some(&context))
+            .unwrap()
+    };
+    let step = json!({ "do": "chat.say", "text": "{list.count}" });
+    let own = workflow_chat_id(&view.id);
+    for (chat, beside, has_guide) in [
+        ("chat-9", Some(&view.id), true),
+        (own.as_str(), None, true),
+        (CHAT, None, false),
+    ] {
+        let turn = writes(chat, beside);
+        let facts = turn.facts().await;
+        assert!(!facts.only_workflows(), "any other question can be asked");
+        assert_eq!(facts.guide.is_some(), has_guide, "{chat}");
+        let named: Vec<_> = [&facts.open, &facts.belongs_to, &facts.made_here]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(named.len(), 1, "{chat}");
+        assert_eq!(named[0].id, view.id);
+        assert_eq!(named[0].is.as_ref().unwrap().steps[0]["id"], "list");
+        // Before the list its number is not known.
+        let too_early = change(None, &json!({ "steps": step, "before": "list" }));
+        let answer = turn.port().ask(too_early).await;
+        assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+        let answer = turn
+            .port()
+            .ask(change(None, &json!({ "steps": step })))
+            .await;
+        assert!(
+            matches!(&answer, BuilderAnswer::Applied { view: now, .. } if now.id == view.id),
+            "{answer:?}"
+        );
+        let read = BuilderRequest::Read { workflow: None };
+        let BuilderAnswer::Read { easy, .. } = turn.port().ask(read).await else {
+            panic!("read");
+        };
+        assert_eq!(easy.steps[0]["id"], "list");
+    }
+
+    // With nothing beside the chat, and with two, the helper has to say which.
+    let nothing = writes("chat-9", None);
+    assert_eq!(nothing.facts().await, TurnFacts::default());
+    let DeskEvent::Created { view: another, .. } = fixture
+        .person(DeskCommand::CreateDraft {
+            request_id: 1,
+            title: "Say hello".into(),
+            description: String::new(),
+            by: Proposer::Person,
+        })
+        .await
+    else {
+        panic!("the person makes a workflow");
+    };
+    for turn in [nothing, writes(CHAT, Some(&another.id))] {
+        let call = change(None, &json!({ "steps": step }));
+        let BuilderAnswer::Refused(refused) = turn.port().ask(call).await else {
+            panic!("it is not guessed");
+        };
+        assert!(refused.reasons[0].contains("\"workflow\""), "{refused:?}");
+        assert!(refused.fix.unwrap().contains("workflow_list"));
+    }
     fixture.desk.stop().await;
 }
 
@@ -559,6 +788,8 @@ async fn where_the_latest_plan_stands_is_known_while_it_is_built_and_after() {
         Some(PlanStanding::Built { workflow, reply })
     };
     assert_eq!(known(&first), built(BuildReply::Going));
+    let step = act("hello", "chat.say", &[("text", text("Hello"))]);
+    builds.port().ask(edit(&view, &[add(0, step)])).await;
     writing.ended(true);
     assert_eq!(known(&first), built(BuildReply::Ended));
     // Of an older plan its own card says what became of it.
@@ -625,7 +856,7 @@ async fn a_change_in_a_later_reply_takes_a_broken_off_build_up_again() {
     );
     let writing = typed.writing().await;
     while fixture.events.try_recv().is_ok() {}
-    typed.port().ask(edit(&view, vec![add(0, tell())])).await;
+    typed.port().ask(edit(&view, &[add(0, tell())])).await;
     let built = |reply| PlanStanding::Built {
         workflow: view.id.clone(),
         reply,
@@ -905,7 +1136,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
     let BuilderAnswer::Applied { view, widened } = turn
         .ask(edit(
             &view,
-            vec![
+            &[
                 Edit::SetWhen {
                     when: When::AtATime {
                         cadence: StartTime::Weekdays { hour: 9, minute: 0 },
@@ -935,8 +1166,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
 
     // A step that cannot be undone, with no question before it: refused in
     // the engine's words, with the fix, and nothing is changed.
-    let BuilderAnswer::Refused(refused) = turn.ask(edit(&view, vec![add(2, replace())])).await
-    else {
+    let BuilderAnswer::Refused(refused) = turn.ask(edit(&view, &[add(2, replace())])).await else {
         panic!("a step that cannot be undone needs its question");
     };
     assert_eq!(refused.edit, None, "the result is what was refused");
@@ -952,7 +1182,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
 
     // The fix, as the reason said: the question and the step together.
     let BuilderAnswer::Applied { view, .. } = turn
-        .ask(edit(&view, vec![add(2, ask_first()), add(3, replace())]))
+        .ask(edit(&view, &[add(2, ask_first()), add(3, replace())]))
         .await
     else {
         panic!("the question and the step are accepted together");
@@ -996,7 +1226,7 @@ async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
 
     // In a new step.
     let BuilderAnswer::Refused(refused) = turn
-        .ask(edit(&view, vec![add(0, list(text("Invoices")))]))
+        .ask(edit(&view, &[add(0, list(text("Invoices")))]))
         .await
     else {
         panic!("a folder that is not a full location is refused");
@@ -1023,7 +1253,7 @@ async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
     let ask = Input::Blank {
         ask: "Which folder holds your invoices?".into(),
     };
-    let BuilderAnswer::Applied { view, .. } = turn.ask(edit(&view, vec![add(0, list(ask))])).await
+    let BuilderAnswer::Applied { view, .. } = turn.ask(edit(&view, &[add(0, list(ask))])).await
     else {
         panic!("a blank is accepted");
     };
@@ -1041,8 +1271,7 @@ async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
         input: "folder".into(),
         give: text(location),
     };
-    let BuilderAnswer::Refused(refused) = turn.ask(edit(&view, vec![fill("Invoices")])).await
-    else {
+    let BuilderAnswer::Refused(refused) = turn.ask(edit(&view, &[fill("Invoices")])).await else {
         panic!("a bare name is refused for a step that is already there");
     };
     assert!(refused.reasons[0].ends_with(&format!("{why}.")));
@@ -1052,17 +1281,17 @@ async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
         "nothing changed"
     );
     let BuilderAnswer::Applied { view, .. } =
-        turn.ask(edit(&view, vec![fill(&folder("Invoices"))])).await
+        turn.ask(edit(&view, &[fill(&folder("Invoices"))])).await
     else {
         panic!("the full location the person named is taken");
     };
     assert!(view.report.is_ready());
 
     // A workflow that is not there is said plainly.
-    let nowhere = BuilderRequest::Edit {
-        workflow: WorkflowId::from("art-0-0"),
-        edits: vec![fill("Invoices")],
-    };
+    let nowhere = change(
+        Some(&WorkflowId::from("art-0-0")),
+        &json!({ "edits": [fill("Invoices")] }),
+    );
     assert!(matches!(
         turn.ask(nowhere).await,
         BuilderAnswer::Failed { .. }
@@ -1116,7 +1345,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     let turn = fixture.person_writes();
     let widening = || add(1, tell_plainly());
     let BuilderAnswer::WaitingForPerson { view: waiting } =
-        turn.ask(edit(&on, vec![widening()])).await
+        turn.ask(edit(&on, &[widening()])).await
     else {
         panic!("a widening change to a workflow that is on waits");
     };
@@ -1138,11 +1367,11 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     // the most that may wait it is refused. The workflow never changes.
     for _ in 1..MAX_PROPOSALS {
         assert!(matches!(
-            turn.ask(edit(&on, vec![widening()])).await,
+            turn.ask(edit(&on, &[widening()])).await,
             BuilderAnswer::WaitingForPerson { .. }
         ));
     }
-    let BuilderAnswer::Refused(refused) = turn.ask(edit(&on, vec![widening()])).await else {
+    let BuilderAnswer::Refused(refused) = turn.ask(edit(&on, &[widening()])).await else {
         panic!("no more may wait");
     };
     assert!(refused.reasons[0].contains("already waiting"));
@@ -1153,7 +1382,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
         title: Some("Greet me".into()),
         description: None,
     };
-    let BuilderAnswer::Applied { view, widened } = turn.ask(edit(&on, vec![rename])).await else {
+    let BuilderAnswer::Applied { view, widened } = turn.ask(edit(&on, &[rename])).await else {
         panic!("a harmless change is made");
     };
     assert_eq!(widened, Vec::new());

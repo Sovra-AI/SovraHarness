@@ -14,11 +14,11 @@ use serde::de::DeserializeOwned;
 use super::{MAX_ACTIONS_NAMED, MAX_ACTIONS_SHOWN};
 use crate::Timestamp;
 use crate::workflows::{
-    ActionCatalogue, ActionName, AskKind, AskStep, Budgets, CallTest, ClockTime, Comparison,
-    DoStep, Edit, EditorOnly, EffectClass, FieldKind, FormField, IfStep, Input, Limits, OnExpiry,
-    Overlap, Part, PickableAction, Place, PlaceKind, Reference, SequenceRef, Slot, StartDay,
-    StartTime, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep, When, Who,
-    in_quotes,
+    ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Budgets, CallTest, ClockTime,
+    Comparison, DoStep, Edit, EditorOnly, EffectClass, FieldKind, FormField, IfStep, Input, Limits,
+    OnExpiry, Overlap, Part, PickableAction, Place, PlaceKind, Reference, SequenceRef, Slot,
+    StartDay, StartTime, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep,
+    When, Who, in_quotes,
 };
 
 /// One kind of thing, with what it means and exactly how it is saved.
@@ -723,8 +723,7 @@ pub(super) fn plain_value(value: &Value) -> String {
     }
 }
 
-fn action_guide(pick: &PickableAction, catalogue: &ActionCatalogue) -> Option<ActionGuide> {
-    let spec = catalogue.get(&ActionName::from(pick.action.name()))?;
+fn action_guide(pick: &PickableAction, spec: &ActionSpec) -> ActionGuide {
     let stricter = spec
         .stricter
         .iter()
@@ -757,7 +756,7 @@ fn action_guide(pick: &PickableAction, catalogue: &ActionCatalogue) -> Option<Ac
             place: input.place.map(place_words),
         })
         .collect();
-    Some(ActionGuide {
+    ActionGuide {
         name: spec.name.as_str().to_owned(),
         title: pick.title.to_owned(),
         description: pick.description.to_owned(),
@@ -771,29 +770,30 @@ fn action_guide(pick: &PickableAction, catalogue: &ActionCatalogue) -> Option<Ac
             .keys()
             .filter_map(|field| Some((field.clone(), pick.action.output_label(field)?.words())))
             .collect(),
-    })
+    }
 }
 
-/// Everything a workflow can be built from: the kinds of step and edit with
-/// their exact saved forms, and the actions a person may pick.
+/// The actions a guide describes, and what is said of those it has no room
+/// for.
 ///
 /// `find` keeps only the actions whose name, title or description holds it,
-/// whatever its capitals. At most [`MAX_ACTIONS_SHOWN`] actions are described
-/// in full; the next [`MAX_ACTIONS_NAMED`] are named, and the rest counted.
-pub fn guide(
-    catalogue: &ActionCatalogue,
-    pickable: &[PickableAction],
+/// whatever its capitals. At most [`MAX_ACTIONS_SHOWN`] are described; the
+/// next [`MAX_ACTIONS_NAMED`] are named, and the rest counted.
+pub(super) fn chosen<'a>(
+    catalogue: &'a ActionCatalogue,
+    pickable: &'a [PickableAction],
     find: Option<&str>,
-) -> Guide {
+) -> (Vec<(&'a PickableAction, &'a ActionSpec)>, Option<String>) {
     // An empty term finds everything.
     let wanted = crate::text_search::Needle::new(find.unwrap_or_default());
-    let matching: Vec<ActionGuide> = pickable
+    let mut matching: Vec<(&PickableAction, &ActionSpec)> = pickable
         .iter()
-        .filter_map(|pick| action_guide(pick, catalogue))
-        .filter(|action| {
-            [&action.name, &action.title, &action.description]
+        .filter_map(|pick| {
+            let spec = catalogue.get(&ActionName::from(pick.action.name()))?;
+            [spec.name.as_str(), pick.title, pick.description]
                 .into_iter()
                 .any(|words| wanted.found_in(words))
+                .then_some((pick, spec))
         })
         .collect();
     let more = matching.len().saturating_sub(MAX_ACTIONS_SHOWN);
@@ -802,7 +802,7 @@ pub fn guide(
             .iter()
             .skip(MAX_ACTIONS_SHOWN)
             .take(MAX_ACTIONS_NAMED)
-            .map(|action| action.name.as_str())
+            .map(|(_, spec)| spec.name.as_str())
             .collect();
         let unnamed = more.saturating_sub(named.len());
         let rest = if unnamed == 0 {
@@ -816,6 +816,18 @@ pub fn guide(
             named.join(", ")
         )
     });
+    matching.truncate(MAX_ACTIONS_SHOWN);
+    (matching, more_actions)
+}
+
+/// Everything a workflow can be built from: the kinds of step and edit with
+/// their exact saved forms, and the actions a person may pick.
+pub fn guide(
+    catalogue: &ActionCatalogue,
+    pickable: &[PickableAction],
+    find: Option<&str>,
+) -> Guide {
+    let (shown, more_actions) = chosen(catalogue, pickable, find);
     Guide {
         how: HOW,
         steps: kinds(step_examples(), step_means),
@@ -831,7 +843,10 @@ pub fn guide(
         when_nobody_answers: kinds(expiry_examples(), expiry_means),
         waits: kinds(wait_examples(), wait_means),
         edits: kinds(edit_examples(), edit_means),
-        actions: matching.into_iter().take(MAX_ACTIONS_SHOWN).collect(),
+        actions: shown
+            .into_iter()
+            .map(|(pick, spec)| action_guide(pick, spec))
+            .collect(),
         more_actions,
     }
 }

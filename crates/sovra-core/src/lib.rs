@@ -210,8 +210,8 @@ pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_
 pub use status::RuntimeStatus;
 pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
-    TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_text_tool_call,
-    text_tool_call_start,
+    TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_loose_tool_call,
+    split_text_tool_call, text_tool_call_start,
 };
 pub use web_search::{
     EngineOutcome, MAX_FUSED_HITS, QueryOutcome, RankedSearch, SearchHit, WEB_SEARCH_AGENT_ID,

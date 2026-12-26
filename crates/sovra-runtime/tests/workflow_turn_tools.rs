@@ -18,8 +18,8 @@ use sovra_core::workflow_builder::{AssumptionAnswer, BUILD_IT, PlanCommand, Plan
 use sovra_core::{Command, Event};
 
 use crate::http::Request;
-use crate::workflow_chat_tools::{Chat, Says, TOOLS, edits, offered_in, top};
-use crate::workflow_plan_card::{Window, create, plan, read_by_the_model, say_step};
+use crate::workflow_chat_tools::{Chat, FILLING, Says, TOOLS, change, offered_in};
+use crate::workflow_plan_card::{Window, create, plan, read_by_the_model};
 
 const CHAT: &str = "chat-1";
 const COMMAND: &str = "run_terminal_command";
@@ -145,11 +145,12 @@ async fn a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_
 }
 
 #[tokio::test]
-async fn an_ai_that_only_talks_is_first_shown_what_a_workflow_can_do() {
+async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
     let (chat, _folder) = beside_a_folder().await;
-    let told = chat
-        .person_says(
-            CHAT,
+    let mut window = Window::new(20);
+    window
+        .says(
+            &chat,
             "/workflows Count my invoices, and ask me whether the number is right",
             vec![
                 Says::Words("There are 12 files. Is that right?"),
@@ -158,18 +159,24 @@ async fn an_ai_that_only_talks_is_first_shown_what_a_workflow_can_do() {
             ],
         )
         .await;
-    // Sovra made the call. The model went on from its answer.
-    assert_eq!(told.len(), 2, "{told:?}");
-    assert_eq!(told[0]["result"], "actions");
-    assert_eq!(told[1]["result"], "plan_noted");
+    // What a workflow can do was in front of it, and Sovra asked again. The
+    // person sees the plan and nothing of what came before it.
+    let asked = chat.requests();
+    assert_eq!(asked.len(), 3);
+    assert!(read_by_the_model(&asked[0]).contains("What a workflow can do:"));
+    assert!(read_by_the_model(&asked[1]).contains("nobody has seen a plan yet"));
+    assert!(!read_by_the_model(&asked[2]).contains("12 files"));
+    assert_eq!(window.cards().len(), 1);
+    assert_eq!(read_last(&window), "The plan is on the card.");
     assert!(
-        chat.requests()[1..]
+        window
+            .state
+            .messages
             .iter()
-            .all(|request| !read_by_the_model(request).contains("12 files")),
-        "what it said in place of looking is gone"
+            .all(|message| !message.text.contains("12 files"))
     );
 
-    // After that it may ask. Only the opening is made up for, and nothing was
+    // It may ask the person something in place of a plan, also then. Nothing was
     // approved or made by it.
     let before = chat.requests().len();
     let told = chat
@@ -182,8 +189,7 @@ async fn an_ai_that_only_talks_is_first_shown_what_a_workflow_can_do() {
             ],
         )
         .await;
-    assert_eq!(told.len(), 1);
-    assert_eq!(told[0]["result"], "actions");
+    assert!(told.is_empty(), "{told:?}");
     assert_eq!(asked_since(&chat, before).len(), 2);
     assert_eq!(chat.workflows().await, Vec::new());
 
@@ -215,12 +221,16 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
         .await;
     assert_eq!(approved.standing, PlanStanding::Approved);
 
-    // The press on Build it. It breaks off after the first step.
+    // The press on Build it. Sovra has made the workflow, and the helper has
+    // what fills it: no tool to make another or to plan again. It breaks off
+    // after the first step.
+    let filling: BTreeSet<String> = FILLING.map(str::to_owned).into();
     let before = chat.requests().len();
     *chat.script.lock().unwrap() = [
         look(),
-        create("Count my invoices"),
-        edits(json!([{"add_step": {"at": top(0), "step": say_step("one", "Counting")}}])),
+        create("Another one"),
+        plan(),
+        change(json!({ "steps": [{ "do": "chat.say", "text": "Counting" }] })),
         Says::Fails,
     ]
     .into();
@@ -237,8 +247,10 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     chat.event(|event| matches!(event, Event::AgentError { .. }))
         .await;
     let asked = asked_since(&chat, before);
-    assert_eq!(asked.len(), 4);
-    assert!(asked.iter().all(|request| offered_in(request) == the_six()));
+    assert_eq!(asked.len(), 5);
+    assert!(asked.iter().all(|request| offered_in(request) == filling));
+    let rows = chat.workflows().await;
+    assert_eq!((rows.len(), rows[0].steps), (1, Some(1)), "{rows:?}");
 
     // And the press on Carry on. A reply in words is left as it is: this is
     // not a message that asks for a plan.
@@ -249,7 +261,7 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     assert!(told.is_empty(), "{told:?}");
     let asked = asked_since(&chat, before);
     assert_eq!(asked.len(), 1);
-    assert_eq!(offered_in(&asked[0]), the_six());
+    assert_eq!(offered_in(&asked[0]), filling);
     assert_eq!(chat.workflows().await.len(), 1);
 
     // The next message is an ordinary one again.
@@ -352,7 +364,14 @@ async fn a_reply_with_neither_a_plan_nor_a_question_says_that_there_is_no_plan()
                              different, or start a new chat for something else.";
     let (chat, _folder) = beside_a_folder().await;
     let mut window = Window::new(25);
-    let says = |words| vec![actions(), Says::Words(words)];
+    // It is asked once more when it says that, and says it again.
+    let says = |words: &'static str| {
+        let mut script = vec![actions(), Says::Words(words)];
+        if !words.ends_with('?') {
+            script.push(Says::Words(words));
+        }
+        script
+    };
     let asked = "/workflows Count my invoices";
     window.says(&chat, asked, says("I can count them.")).await;
     assert_eq!(

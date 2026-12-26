@@ -22,13 +22,37 @@ use adk_core::{
 use futures::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 use sovra_core::code::text_calls::{self, Given, OfferedTool};
-use sovra_core::{TextToolCall, may_be_text_tool_call, split_text_tool_call, text_tool_call_start};
+use sovra_core::{
+    TextToolCall, may_be_text_tool_call, split_loose_tool_call, split_text_tool_call,
+    text_tool_call_start,
+};
 
 /// Which rule decides what is a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rule {
     Chat,
+    /// A turn of the chat with the workflow tools alone ([`only_careful`]).
+    Workflows,
     Code,
+}
+
+/// The one part of a workflow call that no other has.
+const KNOWN_BY: [(&str, &str); 3] = [
+    ("lines", crate::workflows::PLAN),
+    ("steps", crate::workflows::EDIT),
+    ("edits", crate::workflows::EDIT),
+];
+/// A reply on such a turn is a call, a question or a few sentences. One that is
+/// longer goes on without end: seen live with qwen2.5-coder:7b.
+const MAX_REPLY_BYTES: usize = 24_000;
+const WITHOUT_END: &str = "This reply went on without end, so Sovra stopped it.";
+
+/// Whether every tool offered checks the whole of a call before anything is done,
+/// so that a call can be read more forgivingly.
+fn only_careful(tools: &[OfferedTool]) -> bool {
+    tools
+        .iter()
+        .all(|tool| crate::workflows::TOOL_NAMES.contains(&tool.name.as_str()))
 }
 
 pub(crate) struct TextToolCalls {
@@ -191,7 +215,7 @@ impl Llm for TextToolCalls {
             .map(|(name, declaration)| OfferedTool {
                 name: name.clone(),
                 arguments: match self.rule {
-                    Rule::Chat => None,
+                    Rule::Chat | Rule::Workflows => None,
                     Rule::Code => declaration.get("parameters").cloned(),
                 },
             })
@@ -205,13 +229,17 @@ impl Llm for TextToolCalls {
                     .insert(AS_WRITTEN.to_owned(), Value::Bool(true));
                 given(&request.contents)
             }
-            Rule::Code | Rule::Chat => Given::default(),
+            Rule::Code | Rule::Chat | Rule::Workflows => Given::default(),
         };
         let inner = self.inner.generate_content(request, stream).await?;
         if tools.is_empty() {
             return Ok(inner);
         }
-        let state = State::new(inner, tools, given, self.rule);
+        let rule = match self.rule {
+            Rule::Chat if only_careful(&tools) => Rule::Workflows,
+            rule => rule,
+        };
+        let state = State::new(inner, tools, given, rule);
         Ok(Box::pin(stream::unfold(state, |mut state| async move {
             loop {
                 if let Some(item) = state.out.pop_front() {
@@ -308,6 +336,13 @@ impl State {
                         self.flush();
                     }
                 }
+                Rule::Workflows => {
+                    if tail.len() > MAX_REPLY_BYTES {
+                        self.stop();
+                    } else {
+                        self.still_writing();
+                    }
+                }
                 Rule::Code => {
                     // What is left of an oversized call is a file's text: a line of it
                     // must never be taken for a call of its own.
@@ -323,18 +358,33 @@ impl State {
         }
         let start = match self.rule {
             Rule::Chat => text_tool_call_start(&self.text, self.forwarded),
+            // What a call looks like is seen best when all of the reply is there.
+            Rule::Workflows => (!self.text.is_empty()).then_some(0),
             Rule::Code => text_calls::call_start(&self.text, self.forwarded),
         };
         if let Some(start) = start {
             self.hold_from = Some(start);
             self.held.push(chunk);
-            if self.rule == Rule::Code {
+            if self.rule != Rule::Chat {
                 self.still_writing();
             }
         } else {
             self.out.push_back(Ok(chunk));
             self.forwarded = self.text.len();
         }
+    }
+
+    /// Reads no more of the reply.
+    fn stop(&mut self) {
+        self.held.clear();
+        self.hold_from = None;
+        self.done = true;
+        self.out.push_back(Ok(LlmResponse {
+            content: Some(Content::new("model").with_text(WITHOUT_END)),
+            finish_reason: Some(FinishReason::MaxTokens),
+            turn_complete: true,
+            ..LlmResponse::default()
+        }));
     }
 
     /// Writing out a whole file takes a small model minutes, all of it held back. An
@@ -349,9 +399,15 @@ impl State {
 
     /// The calls the finished reply holds from `hold_from` on, and where they begin.
     fn written_calls(&self, hold_from: usize) -> Option<(usize, Vec<TextToolCall>)> {
+        let offered: Vec<&str> = self.tools.iter().map(|tool| tool.name.as_str()).collect();
         match self.rule {
+            // A reply that ran out of room may have lost steps of the workflow.
+            Rule::Workflows if self.troubled || self.finish == Some(FinishReason::MaxTokens) => {
+                None
+            }
+            Rule::Workflows => split_loose_tool_call(&self.text, &offered, &KNOWN_BY)
+                .map(|(lead_in, call)| (lead_in, vec![call])),
             Rule::Chat => {
-                let offered: Vec<&str> = self.tools.iter().map(|tool| tool.name.as_str()).collect();
                 // The call may start a blank line earlier than the held text; only
                 // whitespace may separate it from what was already shown.
                 split_text_tool_call(&self.text, &offered)
@@ -461,6 +517,20 @@ fn content_complete(chunk: &LlmResponse) -> bool {
             .and_then(|metadata| metadata.get("content_complete"))
             .and_then(Value::as_bool)
             == Some(true)
+}
+
+/// All that a reply in these pieces says.
+pub(crate) fn whole_text(chunks: &[LlmResponse]) -> String {
+    let mut text = String::new();
+    for chunk in chunks {
+        if let Some(content) = &chunk.content {
+            if content_complete(chunk) {
+                text.clear();
+            }
+            text.push_str(&text_of(content));
+        }
+    }
+    text
 }
 
 fn text_of(content: &Content) -> String {
@@ -582,6 +652,59 @@ mod tests {
         }));
         let out = drain(&llm, &["WebSearchAgent"]);
         assert_eq!(out.len(), 4, "nothing may be buffered");
+    }
+
+    /// Its tools check the whole of a call before they do anything.
+    #[test]
+    fn a_turn_with_the_workflow_tools_alone_reads_a_call_that_is_not_quite_one() {
+        let plan = "{\"name\":\"workflow_plan\",\"arguments\":{\"lines\":[\"One\",\"Two\"]}";
+        let args = json!({ "lines": ["One", "Two"] });
+        for chunks in [
+            vec![
+                "{\"name\":\"workflow_plan\",",
+                "\"arguments\":{\"lines\":[\"One\",\"Two\"]}",
+            ],
+            vec!["{\"lines\":[\"One\",", "\"Two\"]}", "\n\nShall I build it?"],
+        ] {
+            let llm = TextToolCalls::wrap(Arc::new(Scripted { chunks }));
+            let out = drain(&llm, &["workflow_plan", "workflow_edit"]);
+            assert_eq!(calls(&out), [("workflow_plan", &args)]);
+            assert!(
+                !out.iter()
+                    .flat_map(chunk_parts)
+                    .any(|part| matches!(part, Part::Text { .. }))
+            );
+        }
+        // With any other tool there, a call has to be a whole one.
+        let llm = TextToolCalls::wrap(Arc::new(Scripted { chunks: vec![plan] }));
+        assert!(calls(&drain(&llm, &["workflow_plan", "run_terminal_command"])).is_empty());
+
+        // One that ran out of room may have lost some of its lines.
+        let llm = TextToolCalls::wrap(Arc::new(Ends {
+            text: plan.to_owned(),
+            finish: Some(FinishReason::MaxTokens),
+        }));
+        assert!(calls(&drain(&llm, &["workflow_plan"])).is_empty());
+
+        let llm = TextToolCalls::wrap(Arc::new(Scripted {
+            chunks: vec!["Which ", "folder?"],
+        }));
+        assert_eq!(
+            whole_text(&drain(&llm, &["workflow_plan"])),
+            "Which folder?"
+        );
+    }
+
+    /// Seen live with qwen2.5-coder:7b: a reply that never came to an end.
+    #[test]
+    fn a_reply_without_end_is_stopped() {
+        let more = "and then again ".repeat(400);
+        let llm = TextToolCalls::wrap(Arc::new(Scripted {
+            chunks: vec![more.leak(); 50],
+        }));
+        let out = drain(&llm, &["workflow_plan"]);
+        assert_eq!(whole_text(&out), WITHOUT_END);
+        assert!(out.last().unwrap().turn_complete);
     }
 
     #[test]

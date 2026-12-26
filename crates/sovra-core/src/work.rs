@@ -193,6 +193,21 @@ pub struct WorkActivity {
     /// Milliseconds from the start of the turn to the latest change.
     #[serde(default)]
     pub elapsed_ms: u64,
+    /// Calls that were turned down with the way to put them right. Their steps
+    /// still run: the model is expected to call again, and what is written in
+    /// red while it does looks like a fault. Kept only while the turn runs.
+    #[serde(skip)]
+    pub mending: Vec<Mending>,
+}
+
+/// A call that was turned down and is expected to be made again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mending {
+    /// Its step.
+    id: String,
+    tool: String,
+    helper: String,
+    at_ms: u64,
 }
 
 #[expect(
@@ -232,6 +247,12 @@ impl WorkActivity {
             return;
         }
         self.elapsed_ms = self.elapsed_ms.max(call.at_ms);
+        // The same tool again goes on with the step that was turned down.
+        let before = self
+            .mending
+            .iter()
+            .position(|mending| mending.tool == call.tool && mending.helper == call.helper)
+            .map(|index| self.mending.remove(index).id);
         let (kind, label, target) = if let Some(name) = call.asks_helper {
             // One lane per request, not per helper: the same helper asked two
             // things at once shows as two lanes working side by side.
@@ -261,6 +282,13 @@ impl WorkActivity {
             lane.steps = lane.steps.saturating_add(1);
             lane.doing = Some(label.clone());
         }
+        let goes_on = before.and_then(|id| self.steps.iter_mut().find(|step| step.id == id));
+        if let Some(step) = goes_on {
+            call.id.clone_into(&mut step.id);
+            step.label = label;
+            self.refresh_status();
+            return;
+        }
         self.steps.push(WorkStep {
             id: call.id.to_owned(),
             helper: call.helper.to_owned(),
@@ -272,6 +300,24 @@ impl WorkActivity {
             finished_ms: None,
         });
         self.trim();
+        self.refresh_status();
+    }
+
+    /// The call of a step was turned down, and the model was told how to put it
+    /// right. The step goes on with the next call of the same `tool`. When the
+    /// turn ends without one that worked, it did not work.
+    pub fn turned_down(&mut self, id: &str, tool: &str, at_ms: u64) {
+        let step = self.running().find(|step| step.id == id);
+        let Some(helper) = step.map(|step| step.helper.clone()) else {
+            return;
+        };
+        self.elapsed_ms = self.elapsed_ms.max(at_ms);
+        self.mending.push(Mending {
+            id: id.to_owned(),
+            tool: tool.to_owned(),
+            helper,
+            at_ms,
+        });
         self.refresh_status();
     }
 
@@ -313,6 +359,9 @@ impl WorkActivity {
     /// succeeded, cut off when it stopped early.
     pub fn finish(&mut self, ok: bool, at_ms: u64) {
         self.elapsed_ms = self.elapsed_ms.max(at_ms);
+        for mending in std::mem::take(&mut self.mending) {
+            self.finish_step(&mending.id, false, mending.at_ms);
+        }
         for step in &mut self.steps {
             if step.state == StepState::Running {
                 step.state = settled(ok);
@@ -456,7 +505,12 @@ impl WorkActivity {
     }
 
     fn refresh_status(&mut self) {
-        let running: Vec<&WorkStep> = self.running().collect();
+        // One that waits to be put right is not work under way beside another.
+        let waits = |step: &WorkStep| self.mending.iter().any(|mending| mending.id == step.id);
+        let mut running: Vec<&WorkStep> = self.running().filter(|step| !waits(step)).collect();
+        if running.is_empty() {
+            running.extend(self.running().last());
+        }
         self.status = match running.as_slice() {
             [] => "Working out what to do next…".to_owned(),
             [only] => trailing_ellipsis(&only.label),
@@ -878,6 +932,62 @@ mod tests {
         activity.finish_step("c1", true, 120);
         activity.finish_step("missing", false, 130);
         assert_eq!(activity, finished);
+    }
+
+    /// A small AI writes a call wrong, is told what to write, and writes it
+    /// again. Six lines in red for that say that Sovra is broken, when the
+    /// workflow is made in the end.
+    #[test]
+    fn a_call_that_is_put_right_is_one_step_and_never_in_red() {
+        let args = json!({ "steps": [] });
+        let states = |work: &WorkActivity| -> Vec<(String, StepState)> {
+            work.steps
+                .iter()
+                .map(|step| (step.label.clone(), step.state))
+                .collect()
+        };
+        let changing = |state| ("Changing a workflow".to_owned(), state);
+
+        let mut work = WorkActivity::default();
+        work.start(call("c1", "workflow_edit", &args, 10));
+        work.turned_down("c1", "workflow_edit", 20);
+        assert_eq!(states(&work), [changing(StepState::Running)]);
+        assert_eq!(work.failed_steps(), 0);
+        // What it looks up meanwhile is a step of its own, and the one that is
+        // named.
+        work.start(call("c2", "workflow_actions", &json!({}), 30));
+        assert!(!work.status.contains("at once"), "{}", work.status);
+        work.finish_step("c2", true, 40);
+        work.start(call("c3", "workflow_edit", &args, 50));
+        work.turned_down("c3", "workflow_edit", 60);
+        work.start(call("c4", "workflow_edit", &args, 70));
+        work.finish_step("c4", true, 90);
+        assert_eq!(work.steps.len(), 2);
+        assert_eq!(states(&work)[0], changing(StepState::Done));
+        assert_eq!(work.steps[0].duration_ms(), Some(80));
+        work.finish(true, 100);
+        assert_eq!(work.summary(), "Worked through 2 steps");
+        assert!(work.planned_or_built_a_workflow());
+    }
+
+    #[test]
+    fn a_call_that_is_never_put_right_did_not_work() {
+        for ok in [true, false] {
+            let mut work = WorkActivity::default();
+            work.start(call("c1", "workflow_edit", &json!({}), 10));
+            work.turned_down("c1", "workflow_edit", 20);
+            // Another tool of the same kind does not put it right.
+            work.start(call("c2", "workflow_read", &json!({}), 30));
+            work.finish_step("c2", true, 40);
+            // Nothing of this is saved with the chat or sent to a phone.
+            let saved = json!(work);
+            assert!(!saved.to_string().contains("mending"), "{saved}");
+            work.finish(ok, 50);
+            assert_eq!(work.steps[0].state, StepState::Failed);
+            assert_eq!(work.steps[0].duration_ms(), Some(10));
+            assert_eq!((work.failed_steps(), work.cut_off_steps()), (1, 0));
+            assert!(!work.planned_or_built_a_workflow());
+        }
     }
 
     #[test]

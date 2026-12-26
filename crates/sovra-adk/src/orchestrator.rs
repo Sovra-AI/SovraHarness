@@ -19,6 +19,7 @@ use sovra_core::{
 };
 
 use crate::Error;
+use crate::asked_again::AskedAgain;
 use crate::capabilities::{self, CapabilityProvider};
 use crate::required_delegation::{FirstCall, RequiredFirstCall};
 use crate::sources_footer::SourcesFooter;
@@ -271,15 +272,16 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .iter()
         .find(|spec| active_skill_requests(&parts.instruction, &spec.id))
         .map(|spec| spec.id.clone());
-    let parent_llm = RequiredFirstCall::wrap_checking_records(
-        SourcesFooter::wrap(parts.llm),
-        parts
-            .given
-            .first_call()
-            .unwrap_or(FirstCall::Delegate { procedure_requests }),
-        parts.own_records,
-        parts.earlier_requests,
-    );
+    let parent_llm = SourcesFooter::wrap(parts.llm);
+    let parent_llm = match parts.given.wanted() {
+        Some(wanted) => AskedAgain::wrap(parent_llm, wanted),
+        None => RequiredFirstCall::wrap_checking_records(
+            parent_llm,
+            FirstCall::Delegate { procedure_requests },
+            parts.own_records,
+            parts.earlier_requests,
+        ),
+    };
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(ORCHESTRATOR_ID)
             .description(description.clone())

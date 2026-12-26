@@ -2326,6 +2326,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                         .await;
                     return;
                 }
+                turn.made_ready().await;
                 let facts = turn.facts().await;
                 match base.with_workflow_builder(&turn.port(), &facts) {
                     Ok(equipped) => Some(equipped),

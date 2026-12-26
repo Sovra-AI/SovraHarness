@@ -323,3 +323,86 @@ fn a_reply_that_asks_nothing_and_shows_no_plan_is_followed_by_what_to_do() {
         assert_eq!(note_without_a_plan(PlanAsk::Changed, asks), None, "{asks}");
     }
 }
+
+#[test]
+fn only_a_message_that_is_nothing_but_a_yes_is_a_plain_yes() {
+    for yes in [
+        "yes",
+        "Yes!",
+        "yes, build it",
+        "Yes please",
+        "go ahead",
+        "ok do it",
+        "OK, do it.",
+        "Sure, go ahead and build it now",
+        "that's right",
+        "Looks good, thanks!",
+        "let\u{2019}s go",
+    ] {
+        assert!(says_only_yes(yes), "{yes}");
+    }
+    for more in [
+        "",
+        "no",
+        "yes, but only PDF files",
+        "yes and also copy them",
+        "ok, not now",
+        "don't build it",
+        "do you build it now?",
+        "is it good?",
+        "yes, at 9",
+        "/workflows yes",
+        "thanks",
+        "it",
+        "yes\nand then another thing",
+        "yes yes yes yes yes yes yes yes yes",
+        "build a website for me",
+    ] {
+        assert!(!says_only_yes(more), "{more}");
+    }
+}
+
+/// The helper shows a plan, is asked about something else and asks back. The
+/// yes to that is not one to the plan.
+#[test]
+fn a_yes_to_another_question_is_for_the_helper() {
+    let mut shown = plan(PlanStanding::Waiting);
+    shown.text = "The plan is on the card. Shall I build it?".into();
+    let mut chat = vec![person(ASKED), shown];
+    assert!(answers_the_plan("yes", &chat));
+    assert!(!answers_the_plan("yes, but later", &chat));
+    chat.extend([person("yes"), helper(PRESS_BUILD_IT)]);
+    assert!(answers_the_plan("ok do it", &chat));
+    chat.extend([
+        person("What is in that folder?"),
+        helper("Invoices of 2026. Shall I list them?"),
+    ]);
+    assert!(!answers_the_plan("yes", &chat));
+    chat.extend([person("yes"), helper("There are 12.")]);
+    assert!(answers_the_plan("ok, build it", &chat));
+}
+
+#[test]
+fn a_question_is_told_from_a_plan_that_ends_with_one() {
+    for only in [
+        "Which folder holds your invoices?",
+        "I can do that.\n\nShould it run every day, or on weekdays?",
+        "\u{645}\u{62A}\u{649}\u{61F}",
+        "At 9:00, or at 10 as well?",
+        "I can do that at 9:30. Which days?",
+    ] {
+        assert!(only_asks(only), "{only}");
+    }
+    let long = format!("{} Shall I go on?", "I will count them. ".repeat(30));
+    for more in [
+        "Here is the plan.",
+        "There are 12 files. Is that right?",
+        "1. Count the files\n2. Tell you\n\nShall I go on?",
+        "- Count the files\n- Tell you\nIs that right?",
+        "{\"lines\":[\"Count\"]}\n\nShall I build it?",
+        "<tool_response>{}</tool_response> Is that right?",
+        long.as_str(),
+    ] {
+        assert!(!only_asks(more), "{more}");
+    }
+}

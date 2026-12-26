@@ -6,8 +6,8 @@ use crate::Timestamp;
 use crate::time_zone::LocalZone;
 use crate::workflow_desk::{DeskRecord, HelperAnswer, ViewParts, view};
 use crate::workflows::{
-    ActionName, BuiltinAction, Definition, DoStep, IfStep, Input, Reference, SequenceRef, Slot,
-    Step, Value, apply_edits, builtin_actions, in_quotes, pickable_actions,
+    ActionName, BuiltinAction, Definition, DoStep, Edit, IfStep, Input, Reference, SequenceRef,
+    Slot, Step, Value, apply_edits, builtin_actions, in_quotes, pickable_actions,
 };
 
 // ---------------------------------------------------------------------------
@@ -65,6 +65,12 @@ fn seen(definition: &Definition) -> WorkflowView {
         &builtin_actions(),
         &LocalZone::utc(),
     )
+}
+
+/// The workflow as the helper reads it.
+fn read(view: &WorkflowView, ask: &ReadAsk<'_>) -> serde_json::Value {
+    let easy = EasyWorkflow::of(&view.definition, &builtin_actions());
+    reading(view, Some(&easy), ask)
 }
 
 fn list_in(folder: Input) -> Step {
@@ -135,8 +141,8 @@ fn the_steps_the_guide_shows_fit_a_new_workflow_as_they_are() {
         })
         .collect();
     assert_eq!(
-        place_faults(None, &edits, &builtin_actions()),
-        PlaceCheck::Clear
+        place_faults(&built(&[]), &edits, &builtin_actions()),
+        Ok(())
     );
     let report = seen(&built(&edits)).report;
     let faults: Vec<_> = report
@@ -405,8 +411,7 @@ fn no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras() {
     if let Step::Do(step) = &mut list {
         step.id = StepId::from(HOSTILE);
     }
-    let PlaceCheck::Refused(refused) = place_faults(None, &[add(0, list)], &builtin_actions())
-    else {
+    let Err(refused) = place_faults(&built(&[]), &[add(0, list)], &builtin_actions()) else {
         panic!("a bare name is refused");
     };
     keeps_it_in_its_quotes(&refused.reasons[0]);
@@ -434,18 +439,19 @@ fn no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras() {
         } else {
             &seen
         };
-        let told = reading(
+        let told = read(
             of,
             &ReadAsk {
                 skip: 0,
                 step: Some(&wanted),
+                ..ReadAsk::default()
             },
         );
         let more = told["more"].as_array().expect("something is left out");
         let line = more
             .iter()
             .filter_map(serde_json::Value::as_str)
-            .find(|line| line.contains(says) && !line.contains("saved form"))
+            .find(|line| line.contains(says) && !line.contains("The workflow is"))
             .expect("it is said");
         keeps_it_in_its_quotes(line);
     }
@@ -484,8 +490,8 @@ fn a_folder_that_is_not_a_full_location_is_refused_in_the_engines_own_words() {
         .refuses(&Value::text("Invoices"))
         .expect("the engine refuses a bare name for a folder");
 
-    let PlaceCheck::Refused(refused) = place_faults(
-        None,
+    let Err(refused) = place_faults(
+        &built(&[]),
         &[Edit::Tidy, add(0, list_in(text("Invoices")))],
         &catalogue,
     ) else {
@@ -517,7 +523,7 @@ fn a_folder_that_is_not_a_full_location_is_refused_in_the_engines_own_words() {
         add(0, list_in(text(full))),
         add(0, act("say", "chat.say", &[("text", text("Invoices"))])),
     ] {
-        assert_eq!(place_faults(None, &[fine], &catalogue), PlaceCheck::Clear);
+        assert_eq!(place_faults(&built(&[]), &[fine], &catalogue), Ok(()));
     }
 
     // A step inside an If is read too.
@@ -535,10 +541,7 @@ fn a_folder_that_is_not_a_full_location_is_refused_in_the_engines_own_words() {
             otherwise: Vec::new(),
         }),
     );
-    assert!(matches!(
-        place_faults(None, &[nested], &catalogue),
-        PlaceCheck::Refused(_)
-    ));
+    assert!(place_faults(&built(&[]), &[nested], &catalogue).is_err());
 }
 
 #[test]
@@ -550,19 +553,12 @@ fn an_input_of_a_step_that_is_already_there_is_judged_against_the_workflow() {
         input: "folder".to_owned(),
         give: text(folder),
     };
-    assert_eq!(
-        place_faults(None, &[fill("Invoices")], &catalogue),
-        PlaceCheck::NeedsWorkflow
-    );
-    assert!(matches!(
-        place_faults(Some(&working), &[fill("Invoices")], &catalogue),
-        PlaceCheck::Refused(_)
-    ));
+    assert!(place_faults(&working, &[fill("Invoices")], &catalogue).is_err());
     // A step the same change adds needs no reading.
     let both = [add(0, list_in(blank("Which folder?"))), fill("Invoices")];
     assert!(matches!(
-        place_faults(None, &both, &catalogue),
-        PlaceCheck::Refused(refused) if refused.edit == Some(1)
+        place_faults(&built(&[]), &both, &catalogue),
+        Err(refused) if refused.edit == Some(1)
     ));
     // An input that is no place is the checker's to report, not refused here.
     let ending = Edit::SetInput {
@@ -570,10 +566,7 @@ fn an_input_of_a_step_that_is_already_there_is_judged_against_the_workflow() {
         input: "ending".to_owned(),
         give: text("a/b"),
     };
-    assert_eq!(
-        place_faults(Some(&working), &[ending], &catalogue),
-        PlaceCheck::Clear
-    );
+    assert_eq!(place_faults(&working, &[ending], &catalogue), Ok(()));
 }
 
 // ---------------------------------------------------------------------------
@@ -593,7 +586,7 @@ fn a_reading_keeps_the_workflows_own_words_apart_from_what_sovra_says() {
             ),
         ),
     ]);
-    let told = reading(&seen(&definition), &ReadAsk::default());
+    let told = read(&seen(&definition), &ReadAsk::default());
 
     assert_eq!(told["workflow"], "art-1-0");
     assert_eq!(told["on"], false);
@@ -640,10 +633,31 @@ fn a_reading_keeps_the_workflows_own_words_apart_from_what_sovra_says() {
         && finding["step"] == "list"
         && finding["step_number"] == "1"
         && finding["stops_it_being_turned_on"] == true));
-    // The saved form reads back as the workflow, so a step can be addressed.
+    // It is written as a call writes it, so a step can be addressed and sent
+    // back. As it is saved only when that is asked for.
+    assert_eq!(quoted["easy_form"]["when"], "by hand");
+    assert_eq!(
+        quoted["easy_form"]["steps"][0],
+        json!({ "id": "list", "do": "files.list",
+                "folder": { "blank": "Which folder holds your invoices?" } })
+    );
+    assert!(quoted.get("saved_form").is_none());
+    let ask = ReadAsk {
+        saved: true,
+        step: Some(&StepId::from("say")),
+        ..ReadAsk::default()
+    };
+    let quoted = &read(&seen(&definition), &ask)["quoted"];
     let saved: Definition =
         serde_json::from_value(quoted["saved_form"].clone()).expect("the saved form");
     assert_eq!(saved, definition);
+    assert_eq!(quoted["step_asked_for"], json!(definition.steps[1]));
+    assert!(quoted.get("easy_form").is_none());
+    // Whoever has just written the steps is told of them in sentences.
+    let told = reading(&seen(&definition), None, &ReadAsk::default());
+    assert!(told["quoted"].get("easy_form").is_none());
+    assert_eq!(told["quoted"]["steps"], quoted["steps"]);
+    assert!(told.get("more").is_none());
 }
 
 /// Wherever a person's words can sit in a workflow, they come back quoted:
@@ -672,12 +686,13 @@ fn words_from_every_part_of_a_workflow_are_quoted() {
         seen.turn_on_blockers
     );
     for told in [
-        reading(&seen, &ReadAsk::default()),
-        reading(
+        read(&seen, &ReadAsk::default()),
+        read(
             &seen,
             &ReadAsk {
                 skip: 0,
                 step: Some(&StepId::from("list")),
+                ..ReadAsk::default()
             },
         ),
         listing(&[WorkflowRow::of(&seen)], None),
@@ -712,7 +727,7 @@ fn one_fault_in_many_fields_hides_no_other_from_the_helper() {
         act("first", "no.such.action", &hidden),
         act("second", "chat.say", &[]),
     ];
-    let told = reading(&seen(&definition), &ReadAsk::default());
+    let told = read(&seen(&definition), &ReadAsk::default());
     let findings = told["quoted"]["findings"].as_array().expect("the findings");
     assert_eq!(findings.len(), MAX_FINDINGS_SHOWN);
     assert!(
@@ -747,7 +762,7 @@ fn a_large_workflow_is_cut_with_how_to_ask_for_the_rest() {
         )
     }));
     let seen = seen(&built(&edits));
-    let told = reading(&seen, &ReadAsk::default());
+    let told = read(&seen, &ReadAsk::default());
 
     let quoted = &told["quoted"];
     let steps = quoted["steps"].as_array().expect("the step list");
@@ -766,10 +781,7 @@ fn a_large_workflow_is_cut_with_how_to_ask_for_the_rest() {
         quoted["findings"].as_array().map(Vec::len),
         Some(MAX_FINDINGS_SHOWN)
     );
-    assert!(
-        quoted.get("saved_form").is_none(),
-        "too large to give whole"
-    );
+    assert!(quoted.get("easy_form").is_none(), "too large to give whole");
     let more: Vec<&str> = told["more"]
         .as_array()
         .expect("what was left out")
@@ -791,20 +803,22 @@ fn a_large_workflow_is_cut_with_how_to_ask_for_the_rest() {
     assert!(size < 48 * 1024, "a cut reading is {size} bytes");
 
     // The rest is reached by asking for it.
-    let later = reading(
+    let later = read(
         &seen,
         &ReadAsk {
             skip: 120,
             step: Some(&StepId::from("say-3")),
+            ..ReadAsk::default()
         },
     );
     assert_eq!(later["quoted"]["steps"].as_array().map(Vec::len), Some(1));
-    assert_eq!(later["quoted"]["step_saved_form"]["do"]["id"], "say-3");
-    let nobody = reading(
+    assert_eq!(later["quoted"]["step_asked_for"]["id"], "say-3");
+    let nobody = read(
         &seen,
         &ReadAsk {
             skip: 0,
             step: Some(&StepId::from("nobody")),
+            ..ReadAsk::default()
         },
     );
     assert!(nobody["more"].to_string().contains("no step called"));
@@ -855,7 +869,7 @@ const fn request_name(request: &BuilderRequest) -> &'static str {
         BuilderRequest::Actions { .. } => "actions",
         BuilderRequest::Plan(_) => "plan",
         BuilderRequest::Create { .. } => "create",
-        BuilderRequest::Edit { .. } => "edit",
+        BuilderRequest::Change { .. } => "change",
     }
 }
 
@@ -864,9 +878,12 @@ fn nothing_the_helper_may_ask_turns_on_accepts_undoes_restores_deletes_or_runs()
     let every = [
         BuilderRequest::List,
         BuilderRequest::Read {
-            workflow: WorkflowId::from("a"),
+            workflow: Some(WorkflowId::from("a")),
         },
-        BuilderRequest::Actions { find: None },
+        BuilderRequest::Actions {
+            find: None,
+            saved: false,
+        },
         BuilderRequest::Plan(Plan {
             lines: Vec::new(),
             assumptions: Vec::new(),
@@ -875,14 +892,18 @@ fn nothing_the_helper_may_ask_turns_on_accepts_undoes_restores_deletes_or_runs()
             name: String::new(),
             description: String::new(),
         },
-        BuilderRequest::Edit {
-            workflow: WorkflowId::from("a"),
-            edits: Vec::new(),
+        BuilderRequest::Change {
+            workflow: None,
+            asked: Box::default(),
         },
     ];
     let names: Vec<&str> = every.iter().map(request_name).collect();
-    assert_eq!(names, ["list", "read", "actions", "plan", "create", "edit"]);
-    // And no kind of edit says it either.
+    assert_eq!(
+        names,
+        ["list", "read", "actions", "plan", "create", "change"]
+    );
+    // A change is read as edits and as nothing else, and no kind of edit says
+    // it either.
     let forbidden = [
         "on",
         "off",
@@ -914,19 +935,26 @@ fn nothing_the_helper_may_ask_turns_on_accepts_undoes_restores_deletes_or_runs()
 #[test]
 fn the_desks_answer_is_passed_on_as_it_is() {
     let seen = Box::new(seen(&built(&[])));
+    let told = |answer| BuilderAnswer::from_desk(answer, &builtin_actions());
     assert_eq!(
-        BuilderAnswer::from_desk(HelperAnswer::Created { view: seen.clone() }),
+        told(HelperAnswer::Created { view: seen.clone() }),
         BuilderAnswer::Created {
             view: seen.clone(),
             from: None,
         }
     );
     assert_eq!(
-        BuilderAnswer::from_desk(HelperAnswer::Opened { view: seen.clone() }),
-        BuilderAnswer::Read { view: seen.clone() }
+        told(HelperAnswer::Opened { view: seen.clone() }),
+        BuilderAnswer::Read {
+            view: seen.clone(),
+            easy: Box::new(EasyWorkflow {
+                when: json!("by hand"),
+                steps: Vec::new(),
+            }),
+        }
     );
     assert_eq!(
-        BuilderAnswer::from_desk(HelperAnswer::Changed {
+        told(HelperAnswer::Changed {
             view: seen.clone(),
             widened: Vec::new(),
         }),
@@ -936,7 +964,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
         }
     );
     assert_eq!(
-        BuilderAnswer::from_desk(HelperAnswer::WaitingForPerson {
+        told(HelperAnswer::WaitingForPerson {
             view: seen.clone(),
             proposal: crate::workflow_desk::ProposalId(0),
         }),
@@ -949,7 +977,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
     )
     .with_fix("Do this.");
     assert_eq!(
-        BuilderAnswer::from_desk(HelperAnswer::Refused(refusal)),
+        told(HelperAnswer::Refused(refusal)),
         BuilderAnswer::Refused(Refused::plain("No.").with_fix("Do this."))
     );
 }

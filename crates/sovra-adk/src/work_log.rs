@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::workflows::Went;
 use adk_agent::LlmAgentBuilder;
 use adk_core::{
     Artifacts, CallbackContext, Content, EventActions, Memory, MemoryEntry, Part, ReadonlyContext,
@@ -110,7 +111,12 @@ impl StepTap {
                     id: scoped_id(scope, id.as_deref(), &function_response.name, index),
                     tool: function_response.name.clone(),
                     args: serde_json::Value::Null,
-                    done: Some(worked(&function_response.name, &function_response.response)),
+                    // No helper that is asked has the workflow tools, whose refusals can
+                    // be put right.
+                    done: Some(
+                        how_it_went(&function_response.name, &function_response.response)
+                            == Went::Well,
+                    ),
                 }),
                 _ => {}
             }
@@ -127,11 +133,14 @@ fn scoped_id(scope: &str, id: Option<&str>, name: &str, index: usize) -> String 
     }
 }
 
-/// Whether the call to `tool` did what it was for. Every tool can say that it did not with an
-/// `error`. The workflow tools also answer with a refusal, which the model acts on.
-fn worked(tool: &str, response: &serde_json::Value) -> bool {
-    let error = response.get("error").is_some_and(|error| !error.is_null());
-    !error && !crate::workflows::turned_down(tool, response)
+/// How the call to `tool` went. Every tool can say with an `error` that it did not do what it
+/// was for. The workflow tools also answer with a refusal, which the model acts on.
+fn how_it_went(tool: &str, response: &serde_json::Value) -> Went {
+    if response.get("error").is_some_and(|error| !error.is_null()) {
+        Went::Badly
+    } else {
+        crate::workflows::went(tool, response)
+    }
 }
 
 #[async_trait::async_trait]
@@ -351,11 +360,12 @@ impl WorkTracker {
                     let id = id
                         .clone()
                         .unwrap_or_else(|| format!("{}#{index}", function_response.name));
-                    self.activity.finish_step(
-                        &id,
-                        worked(&function_response.name, &function_response.response),
-                        at_ms,
-                    );
+                    let tool = &function_response.name;
+                    match how_it_went(tool, &function_response.response) {
+                        Went::Well => self.activity.finish_step(&id, true, at_ms),
+                        Went::Badly => self.activity.finish_step(&id, false, at_ms),
+                        Went::TurnedDown => self.activity.turned_down(&id, tool, at_ms),
+                    }
                 }
                 _ => {}
             }
@@ -474,7 +484,8 @@ mod tests {
     }
 
     /// Regression: under a green check and "Worked through 2 steps", the helper said "I built it
-    /// and turned it on" of a workflow whose change had been refused.
+    /// and turned it on" of a workflow whose change had been refused. While the reply goes on the
+    /// refusal can still be put right, and nothing is said in red.
     #[test]
     fn a_refused_workflow_step_did_not_work_and_a_service_means_its_own_words() {
         let state_after = |tool: &str, answer: serde_json::Value| {
@@ -485,14 +496,17 @@ mod tests {
             ] {
                 tracker.observe(&event("OrchestratorAgent", vec![part], false));
             }
-            tracker.activity.steps[0].state
+            let before = tracker.activity.steps[0].state;
+            tracker.finish(true);
+            (before, tracker.activity.steps[0].state)
         };
+        let settled = |state| (state, state);
         for tool in crate::workflows::TOOL_NAMES {
             for (result, state) in [
-                ("refused", StepState::Failed),
-                ("failed", StepState::Failed),
-                ("applied", StepState::Done),
-                ("waiting_for_person", StepState::Done),
+                ("refused", (StepState::Running, StepState::Failed)),
+                ("failed", settled(StepState::Failed)),
+                ("applied", settled(StepState::Done)),
+                ("waiting_for_person", settled(StepState::Done)),
             ] {
                 assert_eq!(
                     state_after(tool, json!({ "result": result })),
@@ -505,7 +519,7 @@ mod tests {
         let service = "connected_bank_payment_status";
         assert_eq!(
             state_after(service, json!({"result": "refused"})),
-            StepState::Done
+            settled(StepState::Done)
         );
     }
 

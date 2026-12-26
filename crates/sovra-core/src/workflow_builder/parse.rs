@@ -225,18 +225,6 @@ fn found_words(item: &serde_json::Value) -> &'static str {
 // A place is never made up
 // ---------------------------------------------------------------------------
 
-/// What [`place_faults`] found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlaceCheck {
-    /// No edit gives a place a value it cannot be.
-    Clear,
-    /// One does, and the change is refused.
-    Refused(Refused),
-    /// An edit gives an input of a step that is already in the workflow, so
-    /// the workflow has to be read before the edit can be judged.
-    NeedsWorkflow,
-}
-
 /// Looks for an edit that gives a place a fixed value the place cannot be: a
 /// folder by a bare name, where a folder is the full location of one.
 ///
@@ -247,20 +235,19 @@ pub enum PlaceCheck {
 /// question, and never a guess. A location that is well formed is not judged:
 /// nothing here can tell whether the person named it.
 ///
-/// `working` is the workflow as it is. Without it, an edit to a step that is
-/// already there answers [`PlaceCheck::NeedsWorkflow`].
+/// `working` is the workflow as it is.
 pub fn place_faults(
-    working: Option<&Definition>,
+    working: &Definition,
     edits: &[Edit],
     catalogue: &ActionCatalogue,
-) -> PlaceCheck {
+) -> Result<(), Refused> {
     // The action of every step this change itself adds or replaces.
     let mut added: BTreeMap<StepId, ActionName> = BTreeMap::new();
     for (index, edit) in edits.iter().enumerate() {
         match edit {
             Edit::AddStep { step, .. } | Edit::ReplaceStep { with: step, .. } => {
                 if let Some(refused) = step_fault(step, catalogue, &mut added, 0) {
-                    return PlaceCheck::Refused(refused.at_edit(index));
+                    return Err(refused.at_edit(index));
                 }
             }
             Edit::SetInput {
@@ -268,10 +255,9 @@ pub fn place_faults(
                 input,
                 give: Input::Value(value),
             } => {
-                let action = match (added.get(step), working) {
-                    (Some(action), _) => action.clone(),
-                    (None, None) => return PlaceCheck::NeedsWorkflow,
-                    (None, Some(working)) => match working.find(step) {
+                let action = match added.get(step) {
+                    Some(action) => action.clone(),
+                    None => match working.find(step) {
                         Some(Step::Do(found)) => found.action.clone(),
                         // The checked edits refuse these in their own words.
                         Some(Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_))
@@ -279,7 +265,7 @@ pub fn place_faults(
                     },
                 };
                 if let Some(refused) = input_fault(step, &action, input, value, catalogue) {
-                    return PlaceCheck::Refused(refused.at_edit(index));
+                    return Err(refused.at_edit(index));
                 }
             }
             Edit::SetInput {
@@ -302,7 +288,7 @@ pub fn place_faults(
             | Edit::SetEditor { .. } => {}
         }
     }
-    PlaceCheck::Clear
+    Ok(())
 }
 
 fn step_fault(

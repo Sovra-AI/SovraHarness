@@ -17,16 +17,17 @@ use sovra_core::models::{
     ProviderKind,
 };
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, PlanCommand, PlanEvent, PlanId, PlanStanding,
+    AssumptionAnswer, BUILD_IT, ChangeAsked, EasyWorkflow, On, PlanCommand, PlanEvent, PlanId,
+    PlanStanding, edits_asked,
 };
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskState, PersonAt, Proposer, WorkflowRow, WorkflowView,
     is_helper_request,
 };
 use sovra_core::workflows::{
-    ActionName, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId, WorkflowId,
+    ActionName, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId, WorkflowId, builtin_actions,
 };
-use sovra_core::{AgentConfig, Command, Event};
+use sovra_core::{AgentConfig, Command, Event, LocalZone, Timestamp};
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::{Client, ModelsConfig};
 
@@ -42,8 +43,8 @@ pub(crate) const TOOLS: [&str; 6] = [
     "workflow_plan",
     "workflow_read",
 ];
-/// Stands in a scripted call for the id of the workflow the model last made.
-const MADE: &str = "$MADE";
+/// What it has once Sovra has made the workflow of an approved plan.
+pub(crate) const FILLING: [&str; 3] = ["workflow_actions", "workflow_edit", "workflow_read"];
 
 // ---------------------------------------------------------------------------
 // A model that says what its script says
@@ -81,6 +82,17 @@ pub(crate) struct Chat {
     folder: std::path::PathBuf,
     /// The latest plan each chat was told is waiting.
     plans: Mutex<BTreeMap<String, PlanId>>,
+    /// How long the next thing that is waited for may take.
+    wait: Duration,
+}
+
+/// The AI a [`Chat`] talks to, and everything about it that differs.
+struct Ai {
+    server: Server,
+    connection: ModelConnection,
+    provider: Arc<dyn sovra_core::models::ModelProvider>,
+    model: String,
+    wait: Duration,
 }
 
 impl Drop for Chat {
@@ -98,21 +110,6 @@ pub(crate) fn offered_in(request: &Request) -> BTreeSet<String> {
         .filter_map(|tool| tool["function"]["name"].as_str())
         .map(str::to_owned)
         .collect()
-}
-
-/// The id of the workflow a tool last gave back, in what the model was sent.
-fn last_made(request: &Request) -> Option<String> {
-    request.body["messages"]
-        .as_array()?
-        .iter()
-        .rev()
-        .filter(|message| message["role"] == "tool")
-        .filter_map(result_of)
-        .find_map(|result| {
-            (result["result"] == "created")
-                .then(|| result["workflow"].as_str().map(str::to_owned))
-                .flatten()
-        })
 }
 
 /// What a tool answered, as the model was sent it.
@@ -166,7 +163,6 @@ impl Chat {
         workflows: sovra_runtime::WorkflowServices,
         terminal: Option<sovra_runtime::TerminalConfig>,
     ) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let scripted = Arc::clone(&script);
         let calls = AtomicU64::new(0);
@@ -182,13 +178,11 @@ impl Chat {
             let next = scripted.lock().unwrap().pop_front();
             let (message, finish) = match next {
                 Some(Says::Call(name, args)) => {
-                    let made = last_made(request).unwrap_or_else(|| "art-0-0".into());
-                    let arguments = args.to_string().replace(MADE, &made);
                     let id = format!("call-{}", calls.fetch_add(1, Ordering::SeqCst));
                     (
                         json!({"role": "assistant", "tool_calls": [{
                             "index": 0, "id": id, "type": "function",
-                            "function": {"name": name, "arguments": arguments}
+                            "function": {"name": name, "arguments": args.to_string()}
                         }]}),
                         "tool_calls",
                     )
@@ -224,13 +218,59 @@ impl Chat {
             }
         });
 
+        let mut connection = ModelConnection::new("scripted", ProviderKind::OpenAiCompatible);
+        connection.base_url = format!("{}/v1", server.url());
+        let ai = Ai {
+            server,
+            connection,
+            provider: Arc::new(CompatibleProvider),
+            model: "wf-model".into(),
+            wait: WAIT,
+        };
+        Self::start_at(ai, script, remote_control, workflows, terminal).await
+    }
+
+    /// A chat with a real AI on this computer. `answer` hands every request on
+    /// to it, and its answer back.
+    pub(crate) async fn start_with_a_real_ai(
+        model: &str,
+        wait: Duration,
+        answer: impl Fn(&Request) -> Reply + Send + 'static,
+    ) -> Self {
+        let server = Server::new(answer);
+        let mut connection = ModelConnection::new("scripted", ProviderKind::Ollama);
+        connection.base_url = server.url();
+        let ai = Ai {
+            server,
+            connection,
+            provider: Arc::new(sovra_providers::OllamaProvider),
+            model: model.into(),
+            wait,
+        };
+        let workflows = crate::workflow_desk::something_to_try_with();
+        Self::start_at(ai, Arc::default(), None, workflows, None).await
+    }
+
+    async fn start_at(
+        ai: Ai,
+        script: Arc<Mutex<VecDeque<Says>>>,
+        remote_control: Option<sovra_runtime::RemoteConfig>,
+        workflows: sovra_runtime::WorkflowServices,
+        terminal: Option<sovra_runtime::TerminalConfig>,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let Ai {
+            server,
+            connection,
+            provider,
+            model,
+            wait,
+        } = ai;
         let folder = std::env::temp_dir().join(format!(
             "sovra-workflow-chat-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
-        let mut connection = ModelConnection::new("scripted", ProviderKind::OpenAiCompatible);
-        connection.base_url = format!("{}/v1", server.url());
         let repository =
             ModelRepository::new(folder.clone(), Arc::new(NoKeys::default()), BTreeMap::new());
         repository
@@ -248,7 +288,7 @@ impl Chat {
                     laya: None,
                     readiness: None,
                     repository,
-                    providers: vec![Arc::new(CompatibleProvider)],
+                    providers: vec![provider],
                 }),
                 workflows: Some(workflows),
                 remote_control,
@@ -263,6 +303,7 @@ impl Chat {
             script,
             folder,
             plans: Mutex::default(),
+            wait,
         };
         chat.event(|event| {
             matches!(
@@ -273,7 +314,7 @@ impl Chat {
         .await;
         let key = ModelKey {
             connection_id: "scripted".into(),
-            model_id: "wf-model".into(),
+            model_id: model,
         };
         chat.client
             .send(Command::Models(ModelCommand::Activate { key: key.clone() }))
@@ -286,7 +327,7 @@ impl Chat {
     }
 
     pub(crate) async fn event(&self, wanted: impl Fn(&Event) -> bool) -> Event {
-        tokio::time::timeout(WAIT, async {
+        tokio::time::timeout(self.wait, async {
             loop {
                 let event = self.client.events().recv().await.unwrap();
                 if let Event::WorkflowPlan(told) = &event
@@ -488,6 +529,30 @@ impl Chat {
         }
     }
 
+    /// A workflow of the person's own, written in the easy form.
+    pub(crate) async fn persons(&self, easy: &str) -> WorkflowId {
+        let (_, id) = persons_draft(self, 77, "New workflow").await;
+        let view = self.open(&id).await;
+        let on = On {
+            workflow: &view.definition,
+            catalogue: &builtin_actions(),
+            now: Timestamp(1),
+            zone: &LocalZone::utc(),
+        };
+        let asked: Value = serde_json::from_str(easy).unwrap();
+        let edits = edits_asked(&ChangeAsked::of(asked.as_object().unwrap()), &on).unwrap();
+        let changed = self
+            .desk(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits,
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await;
+        assert!(matches!(changed, DeskEvent::Changed { .. }), "{changed:?}");
+        id
+    }
+
     pub(crate) async fn stop(self) {
         self.client.send(Command::Shutdown).unwrap();
         self.event(|event| matches!(event, Event::Stopped)).await;
@@ -506,10 +571,15 @@ pub(crate) fn top(index: usize) -> Value {
     json!({"sequence": "top", "index": index})
 }
 
-pub(crate) fn edits(edits: Value) -> Says {
-    let mut call = json!({ "workflow": MADE });
-    call["edits"] = edits;
+/// A change to the one workflow this chat is about, which need not be named.
+pub(crate) fn change(call: Value) -> Says {
     Says::Call("workflow_edit", call)
+}
+
+pub(crate) fn edits(edits: Value) -> Says {
+    let mut call = json!({});
+    call["edits"] = edits;
+    change(call)
 }
 
 fn list_step(in_folder: &Value) -> Value {
@@ -517,12 +587,10 @@ fn list_step(in_folder: &Value) -> Value {
 }
 
 fn move_step() -> Value {
-    json!({"do": {"id": "move", "action": "files.move", "inputs": {
-        "file": {"value": {"text": "invoice.pdf"}},
-        "from": {"value": {"text": folder("Invoices")}},
-        "into": {"value": {"text": folder("Paid")}},
-        "replace": {"value": {"yes_no": true}}
-    }}})
+    json!({
+        "do": "files.move", "id": "move", "file": "invoice.pdf",
+        "from": folder("Invoices"), "into": folder("Paid"), "replace": true
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -559,16 +627,13 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
         .await;
     assert_eq!(told.len(), 3);
     assert_eq!(told[0]["result"], "actions");
-    assert!(
-        told[0]["edits"]
-            .as_array()
-            .is_some_and(|edits| edits.len() > 10)
-    );
-    assert!(
-        told[0]["actions"]
-            .as_array()
-            .is_some_and(|actions| actions.iter().any(|action| action["name"] == "files.list"))
-    );
+    assert!(told[0]["steps"][0]["write"].is_object() && told[0]["edits"][0]["write"].is_object());
+    assert!(told[0]["actions"].as_array().is_some_and(|actions| {
+        actions
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|action| action.starts_with("files.list: "))
+    }));
     assert_eq!(told[1]["result"], "plan_noted");
     assert_eq!(told[1]["card"]["lines"].as_array().map(Vec::len), Some(3));
     assert_eq!(told[2]["result"], "refused", "planned and built in one go");
@@ -579,65 +644,47 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     );
     assert_eq!(chat.workflows().await, Vec::new(), "nothing was made yet");
 
-    // The person presses Build it, having named the folder in full. Now it is
-    // built: made empty, then changed in small edits, one of them refused and
-    // mended.
+    // The person presses Build it, having named the folder in full. Sovra makes
+    // the workflow, one call fills it, and a step the plan did not have is
+    // refused and mended.
     let answer = AssumptionAnswer::Changed {
         to: format!("Invoices are the files in {}", folder("Invoices")),
     };
     let approved = chat.person_presses_build(CHAT, vec![answer]).await;
     assert_eq!(approved.standing, PlanStanding::Approved);
-    let invoices = json!({"value": {"text": folder("Invoices")}});
+    let sent = json!([
+        { "do": "files.list", "id": "list", "folder": folder("Invoices") },
+        {
+            "do": "notify.show", "id": "tell",
+            "title": "Invoices", "text": "There are {list.count} invoices."
+        },
+    ]);
+    let asking = json!({
+        "ask": "Move invoice.pdf into Paid, replacing the one there?", "id": "ask"
+    });
     let told = chat
         .person_says(
             CHAT,
             BUILD_IT,
             vec![
-                Says::Call(
-                    "workflow_create",
-                    json!({"name": "Count my invoices", "description": "Counts the invoices in a folder."}),
-                ),
-                edits(json!([
-                    {"set_when": {"when": {"at_a_time": {"cadence": {"weekdays": {"hour": 9, "minute": 0}}}}}},
-                    {"add_step": {"at": top(0), "step": list_step(&invoices)}},
-                    {"add_step": {"at": top(1), "step": {"do": {
-                        "id": "tell", "action": "notify.show", "inputs": {
-                            "title": {"value": {"text": "Invoices"}},
-                            "text": {"template": [
-                                {"text": "There are "},
-                                {"from": {"step": "list", "field": ["count"]}},
-                                {"text": " invoices."}
-                            ]}
-                        }
-                    }}}}
-                ])),
-                edits(json!([{"add_step": {"at": top(2), "step": move_step()}}])),
-                edits(json!([
-                    {"add_step": {"at": top(2), "step": {"ask_me_first": {
-                        "id": "ask",
-                        "question": [{"text": "Move invoice.pdf into Paid, replacing the one there?"}],
-                        "answer": "approval",
-                        "who": ["me"],
-                        "expires_after_ms": 1_800_000
-                    }}}},
-                    {"add_step": {"at": top(3), "step": move_step()}}
-                ])),
+                change(json!({
+                    "name": "Count my invoices", "when": "every weekday at 9:00", "steps": sent
+                })),
+                change(json!({ "steps": [move_step()] })),
+                change(json!({ "steps": [asking, move_step()] })),
                 Says::Words("It is built, and it is off. Turn it on from the Workflows page."),
             ],
         )
         .await;
-    assert_eq!(told.len(), 4);
-
-    let made = &told[0];
-    assert_eq!(made["result"], "created");
-    assert_eq!(made["on"], false);
-    assert_eq!(made["ever_turned_on"], false);
-    assert_eq!(made["quoted"]["name"], "Count my invoices");
-    let id = WorkflowId::from(made["workflow"].as_str().expect("the new workflow's id"));
+    assert_eq!(told.len(), 3);
 
     // Made at once on a draft, and it says what the change newly lets it do.
-    let first = &told[1];
-    assert_eq!(first["result"], "applied");
+    let first = &told[0];
+    assert_eq!(first["result"], "applied", "{first}");
+    assert_eq!(first["on"], false);
+    assert_eq!(first["ever_turned_on"], false);
+    assert_eq!(first["quoted"]["name"], "Count my invoices");
+    let id = WorkflowId::from(first["workflow"].as_str().expect("the new workflow's id"));
     assert!(
         first["newly_lets_it"]
             .as_array()
@@ -664,19 +711,19 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     );
 
     // Refused in the engine's own words, with the fix.
-    let refused = &told[2];
-    assert_eq!(refused["result"], "refused");
+    let refused = &told[1];
+    assert_eq!(refused["result"], "refused", "{refused}");
     assert!(refused["reason"].as_str().is_some_and(|reason| {
         reason.contains("cannot be undone") && reason.contains("yes-or-no question")
     }));
     assert_eq!(
         refused["fix"],
-        "Put a yes-or-no question directly before the new step."
+        "Put this right and send the whole call again."
     );
 
     // The fix is accepted, and the checker calls the draft ready.
-    let last = &told[3];
-    assert_eq!(last["result"], "applied");
+    let last = &told[2];
+    assert_eq!(last["result"], "applied", "{last}");
     // The one thing left before it can be turned on is the person's: to
     // try it. The helper is told so, in the words the person is shown.
     assert_eq!(last["ready_to_turn_on"], false);
@@ -698,18 +745,20 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
         "nothing to fix, and it has not been tried"
     );
     assert!(!saved.on && saved.in_use.is_none() && saved.helper_built);
-    assert_eq!(
-        serde_json::to_value(&saved.definition).unwrap()["steps"],
-        last["quoted"]["saved_form"]["steps"]
-    );
+    // It is what the helper wrote, step for step.
+    let is = EasyWorkflow::of(&saved.definition, &builtin_actions());
+    let mut all = sent.as_array().unwrap().clone();
+    all.extend([asking, move_step()]);
+    assert_eq!(json!(is)["steps"], json!(all));
+    assert_eq!(json!(is)["when"], "every weekday at 9:00");
     assert_eq!(chat.workflows().await.len(), 1);
 
-    // In every one of those turns the helper was offered the same six tools.
-    let offered = chat.offered();
-    assert_ne!(offered, [] as [BTreeSet<String>; 0]);
-    for tools in offered {
-        assert_eq!(tools, TOOLS.iter().map(|name| (*name).to_owned()).collect());
-    }
+    // It had the six tools to plan with. Once the workflow was made, it had
+    // what fills it.
+    let these = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let expected: Vec<BTreeSet<String>> =
+        [vec![these(&TOOLS); 4], vec![these(&FILLING); 4]].concat();
+    assert_eq!(chat.offered(), expected);
     chat.stop().await;
 }
 
@@ -732,14 +781,14 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
             CHAT,
             BUILD_IT,
             vec![
-                Says::Call("workflow_create", json!({"name": "Count my invoices"})),
                 edits(json!([{"add_step": {"at": top(0), "step": list_step(&json!({"value": {"text": "Invoices"}}))}}])),
+                change(json!({ "steps": [{ "do": "files.list", "folder": "my invoices" }] })),
                 edits(json!([{"add_step": {"at": top(0), "step": list_step(&json!({"blank": {"ask": "Which folder holds your invoices?"}}))}}])),
                 Says::Words("Which folder holds your invoices?"),
             ],
         )
         .await;
-    let guess = &told[1];
+    let guess = &told[0];
     assert_eq!(guess["result"], "refused");
     assert_eq!(guess["which_edit"], 1);
     assert!(guess["reason"].as_str().is_some_and(|reason| {
@@ -752,6 +801,14 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
             .is_some_and(|fix| fix.contains("\"blank\""))
     );
 
+    // The easy form is answered in the easy form, with the blank to send.
+    let guess = &told[1];
+    assert_eq!(guess["result"], "refused");
+    assert!(
+        guess["write"]["Step 1"]["folder"]["blank"].is_string(),
+        "{guess}"
+    );
+
     let blank = &told[2];
     assert_eq!(blank["result"], "applied");
     assert_eq!(blank["blanks"], 1);
@@ -760,7 +817,7 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
         blank["quoted"]["still_blank"][0]["question"],
         "Which folder holds your invoices?"
     );
-    let id = WorkflowId::from(told[0]["workflow"].as_str().unwrap());
+    let id = WorkflowId::from(blank["workflow"].as_str().unwrap());
     let saved = chat.open(&id).await;
     assert_eq!(
         saved.definition.steps.len(),
@@ -1256,8 +1313,8 @@ async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_o
     assert_eq!(screen.created, Some((1, mine.clone())));
     assert_eq!(screen.open.as_ref().map(|open| &open.id), Some(&mine));
 
-    // The helper plans, and in the next turn builds: a draft, a step, and
-    // two changes the desk refuses.
+    // The helper plans, and in the next turn builds: a step in the draft Sovra
+    // made, and two changes the desk refuses.
     chat.person_says(
         CHAT,
         "Every morning, say good morning to me.",
@@ -1283,7 +1340,6 @@ async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_o
             CHAT,
             BUILD_IT,
             vec![
-                Says::Call("workflow_create", json!({"name": "Good morning"})),
                 edits(json!([say])),
                 // A step that is not there, and a name that looks like a key.
                 edits(json!([{"remove_step": {"step": "nobody"}}])),
@@ -1292,10 +1348,10 @@ async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_o
             ],
         )
         .await;
-    assert_eq!(told.len(), 4);
-    assert_eq!(told[1]["result"], "applied", "{}", told[1]);
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[0]["result"], "applied", "{}", told[0]);
+    assert_eq!(told[1]["result"], "refused", "{}", told[1]);
     assert_eq!(told[2]["result"], "refused", "{}", told[2]);
-    assert_eq!(told[3]["result"], "refused", "{}", told[3]);
 
     // The screens heard of the draft and of the step, under the helper's
     // number, and of neither refusal.

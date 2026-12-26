@@ -573,6 +573,17 @@ pub fn apply_edits(
     make(definition, edits, catalogue, Mode::Proposed)
 }
 
+/// `definition` with `edits` made in it, and nothing judged: for reading a
+/// change one part after another. It is never what is saved. That is
+/// [`apply_edits`], which looks at the whole of a change.
+pub fn as_edited(definition: &Definition, edits: &[Edit]) -> Result<Definition, Refusal> {
+    let mut next = definition.clone();
+    for (at, edit) in edits.iter().enumerate() {
+        one(&mut next, edit, Mode::Proposed).map_err(|fault| fault.refusal(definition, at))?;
+    }
+    Ok(next)
+}
+
 /// Takes a change back. `reverse` must be the one made for exactly this
 /// workflow.
 ///

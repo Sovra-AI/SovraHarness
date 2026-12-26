@@ -1,0 +1,799 @@
+//! The easy form: a workflow as a small AI can write it.
+//!
+//! The form Sovra saves says everything there is to say, one name around
+//! another, and an AI that runs on a person's own computer gets it wrong more
+//! often than right. So the helper's tools take steps on one level as well:
+//!
+//! ```json
+//! {"do": "files.list", "folder": "/home/sam/Invoices"}
+//! {"ask": "There are {list.count} files. Is that right?"}
+//! ```
+//!
+//! It is another way to write the same [`Edit`]s and nothing more. What is
+//! read here ([`edits_asked`]) goes to the workflow desk as any other change
+//! does: the same checker, the same limits, and the same question to the
+//! person when it lets a workflow do more. It cannot say anything the saved
+//! form cannot, and the saved form is still read, whole or for one step.
+//!
+//! - **Forgiving where the meaning is certain**: a number sent as a text, one
+//!   step where a list was meant, an input called by the words beside its box.
+//!   Never where it is not, and never for a folder.
+//! - **All or nothing.** A call with a mistake in it changes nothing, and is
+//!   told where the mistake is and what to write there, with its own values in
+//!   it ([`Wrong`]).
+//! - **Finished or told.** A step that could be saved and never run, such as
+//!   one that uses a result that does not exist, is a mistake here. A person
+//!   who edits by hand may leave a step half done, and a helper may not.
+//! - **What is read back is the same** ([`EasyWorkflow`]).
+
+use serde_json::{Map, Value as Json, json};
+
+use super::parse::parse_edits;
+use super::{MAX_EDITS_BYTES, MAX_NAME_CHARS, Refused};
+use crate::Timestamp;
+use crate::time_zone::LocalZone;
+use crate::workflows::{
+    ActionCatalogue, Definition, Edit, Finding, FindingKind, Input, SequenceRef, Slot, Step,
+    StepId, When, apply_edits, as_edited, check, in_quotes,
+};
+
+mod guide;
+mod read;
+mod words;
+mod write;
+
+pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
+pub use write::EasyWorkflow;
+
+use read::{KINDS, Known, Reader, listed, opened};
+use write::easy_steps;
+
+/// How many mistakes one refusal tells. A model puts right what it is shown,
+/// and a long list hides the first of them.
+const MAX_WRONG: usize = 2;
+
+/// What one call asks to be changed, as the model wrote it. A part that was
+/// left out is `null`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangeAsked {
+    /// Another name for the workflow.
+    pub name: Json,
+    /// What starts it.
+    pub when: Json,
+    /// Steps to add, in the easy form.
+    pub steps: Json,
+    /// The step they go after. At the end, when nothing is said.
+    pub after: Json,
+    /// The step they go before.
+    pub before: Json,
+    /// Changes to what is there, in the easy form or as Sovra saves an edit.
+    pub edits: Json,
+}
+
+impl ChangeAsked {
+    /// Every part, by its name in a call.
+    pub const PARTS: [&'static str; 6] = ["name", "when", "steps", "after", "before", "edits"];
+
+    /// Nothing but edits, as a model writes them.
+    pub fn edits(edits: Json) -> Self {
+        Self {
+            edits,
+            ..Self::default()
+        }
+    }
+
+    pub fn of(parts: &Map<String, Json>) -> Self {
+        let part = |name: &str| parts.get(name).cloned().unwrap_or_default();
+        Self {
+            name: part("name"),
+            when: part("when"),
+            steps: part("steps"),
+            after: part("after"),
+            before: part("before"),
+            edits: part("edits"),
+        }
+    }
+}
+
+/// What a call is about, and what it is read with.
+#[derive(Debug, Clone, Copy)]
+pub struct On<'a> {
+    /// The workflow as it is.
+    pub workflow: &'a Definition,
+    pub catalogue: &'a ActionCatalogue,
+    /// For a start such as "tomorrow at 9".
+    pub now: Timestamp,
+    pub zone: &'a LocalZone,
+}
+
+/// One mistake in a call, with what to write in its place.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Wrong {
+    /// "Step 2", counted in the call.
+    pub at: String,
+    /// What is wrong there, in words that go on after `at`.
+    pub why: String,
+    /// The right way, with everything in it that was right.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write: Option<Json>,
+}
+
+impl Wrong {
+    fn words(&self) -> String {
+        format!("{} {}", self.at, self.why)
+    }
+}
+
+/// Reads what a call asks as the edits it means.
+///
+/// The edits are tried here, on a copy, so that a mistake is told in the
+/// call's own words. Whether the change is made is still the desk's to say.
+pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refused> {
+    let parts = [
+        &asked.name,
+        &asked.when,
+        &asked.steps,
+        &asked.after,
+        &asked.before,
+        &asked.edits,
+    ];
+    let size: usize = parts.iter().map(|part| part.to_string().len()).sum();
+    if size > MAX_EDITS_BYTES {
+        return Err(Refused::plain(format!(
+            "This change is too large to make at once: {size} bytes, and Sovra takes at most \
+             {MAX_EDITS_BYTES}."
+        ))
+        .with_fix("Make it in a few calls."));
+    }
+    let alone = parts[..5].iter().all(|part| part.is_null());
+    let edits = opened(&asked.edits);
+    if alone && !edits.is_null() && listed(&edits).iter().all(|item| !is_easy(item)) {
+        return parse_edits(&edits);
+    }
+    let mut work = Work {
+        on,
+        now: on.workflow.clone(),
+        edits: Vec::new(),
+        wrong: Vec::new(),
+        starts: Vec::new(),
+        places: Vec::new(),
+    };
+    work.rename(&asked.name);
+    for (index, item) in listed(&edits).iter().enumerate() {
+        work.change(item, &format!("Edit {}", index + 1));
+    }
+    work.add_steps(&asked.steps, &asked.after, &asked.before);
+    work.start(&asked.when);
+    work.done()
+}
+
+/// Whether one of `edits` is written in the easy form.
+fn is_easy(item: &Json) -> bool {
+    let item = opened(item);
+    let Json::Object(parts) = &item else {
+        return false;
+    };
+    let easy = ["change", "remove", "move", "add", "steps", "when"]
+        .iter()
+        .chain(&KINDS)
+        .chain(&["action"])
+        .any(|word| parts.contains_key(*word));
+    let named = parts.get("rename").or_else(|| parts.get("name"));
+    easy || named.is_some_and(Json::is_string)
+}
+
+/// The list a step is in, and its number there.
+fn slot_of(steps: &[Step], sequence: &SequenceRef, id: &StepId) -> Option<Slot> {
+    steps.iter().enumerate().find_map(|(index, step)| {
+        if step.id() == id {
+            return Some(Slot::new(sequence.clone(), index));
+        }
+        let Step::If(inner) = step else {
+            return None;
+        };
+        let of = inner.id.clone();
+        slot_of(&inner.then, &SequenceRef::Then { of: of.clone() }, id)
+            .or_else(|| slot_of(&inner.otherwise, &SequenceRef::Otherwise { of }, id))
+    })
+}
+
+/// The steps that have certainly been done where `slot` is, in order.
+fn done_before<'a>(
+    steps: &'a [Step],
+    sequence: &SequenceRef,
+    slot: &Slot,
+) -> Option<Vec<&'a Step>> {
+    if *sequence == slot.sequence {
+        return Some(steps.iter().take(slot.index).collect());
+    }
+    steps.iter().enumerate().find_map(|(index, step)| {
+        let Step::If(inner) = step else {
+            return None;
+        };
+        let of = inner.id.clone();
+        let then = SequenceRef::Then { of: of.clone() };
+        let under = done_before(&inner.then, &then, slot)
+            .or_else(|| done_before(&inner.otherwise, &SequenceRef::Otherwise { of }, slot))?;
+        Some(steps[..index].iter().chain(under).collect())
+    })
+}
+
+/// What an error in the checker's report means for a helper's change.
+const fn is_a_mistake(kind: FindingKind) -> bool {
+    match kind {
+        FindingKind::UnknownAction
+        | FindingKind::Connection
+        | FindingKind::Input
+        | FindingKind::Reference
+        | FindingKind::Comparison
+        | FindingKind::Question
+        | FindingKind::StartTime
+        | FindingKind::Names
+        | FindingKind::NeverRuns
+        | FindingKind::EmptyIf => true,
+        // A blank waits for the person, and the limits are theirs. The rest is
+        // refused already, or was there before.
+        FindingKind::Blank
+        | FindingKind::Limits
+        | FindingKind::Waiting
+        | FindingKind::NoSteps
+        | FindingKind::Format
+        | FindingKind::UndeclaredClass
+        | FindingKind::StepName
+        | FindingKind::TooManySteps
+        | FindingKind::TooDeep
+        | FindingKind::NeedsAskFirst
+        | FindingKind::AfterFinal
+        | FindingKind::UsesOwnApproval
+        | FindingKind::UndoOnlyAction
+        | FindingKind::PlaceFromEarlierStep
+        | FindingKind::SecretLooking
+        | FindingKind::HiddenCharacters
+        | FindingKind::LineBreak => false,
+    }
+}
+
+/// A call while it is read.
+struct Work<'a> {
+    on: &'a On<'a>,
+    /// The workflow with everything read so far done.
+    now: Definition,
+    edits: Vec<Edit>,
+    wrong: Vec<Wrong>,
+    /// Start times that were written inside a step.
+    starts: Vec<Json>,
+    /// Where in the call each new step stands.
+    places: Vec<(StepId, String)>,
+}
+
+impl Work<'_> {
+    fn no(&mut self, at: &str, why: impl Into<String>, write: Option<Json>) {
+        self.wrong.push(Wrong {
+            at: at.to_owned(),
+            why: why.into(),
+            write,
+        });
+    }
+
+    /// Makes one edit on the copy.
+    fn make(&mut self, at: &str, edit: Edit) {
+        match as_edited(&self.now, std::slice::from_ref(&edit)) {
+            Ok(next) => {
+                self.now = next;
+                self.edits.push(edit);
+            }
+            Err(refusal) => {
+                let fix = refusal.fix.map(|fix| format!(" {fix}")).unwrap_or_default();
+                self.no(at, format!("cannot be made. {}{fix}", refusal.reason), None);
+            }
+        }
+    }
+
+    fn reader_at(&self, slot: &Slot) -> Vec<Known> {
+        done_before(&self.now.steps, &SequenceRef::Top, slot)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|step| Known::of(step, self.on.catalogue))
+            .collect()
+    }
+
+    fn rename(&mut self, name: &Json) {
+        let words = match name {
+            Json::Null => return,
+            Json::String(words) => words.trim(),
+            _ => {
+                self.no("The name", "must be a text.", None);
+                return;
+            }
+        };
+        if words.is_empty() || words == self.now.title {
+            return;
+        }
+        let length = words.chars().count();
+        if length > MAX_NAME_CHARS {
+            self.no(
+                "The name",
+                format!("is {length} letters long, and it can have {MAX_NAME_CHARS}."),
+                None,
+            );
+            return;
+        }
+        self.make(
+            "The name",
+            Edit::Rename {
+                title: Some(words.to_owned()),
+                description: None,
+            },
+        );
+    }
+
+    /// What starts the workflow: `when`, or what a step said of it.
+    fn start(&mut self, when: &Json) {
+        let mut said = std::mem::take(&mut self.starts);
+        if !when.is_null() {
+            said.insert(0, opened(when));
+        }
+        let mut meant: Option<When> = None;
+        for said in said {
+            if said.as_str().is_some_and(|said| said.trim().is_empty()) {
+                continue;
+            }
+            match words::start(&said, self.on.now, self.on.zone) {
+                Ok(when) if meant.is_none_or(|meant| meant == when) => meant = Some(when),
+                Ok(_) => {
+                    let why = "is given twice, and not the same. A workflow starts in one way. To \
+                               wait between two steps, add {\"wait\":\"5 minutes\"}.";
+                    self.no("\"when\"", why, None);
+                    return;
+                }
+                Err(why) => {
+                    self.no("\"when\"", why, None);
+                    return;
+                }
+            }
+        }
+        if let Some(when) = meant.filter(|when| *when != self.now.when) {
+            self.make("\"when\"", Edit::SetWhen { when });
+        }
+    }
+
+    /// The step a call means by `named`: its id, or its number.
+    fn step_named(&mut self, named: &Json, at: &str) -> Option<StepId> {
+        let words = match named {
+            Json::String(words) => words.trim().trim_matches(['{', '}']).to_owned(),
+            Json::Number(number) => number.to_string(),
+            _ => String::new(),
+        };
+        let id = read::as_name(&words);
+        if !words.is_empty() && self.now.find(&id).is_some() {
+            return Some(id);
+        }
+        let numbers = self.now.numbers();
+        if let Some((id, _)) = numbers.iter().find(|(_, number)| **number == words) {
+            return Some(id.clone());
+        }
+        let there: Vec<String> = self
+            .now
+            .outline()
+            .iter()
+            .take(20)
+            .map(|row| in_quotes(row.step.id().as_str()))
+            .collect();
+        let why = if there.is_empty() {
+            "names a step, and the workflow has none yet. Send the steps in \"steps\".".to_owned()
+        } else {
+            format!(
+                "names {}, and there is no such step. The steps are: {}.",
+                in_quotes(&words.chars().take(60).collect::<String>()),
+                there.join(", ")
+            )
+        };
+        self.no(at, why, None);
+        None
+    }
+
+    /// The gap a call means, in the lists as they stand now.
+    fn gap(&mut self, after: &Json, before: &Json, at: &str) -> Option<Slot> {
+        let end = Slot::new(SequenceRef::Top, self.now.steps.len());
+        let nothing = |named: &Json| {
+            named.is_null() || named.as_str().is_some_and(|named| named.trim().is_empty())
+        };
+        let is = |named: &Json, words: &[&str]| {
+            named
+                .as_str()
+                .is_some_and(|named| words.contains(&named.trim().to_lowercase().as_str()))
+        };
+        if nothing(after) && nothing(before) {
+            return Some(end);
+        }
+        if self.now.steps.is_empty() || is(after, &["end", "last"]) {
+            return Some(end);
+        }
+        if is(after, &["start", "beginning"]) || is(before, &["first"]) {
+            return Some(Slot::new(SequenceRef::Top, 0));
+        }
+        let (named, further) = if nothing(after) {
+            (before, 0)
+        } else {
+            (after, 1)
+        };
+        let id = self.step_named(named, at)?;
+        let mut slot = slot_of(&self.now.steps, &SequenceRef::Top, &id)?;
+        slot.index += further;
+        Some(slot)
+    }
+
+    /// Reads steps and puts them into one gap.
+    fn add_steps(&mut self, steps: &Json, after: &Json, before: &Json) {
+        let items = listed(steps);
+        if items.is_empty() {
+            return;
+        }
+        let Some(slot) = self.gap(after, before, "\"after\"") else {
+            return;
+        };
+        let at_the_end = slot.sequence == SequenceRef::Top && slot.index == self.now.steps.len();
+        let read = self.read(&items, &slot, &|number| format!("Step {number}"));
+        if at_the_end && self.are_there(&read) {
+            let there = easy_steps(&self.now, self.on.catalogue);
+            self.no(
+                "Step 1",
+                "is in the workflow already, so these steps would be there twice. The workflow \
+                 has the steps under \"write\". To change one, send \"edits\" like \
+                 [{\"change\":\"its id\",…}].",
+                Some(Json::Array(there)),
+            );
+            return;
+        }
+        self.put(read, &slot);
+    }
+
+    /// Whether steps that go to the end are the ones the workflow has.
+    fn are_there(&self, read: &[Step]) -> bool {
+        let same = |one: &Step, other: &Step| match (one, other) {
+            (Step::Do(one), Step::Do(other)) => {
+                one.action == other.action && one.inputs == other.inputs
+            }
+            (Step::AskMeFirst(one), Step::AskMeFirst(other)) => {
+                one.question == other.question && one.answer == other.answer
+            }
+            (Step::Wait(one), Step::Wait(other)) => one.wait == other.wait,
+            (
+                Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
+                _,
+            ) => false,
+        };
+        read.len() > 1
+            && read
+                .iter()
+                .zip(&self.now.steps)
+                .take(1)
+                .any(|(one, other)| same(one, other))
+    }
+
+    fn read(&mut self, items: &[Json], slot: &Slot, at: &dyn Fn(usize) -> String) -> Vec<Step> {
+        let mut reader = Reader::new(self.on.catalogue, &self.now);
+        reader.before = self.reader_at(slot);
+        let read = reader.steps(items, at, 0);
+        let Reader {
+            wrong,
+            starts,
+            places,
+            ..
+        } = reader;
+        self.wrong.extend(wrong);
+        self.starts.extend(starts);
+        self.places.extend(places);
+        read
+    }
+
+    fn put(&mut self, steps: Vec<Step>, slot: &Slot) {
+        for (further, step) in steps.into_iter().enumerate() {
+            let at = Slot::new(slot.sequence.clone(), slot.index + further);
+            let place = format!("Step {}", further + 1);
+            self.make(&place, Edit::AddStep { at, step });
+        }
+    }
+
+    /// One change to what is there.
+    fn change(&mut self, item: &Json, at: &str) {
+        let item = opened(item);
+        if !is_easy(&item) {
+            match parse_edits(&Json::Array(vec![item])) {
+                Ok(edits) => {
+                    for edit in edits {
+                        self.make(at, edit);
+                    }
+                }
+                Err(refused) => {
+                    let why = refused.reasons.join(" ").replace("Edit 1", "");
+                    self.no(at, why.trim().to_owned(), None);
+                }
+            }
+            return;
+        }
+        let Json::Object(mut parts) = item else {
+            return;
+        };
+        let (after, before) = (
+            parts.get("after").cloned().unwrap_or_default(),
+            parts.get("before").cloned().unwrap_or_default(),
+        );
+        if let Some(named) = parts.remove("change") {
+            self.change_step(&named, parts, at);
+        } else if let Some(named) = parts.get("remove") {
+            if self.only(&parts, &["remove"], at)
+                && let Some(step) = self.step_named(named, at)
+            {
+                self.make(at, Edit::RemoveStep { step });
+            }
+        } else if let Some(named) = parts.get("move") {
+            if !self.only(&parts, &["move", "after", "before"], at) {
+                return;
+            }
+            if after.is_null() && before.is_null() {
+                let write = json!({ "move": named, "before": "the id of another step" });
+                self.no(at, "does not say where the step goes.", Some(write));
+            } else if let Some(step) = self.step_named(named, at)
+                && let Some(to) = self.gap(&after, &before, at)
+            {
+                self.make(at, Edit::MoveStep { step, to });
+            }
+        } else if KINDS
+            .iter()
+            .chain(&["action"])
+            .any(|kind| parts.contains_key(*kind))
+        {
+            // A step where a change was meant to be: it is added.
+            parts.remove("after");
+            parts.remove("before");
+            self.add_steps(&Json::Object(parts), &after, &before);
+        } else if self.only(
+            &parts,
+            &["add", "steps", "after", "before", "when", "rename", "name"],
+            at,
+        ) {
+            // Or all of a call, put inside "edits".
+            let part = |one: &str, other: &str| parts.get(one).or_else(|| parts.get(other));
+            if let Some(name) = part("rename", "name") {
+                self.rename(name);
+            }
+            if let Some(steps) = part("add", "steps") {
+                self.add_steps(steps, &after, &before);
+            }
+            self.starts.extend(parts.get("when").cloned());
+        }
+    }
+
+    /// Whether an edit holds nothing but `known`. What is not read would look
+    /// done.
+    fn only(&mut self, parts: &Map<String, Json>, known: &[&str], at: &str) -> bool {
+        let Some(stray) = parts.keys().find(|part| !known.contains(&part.as_str())) else {
+            return true;
+        };
+        let stray: String = stray.chars().take(60).collect();
+        let why = format!(
+            "has a part Sovra does not know: {}. It takes only: {}.",
+            in_quotes(&stray),
+            known.join(", ")
+        );
+        self.no(at, why, None);
+        false
+    }
+
+    /// Changes parts of one step and leaves the rest of it as it is.
+    fn change_step(&mut self, named: &Json, mut parts: Map<String, Json>, at: &str) {
+        let Some(id) = self.step_named(named, at) else {
+            return;
+        };
+        parts.remove("id");
+        // {"change":"list","to":{"folder":"…"}}
+        for around in ["to", "inputs", "with"] {
+            if let Some(Json::Object(inner)) = parts.get(around).cloned() {
+                parts.remove(around);
+                parts.extend(inner);
+            }
+        }
+        let Some(slot) = slot_of(&self.now.steps, &SequenceRef::Top, &id) else {
+            return;
+        };
+        let Some(step) = self.now.find(&id).cloned() else {
+            return;
+        };
+        if parts.is_empty() {
+            self.no(at, "does not say what to change in the step.", None);
+            return;
+        }
+        let before = self.reader_at(&slot);
+        let written = write::easy_step(&step, before.clone(), self.on.catalogue);
+        let Json::Object(mut whole) = written else {
+            return;
+        };
+        if whole.len() == 1 {
+            self.no(
+                at,
+                "is about a step that has no easy form. Read it with workflow_read and \
+                 \"form\":\"saved\", and send it back with the edit \"replace_step\".",
+                None,
+            );
+            return;
+        }
+        let tests = [
+            "contains",
+            "equals",
+            "is_empty",
+            "is_more_than",
+            "is_one_of",
+        ];
+        if tests.iter().any(|test| parts.contains_key(*test)) {
+            whole.retain(|name, _| !tests.contains(&name.as_str()));
+        }
+        if parts.contains_key("choices") {
+            whole.remove("details");
+        }
+        if parts.contains_key("details") {
+            whole.remove("choices");
+        }
+        let another = parts
+            .get("do")
+            .is_some_and(|action| whole.get("do") != Some(action));
+        if another {
+            whole.retain(|name, _| name == "id");
+        }
+        for (name, value) in parts {
+            if value.is_null() {
+                whole.remove(&name);
+            } else {
+                whole.insert(name, value);
+            }
+        }
+        // Read as the step it becomes, in a workflow without the one it was.
+        let mut without = self.now.clone();
+        if let Ok(next) = as_edited(&without, &[Edit::RemoveStep { step: id.clone() }]) {
+            without = next;
+        }
+        let mut reader = Reader::new(self.on.catalogue, &without);
+        reader.before = before;
+        let read = reader.step(&Json::Object(whole), at, 0);
+        let (wrong, starts) = (reader.wrong, reader.starts);
+        self.places.push((id.clone(), at.to_owned()));
+        self.starts.extend(starts);
+        if !wrong.is_empty() {
+            for mut wrong in wrong {
+                if let Some(Json::Object(write)) = &mut wrong.write {
+                    write.remove("id");
+                    write.insert("change".to_owned(), json!(id));
+                }
+                self.wrong.push(wrong);
+            }
+            return;
+        }
+        let Some(read) = read else { return };
+        for edit in narrow(&step, read) {
+            self.make(at, edit);
+        }
+    }
+
+    /// The edits, or what is wrong with the call.
+    fn done(mut self) -> Result<Vec<Edit>, Refused> {
+        if self.wrong.is_empty() {
+            self.tried();
+        }
+        if !self.wrong.is_empty() {
+            return Err(refused(self.wrong));
+        }
+        if self.edits.is_empty() {
+            return Err(Refused::plain("This call changes nothing.").with_fix(
+                "Send \"steps\" to add steps, or \"edits\" to change what is there, like \
+                 [{\"change\":\"list\",\"ending\":\".pdf\"}].",
+            ));
+        }
+        Ok(self.edits)
+    }
+
+    /// Tries the edits the way the desk will, and looks for what only could be
+    /// saved.
+    fn tried(&mut self) {
+        let applied = match apply_edits(self.on.workflow, &self.edits, self.on.catalogue) {
+            Ok(applied) => applied,
+            Err(refusal) => {
+                let at = refusal
+                    .steps
+                    .iter()
+                    .find_map(|step| self.place(step))
+                    .unwrap_or_else(|| "This change".to_owned());
+                let fix = refusal.fix.map(|fix| format!(" {fix}")).unwrap_or_default();
+                let write = (refusal.kind == crate::workflows::RefusalKind::NeedsAskFirst)
+                    .then(|| json!({ "ask": "Shall I go on with the next step?" }));
+                self.no(
+                    &at,
+                    format!("cannot be done like this. {}{fix}", refusal.reason),
+                    write,
+                );
+                return;
+            }
+        };
+        let was = check(self.on.workflow, self.on.catalogue);
+        let had = |finding: &Finding| {
+            was.errors()
+                .any(|old| old.kind == finding.kind && old.step == finding.step)
+        };
+        let found: Vec<(String, String)> = applied
+            .report
+            .errors()
+            .filter(|finding| is_a_mistake(finding.kind) && !had(finding))
+            .map(|finding| {
+                let at = finding.step.as_ref().and_then(|step| self.place(step));
+                (
+                    at.unwrap_or_else(|| "This change".to_owned()),
+                    format!("cannot be done like this. {}", finding.message),
+                )
+            })
+            .collect();
+        for (at, why) in found {
+            self.no(&at, why, None);
+        }
+    }
+
+    fn place(&self, step: &StepId) -> Option<String> {
+        self.places
+            .iter()
+            .find(|(id, _)| id == step)
+            .map(|(_, at)| at.clone())
+    }
+}
+
+/// The smallest edits that turn `was` into `now`: one for each input of an
+/// action that stays, and the whole step otherwise.
+fn narrow(was: &Step, now: Step) -> Vec<Edit> {
+    let step = was.id().clone();
+    let (Step::Do(old), Step::Do(new)) = (was, &now) else {
+        return if *was == now {
+            Vec::new()
+        } else {
+            vec![Edit::ReplaceStep { step, with: now }]
+        };
+    };
+    if old.action != new.action {
+        return vec![Edit::ReplaceStep { step, with: now }];
+    }
+    let gone = old
+        .inputs
+        .keys()
+        .filter(|name| !new.inputs.contains_key(*name))
+        .map(|name| Edit::ClearInput {
+            step: step.clone(),
+            input: name.clone(),
+        });
+    let set = |(name, give): (&String, &Input)| Edit::SetInput {
+        step: step.clone(),
+        input: name.clone(),
+        give: give.clone(),
+    };
+    new.inputs
+        .iter()
+        .filter(|(name, give)| old.inputs.get(*name) != Some(give))
+        .map(set)
+        .chain(gone)
+        .collect()
+}
+
+fn refused(mut wrong: Vec<Wrong>) -> Refused {
+    let more = wrong.len().saturating_sub(MAX_WRONG);
+    wrong.truncate(MAX_WRONG);
+    let mut refused = Refused::plain("Nothing was changed.");
+    refused.reasons = wrong.iter().map(Wrong::words).collect();
+    let rest = match more {
+        0 => String::new(),
+        1 => " There is one more mistake after these.".to_owned(),
+        more => format!(" There are {more} more mistakes after these."),
+    };
+    refused
+        .with_fix(format!(
+            "Put this right and send the whole call again.{rest}"
+        ))
+        .because_of(wrong)
+}
+
+#[cfg(test)]
+mod tests;

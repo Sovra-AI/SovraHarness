@@ -186,6 +186,14 @@ impl WorkspaceState {
             })
     }
 
+    /// The workflow the person has on the screen beside the open chat.
+    fn open_workflow(&self) -> Option<&crate::workflows::WorkflowId> {
+        self.workflow_beside
+            .as_ref()
+            .filter(|(chat, _)| *chat == self.session_id)
+            .map(|(_, workflow)| workflow)
+    }
+
     /// The command carries its conversation and bounded context, so navigation
     /// between reduction and dispatch cannot redirect a queued follow-up.
     pub fn prompt_command(&self, prompt: &str) -> Command {
@@ -195,7 +203,8 @@ impl WorkspaceState {
         // for this turn even if a team or an earlier attachment is present.
         let linked = self.is_project_document_request(prompt);
         let context = crate::ConversationContext::before_current_turn(&self.messages)
-            .in_project(self.chat_project());
+            .in_project(self.chat_project())
+            .beside_workflow(self.open_workflow());
         if team.is_some() && !linked && !self.is_local_project_request(prompt) {
             return Command::Teams(crate::teams::TeamCommand::Run {
                 session_id: self.session_id.clone(),
@@ -855,6 +864,73 @@ mod tests {
             state.apply_event(&plan_told(&first, "a", PlanStanding::Approved)),
             None
         );
+    }
+
+    /// Only the button on the card starts a plan. An AI on this computer took
+    /// five minutes over "yes, build it" and made another plan of it.
+    #[test]
+    fn a_plain_yes_to_a_plan_is_answered_by_sovra_and_starts_nothing() {
+        use crate::workflow_builder::{PRESS_BUILD_IT, PlanStanding};
+        let mut state = WorkspaceState::new(1);
+        let session = state.session_id.clone();
+        let last = |state: &WorkspaceState| {
+            let lines = &state.messages[state.messages.len() - 2..];
+            [lines[0].text.clone(), lines[1].text.clone()]
+        };
+        // Without a plan it is a message like any other.
+        assert!(state.submit_prompt("yes").is_some());
+        assert_eq!(state.submit_prompt("ok do it"), None);
+        // One that waited behind the reply with the plan is answered then.
+        shows_plan(&mut state, &session, "a");
+        assert_eq!(last(&state), ["ok do it", PRESS_BUILD_IT]);
+        assert!(!state.is_generating && state.queued_prompts.is_empty());
+
+        assert_eq!(state.submit_prompt("Yes, build it"), None);
+        assert_eq!(last(&state), ["Yes, build it", PRESS_BUILD_IT]);
+        assert!(!state.is_generating && state.points_at_the_plan());
+        assert_eq!(state.last_message_waits(), None);
+        assert_eq!(
+            state
+                .workflow_plans
+                .standing(&crate::workflow_builder::PlanId::new("a")),
+            Some(&PlanStanding::Waiting),
+            "nothing was approved"
+        );
+        // It is kept with the chat, as a line of the helper's.
+        let saved = &state
+            .threads
+            .iter()
+            .find(|one| one.id == session)
+            .unwrap()
+            .messages;
+        assert_eq!(saved.last().unwrap().text, PRESS_BUILD_IT);
+
+        // Anything more than a yes goes to the helper.
+        assert!(state.submit_prompt("yes, but only PDF files").is_some());
+        state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        // So does a yes when there is no plan to press a button on.
+        state.apply_event(&plan_told(&session, "a", PlanStanding::Declined));
+        assert!(state.submit_prompt("yes").is_some());
+    }
+
+    #[test]
+    fn what_is_written_beside_a_workflow_says_which_one_is_open() {
+        let mut state = WorkspaceState::new(1);
+        let session = state.session_id.clone();
+        let open = |state: &WorkspaceState| match state.prompt_command("add a step") {
+            Command::RunPrompt { context, .. } => context.unwrap().open_workflow().cloned(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(open(&state), None);
+        let workflow = crate::workflows::WorkflowId::from("art-1");
+        state.workflow_beside = Some((session, workflow.clone()));
+        assert_eq!(open(&state), Some(workflow));
+        // Another chat has nothing beside it.
+        state.submit_prompt("Hello");
+        let _ = state.start_new_chat();
+        assert_eq!(open(&state), None);
     }
 
     /// The answer to "Which folder?" can sound like a program to write, and the

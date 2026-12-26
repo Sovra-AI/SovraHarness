@@ -966,12 +966,12 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
             CHAT,
             BUILD_IT,
             vec![
-                Says::Call("workflow_create", json!({"name": "Good morning"})),
+                Says::Call("workflow_edit", json!({"name": "Good morning"})),
                 Says::Words("It is made."),
             ],
         )
         .await;
-    assert_eq!(made[0]["result"], "created");
+    assert_eq!(made[0]["result"], "applied", "{}", made[0]);
     let list = phone.ask(DataQuery::Workflows { view: None }).await;
     assert_eq!(list["workflows"].as_array().map(Vec::len), Some(1));
 

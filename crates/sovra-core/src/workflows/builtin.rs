@@ -206,6 +206,24 @@ impl BuiltinAction {
         })
     }
 
+    /// Whether `field` of what this action gives back is a mark Sovra puts on
+    /// a file to know it again when a step is put back. It says nothing to a
+    /// person, so no list offers it. A workflow may use it all the same.
+    pub fn is_a_mark(self, field: &str) -> bool {
+        match self {
+            Self::FilesCopy | Self::FilesMove => field == "fingerprint",
+            Self::NotifyShow
+            | Self::ChatSay
+            | Self::NoteSave
+            | Self::NoteRemove
+            | Self::FilesList
+            | Self::FilesReadText
+            | Self::FilesRemoveCopy
+            | Self::FilesMoveBack
+            | Self::FilesMakeFolder => false,
+        }
+    }
+
     /// What `field` of what this action gives back is called, or `None` when
     /// it gives back nothing of that name.
     ///

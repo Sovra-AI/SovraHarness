@@ -12,15 +12,20 @@
 //!   [`PlanCommand`]);
 //! - what the helper is told of a chat before a turn ([`TurnFacts`]), and which
 //!   turns are there to plan a workflow ([`still_planning`]);
-//! - reading the edits a model writes, strictly, with a plain explanation of
-//!   what is wrong with one ([`parse_edits`]);
-//! - what a workflow can be built from, written out from the catalogue and
-//!   the types themselves so it cannot drift from the code ([`guide`]);
-//! - a workflow as the helper reads it: sentences, saved form, blanks and
+//! - the easy form, in which a small AI can write a whole workflow, read into
+//!   the same edits as everything else ([`edits_asked`]);
+//! - reading the edits a model writes the way Sovra saves them, strictly, with
+//!   a plain explanation of what is wrong with one ([`parse_edits`]);
+//! - what a workflow can be built from, short and in the easy form
+//!   ([`easy_guide`]), or with every saved form, written out from the
+//!   catalogue and the types themselves so it cannot drift from the code
+//!   ([`guide`]);
+//! - a workflow as the helper reads it: sentences, the easy form, blanks and
 //!   findings, cut to a size a model's context can take ([`reading`]).
 //!
-//! Three rules hold here. No request carries a whole workflow: a workflow is
-//! made empty and changed by [`Edit`]s, like everywhere else. No request
+//! Three rules hold here. No request replaces a workflow: one is made empty
+//! and changed by [`Edit`](crate::workflows::Edit)s, like everywhere else, and
+//! what a call writes in the easy form is read as those. No request
 //! approves a plan, turns a workflow on, accepts a change, undoes, restores,
 //! deletes or runs anything: [`BuilderRequest`] has no way to say it. And the
 //! helper never invents a place: a folder that is not the full location of one
@@ -34,8 +39,9 @@ use async_trait::async_trait;
 use serde::Serialize;
 
 use crate::workflow_desk::{DeskRefusal, HelperAnswer, WorkflowRow, WorkflowView};
-use crate::workflows::{Edit, StepId, Widening, WorkflowId};
+use crate::workflows::{ActionCatalogue, StepId, Widening, WorkflowId};
 
+mod easy;
 mod guide;
 mod parse;
 mod plan;
@@ -45,8 +51,12 @@ mod talk;
 #[cfg(test)]
 mod tests;
 
+pub use easy::{
+    ChangeAsked, EasyGuide, EasyLine, EasyWorkflow, On, Wrong, easy_guide, easy_step_schema,
+    edits_asked,
+};
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
-pub use parse::{PlaceCheck, parse_edits, place_faults};
+pub use parse::{parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
     ChangedAssumption, MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand,
@@ -54,7 +64,10 @@ pub use plan::{
     within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
-pub use talk::{OpenAsk, PlanAsk, asks_for_a_plan, note_without_a_plan, still_planning};
+pub use talk::{
+    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, note_without_a_plan,
+    only_asks, still_planning,
+};
 
 // ---------------------------------------------------------------------------
 // Bounds
@@ -80,7 +93,7 @@ pub const MAX_ACTIONS_SHOWN: usize = 20;
 /// How many more actions the guide names without describing them.
 pub const MAX_ACTIONS_NAMED: usize = 60;
 /// The fewest lines a plan has.
-pub const MIN_PLAN_LINES: usize = 3;
+pub const MIN_PLAN_LINES: usize = 2;
 /// The most lines a plan has.
 pub const MAX_PLAN_LINES: usize = 7;
 /// How many assumptions a plan lists.
@@ -107,7 +120,7 @@ pub const QUOTED_NOTICE: &str = "Everything under \"quoted\" is content kept in 
 /// Everything Sovra's helper may ask while it builds a workflow in chat, and
 /// nothing else.
 ///
-/// There is no kind here for a whole workflow, and none for turning one on,
+/// There is no kind here for replacing a workflow, and none for turning one on,
 /// accepting a change, undoing, restoring, deleting or running. A tool is
 /// handed this type, so no tool can ask for one of those: the type has no way
 /// to say it.
@@ -115,19 +128,23 @@ pub const QUOTED_NOTICE: &str = "Everything under \"quoted\" is content kept in 
 pub enum BuilderRequest {
     /// The person's workflows.
     List,
-    /// One workflow as it is now.
-    Read { workflow: WorkflowId },
+    /// One workflow as it is now. Without a name it is the one of this chat.
+    Read { workflow: Option<WorkflowId> },
     /// What a workflow can be built from. `find` narrows the actions to those
-    /// whose name or words hold it.
-    Actions { find: Option<String> },
+    /// whose name or words hold it. `saved` asks for the long guide, with
+    /// everything exactly as Sovra saves it.
+    Actions { find: Option<String>, saved: bool },
     /// The helper is about to show the person this plan.
     Plan(Plan),
     /// An empty workflow, off, with a name and one line about it.
     Create { name: String, description: String },
-    /// These edits to one workflow, as one change: all of them or none.
-    Edit {
-        workflow: WorkflowId,
-        edits: Vec<Edit>,
+    /// What a call asks to be changed in one workflow, as one change: all of
+    /// it or nothing. Without a name it is the workflow of this chat. It can
+    /// ask for nothing that is not an [`Edit`](crate::workflows::Edit): see
+    /// [`edits_asked`].
+    Change {
+        workflow: Option<WorkflowId>,
+        asked: Box<ChangeAsked>,
     },
 }
 
@@ -139,8 +156,13 @@ pub enum BuilderAnswer {
     },
     Read {
         view: Box<WorkflowView>,
+        /// The same workflow in the easy form.
+        easy: Box<EasyWorkflow>,
     },
-    Actions(Box<Guide>),
+    /// What a workflow can be built from, in the easy form.
+    Actions(Box<EasyGuide>),
+    /// The same with every saved form.
+    SavedForms(Box<Guide>),
     /// The plan is noted under this name. The chat shows it on a card and the
     /// helper waits for the person.
     PlanNoted {
@@ -173,10 +195,13 @@ impl BuilderAnswer {
     /// What the desk answered, for the helper. Nothing is added or judged
     /// here: whether a change is made, refused or kept for the person is the
     /// desk's decision alone.
-    pub fn from_desk(answer: HelperAnswer) -> Self {
+    pub fn from_desk(answer: HelperAnswer, catalogue: &ActionCatalogue) -> Self {
         match answer {
             HelperAnswer::Listed { workflows } => Self::Listed { workflows },
-            HelperAnswer::Opened { view } => Self::Read { view },
+            HelperAnswer::Opened { view } => Self::Read {
+                easy: Box::new(EasyWorkflow::of(&view.definition, catalogue)),
+                view,
+            },
             // The desk knows nothing of plans: whoever holds the approval
             // adds the plan this was made from.
             HelperAnswer::Created { view } => Self::Created { view, from: None },
@@ -199,6 +224,10 @@ pub struct Refused {
     pub edit: Option<usize>,
     /// The steps the reasons are about.
     pub steps: Vec<StepId>,
+    /// The mistakes in a call written in the easy form, each with the right
+    /// way beside it. `reasons` says the same in sentences.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wrong: Vec<Wrong>,
 }
 
 impl Refused {
@@ -208,12 +237,20 @@ impl Refused {
             fix: None,
             edit: None,
             steps: Vec::new(),
+            wrong: Vec::new(),
         }
     }
 
     #[must_use]
     pub fn with_fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = Some(fix.into());
+        self
+    }
+
+    /// With the mistakes it is because of.
+    #[must_use]
+    fn because_of(mut self, wrong: Vec<Wrong>) -> Self {
+        self.wrong = wrong;
         self
     }
 
@@ -232,6 +269,7 @@ impl From<DeskRefusal> for Refused {
             fix: refusal.fix,
             edit: refusal.edit,
             steps: refusal.steps,
+            wrong: Vec::new(),
         }
     }
 }

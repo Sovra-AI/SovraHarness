@@ -2418,8 +2418,9 @@ the service and fails when one of them could.
 
 Sovra's own helper builds a workflow with a person from an ordinary chat,
 through six tools. It never writes a workflow file. It lists, reads, shows a
-plan, makes an empty draft and proposes small edits. The desk makes each
-change, refuses it with a reason and a fix, or keeps it for the person.
+plan and proposes edits. Sovra makes the empty draft when the person presses
+**Build it**. The desk makes each change, refuses it with a reason and a fix, or
+keeps it for the person.
 
 There is no tool, and no other way, for the helper to turn a workflow on,
 approve its own plan, accept its own change, undo, redo, restore, delete or run
@@ -2441,7 +2442,8 @@ flowchart LR
 | `crates/sovra-core/src/workflow_builder/talk.rs` | Which messages of a chat are there to plan a workflow, read from the saved chat. Pure. |
 | `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
-| `crates/sovra-core/src/workflow_builder/parse.rs` | Reading the edits a model wrote (`parse_edits`), and refusing a place it made up (`place_faults`). |
+| `crates/sovra-core/src/workflow_builder/easy.rs` | The easy form: what a call of `workflow_edit` holds (`ChangeAsked`), the edits it means (`edits_asked`), a workflow written that way (`EasyWorkflow`), its short guide (`easy_guide`) and its schema (`easy_step_schema`). Pure. |
+| `crates/sovra-core/src/workflow_builder/parse.rs` | Reading edits written in the saved form (`parse_edits`), and refusing a place the helper made up (`place_faults`). |
 | `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
 | `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
 | `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which chat a call is in, what the person approved there, and who is given the tools. |
@@ -2452,41 +2454,98 @@ flowchart LR
 A tool's name is for the model. A person reads plain words for each in the
 step list under a reply ("Planning a workflow", "Changing a workflow").
 
-A call that is `refused` or `failed` is a step that did not work, in that list
-and in the line above it, because the helper may say that it did. The tool call
-itself counts as answered, so the tool is not switched off after three refusals.
+A call that `failed` is a step that did not work, in that list and in the line
+above it, because the helper may say that it did. One that was `refused` is shown
+as going on: the helper is expected to put it right. It becomes a step that did
+not work when the reply ends and no later call of that tool went through
+(`WorkActivity::turned_down`). The tool call itself counts as answered, so the tool
+is not switched off after three refusals.
 Only these six tools are read that way: a connected service may mean something
 else by the same word.
 
 | Tool | Takes | Answers |
 | --- | --- | --- |
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
-| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input and what each thing it gives back is called, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
-| `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
+| `workflow_actions` | `find`, and `form` if wanted | How a step is written, with examples, and one line for each action a person may pick: what it takes and what it gives back. With `"form": "saved"`, every saved form instead |
+| `workflow_read` | `workflow`, and `step`, `skip` or `form` if wanted | The steps as the numbered sentences a person sees, the same steps in the easy form (with `"form": "saved"`, the saved form), what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
 | `workflow_plan` | `lines`, and `assumptions` if wanted | That the plan is noted, and the card the chat shows |
 | `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it, with the approved plan under `quoted` |
-| `workflow_edit` | `workflow`, `edits` | One of `applied`, `refused` or `waiting_for_person` |
+| `workflow_edit` | `workflow`, and any of `name`, `when`, `steps` (with `after` or `before`) and `edits` | One of `applied`, `refused` or `waiting_for_person` |
+
+Where a chat has one workflow that can be meant, `workflow` may be left out: the
+one whose own chat it is, the one open beside the chat, or the one made from its
+plan. With several of them, a call that names none is refused.
 
 `workflow_edit` answers in exactly one of three ways, and reports what the
 desk decided without judging it:
 
-- **`applied`**: the new sentences, what is still blank, the findings, and
+- **`applied`**: the new sentences with the id of each step, what is still blank,
+  the findings, what to do next, and
   `newly_lets_it`: what the change lets the workflow do that it could not do
   before, in the desk's words. It is given even when the change was made at
   once, so the helper can tell the person.
 - **`refused`**: the reason and the fix in the engine's own words, and
-  `which_edit`, counted from 1.
+  `which_edit`, counted from 1. A mistake in the easy form is answered with the
+  right way under `write`, holding what was right in the call.
 - **`waiting_for_person`**: the change lets a workflow that has been turned
   on do more, so it was not made. It is in front of the person to accept or
   decline. The helper is told to say so and not to send it again. Sending it
   again only adds another suggestion, up to the three that may wait, and
   never makes the change.
 
+### The easy form
+
+A model that runs on a person's own computer could not write the saved form:
+nearly every edit was refused, and a build ended after 22 minutes with one step.
+So the helper writes a workflow in a flat form that reads like the plan:
+
+```json
+{
+  "name": "Count my invoices",
+  "when": "every weekday at 9:00",
+  "steps": [
+    {"do": "files.list", "id": "list", "folder": "/home/sam/invoices"},
+    {"ask": "There are {list.count} files. Is that right?"},
+    {"if": "{list.count}", "is_more_than": 10, "then": [
+      {"do": "notify.show", "title": "Invoices", "text": "{list.count} are waiting"}
+    ], "otherwise": [{"stop": "There is little to do."}]}
+  ]
+}
+```
+
+- **It is another way to write the same edits, and nothing more.** `edits_asked`
+  turns a call into `Vec<Edit>`. Those go through `place_faults`, the checked
+  edits, the look for what a change widens and the limits, like edits in the saved
+  form. It can say nothing the saved form cannot. The saved form is still taken.
+- **One call can hold a whole workflow.** All of a call is made, or nothing.
+- **`{list.count}` is an earlier result.** A text that is only that is the result
+  itself. A name in braces that is no earlier result is refused with the ones there
+  are, and `{{` is a plain brace. Only what the helper writes in this call is read for
+  braces. A result that holds braces stays text.
+- **A place is never an earlier result**, and one that is not a full location is
+  refused with a blank to send instead. The examples a model is shown have a folder in
+  `/home/somebody`, because it writes what it sees written. That folder is refused, so
+  one that was copied never gets into a workflow.
+- **What is certain is taken**: a number as text, `action` for `do`, inputs inside
+  `inputs`, one step where a list belongs, a call inside a text or under the tool's
+  name. What is not certain is refused, above all a place, or a part that nobody
+  reads.
+- **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
+  `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
+- **At most two mistakes are named at once**, each with the place ("Step 2, in
+  "then"") and a step to copy.
+- **It is generated too.** The names and lines of the actions, and the schema of a
+  step, come from the catalogue. A test writes workflows of every kind in the easy
+  form, reads them back and compares the edits. Another sends the schema through the
+  adapter of each AI service.
+- **What it costs.** The guide is about @NEW@ tokens for the actions there are. In
+  the saved form it is about @OLD@.
+
 A call is read strictly:
 
 - **A tool takes only its own parts.** Anything else is refused by name:
   "workflow_edit does not take "turn_on"".
-- **Edits are read by the edits' own readers**, which refuse an unknown kind
+- **Edits in the saved form are read by the edits' own readers**, which refuse an unknown kind
   and an unknown part. A failure is turned into a sentence that names the
   edit and the part, with the saved form of that kind of edit beside it:
   "Edit 1 (remove_step) has a part Sovra does not know: "force"." No answer is
@@ -2499,6 +2558,11 @@ A call is read strictly:
 A local model that was told to plan "count the files in this folder", and not to
 do it, ran `ls` and answered. So on such a turn the other tools are not there.
 
+- **Once the workflow is made there are three.** The message **Build it** or **Carry
+  on** sends has `workflow_actions`, `workflow_read` and `workflow_edit`
+  (`Given::ToFillOne`). The plan is approved and the draft is there, so there is
+  nothing to plan and nothing to make. In place of the general advice the helper is
+  given the plan, the draft, and how steps are written.
 - **Which turns.** `TurnFacts::only_workflows`: the message is there to plan a
   workflow (`plans`), or it is the one **Build it** or **Carry on** sends
   (`build_now`). A message that only sounds like a workflow is an ordinary turn.
@@ -2528,12 +2592,26 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   indexed folders are not added.
 - **What still reaches the model.** The person's standing instruction, the
   earlier chat, saved details, the date and the description of the chat's project.
-- **The first call.** When the first reply of a turn that plans calls no tool,
-  `RequiredFirstCall` drops it and calls `workflow_actions` (`TurnFacts::planning`).
-  This holds for an answer and a change too: what an earlier turn looked up is not
-  sent again. The model goes on from the answer, and may plan or ask. A first call to
-  a tool that is not there is a call: the model is told that there is none. Nothing is
-  approved or built by this.
+- **What a turn that plans is told** (`TurnFacts::task`). What a workflow can do stands
+  in front of the helper, in plain words made from the catalogue (`EasyGuide::can_do`),
+  with what its reply is to be and one example of it. It is not told to look anything
+  up first: a small AI then reads the answer out to the person and never plans. The
+  general advice is left out on this turn and on the one that fills a workflow
+  (`TurnFacts::say_it_all`).
+- **Asked once more.** When the reply neither makes the call its turn is there for nor
+  asks the person anything, Sovra asks the model once more, and shows nothing of the
+  first reply (`AskedAgain`). That is `workflow_plan` for a plan and `workflow_edit` for
+  a workflow with no steps yet. The same goes for a call that was refused and then left
+  at that, and for an answer the AI's own service could not read. It happens once in a
+  turn. A question counts only when it is all the reply says (`only_asks`): "There are
+  12 files. Is that right?" was never looked up. Nothing is planned, approved or built
+  by this. A second reply that holds no words for a person is replaced with a sentence.
+- **A call that is not quite one.** All tools of such a turn check the whole of a call
+  before they do anything, so its text is read more forgivingly
+  (`split_loose_tool_call`): a call without its last braces, one with more written after
+  it, and one that is only what goes into the call. It has to be the end the model gave
+  it: a reply that ran out of room is not read so. A reply that goes on past 24,000
+  letters is stopped.
 - **An end without a plan.** When a turn that plans ends well with no plan, no workflow
   made or changed and no question mark in the reply, `stream_content` adds the line of
   `note_without_a_plan` to it, as it adds the list of sources elsewhere. A reply that
@@ -2543,7 +2621,7 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
 
 ### What a workflow can be built from cannot drift
 
-`workflow_actions` is generated, never written out by hand:
+`workflow_actions` is generated, never written out by hand. With `"form": "saved"`:
 
 - **Every saved form is a real value, serialised.** A step, an edit, an
   input and a start time are built as values of their own types and saved as
@@ -2586,6 +2664,16 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
 The advice on how to use the tools is added to the helper's instruction only
 while it has them.
 
+### Which workflow "this workflow" is
+
+The window says which workflow is open beside the chat
+(`WorkspaceState::workflow_beside`), and the message carries it
+(`ConversationContext::beside_workflow`). Before the turn begins the runtime reads that
+workflow, the one whose own chat it is and the one made from the chat's plan. Each is
+told once, with its id and its steps in the easy form, and with how steps are written.
+So "add a step before the notification" needs no call to find out what is meant. The
+desk is asked quietly, as for any read: no screen is told.
+
 ### Approved before built
 
 A workflow is made in chat only from a plan the person approved, by pressing
@@ -2605,15 +2693,22 @@ sequenceDiagram
     W->>R: Command::WorkflowPlan, Build
     R->>W: Event::WorkflowPlan, approved
     W->>R: Command::RunPrompt "Build it"
-    R->>M: the turn, with the approved plan
-    M->>R: workflow_create, once
-    R->>W: the draft, then built
+    R->>W: the empty draft
+    R->>M: the turn, with the approved plan and the draft
+    M->>R: workflow_edit, with every step
+    R->>W: the steps, then built
 ```
+
+**Sovra makes the draft** (`WorkflowTurn::made_ready`), once it is known that an AI
+with tools is about to answer. Its name is the plan's first line until the helper gives
+it one. The approval is used up by that, exactly as by the helper's own
+`workflow_create`. When the desk makes no draft, the approval stands, and the helper has
+the six tools and can ask for one.
 
 **The states of a plan** (`Planning`, one for each chat, in the runtime's
 memory):
 
-| The plan | What `workflow_create` gets |
+| The plan | What making a workflow gets |
 | --- | --- |
 | None yet, or forgotten | Refused: call `workflow_plan` |
 | Waiting for the person | Refused: the person has not pressed **Build it** |
@@ -2631,8 +2726,8 @@ memory):
   one, or on one from before a restart approves nothing.
 - **What is built is the plan as the person left it.** The command answers each
   assumption as `AsItWas`, `Changed` or `TakenOut`. `ApprovedPlan` holds what
-  stands, what was changed and what was taken out. The helper is told it twice:
-  before the turn begins (`TurnFacts`), and in the answer to `workflow_create`.
+  stands, what was changed and what was taken out. The helper is told it before the
+  turn begins (`TurnFacts`), and in the answer to `workflow_create` where it calls that.
 - **Stop cannot split an approval.** The draft is made in a task of its own, so
   a reply that is stopped there still ends with the approval used and the
   workflow made. If the desk refuses the draft, the approval stands.
@@ -2654,9 +2749,9 @@ memory):
   `Going` when Sovra starts was cut off by closing it.
 - **Carry on goes on with the same workflow.** After a reply that broke off, or
   one that ended without a single step, **Carry on** sends the same message. The
-  helper is told which workflow it made, and the approved plan again, because the
-  results of its tools are gone from a conversation that failed. It is told not to
-  plan or make another one, and a second `workflow_create` is refused in any
+  helper is told which workflow it is, the steps it has, and the approved plan again,
+  because the results of its tools are gone from a conversation that failed. It has no
+  tool to plan or to make another one, and a second `workflow_create` is refused in any
   case. The offer goes when a newer plan is shown and when Sovra is closed. The
   card then says to open the workflow and to go on in its own chat, because only
   there is the helper still told which workflow is meant.
@@ -2676,10 +2771,13 @@ card says so each time: the person sees every step in the pane, and turns the
 workflow on themselves after reading what it can do. Code that can already send this program's commands could send
 this one.
 
-**Typed words are not an approval.** "Yes, build it" goes to the helper, which
-is told that only the button counts and says so. Words in a chat are also what a
-pasted email or page holds, a message can be queued before a plan is shown, and
-telling a yes from "yes, but" would be a guess.
+**Typed words are not an approval.** Words in a chat are also what a pasted email or
+page holds, a message can be queued before a plan is shown, and telling a yes from
+"yes, but" would be a guess. A message that is nothing but a yes while a plan waits is
+answered by Sovra itself, without the AI: "Press Build it on the plan to start.", with
+the plan's card brought into view (`answers_the_plan` in `talk.rs`). It approves
+nothing. It has to be a yes to the plan: when the helper asked something else after it
+showed the plan, the yes goes to the helper, and so does every message that says more.
 
 **Changing a workflow needs no plan.** The desk already keeps back a change that
 lets a workflow that has been on do more
@@ -2813,7 +2911,7 @@ every place in full before they turn the workflow on.
 | Findings listed | `MAX_FINDINGS_SHOWN` (20) |
 | Actions described in full | `MAX_ACTIONS_SHOWN` (20), then `MAX_ACTIONS_NAMED` (60) by name |
 | Edits in one change, as written | `MAX_EDITS_PER_CHANGE` (200) and `MAX_EDITS_BYTES` (64 KiB) |
-| A plan | `MIN_PLAN_LINES` to `MAX_PLAN_LINES` (3 to 7), `MAX_ASSUMPTIONS` (10), `MAX_PLAN_LINE_CHARS` (200) |
+| A plan | `MIN_PLAN_LINES` to `MAX_PLAN_LINES` (2 to 7), `MAX_ASSUMPTIONS` (10), `MAX_PLAN_LINE_CHARS` (200) |
 | A new workflow's name and description | `MAX_NAME_CHARS` (80), `MAX_DESCRIPTION_CHARS` (500) |
 
 What does not fit is counted, with how to ask for it: "and 81 more lines of
@@ -2833,14 +2931,14 @@ ignore. It is not what stops that text doing harm: see the next section.
 ### What keeps this safe
 
 The advice the helper is given improves how it behaves: offer a workflow
-when a task repeats, plan first, build in small edits, put a yes-or-no
+when a task repeats, plan first, build with one call, put a yes-or-no
 question before a step that cannot be undone, leave blanks, never claim a
 workflow is on, stop when a change waits for the person. None of it is what
 keeps a workflow safe, because a model can be talked out of advice. These
 hold whatever the model does:
 
 - **The port has no way to say more.** `BuilderRequest` has six kinds: list,
-  read, actions, plan, create and edit. Under it, a change goes to
+  read, actions, plan, create and change. Under it, a change goes to
   `DeskReader::ask`, which takes a `HelperRequest` and nothing else, and a
   list or a read goes to `DeskReader::list` or `DeskReader::read`, which
   only read.

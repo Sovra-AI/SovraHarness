@@ -511,6 +511,9 @@ pub struct WorkspaceState {
     /// Saved workflows and the one that is open, folded from
     /// [`Event::WorkflowDesk`].
     pub workflow_desk: crate::workflow_desk::DeskState,
+    /// The workflow that is on the screen beside a chat, and that chat. The
+    /// window says so; it goes along with what the person writes there.
+    pub workflow_beside: Option<(String, crate::workflows::WorkflowId)>,
     /// Where the plans of this run of Sovra stand, folded from
     /// [`Event::WorkflowPlan`]. Not saved, so a card from before a restart is
     /// told from one that can be answered.
@@ -653,6 +656,7 @@ impl WorkspaceState {
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_beside: None,
             workflow_plans: crate::workflow_builder::PlansState::default(),
             workflow_runs: crate::workflow_runs::RunsState::default(),
             workflow_lines: WorkflowLines::default(),
@@ -1305,7 +1309,7 @@ impl WorkspaceState {
 
     pub fn submit_prompt(&mut self, raw_prompt: &str) -> Option<String> {
         let prompt = raw_prompt.trim();
-        if prompt.is_empty() {
+        if prompt.is_empty() || (!self.is_generating && self.answers_a_yes(prompt)) {
             return None;
         }
         if self.models_loaded
@@ -1339,6 +1343,37 @@ impl WorkspaceState {
         }
         self.append_user_turn(prompt);
         Some(prompt.to_owned())
+    }
+
+    /// Answers a plain yes to a plan that waits. Only its button starts it, so
+    /// the AI has nothing to add, and one on this computer would take minutes
+    /// to say so. This starts nothing.
+    fn answers_a_yes(&mut self, prompt: &str) -> bool {
+        let plans_own = self.workflow_plans.waits_in(&self.session_id)
+            && self.team_prompt(prompt).is_none()
+            && crate::workflow_builder::answers_the_plan(prompt, &self.messages);
+        if plans_own {
+            self.append_user_turn(prompt);
+            self.is_generating = false;
+            let id = self.fresh_message_id("assistant");
+            self.messages.push(ChatMessage::assistant(
+                id,
+                crate::workflow_builder::PRESS_BUILD_IT,
+                "Just now",
+                Vec::new(),
+            ));
+            self.sync_active_thread();
+        }
+        plans_own
+    }
+
+    /// Whether the last line of this chat is Sovra's own answer to a plain yes,
+    /// so that the plan it is about has to be in view.
+    pub fn points_at_the_plan(&self) -> bool {
+        self.messages.last().is_some_and(|last| {
+            last.role == crate::MessageRole::Assistant
+                && last.text == crate::workflow_builder::PRESS_BUILD_IT
+        })
     }
 
     /// What the message waits for that [`Self::submit_prompt`] was just given and did not
@@ -2263,10 +2298,15 @@ impl WorkspaceState {
     }
 
     fn dequeue_next_prompt(&mut self) -> Option<String> {
-        if self.queued_prompts.is_empty() {
-            return None;
-        }
-        let next = self.queued_prompts.remove(0);
+        let next = loop {
+            if self.queued_prompts.is_empty() {
+                return None;
+            }
+            let next = self.queued_prompts.remove(0);
+            if !self.answers_a_yes(&next) {
+                break next;
+            }
+        };
         self.append_user_turn(&next);
         // A task's prompt that waited for this chat is a run from now on.
         if let Some(index) = self

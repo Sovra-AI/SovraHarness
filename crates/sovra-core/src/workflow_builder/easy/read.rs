@@ -1,0 +1,1499 @@
+//! Reading the steps of the easy form into the steps Sovra saves.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value as Json, json};
+
+use super::Wrong;
+use super::words::{length, name_of, pieces};
+use crate::workflows::{
+    ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition, DoStep,
+    EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number, OnExpiry,
+    Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep,
+    Who, in_quotes,
+};
+
+/// The word each kind of step is written with. Its value is the main thing
+/// about the step.
+pub(super) const KINDS: [&str; 5] = ["do", "ask", "if", "wait", "stop"];
+/// What an **If** can be asked, with other words for the same.
+const TESTS: [(&str, &[&str]); 5] = [
+    ("contains", &["includes"]),
+    ("equals", &["is", "equal_to"]),
+    ("is_empty", &["empty"]),
+    (
+        "is_more_than",
+        &["more_than", "greater_than", "is_greater_than"],
+    ),
+    ("is_one_of", &["one_of"]),
+];
+/// How long a question waits when nothing is said about it.
+const ASKED_FOR_MS: u64 = 3_600_000;
+/// What a **Stop** says that was given nothing to say.
+const NOTHING_MORE: &str = "There is nothing more to do.";
+/// An input that means the same as another one when it is left out: a copy
+/// keeps the name of its file.
+const SAME_AS: [(&str, &str, &str); 1] = [("files.copy", "name", "file")];
+/// What an input says that asks for no choice at all, and so is left out.
+const ANYTHING: (&str, &str, [&str; 4]) = ("files.list", "ending", ["*", ".*", "*.*", "."]);
+/// Other names a model has for the answer to a question. Not one of them could
+/// be anything else a question gives back.
+const ANSWERS: [&str; 10] = [
+    "answer",
+    "response",
+    "reply",
+    "result",
+    "value",
+    "choice",
+    "approved",
+    "approval",
+    "confirmed",
+    "yes",
+];
+/// The names a place is given once more inside of itself.
+const A_PLACE: [&str; 4] = ["folder", "location", "path", "text"];
+/// The action that gives the words in a file, and what it calls them.
+const READS_A_FILE: (&str, &str) = ("files.read_text", "text");
+/// Where the folders in the examples of the guide are. Nobody's folders are
+/// there, so one that turns up in a call was copied from an example.
+pub(super) const NOBODYS_HOME: &str = "/home/somebody";
+/// The most results a refusal lists.
+const MAX_NAMED: usize = 12;
+
+/// What the examples call a step that does `action`: "read" for
+/// `files.read_text`.
+pub(super) fn short_name(action: &ActionName) -> StepId {
+    let name = action.as_str().rsplit('.').next().unwrap_or_default();
+    as_name(name.split('_').next().unwrap_or(name))
+}
+
+/// Whether Sovra knows what to do without an input the action needs.
+pub(super) fn may_be_left_out(action: &ActionName, input: &str) -> bool {
+    SAME_AS
+        .iter()
+        .any(|(name, left_out, _)| action.as_str() == *name && *left_out == input)
+}
+
+/// What a step gives back, for the steps after it.
+#[derive(Debug, Clone)]
+pub(super) struct Known {
+    pub(super) id: StepId,
+    action: Option<ActionName>,
+    gives: Shape,
+    /// The folder it looks in, when that is written out.
+    folder: Option<String>,
+}
+
+impl Known {
+    /// What `step` gives back, when it gives anything.
+    pub(super) fn of(step: &Step, catalogue: &ActionCatalogue) -> Option<Self> {
+        let (action, gives, folder) = match step {
+            Step::Do(step) => (
+                Some(step.action.clone()),
+                Shape::Record(catalogue.get(&step.action)?.output.clone()),
+                match step.inputs.get("folder") {
+                    Some(Input::Value(Value::Text(text))) => Some(text.clone()),
+                    _ => None,
+                },
+            ),
+            Step::AskMeFirst(step) => (None, step.answer.result_shape(), None),
+            Step::If(_) | Step::Wait(_) | Step::Stop(_) => return None,
+        };
+        Some(Self {
+            id: step.id().clone(),
+            action,
+            gives,
+            folder,
+        })
+    }
+
+    /// The one field that is the answer to a question: a yes or a choice.
+    fn answer(&self) -> Option<&'static str> {
+        let Shape::Record(fields) = &self.gives else {
+            return None;
+        };
+        ["approved", "choice"]
+            .into_iter()
+            .find(|name| self.action.is_none() && fields.contains_key(*name))
+    }
+}
+
+impl Known {
+    /// Whether `name` is another name for the answer to this question.
+    fn is_the_answer(&self, name: &str) -> bool {
+        let name = alike(name);
+        self.answer().is_some() && ANSWERS.contains(&name.as_str())
+    }
+}
+
+/// Reads steps, one after the other, and keeps what is wrong with them.
+#[derive(Debug, Clone)]
+pub(super) struct Reader<'a> {
+    catalogue: &'a ActionCatalogue,
+    /// The workflow the steps go into.
+    now: &'a Definition,
+    /// Its name, for a title that was left out.
+    title: String,
+    /// The names this call gives its steps itself.
+    written: BTreeSet<String>,
+    /// The names its steps have so far.
+    pub(super) called: BTreeSet<StepId>,
+    /// What the steps before the one that is read give back.
+    pub(super) before: Vec<Known>,
+    pub(super) wrong: Vec<Wrong>,
+    /// A start time that was written inside a step.
+    pub(super) starts: Vec<Json>,
+    /// Where each step stands in the call.
+    pub(super) places: BTreeMap<StepId, String>,
+}
+
+/// JSON that was sent as a text.
+pub(super) fn opened(value: &Json) -> Json {
+    if let Json::String(text) = value
+        && text.trim_start().starts_with(['[', '{'])
+        && let Ok(inner @ (Json::Array(_) | Json::Object(_))) = serde_json::from_str(text)
+    {
+        return inner;
+    }
+    value.clone()
+}
+
+/// One thing where a list of them was meant.
+pub(super) fn listed(value: &Json) -> Vec<Json> {
+    match opened(value) {
+        Json::Null => Vec::new(),
+        Json::Array(items) => items,
+        one => vec![one],
+    }
+}
+
+/// `text` as a name Sovra can use for a step, without looking whether it is
+/// taken.
+pub(super) fn as_name(text: &str) -> StepId {
+    Definition::draft(String::new().as_str().into(), "").new_step_id(text)
+}
+
+/// A step in the form Sovra saves.
+fn saved(parts: &Map<String, Json>) -> Option<Step> {
+    let (_, inside) = parts.iter().next().filter(|_| parts.len() == 1)?;
+    inside.get("id")?;
+    serde_json::from_value(Json::Object(parts.clone())).ok()
+}
+
+/// A step with everything on one level, under the words of the easy form.
+fn flat(parts: Map<String, Json>) -> Map<String, Json> {
+    let mut parts = parts;
+    // One more object around it: {"step":{"do":…}}, {"ask":{"question":…}}.
+    if parts.len() == 1
+        && let Some((name, Json::Object(inner))) = parts.iter().next()
+    {
+        let name = if name == "ask_me_first" { "ask" } else { name };
+        let mut inner = inner.clone();
+        let says = ["action", "do", "question", "ask", "if", "wait", "stop"]
+            .iter()
+            .any(|word| inner.contains_key(*word));
+        if says {
+            if name == "ask"
+                && !inner.contains_key("ask")
+                && let Some(question) = inner.remove("question")
+            {
+                inner.insert("ask".to_owned(), question);
+            }
+            parts = inner;
+        }
+    }
+    for (other, word) in [
+        ("action", "do"),
+        ("ask_me_first", "ask"),
+        ("else", "otherwise"),
+    ] {
+        if !parts.contains_key(word)
+            && let Some(value) = parts.remove(other)
+        {
+            parts.insert(word.to_owned(), value);
+        }
+    }
+    if parts.contains_key("do")
+        && let Some(Json::Object(inputs)) = parts.get("inputs").cloned()
+        && inputs.keys().all(|name| !parts.contains_key(name))
+    {
+        parts.remove("inputs");
+        parts.extend(inputs);
+    }
+    // {"do":"ask","question":"…"}: the kind of step where its action goes.
+    if let Some(Json::String(kind)) = parts.get("do").cloned()
+        && let Some(kind) = KINDS[1..].iter().find(|word| **word == kind)
+    {
+        parts.remove("do");
+        if !parts.contains_key(*kind)
+            && let Some(said) = ["question", "message", "text", "for"]
+                .iter()
+                .find_map(|name| parts.remove(*name))
+        {
+            parts.insert((*kind).to_owned(), said);
+        }
+    }
+    parts
+}
+
+/// The steps of a list, with an "otherwise" that stands alone put into the "if"
+/// right before it.
+fn with_its_otherwise(items: &[Json]) -> Vec<Json> {
+    let mut read: Vec<Json> = Vec::with_capacity(items.len());
+    for item in items {
+        let item = opened(item);
+        let alone = item
+            .as_object()
+            .filter(|parts| parts.len() == 1)
+            .and_then(|parts| parts.get("otherwise").or_else(|| parts.get("else")));
+        if let Some(steps) = alone
+            && let Some(Json::Object(before)) = read.last_mut()
+            && before.contains_key("if")
+            && !before.contains_key("otherwise")
+            && !before.contains_key("else")
+        {
+            before.insert("otherwise".to_owned(), steps.clone());
+            continue;
+        }
+        read.push(item);
+    }
+    read
+}
+
+/// The words of a value, for a sentence.
+fn shown(value: &Json) -> String {
+    let words = match value {
+        Json::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    in_quotes(&words.chars().take(80).collect::<String>())
+}
+
+/// A name in the one way names are compared: `Files_List` and `files.list`.
+fn alike(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|letter| letter.to_ascii_lowercase())
+        .collect()
+}
+
+/// The one of `names` that `name` is, whatever its capitals and marks.
+fn the_one<'n>(name: &str, names: impl Iterator<Item = &'n str>) -> Option<&'n str> {
+    let wanted = alike(name);
+    let mut found = names.filter(|other| alike(other) == wanted);
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// A folder and the file in it, when `text` is the full location of a file.
+fn folder_and_file(text: &str) -> Option<(&str, &str)> {
+    let at = text.rfind(['/', '\\'])?;
+    let (folder, file) = (&text[..at], &text[at + 1..]);
+    (TextRule::FolderLocation.check(folder).is_ok() && TextRule::FileName.check(file).is_ok())
+        .then_some((folder, file))
+}
+
+/// A question that asks for one input.
+fn blank_for(name: &str, spec: &InputSpec) -> Json {
+    let ask = match (spec.rule, spec.label.as_str()) {
+        (_, "") => format!("What is the {name}?"),
+        (Some(TextRule::FolderLocation), "Folder") => "Which folder?".to_owned(),
+        (_, label) => format!("{label}?"),
+    };
+    json!({ "blank": ask })
+}
+
+impl<'a> Reader<'a> {
+    pub(super) fn new(catalogue: &'a ActionCatalogue, now: &'a Definition) -> Self {
+        Self {
+            catalogue,
+            now,
+            title: now.title.clone(),
+            written: BTreeSet::new(),
+            called: BTreeSet::new(),
+            before: Vec::new(),
+            wrong: Vec::new(),
+            starts: Vec::new(),
+            places: BTreeMap::new(),
+        }
+    }
+
+    /// What is wrong at one place, in words that finish its sentence.
+    fn no(&mut self, at: &str, why: impl Into<String>, write: Option<Json>) {
+        self.wrong.push(Wrong {
+            at: at.to_owned(),
+            why: why.into(),
+            write,
+        });
+    }
+
+    /// Reads a list of steps. `at` names the place of the one with this
+    /// number.
+    pub(super) fn steps(
+        &mut self,
+        items: &[Json],
+        at: &dyn Fn(usize) -> String,
+        depth: usize,
+    ) -> Vec<Step> {
+        let items = with_its_otherwise(items);
+        for item in &items {
+            if let Some(id) = item.get("id").and_then(Json::as_str) {
+                self.written.insert(as_name(id).as_str().to_owned());
+            }
+        }
+        let mut read = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            if let Some(step) = self.step(item, &at(index + 1), depth) {
+                self.before.extend(Known::of(&step, self.catalogue));
+                read.push(step);
+            }
+        }
+        read
+    }
+
+    /// Reads one step. `None` when something is wrong with it, which is then
+    /// kept, or when it was only a start time.
+    pub(super) fn step(&mut self, item: &Json, at: &str, depth: usize) -> Option<Step> {
+        let Json::Object(parts) = opened(item) else {
+            self.no(
+                at,
+                format!("is {}, and a step is a group of named parts.", shown(item)),
+                Some(json!({ "do": "chat.say", "text": "Good morning." })),
+            );
+            return None;
+        };
+        if depth > MAX_READ_DEPTH {
+            self.no(at, "sits inside too many \"if\" steps.", None);
+            return None;
+        }
+        if let Some(step) = saved(&parts) {
+            return self.takes(step.id().clone(), at, None).then_some(step);
+        }
+        let mut parts = flat(parts);
+        let is_an_input = parts
+            .get("do")
+            .and_then(Json::as_str)
+            .and_then(|action| self.catalogue.get(&ActionName::from(action)))
+            .is_some_and(|spec| spec.inputs.contains_key("when"));
+        if !is_an_input && let Some(when) = parts.remove("when") {
+            self.starts.push(when);
+            if parts.is_empty() {
+                return None;
+            }
+        }
+        let named: Vec<&str> = KINDS
+            .into_iter()
+            .filter(|kind| parts.contains_key(*kind))
+            .collect();
+        let kind = match named.as_slice() {
+            [kind] => *kind,
+            [] => {
+                self.no(
+                    at,
+                    "does not say what to do: it has no \"do\", \"ask\", \"if\", \"wait\" or \
+                     \"stop\".",
+                    None,
+                );
+                return None;
+            }
+            many => {
+                let apart: Vec<Json> = many
+                    .iter()
+                    .map(|kind| {
+                        let mut one = Map::new();
+                        for (name, value) in &parts {
+                            let other = many.contains(&name.as_str()) && name != kind;
+                            if name == kind || (*kind == "do" && !other) {
+                                one.insert(name.clone(), value.clone());
+                            }
+                        }
+                        Json::Object(one)
+                    })
+                    .collect();
+                self.no(
+                    at,
+                    format!(
+                        "does {} things at once. Write one step for each.",
+                        many.len()
+                    ),
+                    Some(Json::Array(apart)),
+                );
+                return None;
+            }
+        };
+        let id = self.name_for(kind, &mut parts, at)?;
+        match kind {
+            "do" => self.do_step(id, &parts, at),
+            "ask" => self.ask_step(id, &parts, at),
+            "if" => self.if_step(id, &parts, at, depth),
+            "wait" => self.wait_step(id, &parts, at),
+            _ => self.stop_step(id, &parts, at),
+        }
+    }
+
+    /// Takes the name a step was given, or finds one.
+    fn name_for(&mut self, kind: &str, parts: &mut Map<String, Json>, at: &str) -> Option<StepId> {
+        let given = match parts.remove("id") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(id)) if id.trim().is_empty() => None,
+            Some(Json::String(id)) => Some(as_name(&id)),
+            Some(Json::Number(id)) => Some(as_name(&format!("step-{id}"))),
+            Some(other) => {
+                self.no(
+                    at,
+                    format!("has {} for its \"id\". Leave the id out.", shown(&other)),
+                    None,
+                );
+                return None;
+            }
+        };
+        if let Some(id) = given {
+            return self.takes(id.clone(), at, Some(parts)).then_some(id);
+        }
+        // "files.list" is called "list".
+        let hint = match kind {
+            "do" => parts
+                .get("do")
+                .and_then(Json::as_str)
+                .and_then(|named| self.action(named))
+                .and_then(|spec| spec.name.as_str().rsplit('.').next())
+                .unwrap_or("step"),
+            "if" => "check",
+            other => other,
+        };
+        let base = as_name(hint);
+        let free = |id: &StepId| {
+            !self.called.contains(id)
+                && !self.written.contains(id.as_str())
+                && self.now.find(id).is_none()
+        };
+        let id = std::iter::once(base.clone())
+            // More than a workflow can have steps.
+            .chain((2..1_000).map(|count| StepId::new(format!("{}-{count}", base.as_str()))))
+            .find(free)?;
+        self.called.insert(id.clone());
+        self.places.insert(id.clone(), at.to_owned());
+        Some(id)
+    }
+
+    /// Whether a step may have this name. `parts` is the step without its name.
+    fn takes(&mut self, id: StepId, at: &str, parts: Option<&Map<String, Json>>) -> bool {
+        if self.now.find(&id).is_some() {
+            let mut change = parts.cloned().unwrap_or_default();
+            change.insert("change".to_owned(), json!(id));
+            self.no(
+                at,
+                format!(
+                    "is called {}, and a step of that name is already in the workflow. To \
+                     change that step, send this in \"edits\" instead.",
+                    in_quotes(id.as_str())
+                ),
+                Some(Json::Object(change)),
+            );
+            return false;
+        }
+        if !self.called.insert(id.clone()) {
+            self.no(
+                at,
+                format!(
+                    "has the same \"id\" as a step before it: {}. Give each its own, or leave \
+                     the ids out.",
+                    in_quotes(id.as_str())
+                ),
+                None,
+            );
+            return false;
+        }
+        self.places.insert(id, at.to_owned());
+        true
+    }
+
+    // -----------------------------------------------------------------------
+    // Earlier results
+    // -----------------------------------------------------------------------
+
+    /// What can be used here, as it is written.
+    pub(super) fn usable(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for known in &self.before {
+            let Shape::Record(fields) = &known.gives else {
+                continue;
+            };
+            for (field, shape) in fields {
+                if shape.is_plain() && field != "answered" {
+                    found.push(format!("{{{}.{field}}}", known.id.as_str()));
+                }
+            }
+        }
+        found.truncate(MAX_NAMED);
+        found
+    }
+
+    /// The result a pair of braces names.
+    pub(super) fn result(&self, inside: &str) -> Result<Reference, String> {
+        self.found(inside).ok_or_else(|| {
+            let usable = self.usable();
+            let what = if inside.is_empty() {
+                "has {} with nothing in it".to_owned()
+            } else {
+                format!("has {{{inside}}}, which names nothing that comes before this step")
+            };
+            if usable.is_empty() {
+                format!(
+                    "{what}. No step before it gives anything back. Write {{{{ for a plain \
+                     brace."
+                )
+            } else {
+                let what = format!("{what}. It can use {}.", usable.join(", "));
+                match self.gives(inside) {
+                    Some((action, field)) => format!("{what} {action} gives a {field}."),
+                    None => what,
+                }
+            }
+        })
+    }
+
+    /// The one action that gives what the last word in the braces names, when
+    /// no step before this one does it.
+    fn gives<'i>(&self, inside: &'i str) -> Option<(&'a str, &'i str)> {
+        let field = inside.rsplit('.').next()?.trim();
+        let mut giving = self
+            .catalogue
+            .pickable()
+            .filter(|spec| spec.class() == EffectClass::Reads && spec.output.contains_key(field));
+        let spec = giving.next().filter(|_| giving.next().is_none())?;
+        let there = self
+            .before
+            .iter()
+            .any(|known| known.action.as_ref() == Some(&spec.name));
+        (!there).then_some((spec.name.as_str(), field))
+    }
+
+    fn shape_of(&self, from: &Reference) -> Option<&Shape> {
+        let mut before = self.before.iter().rev();
+        before
+            .find(|known| known.id == from.step)?
+            .gives
+            .at(&from.field)
+    }
+
+    fn found(&self, inside: &str) -> Option<Reference> {
+        let names: Vec<&str> = inside.split('.').map(str::trim).collect();
+        let (first, rest) = names.split_first()?;
+        let field = |known: &Known, path: &[&str]| -> Option<Reference> {
+            let path: Vec<String> = match path {
+                // The answer to a question, by the name of the question.
+                [] => vec![known.answer()?.to_owned()],
+                [name] if known.is_the_answer(name) => vec![known.answer()?.to_owned()],
+                path => path.iter().map(|name| (*name).to_owned()).collect(),
+            };
+            known.gives.at(&path)?;
+            Some(Reference {
+                step: known.id.clone(),
+                field: path,
+            })
+        };
+        // The last one of a name is the one that is meant.
+        let id = as_name(first);
+        if let Some(known) = self.before.iter().rev().find(|known| known.id == id) {
+            return field(known, rest);
+        }
+        // {files.list.count}: the action, when only one step does it.
+        if let [second, rest @ ..] = rest {
+            let action = ActionName::new(format!("{first}.{second}"));
+            let mut by_action = self
+                .before
+                .iter()
+                .filter(|known| known.action.as_ref() == Some(&action));
+            if let (Some(known), None) = (by_action.next(), by_action.next()) {
+                return field(known, rest);
+            }
+        }
+        // {count}: when only one step gives a count.
+        if rest.is_empty() {
+            let mut gives = self
+                .before
+                .iter()
+                .filter_map(|known| field(known, &[*first]));
+            if let (Some(from), None) = (gives.next(), gives.next()) {
+                return Some(from);
+            }
+        }
+        None
+    }
+
+    fn text(&self, text: &str) -> Result<Template, String> {
+        pieces(text, &|inside| self.result(inside))
+    }
+
+    // -----------------------------------------------------------------------
+    // One value
+    // -----------------------------------------------------------------------
+
+    /// What an input is given. `None` is nothing at all.
+    pub(super) fn give(&self, spec: &InputSpec, value: &Json) -> Result<Option<Input>, String> {
+        let shape = &spec.shape;
+        match opened(value) {
+            Json::Null => Ok(None),
+            Json::Object(parts) => match in_itself(spec, &parts) {
+                Some(place) => self.given_as_text(spec, place).map(Some),
+                None => self.given_as_parts(&parts).map(Some),
+            },
+            Json::Bool(yes) if *shape == Shape::YesNo => Ok(Some(Input::Value(Value::YesNo(yes)))),
+            Json::Number(number) if *shape == Shape::Text => {
+                Ok(Some(Input::Value(Value::text(number.to_string()))))
+            }
+            Json::Number(number) if *shape == Shape::Number => fixed(shape, &number.to_string())
+                .map(|value| Some(Input::Value(value)))
+                .ok_or_else(|| "is a number Sovra cannot read.".to_owned()),
+            Json::Array(items) if matches!(shape, Shape::List(_)) => {
+                let Shape::List(of) = shape else {
+                    return Ok(None);
+                };
+                items
+                    .iter()
+                    .map(|item| match item {
+                        Json::String(text) => fixed(of, text),
+                        Json::Number(number) => fixed(of, &number.to_string()),
+                        Json::Bool(yes) if **of == Shape::YesNo => Some(Value::YesNo(*yes)),
+                        Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(|items| Some(Input::Value(Value::List(items))))
+                    .ok_or_else(|| "is a list of something else.".to_owned())
+            }
+            Json::String(text) if text.trim().is_empty() => Ok(None),
+            Json::String(text) => self.given_as_text(spec, &text).map(Some),
+            Json::Bool(_) | Json::Number(_) | Json::Array(_) => {
+                Err(format!("must be {}, not {}.", shape.words(), shown(value)))
+            }
+        }
+    }
+
+    fn given_as_parts(&self, parts: &Map<String, Json>) -> Result<Input, String> {
+        if let Some(Json::String(ask)) = parts.get("blank").filter(|_| parts.len() == 1) {
+            return Ok(Input::Blank { ask: ask.clone() });
+        }
+        if let Ok(input) = serde_json::from_value::<Input>(Json::Object(parts.clone())) {
+            return Ok(input);
+        }
+        // An earlier result, the way it is saved.
+        if let (Some(Json::String(step)), Some(field), 2) =
+            (parts.get("step"), parts.get("field"), parts.len())
+        {
+            let field = match field {
+                Json::Array(path) => path.iter().filter_map(Json::as_str).collect(),
+                other => vec![other.as_str().unwrap_or_default()],
+            };
+            return self
+                .result(&format!("{step}.{}", field.join(".")))
+                .map(Input::From);
+        }
+        Err(
+            "is a group of named parts. Write a text, or {\"blank\":\"the question for the \
+             person\"}."
+                .to_owned(),
+        )
+    }
+
+    fn given_as_text(&self, spec: &InputSpec, text: &str) -> Result<Input, String> {
+        let is_a_place = spec.place.is_some();
+        let read = self.text(text);
+        if is_a_place {
+            let folder = spec.rule == Some(TextRule::FolderLocation);
+            return match read.map(|read| read.0) {
+                Ok(parts) => match parts.as_slice() {
+                    [Part::Text(text)] => {
+                        let mut place = text.trim();
+                        // "/home/sam/Invoices/" is the same folder.
+                        if folder && place.len() > 1 {
+                            place = place.trim_end_matches(['/', '\\']);
+                        }
+                        let value = Value::text(place);
+                        match spec.refuses(&value) {
+                            _ if folder && is_nobodys(place) => Err(
+                                "is the folder of an example. Write the full location the person \
+                                 gave, or leave it blank with a question."
+                                    .to_owned(),
+                            ),
+                            Some(why) if folder => Err(format!(
+                                "is not the full location of a folder: {why}. Write the \
+                                 location the person gave, or leave it blank with a question."
+                            )),
+                            Some(why) => Err(format!("cannot be used: {why}.")),
+                            None => Ok(Input::Value(value)),
+                        }
+                    }
+                    _ => Err(
+                        "comes from an earlier step, and a place is always written out in full."
+                            .to_owned(),
+                    ),
+                },
+                Err(_) => Err(
+                    "has braces in it, and a place is always written out in full. Write {{ for \
+                     a plain brace."
+                        .to_owned(),
+                ),
+            };
+        }
+        let mut read = read?;
+        let only = (read.0.len() == 1).then(|| read.0.pop()).flatten();
+        match only {
+            // A number in a text is the text of it.
+            Some(Part::From(from))
+                if spec.shape == Shape::Text
+                    && self
+                        .shape_of(&from)
+                        .is_some_and(|shape| *shape != Shape::Text) =>
+            {
+                Ok(Input::Template(Template(vec![Part::From(from)])))
+            }
+            Some(Part::From(from)) => Ok(Input::From(from)),
+            Some(Part::Text(text)) => {
+                let value = fixed(&spec.shape, &text).ok_or_else(|| {
+                    format!("must be {}, not {}.", spec.shape.words(), in_quotes(&text))
+                })?;
+                match spec.refuses(&value) {
+                    Some(why) => Err(format!("cannot be used: {why}.")),
+                    None => Ok(Input::Value(value)),
+                }
+            }
+            None if spec.shape == Shape::Text => Ok(Input::Template(read)),
+            None => Err(format!(
+                "must be {}. A result alone, like {{step.field}}, can be one.",
+                spec.shape.words()
+            )),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The kinds of step
+    // -----------------------------------------------------------------------
+
+    /// The action a model named, as the catalogue has it.
+    fn action(&self, named: &str) -> Option<&'a ActionSpec> {
+        let exact = self.catalogue.get(&ActionName::from(named));
+        exact
+            .filter(|spec| !self.catalogue.is_undo_only(&spec.name))
+            .or_else(|| {
+                let name = the_one(
+                    named,
+                    self.catalogue.pickable().map(|spec| spec.name.as_str()),
+                )?;
+                self.catalogue.get(&ActionName::from(name))
+            })
+    }
+
+    fn do_step(&mut self, id: StepId, parts: &Map<String, Json>, at: &str) -> Option<Step> {
+        let named = parts.get("do").and_then(Json::as_str).unwrap_or_default();
+        let Some(spec) = self.action(named) else {
+            let names: Vec<&str> = self
+                .catalogue
+                .pickable()
+                .map(|spec| spec.name.as_str())
+                .collect();
+            self.no(
+                at,
+                format!(
+                    "asks for {}, which is not an action. The actions are: {}.",
+                    parts.get("do").map_or_else(String::new, shown),
+                    names.join(", ")
+                ),
+                None,
+            );
+            return None;
+        };
+        let mut inputs: BTreeMap<String, Input> = BTreeMap::new();
+        let mut as_written: Map<String, Json> = Map::new();
+        let mut strays: Vec<&Json> = Vec::new();
+        let mut why: Vec<String> = Vec::new();
+        for (name, value) in parts.iter().filter(|(name, _)| *name != "do") {
+            let by_name = the_one(name, spec.inputs.keys().map(String::as_str));
+            // What the person reads beside the box is as good as its name.
+            let input = by_name.or_else(|| {
+                let label = the_one(name, spec.inputs.values().map(|spec| spec.label.as_str()))?;
+                spec.inputs
+                    .iter()
+                    .find(|(_, input)| input.label == label)
+                    .map(|(name, _)| name.as_str())
+            });
+            let Some((input, wanted)) = input.and_then(|name| spec.inputs.get_key_value(name))
+            else {
+                strays.push(value);
+                why.push(format!("has no part {}", in_quotes(name)));
+                continue;
+            };
+            if as_written.contains_key(input) {
+                why.push(format!("is given {} twice", in_quotes(input)));
+                continue;
+            }
+            let (of, any, words) = ANYTHING;
+            if spec.name.as_str() == of
+                && input == any
+                && value
+                    .as_str()
+                    .is_some_and(|text| words.contains(&text.trim()))
+            {
+                continue;
+            }
+            match self.give(wanted, value) {
+                Ok(Some(given)) => {
+                    inputs.insert(input.clone(), given);
+                    as_written.insert(input.clone(), value.clone());
+                }
+                Ok(None) => {}
+                Err(reason) => {
+                    why.push(format!(
+                        "its {} {}",
+                        in_quotes(input),
+                        reason.trim_end_matches('.')
+                    ));
+                    as_written.insert(input.clone(), self.righted(wanted, input, value));
+                }
+            }
+        }
+        self.fill_in(spec, &mut inputs, &as_written);
+        let missing: Vec<(&String, &InputSpec)> = spec
+            .inputs
+            .iter()
+            .filter(|(name, wanted)| {
+                wanted.required && !inputs.contains_key(*name) && !as_written.contains_key(*name)
+            })
+            .collect();
+        for (name, _) in &missing {
+            why.push(format!("its {} is missing", in_quotes(name)));
+        }
+        if why.is_empty() {
+            return Some(Step::Do(DoStep {
+                id,
+                action: spec.name.clone(),
+                connection: spec.connection,
+                inputs,
+            }));
+        }
+        if let Some((other, write)) = self.other_action(spec, parts) {
+            let why = format!(
+                "({}) {}. {other} takes all that was given: use it if that is what you mean.",
+                spec.name.as_str(),
+                why.join(", and ")
+            );
+            self.no(at, why, Some(write));
+            return None;
+        }
+        // The same step with everything that was right in it.
+        let mut write = as_written;
+        let in_full = parts
+            .values()
+            .filter_map(Json::as_str)
+            .find_map(folder_and_file);
+        for (name, wanted) in &missing {
+            let given = match (in_full, strays.as_slice()) {
+                (Some((folder, _)), _) if wanted.rule == Some(TextRule::FolderLocation) => {
+                    json!(folder)
+                }
+                (_, [stray]) if missing.len() == 1 && wanted.place.is_none() => (*stray).clone(),
+                _ => blank_for(name, wanted),
+            };
+            write.insert((*name).clone(), given);
+        }
+        write.insert("do".to_owned(), json!(spec.name));
+        self.no(
+            at,
+            format!("({}) {}.", spec.name.as_str(), why.join(", and ")),
+            Some(Json::Object(write)),
+        );
+        None
+    }
+
+    /// The one other action of the same kind that takes every part this step was
+    /// given, when `spec` does not: a file to read, given to the action that
+    /// lists a folder.
+    fn other_action(
+        &self,
+        spec: &ActionSpec,
+        parts: &Map<String, Json>,
+    ) -> Option<(&'a str, Json)> {
+        let kind = |spec: &ActionSpec| {
+            let name = spec.name.as_str();
+            name.split('.').next().unwrap_or(name).to_owned()
+        };
+        let takes_all = |spec: &ActionSpec| {
+            let needed = spec.inputs.iter().filter(|(_, input)| input.required);
+            parts
+                .keys()
+                .all(|name| name == "do" || spec.inputs.contains_key(name))
+                && needed.into_iter().all(|(name, _)| parts.contains_key(name))
+        };
+        if takes_all(spec) || parts.len() < 2 {
+            return None;
+        }
+        let mut others = self
+            .catalogue
+            .pickable()
+            .filter(|other| kind(other) == kind(spec) && takes_all(other));
+        let other = others.next().filter(|_| others.next().is_none())?;
+        let mut write = parts.clone();
+        write.insert("do".to_owned(), json!(other.name));
+        Some((other.name.as_str(), Json::Object(write)))
+    }
+
+    /// `value` put right, when it is plain how, and a question otherwise.
+    fn righted(&self, wanted: &InputSpec, name: &str, value: &Json) -> Json {
+        if wanted.rule == Some(TextRule::FileName)
+            && let Some((_, file)) = value.as_str().and_then(folder_and_file)
+        {
+            return json!(file);
+        }
+        if wanted.shape == Shape::Text
+            && wanted.place.is_none()
+            && let Some(first) = self.usable().first()
+        {
+            return json!(first);
+        }
+        blank_for(name, wanted)
+    }
+
+    /// What is certain about an input that was left out: a title is the
+    /// workflow's name, and a copy keeps the name of its file.
+    fn fill_in(
+        &self,
+        spec: &ActionSpec,
+        inputs: &mut BTreeMap<String, Input>,
+        as_written: &Map<String, Json>,
+    ) {
+        let left_out = |inputs: &BTreeMap<String, Input>, name: &str| {
+            spec.inputs.get(name).is_some_and(|wanted| wanted.required)
+                && !inputs.contains_key(name)
+                && !as_written.contains_key(name)
+        };
+        if left_out(inputs, "title") && !self.title.trim().is_empty() {
+            let title = Value::text(self.title.trim());
+            if spec.inputs["title"].refuses(&title).is_none() {
+                inputs.insert("title".to_owned(), Input::Value(title));
+            }
+        }
+        for (action, name, other) in SAME_AS {
+            if spec.name.as_str() == action
+                && left_out(inputs, name)
+                && let Some(given) = inputs.get(other).cloned()
+            {
+                inputs.insert(name.to_owned(), given);
+            }
+        }
+    }
+
+    /// Whether `parts` holds something no step of this kind has.
+    fn strays(&mut self, parts: &Map<String, Json>, takes: &[&str], at: &str) -> bool {
+        let strays: Vec<String> = parts
+            .keys()
+            .filter(|name| !takes.contains(&name.as_str()))
+            .map(|name| in_quotes(name))
+            .collect();
+        if strays.is_empty() {
+            return false;
+        }
+        let kept: Map<String, Json> = parts
+            .iter()
+            .filter(|(name, _)| takes.contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        self.no(
+            at,
+            format!(
+                "has {}, which this kind of step does not take. It takes {}.",
+                strays.join(" and "),
+                takes.join(", ")
+            ),
+            Some(Json::Object(kept)),
+        );
+        true
+    }
+
+    fn ask_step(&mut self, id: StepId, parts: &Map<String, Json>, at: &str) -> Option<Step> {
+        let mut parts = parts.clone();
+        for (other, word) in [
+            ("options", "choices"),
+            ("answers", "choices"),
+            ("fields", "details"),
+        ] {
+            if !parts.contains_key(word)
+                && let Some(value) = parts.remove(other)
+            {
+                parts.insert(word.to_owned(), value);
+            }
+        }
+        if self.strays(
+            &parts,
+            &[
+                "ask",
+                "choices",
+                "details",
+                "within",
+                "without_answer",
+                "who",
+            ],
+            at,
+        ) {
+            return None;
+        }
+        let question = match parts.get("ask") {
+            Some(Json::String(words)) if !words.trim().is_empty() => self.text(words),
+            _ => Err("asks nothing. \"ask\" is the question itself.".to_owned()),
+        };
+        let question = match question {
+            Ok(question) => question,
+            Err(why) => {
+                parts.insert("ask".to_owned(), json!("Is that right?"));
+                self.no(at, why, Some(Json::Object(parts)));
+                return None;
+            }
+        };
+        let answer = match answers(parts.get("choices"), parts.get("details")) {
+            Ok(answer) => answer,
+            Err(why) => {
+                parts.remove("details");
+                parts.insert("choices".to_owned(), json!(["Home", "Office"]));
+                self.no(at, why, Some(Json::Object(parts)));
+                return None;
+            }
+        };
+        let expires_after_ms = match parts.get("within") {
+            None | Some(Json::Null) => ASKED_FOR_MS.min(self.now.limits.run_time_ms),
+            Some(within) => {
+                if let Some(ms) = within.as_str().and_then(length) {
+                    ms
+                } else {
+                    parts.insert("within".to_owned(), json!("1 hour"));
+                    let why = "has a \"within\" that is not a length of time.";
+                    self.no(at, why, Some(Json::Object(parts)));
+                    return None;
+                }
+            }
+        };
+        let on_expiry = match parts.get("without_answer").map(|value| value.as_str()) {
+            None | Some(Some("stop")) => OnExpiry::Refuse,
+            Some(Some("go on")) => OnExpiry::Skip,
+            Some(_) => {
+                parts.insert("without_answer".to_owned(), json!("stop"));
+                let why = "has a \"without_answer\" that is neither \"stop\" nor \"go on\".";
+                self.no(at, why, Some(Json::Object(parts)));
+                return None;
+            }
+        };
+        let who = match parts.get("who") {
+            None | Some(Json::Null) => vec![Who::Me],
+            Some(who) => listed(who)
+                .iter()
+                .filter_map(Json::as_str)
+                .map(|name| match name.trim() {
+                    "me" => Who::Me,
+                    name => Who::Person {
+                        name: name.to_owned(),
+                    },
+                })
+                .collect(),
+        };
+        Some(Step::AskMeFirst(AskStep {
+            id,
+            question,
+            answer,
+            who,
+            expires_after_ms,
+            on_expiry,
+        }))
+    }
+
+    fn wait_step(&mut self, id: StepId, parts: &Map<String, Json>, at: &str) -> Option<Step> {
+        if self.strays(parts, &["wait"], at) {
+            return None;
+        }
+        let ms = parts.get("wait").and_then(Json::as_str).and_then(length);
+        let Some(ms) = ms else {
+            self.no(
+                at,
+                format!(
+                    "waits {}, which is not a length of time.",
+                    parts.get("wait").map_or_else(String::new, shown)
+                ),
+                Some(json!({ "wait": "5 minutes" })),
+            );
+            return None;
+        };
+        Some(Step::Wait(WaitStep {
+            id,
+            wait: WaitFor::Duration { ms },
+        }))
+    }
+
+    fn stop_step(&mut self, id: StepId, parts: &Map<String, Json>, at: &str) -> Option<Step> {
+        if self.strays(parts, &["stop"], at) {
+            return None;
+        }
+        let words = match parts.get("stop") {
+            Some(Json::String(words)) if !words.trim().is_empty() => words.as_str(),
+            Some(Json::Null | Json::Bool(true) | Json::String(_)) | None => NOTHING_MORE,
+            Some(_) => {
+                let why = "has something other than a text for its \"stop\".";
+                self.no(at, why, Some(json!({ "stop": NOTHING_MORE })));
+                return None;
+            }
+        };
+        match self.text(words) {
+            Ok(message) => Some(Step::Stop(StopStep { id, message })),
+            Err(why) => {
+                self.no(at, why, Some(json!({ "stop": NOTHING_MORE })));
+                None
+            }
+        }
+    }
+
+    fn if_step(
+        &mut self,
+        id: StepId,
+        parts: &Map<String, Json>,
+        at: &str,
+        depth: usize,
+    ) -> Option<Step> {
+        let mut parts = parts.clone();
+        for (word, others) in TESTS {
+            for other in others {
+                if !parts.contains_key(word)
+                    && let Some(value) = parts.remove(*other)
+                {
+                    parts.insert(word.to_owned(), value);
+                }
+            }
+        }
+        let looked_at = self.looked_at(&mut parts);
+        let tests: Vec<&str> = TESTS
+            .iter()
+            .map(|(word, _)| *word)
+            .filter(|word| parts.contains_key(*word))
+            .collect();
+        let mut takes = vec!["if"];
+        takes.extend(TESTS.iter().map(|(word, _)| *word));
+        takes.extend(["then", "otherwise"]);
+        if self.strays(&parts, &takes, at) {
+            return None;
+        }
+        let (left, shape) = match looked_at {
+            Ok(found) => found,
+            Err(why) => {
+                let first = self.usable().into_iter().next();
+                let write = first.map(|first| {
+                    parts.insert("if".to_owned(), json!(first));
+                    Json::Object(parts)
+                });
+                self.no(at, why, write);
+                return None;
+            }
+        };
+        if let (["contains"], Some(write)) = (tests.as_slice(), self.read_first(&left, &parts)) {
+            let read = READS_A_FILE.0;
+            let why = format!(
+                "looks for a text in {{{}}}, which is a list of files and not what is in them. \
+                 {read} reads one file. Use it in place of files.list, or before this step.",
+                name_of(&left)
+            );
+            self.no(at, why, Some(write));
+            return None;
+        }
+        let test = match tests.as_slice() {
+            // "if {ask.approved}" is a yes or no by itself.
+            [] if shape == Shape::YesNo => Ok(Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            }),
+            [] => Err(format!(
+                "does not say what to look for. Add one of {}.",
+                TESTS.map(|(word, _)| in_quotes(word)).join(", ")
+            )),
+            [test] => self.test(test, &shape, &parts[*test]),
+            many => Err(format!(
+                "asks {} things at once, and an \"if\" asks one.",
+                many.len()
+            )),
+        };
+        let test = match test {
+            Ok(test) => test,
+            Err(why) => {
+                for word in &tests {
+                    parts.remove(*word);
+                }
+                let (word, example) = match shape {
+                    Shape::Number => ("is_more_than", json!(10)),
+                    Shape::YesNo => ("equals", json!(true)),
+                    Shape::Text | Shape::List(_) | Shape::Record(_) => ("contains", json!("…")),
+                };
+                parts.insert(word.to_owned(), example);
+                self.no(at, why, Some(Json::Object(parts)));
+                return None;
+            }
+        };
+        let mut branch = |word: &str| {
+            let items = parts.get(word).map(listed).unwrap_or_default();
+            let kept = self.before.clone();
+            let place = |number: usize| format!("Step {number} under \"{word}\" of {}", lower(at));
+            let steps = self.steps(&items, &place, depth + 1);
+            self.before = kept;
+            steps
+        };
+        let (then, otherwise) = (branch("then"), branch("otherwise"));
+        if then.is_empty() && otherwise.is_empty() {
+            if self.wrong.is_empty() {
+                parts.insert("then".to_owned(), json!([{ "stop": NOTHING_MORE }]));
+                self.no(at, "has no steps in it.", Some(Json::Object(parts)));
+            }
+            return None;
+        }
+        Some(Step::If(IfStep {
+            id,
+            left,
+            test,
+            then,
+            otherwise,
+        }))
+    }
+
+    /// The step that reads a file and this **If** after it, when it looks for
+    /// words in the list of the files.
+    fn read_first(&self, left: &Reference, parts: &Map<String, Json>) -> Option<Json> {
+        let (read, text) = READS_A_FILE;
+        let spec = self.catalogue.get(&ActionName::from(read))?;
+        let listed = self
+            .before
+            .iter()
+            .rev()
+            .find(|known| known.id == left.step)?;
+        let of_files = listed.folder.as_ref().filter(|_| {
+            matches!(self.shape_of(left), Some(Shape::List(of)) if matches!(**of, Shape::Record(_)))
+        })?;
+        let id = short_name(&spec.name);
+        let mut looks = parts.clone();
+        looks.insert(
+            "if".to_owned(),
+            json!(format!("{{{}.{text}}}", id.as_str())),
+        );
+        Some(json!([
+            { "do": read, "id": id, "folder": of_files, "file": { "blank": "Which file?" } },
+            looks,
+        ]))
+    }
+
+    /// The result an **If** looks at. What is asked of it may stand in the
+    /// same text, "{list.count} is more than 10", and goes where it belongs.
+    fn looked_at(&self, parts: &mut Map<String, Json>) -> Result<(Reference, Shape), String> {
+        let said = parts
+            .get("if")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let (inside, rest) = match said.strip_prefix('{').and_then(|said| said.split_once('}')) {
+            Some((inside, rest)) => (inside.trim_start_matches('{'), rest.trim_start_matches('}')),
+            None => (said.as_str(), ""),
+        };
+        let left = self.result(inside.trim())?;
+        let shape = self.shape_of(&left).cloned().unwrap_or(Shape::Text);
+        let rest = rest.trim();
+        if !rest.is_empty() {
+            let (test, value) = in_words(rest).ok_or_else(|| {
+                format!(
+                    "asks {} of {{{}}}, which Sovra cannot ask. Name the result alone in \
+                     \"if\", and put what to look for beside it. For the opposite, put the \
+                     steps under \"otherwise\".",
+                    in_quotes(rest),
+                    name_of(&left)
+                )
+            })?;
+            parts.insert("if".to_owned(), json!(format!("{{{}}}", name_of(&left))));
+            if !parts.contains_key(test) {
+                parts.insert(test.to_owned(), value);
+            }
+        }
+        Ok((left, shape))
+    }
+
+    fn test(&self, word: &str, left: &Shape, value: &Json) -> Result<Comparison, String> {
+        // What is compared is of the kind of the result it is compared with.
+        let like = match (word, left) {
+            ("contains", Shape::List(of)) => (**of).clone(),
+            ("contains", _) => Shape::Text,
+            ("is_more_than", _) => Shape::Number,
+            (_, left) => left.clone(),
+        };
+        let spec = InputSpec {
+            several_lines: true,
+            ..InputSpec::required(like.clone())
+        };
+        let compared = || {
+            self.give(&spec, value)
+                .map_err(|why| format!("its {} {why}", in_quotes(word)))?
+                .ok_or_else(|| format!("its {} is empty.", in_quotes(word)))
+        };
+        Ok(match word {
+            "contains" => Comparison::Contains { value: compared()? },
+            "equals" => Comparison::Equals { value: compared()? },
+            "is_more_than" => Comparison::IsMoreThan { value: compared()? },
+            "is_one_of" => Comparison::IsOneOf {
+                values: listed(value)
+                    .iter()
+                    .map(|value| match value {
+                        Json::Bool(yes) if like == Shape::YesNo => Some(Value::YesNo(*yes)),
+                        Json::String(text) => fixed(&like, text),
+                        Json::Number(number) => fixed(&like, &number.to_string()),
+                        Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|values| !values.is_empty())
+                    .ok_or("its \"is_one_of\" must be a list like [\"Paid\",\"Sent\"].")?,
+            },
+            _ if *value == Json::Bool(false) => {
+                return Err(
+                    "asks whether something is not empty. Write \"is_empty\":true, and put the \
+                     steps under \"otherwise\"."
+                        .to_owned(),
+                );
+            }
+            _ => Comparison::IsEmpty,
+        })
+    }
+}
+
+/// The place in {"folder":"/home/sam"}, given where only the place was asked for.
+fn in_itself<'p>(spec: &InputSpec, parts: &'p Map<String, Json>) -> Option<&'p str> {
+    let (name, place) = parts.iter().next().filter(|_| parts.len() == 1)?;
+    (spec.place.is_some() && A_PLACE.contains(&name.as_str()))
+        .then(|| place.as_str())
+        .flatten()
+}
+
+/// Whether `place` is in the folders the examples of the guide are about.
+fn is_nobodys(place: &str) -> bool {
+    place
+        .strip_prefix(NOBODYS_HOME)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// "Step 2" inside a sentence.
+fn lower(at: &str) -> String {
+    let mut letters = at.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(letters).collect()
+    })
+}
+
+/// `text` as a value of this kind.
+fn fixed(shape: &Shape, text: &str) -> Option<Value> {
+    match shape {
+        Shape::Text => Some(Value::text(text)),
+        Shape::Number => Number::parse(text.trim()).map(Value::Number),
+        Shape::YesNo => match text.trim().to_lowercase().as_str() {
+            "yes" | "true" => Some(Value::YesNo(true)),
+            "no" | "false" => Some(Value::YesNo(false)),
+            _ => None,
+        },
+        Shape::List(_) | Shape::Record(_) => None,
+    }
+}
+
+/// "is more than 10" and "contains milk" as the word for the question and
+/// what is looked for. `None` for anything else, and for its opposite.
+fn in_words(rest: &str) -> Option<(&'static str, Json)> {
+    const SAID: [(&str, &str); 11] = [
+        ("is more than ", "is_more_than"),
+        ("is greater than ", "is_more_than"),
+        ("> ", "is_more_than"),
+        ("contains ", "contains"),
+        ("includes ", "contains"),
+        ("equals ", "equals"),
+        ("== ", "equals"),
+        ("= ", "equals"),
+        ("is not ", ""),
+        ("is empty", "is_empty"),
+        ("is ", "equals"),
+    ];
+    let (said, word) = SAID.iter().find(|(said, _)| {
+        rest.get(..said.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(said))
+    })?;
+    if word.is_empty() {
+        return None;
+    }
+    let value = rest[said.len()..].trim().trim_matches(['"', '\'']);
+    match *word {
+        "is_empty" => value.is_empty().then(|| ("is_empty", json!(true))),
+        word => (!value.is_empty()).then(|| (word, json!(value))),
+    }
+}
+
+/// The kind of answer a question takes.
+fn answers(choices: Option<&Json>, details: Option<&Json>) -> Result<AskKind, String> {
+    let given = |value: Option<&Json>| value.map(listed).filter(|items| !items.is_empty());
+    match (given(choices), given(details)) {
+        (None, None) => Ok(AskKind::Approval),
+        (Some(_), Some(_)) => {
+            Err("has both \"choices\" and \"details\". A question takes one of them.".to_owned())
+        }
+        (Some(choices), None) => {
+            let options: Option<Vec<String>> = choices
+                .iter()
+                .map(|choice| choice.as_str().map(str::to_owned))
+                .collect();
+            let options = options.ok_or("has \"choices\" that are not texts.")?;
+            let one = |wanted: &str| {
+                options
+                    .iter()
+                    .any(|option| option.trim().eq_ignore_ascii_case(wanted))
+            };
+            let yes_or_no = match options.len() {
+                1 => ["yes or no", "yes/no", "yes_no", "approval"]
+                    .into_iter()
+                    .any(one),
+                2 => one("yes") && one("no"),
+                _ => false,
+            };
+            if yes_or_no {
+                Ok(AskKind::Approval)
+            } else {
+                Ok(AskKind::Choice { options })
+            }
+        }
+        (None, Some(details)) => details
+            .iter()
+            .map(detail)
+            .collect::<Option<Vec<_>>>()
+            .map(|fields| AskKind::Form { fields })
+            .ok_or_else(|| {
+                "has \"details\" Sovra cannot read. Write each like \
+                 {\"name\":\"amount\",\"label\":\"How much is it?\",\"kind\":\"number\"}."
+                    .to_owned()
+            }),
+    }
+}
+
+/// One thing to fill in: its words alone, or with a name and a kind.
+fn detail(item: &Json) -> Option<FormField> {
+    let words = |name: &str| item.get(name).and_then(Json::as_str);
+    let label = item
+        .as_str()
+        .or_else(|| words("label"))
+        .or_else(|| words("name"))?;
+    let name =
+        words("name").map_or_else(|| as_name(label).as_str().replace('-', "_"), str::to_owned);
+    let kind = match item.get("kind").map(Json::as_str) {
+        None | Some(Some("text")) => FieldKind::Text,
+        Some(Some("number")) => FieldKind::Number,
+        Some(Some("yes_no" | "yes or no")) => FieldKind::YesNo,
+        Some(_) => return None,
+    };
+    let known = item.as_object().is_none_or(|parts| {
+        parts
+            .keys()
+            .all(|part| ["name", "label", "kind"].contains(&part.as_str()))
+    });
+    known.then(|| FormField {
+        name,
+        label: label.to_owned(),
+        kind,
+    })
+}
