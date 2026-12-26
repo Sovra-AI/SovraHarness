@@ -1,7 +1,7 @@
 //! In-chat help is transient. It never becomes a saved turn or model context.
 use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::{
@@ -270,11 +270,7 @@ pub(crate) fn render(
             .accessibility_label("Close skill help")
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.skill_menu.help = None;
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
                 cx.notify();
             })),
     );
@@ -445,11 +441,7 @@ pub(crate) fn render(
                                     staged.push(' ');
                                 }
                                 shell.offer_words(&staged, window, cx);
-                                shell
-                                    .composer_input
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .focus(window, cx);
+                                shell.return_to_message_box(window, cx);
                             }
                         })),
                 ),

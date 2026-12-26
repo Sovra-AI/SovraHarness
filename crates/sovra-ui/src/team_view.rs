@@ -14,9 +14,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, WeakEntity, Window, div,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::teams::{TeamCommand, TeamMember, TeamRoom, helper_templates, member_id_for};
@@ -1238,11 +1238,7 @@ pub(crate) fn composer_team_button(
             shell.state.open_distinct_room(TeamRoom::all_helpers());
             shell.select_tab(sovra_core::NavTab::Chat, cx);
         }
-        shell
-            .composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        shell.return_to_message_box(window, cx);
         shell.refresh(cx);
     }));
     if team {

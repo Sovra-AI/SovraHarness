@@ -9,9 +9,8 @@ use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::skills::{Offered, Standing, WorkflowSkill};
 use sovra_core::workflows::{DefinitionHash, WorkflowId, in_quotes};
@@ -116,10 +115,7 @@ impl Shell {
         let text = input.value();
         let after = text.get(input.cursor()..).unwrap_or_default();
         self.rewrite_words(&format!("/{name}{after}"), window, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     /// Opens the workflow in its own place and presses **Run** there, for the person whose

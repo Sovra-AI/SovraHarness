@@ -664,10 +664,14 @@ was. A view does two things for it:
   keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
   an identity of its own.
 
-A message box is no safe place either: Enter there sends. After a key it gets the keyboard only
-while Enter in it does nothing. `Shell::return_to_message_box` decides that for the chat. And
-Enter that put words into the box, such as a line of the menu under `/`, does not send them
-while it stays down: `Shell::enter_in_message_box`.
+A message box is no safe place either: Enter there sends. After a press of Enter or Space it
+gets the keyboard only while Enter in it does nothing. With words in it, the area around it gets
+the keyboard, and Tab goes on to the box. `Shell::return_to_message_box` decides that for the
+chat, and every place that goes to the box by itself uses it: a pane that closes, another page, a
+button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard/tests.rs`. The
+lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,
+such as a line of such a list, does not send them while it stays down:
+`Shell::enter_in_message_box`.
 
 ### Verification
 

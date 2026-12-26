@@ -120,8 +120,8 @@ impl Shell {
         if draft.starts_with("@ ") {
             self.composer_input.update(cx, |input, cx| {
                 input.set_selected_range(1..1, cx);
-                input.focus_handle(cx).focus(window, cx);
             });
+            self.return_to_message_box(window, cx);
             self.project_draft_notice(
                 "Choose a project, then review and send your message.",
                 window,

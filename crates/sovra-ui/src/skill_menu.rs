@@ -177,10 +177,7 @@ impl Shell {
             );
             cx.notify();
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     pub(crate) fn accept_project_suggestion(
@@ -275,10 +272,7 @@ impl Shell {
         } else {
             self.offer_words(&draft, window, cx);
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     pub(crate) fn annotate_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -926,7 +920,16 @@ impl Shell {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        self.skill_navigation(&event.keystroke.key, window, cx);
+        // A list is worked from the box. On a button beside it, or in the area around it,
+        // Enter and Tab do what they do there. Escape puts the list away from anywhere.
+        let in_the_box = self
+            .composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        if in_the_box || event.keystroke.key == "escape" {
+            self.skill_navigation(&event.keystroke.key, window, cx);
+        }
     }
 
     /// Paired phones show bare `/<skill>` help on the phone itself and only send

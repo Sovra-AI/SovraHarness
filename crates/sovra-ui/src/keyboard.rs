@@ -10,6 +10,9 @@ use gpui_kit::{App, Context, FocusHandle, KeystrokeEvent, Subscription, Window};
 
 use crate::shell::Shell;
 
+#[cfg(test)]
+mod tests;
+
 /// Held by the shell for the window it is in.
 pub(crate) struct KeyboardPlace {
     /// What the Tab key went through at the last press of a key that can take a
@@ -17,8 +20,9 @@ pub(crate) struct KeyboardPlace {
     order: Vec<FocusHandle>,
     /// Set while the keyboard waits in an area for the next Tab.
     waits: Option<Waits>,
-    /// Whether the last thing the person pressed was a key and not the mouse. GPUI
-    /// counts a mouse that only moved as well, and a hand often lies on it.
+    /// Whether the last thing the person pressed was a key that presses a button, and not
+    /// the mouse, Escape or a shortcut. GPUI counts a mouse that only moved as well, and a
+    /// hand often lies on it.
     by_key: bool,
     enter: Enter,
     _listeners: [Subscription; 3],
@@ -79,7 +83,7 @@ impl KeyboardPlace {
         self.by_key = false;
     }
 
-    /// Whether what happens now comes from a key. The person may press it twice.
+    /// Whether what happens now comes from Enter or Space. The person may press it twice.
     pub(crate) fn by_key(&self) -> bool {
         self.by_key
     }
@@ -103,7 +107,7 @@ impl KeyboardPlace {
     }
 
     fn before_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-        self.by_key = true;
+        self.by_key = matches!(event.keystroke.key.as_str(), "enter" | "space");
         if event.keystroke.key != "enter" {
             self.enter = Enter::Up;
         } else if self.enter == Enter::Up {

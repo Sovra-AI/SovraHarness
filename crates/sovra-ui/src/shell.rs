@@ -442,11 +442,7 @@ impl Shell {
             window,
             |shell, _, _: &crate::models_view::GoToChat, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let pi_navigation = cx.subscribe_in(
@@ -478,11 +474,7 @@ impl Shell {
                 }));
                 shell.persist_active_thread(cx);
                 shell.refresh(cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let open_groups = cx.subscribe(
@@ -2227,10 +2219,7 @@ impl Shell {
             self.state
                 .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -3276,10 +3265,7 @@ impl Shell {
             let draft = format!("{}{}", command, typed.trim_start());
             self.offer_words(&draft, window, cx);
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
@@ -3331,10 +3317,7 @@ impl Shell {
         // The chat screen is selected before focus, so the message box exists
         // to receive the next keystroke from any page or field.
         self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -3396,10 +3379,7 @@ impl Shell {
             self.phone_words.put(&thread.id, &draft, free);
         }
         self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -4151,10 +4131,7 @@ impl Shell {
                 sovra_core::models::ModelCommand::SetOnboardingCompleted { completed: true },
             ));
             self.select_tab(NavTab::Chat, cx);
-            self.composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.return_to_message_box(window, cx);
         }
     }
 
