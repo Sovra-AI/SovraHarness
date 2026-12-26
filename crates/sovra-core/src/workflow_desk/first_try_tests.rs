@@ -3,7 +3,10 @@ use super::super::{DeskCommand, HelperRequest, KeptWhy, PersonAt, Proposer};
 use super::*;
 use crate::Timestamp;
 use crate::workflow_runs::{WhyNot, may_try_now};
-use crate::workflows::{ActionName, DoStep, Edit, WorkflowId, apply_edits, builtin_actions, check};
+use crate::workflows::{
+    ActedFrom, ActionName, AskKind, AskStep, DoStep, Edit, Effect, OnExpiry, RunId, RunState,
+    Template, Who, WorkflowId, apply_edits, builtin_actions, check, next, start_trial,
+};
 
 fn folder(name: &str) -> String {
     if cfg!(windows) {
@@ -220,6 +223,57 @@ fn only_what_a_try_really_reads_is_asked_about() {
             folders > 0,
             "{name:?} reads something nobody is asked about"
         );
+    }
+}
+
+/// The folders of a copy or a move are left out of the question because a try
+/// does not go near them. A real run looks at the file before it asks about
+/// such a step. A try must not, or it would read where nobody was asked.
+#[test]
+fn a_try_looks_at_no_file_of_a_step_nobody_was_asked_about() {
+    let catalogue = builtin_actions();
+    for action in ["files.copy", "files.move"] {
+        let mut desk = Desk::new();
+        let ask = Step::AskMeFirst(AskStep {
+            id: StepId::from("ask"),
+            question: Template::plain("Go ahead?"),
+            answer: AskKind::Approval,
+            who: vec![Who::Me],
+            expires_after_ms: 600_000,
+            on_expiry: OnExpiry::Refuse,
+        });
+        let (from, into) = (folder("Private"), folder("Out"));
+        let mut inputs = vec![("file", "a.pdf"), ("from", &from), ("into", &into)];
+        if action == "files.copy" {
+            inputs.push(("name", "b.pdf"));
+        }
+        let works_on_a_file = step("file", action, &inputs);
+        desk.helper(&[add(0, ask), add(1, works_on_a_file)]);
+        let report = check(&desk.working, &catalogue);
+        assert_eq!(report.errors().count(), 0, "{action}: {report:?}");
+
+        let started = start_trial(
+            &desk.working,
+            &catalogue,
+            RunId::from("try-1"),
+            "press-1",
+            BTreeMap::new(),
+            Who::Me,
+            ActedFrom::ThisComputer,
+        )
+        .unwrap();
+        let mut state = RunState::default();
+        let first = state.entry(1, Timestamp(1_000), started);
+        state.apply(&first).unwrap();
+        let effects = next(&state, &desk.working, Timestamp(1_000)).unwrap();
+        let [Effect::OpenWait { wait }] = effects.as_slice() else {
+            panic!("{action}: expected the question, found {effects:?}");
+        };
+        // It is the question a real run looks at the file for.
+        let covers = wait.covers.as_ref().expect("a yes lets the step through");
+        assert_eq!(covers.step, StepId::from("file"));
+        assert_eq!(state.to_look_at(wait), None, "{action}");
+        assert_eq!(desk.asks(), Vec::<String>::new(), "{action}");
     }
 }
 

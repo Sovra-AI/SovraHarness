@@ -10,6 +10,10 @@
 //!   helper enters later is asked about again.
 //! - Once the person has turned the workflow on, they have read what it can do
 //!   and agreed to it, and nothing is asked any more.
+//! - A copy or a move is only shown in a try, so its folders are not asked
+//!   about. This rests on [`RunState::to_look_at`]: a trial run looks at no
+//!   file for the question before such a step. If it ever does, its folders
+//!   belong in the question here as well.
 //!
 //! The yes is kept in the [`DeskRecord`]. [`DeskCommand::LetTryRead`] is the
 //! only way to give it, and that is a person's command. Whatever starts a try
@@ -22,6 +26,8 @@ use super::DeskRecord;
 #[cfg(doc)]
 use super::{DeskCommand, WorkflowView};
 use crate::shown_words::has_hidden;
+#[cfg(doc)]
+use crate::workflows::RunState;
 use crate::workflows::{
     ActionCatalogue, ActionSpec, Definition, EffectClass, Input, Step, StepId, TextRule, Value,
     in_quotes,
