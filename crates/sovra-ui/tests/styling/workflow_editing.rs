@@ -87,7 +87,7 @@ fn sentence(model: &Model, name: &str) -> String {
         .clone()
 }
 
-fn value(window: &Window, id: &str) -> String {
+pub(super) fn value(window: &Window, id: &str) -> String {
     window
         .find(id.to_owned())
         .value()
@@ -96,7 +96,7 @@ fn value(window: &Window, id: &str) -> String {
 }
 
 /// Replaces what a text box holds, without leaving it.
-fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str) {
+pub(super) fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str) {
     window.click(id.to_owned(), cx);
     window.press("secondary-a", cx);
     window.press("backspace", cx);
@@ -112,7 +112,7 @@ fn fill(window: &mut Window, cx: &mut App, id: &str, words: &str) {
 }
 
 /// Shows the Steps tab, as a person does in a pane that opened on the picture.
-fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
+pub(super) fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
     desk.with(cx, |window, cx| press(window, "workflow-tab-steps", cx));
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-steps-list"));
@@ -120,7 +120,7 @@ fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
 }
 
 /// Opens a step from its line in the step list.
-fn open_from_list(desk: &Desk, cx: &mut TestAppContext, name: &str) {
+pub(super) fn open_from_list(desk: &Desk, cx: &mut TestAppContext, name: &str) {
     let line = format!("workflow-steps-sentence-{name}");
     desk.with(cx, |window, cx| window.click(line, cx));
     desk.with(cx, |window, _| {
@@ -1668,7 +1668,7 @@ const PHONE: DeviceId = DeviceId([9; 32]);
 
 /// One request from a paired phone, answered the way the phone receives it,
 /// and what the window sent before it answered.
-fn phone(
+pub(super) fn phone(
     desk: &Desk,
     cx: &mut TestAppContext,
     revision: Option<&str>,

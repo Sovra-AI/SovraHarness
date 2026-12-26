@@ -1,6 +1,7 @@
 //! Keep project shortcuts on the same confirmation, storage and error paths
 //! as commands typed directly into the project chat.
 use super::*;
+use sovra_core::skills::Skill;
 
 pub(super) fn shortcut(skill: &Skill) -> bool {
     skill.enabled

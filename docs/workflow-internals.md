@@ -35,6 +35,7 @@ it follows is the
 | A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) |
 | The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) |
 | Starting a workflow at its set time, and saying when it starts next and when it did not start ([Starting at a set time](#starting-at-a-set-time)) |
+| Every workflow that is on as a skill: its shortcut, its card on Skills and its line in the menu under `/` ([The name under a slash](#the-name-under-a-slash)) |
 
 ## The parts
 
@@ -1945,6 +1946,7 @@ workflow, so both live here:
 | `deleted` | Where and when it was deleted. The record stays behind a deleted workflow, and the history of its runs is removed because it says so. The place is missing for one deleted from the Artifacts page. It means nothing on a workflow that is still there. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before and from which phones, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
+| `shortcuts` | The name it has under `/`, with the title it was made from, and the names it had before, at most 50 ([The name under a slash](#the-name-under-a-slash)). |
 | `revision` | Counts saves, so an old copy is never written over a newer one. |
 
 Only an artifact that has a record is a workflow to the desk. A new workflow's
@@ -2069,6 +2071,37 @@ deleted, from either page, until it is turned off.
 
 **The version in use is read through the desk**, never from the working copy.
 See [Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra).
+
+### The name under a slash
+
+A workflow that was ever turned on has a shortcut, `/<name>`, and stands on
+Skills while it is on. The rules are in `crates/sovra-core/src/skills/workflows.rs`.
+
+- **The desk gives the names** (`workflow_desk/shortcuts.rs`), because it is the
+  only writer of the record they are kept in. It names again after every message
+  and whenever the skills' names change. `name_workflows` decides all of it from
+  the titles of the versions in use, the names kept, and the names and aliases of
+  every skill, the switched-off ones included.
+- **A skill wins.** The skills tell the desk their names through a channel, and
+  no workflow is named before the skills were read once. `SkillCatalog` checks
+  again by itself: a workflow whose name a skill has is not found.
+- **A name stays** while the title still makes the same one. An earlier name of a
+  workflow that is still there is given to no other workflow. Whoever types it is
+  told the new one.
+- **A workflow is no `Skill`.** `SkillCatalog::skills`, `find` and `search` never
+  return one, so `load_skill`, the guide a model is given and the phone's list of
+  skills have none. `resolve`, which the runtime asks about a prompt, refuses the
+  name, and `check_scheduled_skill` refuses a schedule that starts with it. In a
+  chat that answers WhatsApp or Telegram nothing is a shortcut: the words go to the
+  AI as words. Only the window asks `SkillCatalog::workflow_call`, for what a person
+  typed there or sent from a paired phone.
+
+The window opens the workflow and presses **Run** there
+(`crates/sovra-ui/src/workflow_shortcuts.rs`). `WorkflowPane::run` is the one
+function behind the button, the card on Skills and the name. The button asks for
+the version on screen, once what was typed is saved. The other two ask for the
+version in use, whatever is being changed in the pane (`Version`). The service
+that runs workflows checks everything again.
 
 ### One try that worked comes first
 

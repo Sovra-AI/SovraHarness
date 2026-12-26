@@ -451,7 +451,7 @@ fn act(name: &str, action: &str, inputs: &[(&str, &str)]) -> Step {
     })
 }
 
-fn say(name: &str, text: &str) -> Step {
+pub(crate) fn say(name: &str, text: &str) -> Step {
     act(name, "chat.say", &[("text", text)])
 }
 
@@ -463,14 +463,14 @@ fn notify(name: &str) -> Step {
     )
 }
 
-fn add(index: usize, step: Step) -> Edit {
+pub(crate) fn add(index: usize, step: Step) -> Edit {
     Edit::AddStep {
         at: Slot::new(SequenceRef::Top, index),
         step,
     }
 }
 
-fn rename(title: &str) -> Edit {
+pub(crate) fn rename(title: &str) -> Edit {
     Edit::Rename {
         title: Some(title.to_owned()),
         description: None,
@@ -489,7 +489,7 @@ fn step_names(view: &WorkflowView) -> Vec<&str> {
 // The steps of a test
 // ---------------------------------------------------------------------------
 
-fn create(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
+pub(crate) fn create(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
     send(
         client,
         DeskCommand::CreateDraft {
@@ -529,7 +529,7 @@ fn edit_as(
 }
 
 /// The person makes a change that is accepted.
-fn change(
+pub(crate) fn change(
     client: &Client,
     events: &Events,
     id: &WorkflowId,
@@ -634,7 +634,7 @@ fn try_and_answer(
 
 /// Turns the workflow on as a person does: a workflow that has not been
 /// tried as it is now is tried first.
-fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+pub(crate) fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
     let needs_a_try = view
         .turn_on_words()
         .contains(&sovra_core::workflow_desk::TRY_IT_FIRST);

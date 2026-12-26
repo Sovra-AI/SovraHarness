@@ -332,6 +332,7 @@ impl Skill {
                 "Opens the Workflows page, the place for tasks done the same way every time.",
                 "Shows back what you asked for, in your own words, so nothing you typed is lost.",
                 "A workflow can be built there by hand, or drafted by Sovra's helper in chat. You try it without changing anything, turn it on, then run it.",
+                "Each one that is on also stands on Skills, and runs when you send its name in chat, like /morning-summary.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",

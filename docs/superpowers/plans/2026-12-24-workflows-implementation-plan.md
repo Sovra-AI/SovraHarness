@@ -1042,20 +1042,20 @@ by its meaning. The run on `c66bd93d` had the model and does.
 | The run screens | `feat/workflows`, `feat/workflows-run-screens` | Merged: **Try it**, **Turn on**, **Run** and **Stop**, the live picture, **Runs**, questions in the pane, the chat and the bell, and what to do when a step goes wrong. That branch was looked at twice in a running build, the second time by keyboard, in the smallest window, with double text and in both themes. A few later fixes are on the branch, and a stop that was damaged on disk has still to be seen on screen |
 | Messages for the phones | `feat/workflows-phone-wire` | Built and tested below the screen. The form of the messages is settled, with examples that the code itself makes. The branch is still to be merged with the run screens; that may change sentences |
 | Starting at a set time | `feat/workflows` | Merged: a workflow that is on starts at its time, a missed start is made up for once, and Sovra stays open for it when the window is closed. Core and runtime: 3,841 tests passed. Never looked at in a running app, and never tried on a computer that really slept |
-| A skill for each workflow | `feat/workflows-as-skills` | In progress: a workflow that is on has a name for `/` and a place on Skills; the press of **Run** from there is still to come |
+| A skill for each workflow | `feat/workflows` | Merged: a workflow that is on has a name, stands on Skills and in the menu under `/`, and runs when a person sends its name, here or from a paired phone. No model, schedule, Telegram or WhatsApp message starts one that way. Tested below the screen and in headless windows, never opened in a running app. The line in the chat that says what came of it is still to come |
 | The phone apps | `feat/workflows` in each phone repository | Draft pull requests [Android #48](https://github.com/Sovra-AI/SovraAndroid/pull/48) and [iPhone #37](https://github.com/Sovra-AI/SovraiOSNative/pull/37). Android was tested on an emulator at three sizes against a test computer, never against a real desktop. The iPhone app cannot be built or run on this computer: only what compiles on Linux was tested. Both are being brought to the settled form of the messages |
 
 The table records each piece as it stands. On `feat/workflows` a person can
 build a workflow by hand, or have Sovra's helper draft one in chat, then try
 it, turn it on, run it, answer its questions, stop it and read its history.
-One with a set time starts by itself once it is on. Phones know nothing of
-workflows there. The
-last full check of the branch, on 26 December, was the tests of the eight
-crates that workflows touch, on `c5bdc1e6`: 5,774 of 5,775 passed. The one
-that failed is a test of schedules that cannot pass in the ten minutes before
-midnight UTC. It was repaired, and only tests have changed since. The merged
-branch itself has not been looked at in a running app, and `cargo xtask ci`
-has not been run on it. Nothing of the engine is on `main`.
+One with a set time starts by itself once it is on, and one that is on also
+runs when its name is sent in chat. The last full check of the branch, on 26
+December, was the tests of the eight crates that workflows touch, on
+`aa571d50`: 5,864 of 5,865 passed. The one that failed tests saved details in
+memory, which nothing here touches; alone it passed three times. Only this
+plan and the roadmap have changed since. The merged branch itself has not been
+looked at in a running app, and `cargo xtask ci` has not been run on it.
+Nothing of the engine is on `main`.
 
 ## 14. What cannot be proven on this computer
 

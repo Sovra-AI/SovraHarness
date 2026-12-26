@@ -976,6 +976,15 @@ Three of these only put another back and cannot be steps.
   never been on, where the helper's changes are made at once. Tests:
   `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
   `the_helper_changes_nothing_it_could_not_keep_first`.
+- **A shortcut is for a person.** A workflow that is on has a name under `/`, and it is no
+  `Skill`: what a model, a schedule or a prompt can find has none of them
+  ([`workflows.rs`](../crates/sovra-core/src/skills/workflows.rs)). The runtime refuses a
+  prompt or a schedule that starts with such a name. The window alone asks for it, for
+  what was typed there or sent from a paired phone. A skill always keeps its name. Tests:
+  `nothing_that_looks_for_a_skill_finds_a_workflow`,
+  `a_model_does_not_start_a_workflow_by_its_shortcut`,
+  `a_schedule_and_a_prompt_do_not_start_a_workflow`,
+  `a_skill_has_the_name_first_whenever_it_comes`.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,
