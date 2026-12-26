@@ -482,6 +482,19 @@ impl WorkflowTurn {
         self.words.is_some() || self.to_build().is_some()
     }
 
+    /// What is said when the chosen AI can use no tools. The press on **Build
+    /// it** is not to be sent again as a message: that would build nothing, and
+    /// the plan's card has the way on.
+    pub(crate) fn needs_tools(&self) -> &'static str {
+        if self.to_build().is_some() {
+            "The AI you chose cannot build a workflow, because it cannot use Sovra’s tools. \
+             Choose another AI in Models."
+        } else {
+            "The AI you chose cannot build a workflow, because it cannot use Sovra’s tools. \
+             Choose another AI in Models, then send your message again."
+        }
+    }
+
     /// Whether what is written in this chat is likely about a workflow, so it
     /// is not taken for a request to write a program.
     pub(crate) fn about_a_workflow(&self) -> bool {

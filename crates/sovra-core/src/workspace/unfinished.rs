@@ -4,6 +4,7 @@ use super::WorkspaceState;
 use super::workflow_lines::is_a_reply;
 use crate::chat_history::ChatThread;
 use crate::schedules::ScheduleEvent;
+use crate::workflow_builder::BUILD_IT;
 use crate::{AgUiEvent, AgUiWidget, ChatMessage, Event, MessageRole};
 
 /// True for whatever ended a reply, so it needs to know nothing about that.
@@ -21,15 +22,56 @@ const CLOSED_AFTER_STEPS: &str = "Note: Sovra was closed before this reply was f
 const NO_ANSWER: &str = "Note: Sovra has no answer saved for this message. \
     It may have been closed before one came. Ask again if you still need it.";
 
+/// The same where the reply was building the workflow of a plan. The card of that plan says
+/// what is there and how to go on, also after Sovra was closed, so it is the one place to go
+/// on from: the same words sent again build nothing.
+const BUILD_ENDED: &str = "The AI stopped before it was finished, or didn’t answer. \
+    The plan above says how far it got, and you can go on from there. \
+    If this happens again, choose another model.";
+const FROM_THE_PLAN: &str = "The plan above says how far it got, and you can go on from there.";
+const BUILD_CLOSED: &str = "Note: Sovra was closed before this reply was finished. \
+    The plan above says how far it got, and you can go on from there.";
+const BUILD_NO_ANSWER: &str = "Note: Sovra has no answer saved for this message. \
+    The plan above says how far it got, and you can go on from there.";
+
 /// Tells the person that a reply ended early. Sovra puts what it knows into words of its own.
 /// What came from the parts below arrives as `model.unavailable: …`, which helps whoever is
 /// asked for help, and nobody else: plain words go before it.
 pub(super) fn note(message: &str) -> String {
-    match technical(message) {
-        Some("model") => format!("Note: {ENDED}\n\nFrom the AI’s service: {message}"),
-        Some(_) => format!("Note: {ENDED}\n\nTechnical message: {message}"),
-        None => format!("Note: {message}"),
-    }
+    with_the_technical(message, ENDED).unwrap_or_else(|| format!("Note: {message}"))
+}
+
+/// [`note`], for a reply that was building a workflow.
+fn note_of_a_build(message: &str) -> String {
+    with_the_technical(message, BUILD_ENDED)
+        .unwrap_or_else(|| format!("Note: {message} {FROM_THE_PLAN}"))
+}
+
+/// `ended`, and after it the `message` when that is a technical one.
+fn with_the_technical(message: &str, ended: &str) -> Option<String> {
+    let from = match technical(message)? {
+        "model" => "From the AI’s service",
+        _ => "Technical message",
+    };
+    Some(format!("Note: {ended}\n\n{from}: {message}"))
+}
+
+/// Whether the reply to the last message was building the workflow of this chat's plan. The
+/// card says where its plan stands, in the chat on screen as on the disk.
+fn was_building(messages: &[ChatMessage]) -> bool {
+    let sent_on = messages
+        .iter()
+        .rfind(|message| message.role == MessageRole::User)
+        .is_some_and(|message| message.text == BUILD_IT);
+    messages
+        .iter()
+        .rev()
+        .flat_map(|message| message.widgets.iter().rev())
+        .find_map(|widget| match widget {
+            AgUiWidget::WorkflowPlan(card) => Some(card.standing.was_being_built(sent_on)),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// The part that failed, when `message` begins as `part.kind: `.
@@ -88,8 +130,10 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
                 && message.attachments.is_empty()
         });
     let said = match (left, steps, nothing) {
+        (true, _, _) if was_building(messages) => BUILD_CLOSED,
         (true, true, _) => CLOSED_AFTER_STEPS,
         (true, false, _) => CLOSED,
+        (false, _, true) if was_building(messages) => BUILD_NO_ANSWER,
         (false, _, true) => NO_ANSWER,
         (false, _, false) => {
             super::stop_unfinished_boards(messages);
@@ -119,7 +163,12 @@ impl WorkspaceState {
         let before = self
             .open_reply()
             .map_or("", |reply| before_note(&reply.text));
-        self.append_or_extend_assistant(&format!("{before}{}", note(message)));
+        let note = if was_building(&self.messages) {
+            note_of_a_build(message)
+        } else {
+            note(message)
+        };
+        self.append_or_extend_assistant(&format!("{before}{note}"));
     }
 
     /// Counts how often Sovra has asked again since the message, or since the last sign of an
@@ -174,6 +223,9 @@ mod tests {
     use super::super::WorkspaceState;
     use super::{CLOSED_AFTER_STEPS, NO_ANSWER};
     use crate::work::{StepCall, WorkActivity};
+    use crate::workflow_builder::{
+        BUILD_IT, BuildReply, Plan, PlanCard, PlanEvent, PlanId, PlanStanding,
+    };
     use crate::workflow_chat::is_workflow_line;
     use crate::workflow_runs::{StartAnswer, WorkflowEvent};
     use crate::workflows::{RunId, WorkflowId};
@@ -320,6 +372,139 @@ mod tests {
             panic!("one record of steps, and not {widgets:?}");
         };
         work
+    }
+
+    /// The person described a task, saw its plan and pressed **Build it**. The reply to that
+    /// has begun, and the plan stands where `standing` says.
+    fn building(standing: PlanStanding) -> (WorkspaceState, String) {
+        let (mut state, session_id) = asked();
+        let plan = PlanId::new("p");
+        let told = |standing| {
+            Event::WorkflowPlan(PlanEvent {
+                session_id: session_id.clone(),
+                plan: plan.clone(),
+                standing,
+                assumptions: None,
+            })
+        };
+        let lines = Plan::checked(&["Look", "Count", "Tell you"].map(str::to_owned), &[]).unwrap();
+        state.apply_event(&told(PlanStanding::Waiting));
+        state.apply_event(&Event::AgUiSurface {
+            session_id: session_id.clone(),
+            widget: AgUiWidget::WorkflowPlan(PlanCard::new(plan.clone(), lines)),
+        });
+        state.apply_event(&Event::AgentCompleted {
+            session_id: session_id.clone(),
+        });
+        state.apply_event(&told(PlanStanding::Approved));
+        assert_eq!(state.messages.last().unwrap().text, BUILD_IT);
+        state.apply_event(&told(standing));
+        (state, session_id)
+    }
+
+    fn made(reply: BuildReply) -> PlanStanding {
+        PlanStanding::Built {
+            workflow: WorkflowId::from("w"),
+            reply,
+        }
+    }
+
+    const FROM_THE_PLAN: &str = "The plan above says how far it got, and you can go on from there.";
+
+    /// The card of the plan says what is there and how to go on. The note leads to it, and
+    /// never asks for another way beside it: the same words sent again build nothing.
+    #[test]
+    fn a_build_that_was_cut_off_leads_to_its_plan_and_to_nothing_else() {
+        for standing in [PlanStanding::Approved, made(BuildReply::Going)] {
+            for (message, said) in [
+                (
+                    RAW,
+                    format!(
+                        "Note: The AI stopped before it was finished, or didn\u{2019}t answer. \
+                         {FROM_THE_PLAN} If this happens again, choose another model.\n\n\
+                         From the AI\u{2019}s service: {RAW}"
+                    ),
+                ),
+                (
+                    "The AI stopped responding.",
+                    format!("Note: The AI stopped responding. {FROM_THE_PLAN}"),
+                ),
+            ] {
+                let (mut state, session_id) = building(standing.clone());
+                state.apply_event(&Event::AgentChunk {
+                    session_id: session_id.clone(),
+                    text: "I am at it".into(),
+                });
+                state.apply_event(&Event::AgentError {
+                    session_id,
+                    message: message.into(),
+                });
+                let last = &state.messages.last().unwrap().text;
+                assert_eq!(*last, format!("I am at it\n\n{said}"), "{standing:?}");
+            }
+
+            // Sovra was closed instead.
+            let (mut state, session_id) = building(standing.clone());
+            state.apply_event(&working(&session_id));
+            assert_eq!(
+                opened_again(&state).messages.last().unwrap().text,
+                format!("Note: Sovra was closed before this reply was finished. {FROM_THE_PLAN}"),
+                "{standing:?}"
+            );
+            // Before the first word.
+            let (mut state, session_id) = building(standing.clone());
+            state.apply_event(&Event::AgentResponseStarted {
+                session_id,
+                model: crate::ResponseModel {
+                    route: None,
+                    model_id: "m".into(),
+                    name: "A model".into(),
+                    provider: "Somebody".into(),
+                },
+            });
+            assert_eq!(
+                opened_again(&state).messages.last().unwrap().text,
+                format!("Note: Sovra has no answer saved for this message. {FROM_THE_PLAN}"),
+                "{standing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_about_something_else_is_not_sent_to_the_plan() {
+        // The workflow is finished, or its building broke off before.
+        for standing in [
+            PlanStanding::Approved,
+            made(BuildReply::Ended),
+            made(BuildReply::BrokeOff),
+        ] {
+            let (mut state, session_id) = building(standing.clone());
+            state.apply_event(&Event::AgentCompleted {
+                session_id: session_id.clone(),
+            });
+            state.submit_prompt("What is the weather?");
+            let mut closed = state.clone();
+            state.apply_event(&Event::AgentError {
+                session_id: session_id.clone(),
+                message: RAW.into(),
+            });
+            assert_eq!(
+                state.messages.last().unwrap().text,
+                format!("{PLAIN}\n\nFrom the AI’s service: {RAW}"),
+                "{standing:?}"
+            );
+            closed.apply_event(&working(&session_id));
+            let again = opened_again(&closed);
+            assert!(
+                again
+                    .messages
+                    .last()
+                    .unwrap()
+                    .text
+                    .ends_with("then say what is left to do."),
+                "{standing:?}"
+            );
+        }
     }
 
     /// Sovra as it is after it was closed and opened again, with that chat on screen.

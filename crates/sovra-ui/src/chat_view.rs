@@ -337,25 +337,6 @@ impl ChatPresentation {
         self.remeasure(message, 0);
     }
 
-    /// Called by the shell before each frame. When the keyboard has moved to
-    /// another part of a plan for a workflow, the conversation scrolls the
-    /// least it can to show that part, and then stays where the person puts it.
-    pub(crate) fn follow_plan_keyboard(&mut self, window: &Window, cx: &gpui_kit::App) {
-        let view = self.list.viewport_bounds();
-        for edits in self.plan_edits.values_mut() {
-            let Some(part) = edits.keyboard_moved(window, cx) else {
-                continue;
-            };
-            if part.top() < view.top() {
-                self.list.scroll_by(part.top() - view.top());
-            } else if part.bottom() > view.bottom() {
-                // Its start stays in view when it is taller than the room.
-                let down = (part.bottom() - view.bottom()).min(part.top() - view.top());
-                self.list.scroll_by(down);
-            }
-        }
-    }
-
     /// A card on a reply changed height. Cards are drawn in its last row.
     pub(crate) fn remeasure_cards(&self, message: usize) {
         if let Some(row) = self

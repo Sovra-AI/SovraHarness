@@ -770,14 +770,17 @@ Afterwards the card says what became of the plan:
 - **Stopped before it was finished.** The AI's service failed, you pressed Stop,
   or Sovra was closed. The card says how many steps there are so far. **Carry
   on** sends the helper on with the same workflow. After Sovra was closed, or
-  once there is a newer plan, open the workflow and ask in its own chat for what
-  is missing.
+  once there is a newer plan, open the workflow and tell the helper in the chat
+  beside it what is missing. The card says that too.
 - **Not made yet.** You pressed **Build it**, and the reply ended before the
   workflow was made. **Carry on** sends the helper on again.
 - **Replaced.** A newer plan in the same chat took its place.
 - **From before Sovra was closed.** Sovra does not keep a plan that has not
   been built after it closes. **Ask for it again** puts the question in the
   message box.
+
+When the helper is cut off, the last line of the chat says why and sends you to
+the plan. Go on from there. Sending your message again builds nothing.
 
 A plan is written by an AI. The card shows its words as plain text. Marks that an
 AI writes to make words bold or to start a list are left out. A character that does not show is written as "[hidden

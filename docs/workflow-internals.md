@@ -2609,7 +2609,14 @@ memory):
   helper is told which workflow it made, and the approved plan again, because the
   results of its tools are gone from a conversation that failed. It is told not to
   plan or make another one, and a second `workflow_create` is refused in any
-  case. The offer goes when a newer plan is shown and when Sovra is closed.
+  case. The offer goes when a newer plan is shown and when Sovra is closed. The
+  card then says to open the workflow and to go on in its own chat, because only
+  there is the helper still told which workflow is meant.
+- **There is one way on after a build that was cut off, and the card has it.** A
+  reply that ends early leaves a note in the chat
+  (`sovra-core/src/workspace/unfinished.rs`). Most notes ask the person to try
+  again, or to say what is left to do. After a build the note names what
+  happened and points to the plan (`PlanStanding::was_being_built`).
 
 **What this guarantees.** Nothing a model says, calls or was told makes a
 workflow without a press on that plan's card. One press makes at most one

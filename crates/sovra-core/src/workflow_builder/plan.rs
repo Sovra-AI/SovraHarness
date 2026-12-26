@@ -376,6 +376,31 @@ impl PlanStanding {
             | Self::Forgotten) => other,
         }
     }
+
+    /// Whether a reply that has just ended early was building this plan's
+    /// workflow. `sent_on` is whether it answered the message that sends the
+    /// helper on ([`BUILD_IT`]): an approval outlives the reply it was for.
+    pub(crate) fn was_being_built(&self, sent_on: bool) -> bool {
+        match self {
+            Self::Built {
+                reply: BuildReply::Going,
+                ..
+            } => true,
+            Self::Approved
+            | Self::Built {
+                reply: BuildReply::BrokeOff,
+                ..
+            } => sent_on,
+            Self::Waiting
+            | Self::Built {
+                reply: BuildReply::Ended,
+                ..
+            }
+            | Self::Declined
+            | Self::Replaced
+            | Self::Forgotten => false,
+        }
+    }
 }
 
 /// How far the reply has come that builds a plan's workflow. A workflow is
@@ -834,6 +859,9 @@ const STOPPED_SHORT: &str = "You pressed Build it, and Sovra's helper stopped be
 /// Sovra knows what the workflow does. Whether that is what the plan said is
 /// for the person to see, so it is always said.
 const NOT_COMPARED: &str = "Sovra does not check whether it matches the plan";
+/// The helper is told of a workflow in that one's own chat.
+const GO_ON_THERE: &str = "To go on, open it and tell Sovra's helper in the chat beside it what \
+                           is missing. ";
 
 /// What a card says under its plan, and so what it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -926,13 +954,18 @@ impl PlanFace {
             Some(more) => format!("has {more} steps{so_far}, and it "),
         };
         if row.on {
-            format!("{opening} It {has}is on. {NOT_COMPARED}.")
-        } else {
-            format!(
-                "{opening} It {has}is off. {NOT_COMPARED}, so read its steps before you turn it \
-                 on."
-            )
+            return format!("{opening} It {has}is on. {NOT_COMPARED}.");
         }
+        // Without **Carry on**: after Sovra was closed, or a newer plan.
+        let way_on = if matches!(self, Self::StoppedShort { known: false, .. }) {
+            GO_ON_THERE
+        } else {
+            ""
+        };
+        format!(
+            "{opening} It {has}is off. {way_on}{NOT_COMPARED}, so read its steps before you turn \
+             it on."
+        )
     }
 
     /// Whether the helper can be asked to carry on: nothing is made yet, it

@@ -26,6 +26,6 @@
   Then the card names the workflow, says how many steps it has and whether it is
   on, and says that Sovra does not check whether it matches the plan. If the
   helper was cut off, the card says so, and **Carry on** goes on with the same
-  workflow.
+  workflow. The last line of the chat sends you to the card.
 - **A try asks before it looks into a folder Sovra's helper chose.** It names each
   folder in full, once. A folder you chose yourself is not asked about.

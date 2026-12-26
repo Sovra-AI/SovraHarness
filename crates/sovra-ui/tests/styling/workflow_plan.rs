@@ -238,6 +238,19 @@ fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     panic!("{id:?} must be reachable by scrolling the conversation");
 }
 
+/// Whether the part is wholly in the conversation, and nothing lies over it.
+fn in_sight(window: &Window, id: impl Into<ElementId>) -> Result<(), String> {
+    let (one, chat) = (window.find(id).bounds(), window.find(CHAT).bounds());
+    let over = window
+        .try_find("chat-jump-latest")
+        .map(|jump| jump.bounds())
+        .filter(|jump| jump.intersects(&one));
+    if one.top() < chat.top() - px(1.) || one.bottom() > chat.bottom() + px(1.) || over.is_some() {
+        return Err(format!("{one:?} in {chat:?} under {over:?}"));
+    }
+    Ok(())
+}
+
 const ANSWERS: [&str; 3] = [
     "workflow-plan-build",
     "workflow-plan-change-plan",
@@ -328,28 +341,26 @@ fn the_card_fits_shows_hostile_text_plainly_and_is_answered_by_keyboard(cx: &mut
             // holds the keyboard can always be seen.
             desk.click(cx, part("take-out", 0));
             desk.click(cx, part("put-back", 0));
-            desk.with(cx, |window, cx| {
-                let mut order = Vec::new();
-                for at in 0..3 {
-                    order.extend([part("change", at), part("take-out", at)]);
-                }
-                order.extend(ANSWERS.map(whole));
-                for id in &order {
-                    window.press("tab", cx);
-                    frames(window, cx);
+            let mut order = Vec::new();
+            for at in 0..3 {
+                order.extend([part("change", at), part("take-out", at)]);
+            }
+            order.extend(ANSWERS.map(whole));
+            // The conversation moves when the window is done with a press, so
+            // each is an update of its own.
+            for id in &order {
+                desk.with(cx, |window, cx| window.press("tab", cx));
+                desk.with(cx, |window, _| {
                     let one = window.find(id.clone());
                     assert_eq!(one.focused(), Some(true), "Tab to {id:?} at {where_}");
-                    let (one, chat) = (one.bounds(), window.find(CHAT).bounds());
-                    assert!(
-                        one.top() >= chat.top() - px(1.) && one.bottom() <= chat.bottom() + px(1.),
-                        "{id:?} holds the keyboard out of sight at {where_}: {one:?} in {chat:?}"
-                    );
-                }
-                // The last one is Not now. Shift+Tab twice is Build it.
-                window.press("shift-tab", cx);
-                window.press("shift-tab", cx);
-                window.press("enter", cx);
-            });
+                    let seen = in_sight(window, id.clone());
+                    assert_eq!(seen, Ok(()), "{id:?} holds the keyboard at {where_}");
+                });
+            }
+            // The last one is Not now. Shift+Tab twice is Build it.
+            for key in ["shift-tab", "shift-tab", "enter"] {
+                desk.with(cx, |window, cx| window.press(key, cx));
+            }
             let answers = desk.answers();
             assert!(
                 matches!(
@@ -362,6 +373,60 @@ fn the_card_fits_shows_hostile_text_plainly_and_is_answered_by_keyboard(cx: &mut
             );
             desk.with(cx, |window, _| window.remove_window());
         }
+    }
+}
+
+/// The buttons a card has after its plan was answered, with a conversation around it that is
+/// longer than the window: **Jump to latest** lies over its lower edge.
+#[gpui_kit::test]
+fn what_a_card_offers_afterwards_is_in_sight_when_the_tab_key_comes_to_it(cx: &mut TestAppContext) {
+    // In a large window the whole conversation is on screen.
+    for size in [SIZES[0], SIZES[2]] {
+        let desk = desk(cx, size, ThemeMode::Light);
+        desk.shows(cx, "a", &LINES, &ASSUMED);
+        desk.stands(cx, "a", PlanStanding::Approved);
+        let session_id = desk.session(cx);
+        desk.helper_builds(cx, &session_id, "a", "w1");
+        desk.tell(cx, listed(false, Some(1)));
+        desk.stands(cx, "a", made(BuildReply::BrokeOff));
+        desk.tell(
+            cx,
+            Event::AgentChunk {
+                session_id: session_id.clone(),
+                text: "I looked at the folder and wrote down what is in it.\n\n".repeat(12),
+            },
+        );
+        desk.tell(cx, Event::AgentCompleted { session_id });
+        // The person reads the plan, and then goes to its buttons from the message box.
+        desk.with(cx, |window, cx| {
+            reveal(window, whole("workflow-plan-title"), cx);
+        });
+        desk.with(cx, |window, cx| {
+            assert!(there(window, "chat-jump-latest"), "{size:?}: at the end");
+            window.click("sovra-composer-container", cx);
+        });
+        let mut found = Vec::new();
+        for key in ["shift-tab", "tab"] {
+            for _ in 0..12 {
+                desk.with(cx, |window, cx| window.press(key, cx));
+                desk.with(cx, |window, _| {
+                    for id in ["workflow-plan-carry-on", "workflow-plan-open"] {
+                        let has = window
+                            .try_find(whole(id))
+                            .is_some_and(|one| one.focused() == Some(true));
+                        if has {
+                            let seen = in_sight(window, whole(id));
+                            assert_eq!(seen, Ok(()), "{id} by {key} at {size:?}");
+                            found.push(id);
+                        }
+                    }
+                });
+            }
+        }
+        for id in ["workflow-plan-carry-on", "workflow-plan-open"] {
+            assert!(found.contains(&id), "Tab does not reach {id} at {size:?}");
+        }
+        desk.with(cx, |window, _| window.remove_window());
     }
 }
 
@@ -1091,8 +1156,15 @@ fn a_build_that_broke_off_says_so_and_can_be_gone_on_with(cx: &mut TestAppContex
     assert_eq!(lists(desk.sent()), 1, "asked once");
     desk.tell(cx, listed(false, Some(1)));
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, whole("workflow-plan-standing")), SHORT);
-        // The plan itself is gone from Sovra's memory, so nobody can go on.
+        assert_eq!(
+            label(window, whole("workflow-plan-standing")),
+            SHORT.replace(
+                "it is off. ",
+                "it is off. To go on, open it and tell Sovra's helper in the chat beside it what \
+                 is missing. "
+            )
+        );
+        // The plan itself is gone from Sovra's memory, so the helper cannot be sent on.
         assert!(!there(window, whole("workflow-plan-carry-on")));
         assert!(there(window, whole("workflow-plan-open")));
     });

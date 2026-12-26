@@ -4369,7 +4369,6 @@ impl Render for Shell {
         self.side.fit(design::WidthClass::of_window(window));
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
-        self.chat.follow_plan_keyboard(window, cx);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         self.before_message_box = self.composer_area.is_focused(window);

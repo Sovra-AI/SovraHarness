@@ -11,7 +11,6 @@
 //! plain text through [`parts::words`], which marks what does not show, each in
 //! a line of its own, and never inside a sentence or a button of Sovra's.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -19,10 +18,9 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
-    canvas, div,
+    AnyElement, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_builder::{
     ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, PlanCard, PlanCommand, PlanFace,
@@ -56,23 +54,6 @@ pub(crate) struct PlanEdits {
     started: String,
     /// Holds the keyboard for the card when the control that had it goes.
     focus: FocusHandle,
-    /// One for each control the card can have: [`PER_ASSUMPTION`] for each
-    /// assumption, then the answers.
-    controls: Vec<Control>,
-    /// The control that had the keyboard in the last frame.
-    keyboard: Option<usize>,
-}
-
-/// The most controls an assumption shows at once: its box, Save and Cancel.
-const PER_ASSUMPTION: usize = 3;
-/// Build it, Change the plan and Not now.
-const ANSWERS: usize = 3;
-
-struct Control {
-    /// Says whether the keyboard is in this control.
-    focus: FocusHandle,
-    /// Where it was last drawn.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 struct Typing {
@@ -98,28 +79,7 @@ impl PlanEdits {
             pressed: false,
             started: String::new(),
             focus: cx.focus_handle(),
-            controls: std::iter::repeat_with(|| Control {
-                focus: cx.focus_handle(),
-                bounds: Rc::default(),
-            })
-            .take(card.assumptions.len() * PER_ASSUMPTION + ANSWERS)
-            .collect(),
-            keyboard: None,
         }
-    }
-
-    /// Where the control is that the keyboard has just come to, or `None` when
-    /// it did not move to another. Read before each frame.
-    pub(crate) fn keyboard_moved(&mut self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-        let now = self
-            .controls
-            .iter()
-            .position(|control| control.focus.contains_focused(window, cx));
-        if now == self.keyboard {
-            return None;
-        }
-        self.keyboard = now;
-        Some(self.controls.get(now?)?.bounds.get())
     }
 
     fn answer(&self, at: usize) -> &AssumptionAnswer {
@@ -399,30 +359,6 @@ fn id(name: &str, place: Place, at: usize) -> ElementId {
     ElementId::Name(format!("workflow-plan-{name}-{}-{at}", place.widget).into())
 }
 
-/// A control of the card, which notes where it is drawn. A plan can be taller
-/// than a small window, and Tab can land below its edge: the conversation then
-/// scrolls to it (`ChatPresentation::follow_plan_keyboard`).
-fn control(edits: Option<&PlanEdits>, slot: usize, content: impl IntoElement) -> AnyElement {
-    let Some(control) = edits.and_then(|edits| edits.controls.get(slot)) else {
-        return content.into_any_element();
-    };
-    let drawn = Rc::clone(&control.bounds);
-    div()
-        .track_focus(&control.focus)
-        // Says where the keyboard is without being a stop of its own.
-        .tab_stop(false)
-        .relative()
-        .min_w_0()
-        .max_w_full()
-        .child(content)
-        .child(
-            canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
-                .absolute()
-                .inset_0(),
-        )
-        .into_any_element()
-}
-
 /// The card as the chat draws it.
 pub(crate) fn render(
     card: &PlanCard,
@@ -611,19 +547,15 @@ fn actions(
             return None;
         }
         let (build, change, not_now) = (Rc::clone(card), Rc::clone(card), Rc::clone(card));
-        let first = card.assumptions.len() * PER_ASSUMPTION;
         let row = row
-            .child(control(
-                edits,
-                first,
+            .child(
                 design::primary_button(("workflow-plan-build", place.widget), "Build it", cx)
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.build_plan(&build, place, window, cx);
-                    })),
-            ))
-            .child(control(
-                edits,
-                first + 1,
+                    }))
+                    .map(design::in_sight),
+            )
+            .child(
                 design::button(
                     ("workflow-plan-change-plan", place.widget),
                     "Change the plan",
@@ -631,11 +563,10 @@ fn actions(
                 )
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.change_plan(&change, place, window, cx);
-                })),
-            ))
-            .child(control(
-                edits,
-                first + 2,
+                }))
+                .map(design::in_sight),
+            )
+            .child(
                 design::button(("workflow-plan-not-now", place.widget), "Not now", cx)
                     .ghost()
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -644,8 +575,9 @@ fn actions(
                             plan: not_now.plan.clone(),
                         };
                         shell.answer_plan(&not_now, command, place, window, cx);
-                    })),
-            ));
+                    }))
+                    .map(design::in_sight),
+            );
         return Some(row.into_any_element());
     }
     let made = face.workflow().filter(|_| !gone(face, state));
@@ -671,7 +603,8 @@ fn actions(
                             .set_room(sovra_core::teams::TeamRoom::ordinary());
                         shell.send_prompt_text(BUILD_IT, window, cx);
                         shell.return_to_message_box(window, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
         })
         .when_some(made.cloned(), |row, workflow| {
@@ -683,7 +616,8 @@ fn actions(
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.open_workflow(workflow.clone(), cx);
-                })),
+                }))
+                .map(design::in_sight),
             )
         })
         .when(again, |row| {
@@ -695,7 +629,8 @@ fn actions(
                 )
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.ask_for_plan_again(window, cx);
-                })),
+                }))
+                .map(design::in_sight),
             )
         });
     Some(row.into_any_element())
@@ -732,7 +667,7 @@ fn assumption(
         .and_then(|edits| edits.typing.as_ref())
         .filter(|typing| typing.at == at)
     {
-        return rewriting(card, at, place, edits, &typing.input, cx);
+        return rewriting(card, at, place, &typing.input, cx);
     }
     let answer = edits.map_or(&AssumptionAnswer::AsItWas, |edits| edits.answer(at));
     let (text, mark) = match answer {
@@ -765,44 +700,40 @@ fn assumption(
         line = line.line_through();
     }
     let mut buttons = h_flex().min_w_0().flex_wrap().gap(t.space.compact);
-    let first = at * PER_ASSUMPTION;
     if taken_out {
         let back = Rc::clone(card);
-        buttons = buttons.child(control(
-            edits,
-            first,
+        buttons = buttons.child(
             design::button(id("put-back", place, at), "Put it back", cx)
                 .ghost()
                 .accessibility_label(format!("Put back assumption {number}"))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     let answer = (at, AssumptionAnswer::AsItWas);
                     shell.answer_assumption(&back, answer, place, window, cx);
-                })),
-        ));
+                }))
+                .map(design::in_sight),
+        );
     } else {
         let (rewrite, out) = (Rc::clone(card), Rc::clone(card));
         buttons = buttons
-            .child(control(
-                edits,
-                first,
+            .child(
                 design::button(id("change", place, at), "Change", cx)
                     .ghost()
                     .accessibility_label(format!("Change assumption {number}"))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.rewrite_assumption(&rewrite, at, place, window, cx);
-                    })),
-            ))
-            .child(control(
-                edits,
-                first + 1,
+                    }))
+                    .map(design::in_sight),
+            )
+            .child(
                 design::button(id("take-out", place, at), "Take out", cx)
                     .ghost()
                     .accessibility_label(format!("Take out assumption {number}"))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         let answer = (at, AssumptionAnswer::TakenOut);
                         shell.answer_assumption(&out, answer, place, window, cx);
-                    })),
-            ));
+                    }))
+                    .map(design::in_sight),
+            );
     }
     h_flex()
         .w_full()
@@ -821,13 +752,11 @@ fn rewriting(
     card: &Rc<PlanCard>,
     at: usize,
     place: Place,
-    edits: Option<&PlanEdits>,
     input: &Entity<InputState>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
     let number = at + 1;
-    let first = at * PER_ASSUMPTION;
     let (escape, keep, leave) = (Rc::clone(card), Rc::clone(card), Rc::clone(card));
     v_flex()
         .id(id("rewriting", place, at))
@@ -837,9 +766,7 @@ fn rewriting(
         .capture_action(cx.listener(move |shell, _: &Escape, window, cx| {
             shell.leave_assumption(&escape, place, window, cx);
         }))
-        .child(control(
-            edits,
-            first,
+        .child(
             div()
                 .w_full()
                 .min_w_0()
@@ -849,32 +776,30 @@ fn rewriting(
                         .id(id("box", place, at))
                         .aria_label(format!("Assumption {number}")),
                 ),
-        ))
+        )
         .child(
             h_flex()
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
                 .gap(t.space.compact)
-                .child(control(
-                    edits,
-                    first + 1,
+                .child(
                     design::button(id("keep", place, at), "Save", cx)
                         .accessibility_label(format!("Save assumption {number}"))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.keep_assumption(&keep, place, window, cx);
-                        })),
-                ))
-                .child(control(
-                    edits,
-                    first + 2,
+                        }))
+                        .map(design::in_sight),
+                )
+                .child(
                     design::button(id("leave", place, at), "Cancel", cx)
                         .ghost()
                         .accessibility_label(format!("Leave assumption {number} as it was"))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.leave_assumption(&leave, place, window, cx);
-                        })),
-                )),
+                        }))
+                        .map(design::in_sight),
+                ),
         )
         .into_any_element()
 }

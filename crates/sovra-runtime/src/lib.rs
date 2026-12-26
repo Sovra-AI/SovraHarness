@@ -2318,10 +2318,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                     let _ = events
                         .send(Event::AgentError {
                             session_id,
-                            message: "The AI you chose cannot build a workflow, because it \
-                                      cannot use Sovra’s tools. Choose another AI in Models, \
-                                      then send your message again."
-                                .into(),
+                            message: turn.needs_tools().into(),
                         })
                         .await;
                     return;

@@ -488,10 +488,11 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
         workflow: workflow("art-1"),
         known: true,
     };
-    let short = PlanFace::StoppedShort {
+    let stopped = |known| PlanFace::StoppedShort {
         workflow: workflow("art-1"),
-        known: true,
+        known,
     };
+    let (short, not_known) = (stopped(true), stopped(false));
     let there = |steps, on| WorkflowRow {
         id: workflow("art-1"),
         // The helper chose this name. It stays inside the quotes.
@@ -532,6 +533,25 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
             format!(
                 "Sovra's helper stopped before {name} was finished. It has 1 step so far, and it \
                  is off. {READ_IT}"
+            ),
+        ),
+        // Without Carry on the words say how to go on.
+        (
+            &not_known,
+            there(Some(0), false),
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has no steps yet, and it \
+                 is off. To go on, open it and tell Sovra's helper in the chat beside it what is \
+                 missing. {READ_IT}"
+            ),
+        ),
+        // The person finished it and turned it on.
+        (
+            &not_known,
+            there(Some(3), true),
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 3 steps so far, and \
+                 it is on. Sovra does not check whether it matches the plan."
             ),
         ),
         // Its file has not been read yet: that is not "no steps".

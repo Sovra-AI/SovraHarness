@@ -472,6 +472,18 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     writing.ended(true);
     assert_eq!(told_next(&fixture).await, built(BuildReply::Ended));
 
+    // An AI that cannot do it: the same words sent again would build nothing.
+    let asks = turn(&fixture, "/workflows count my invoices");
+    assert!(
+        asks.needs_tools()
+            .ends_with("then send your message again.")
+    );
+    assert!(
+        carried
+            .needs_tools()
+            .ends_with("Choose another AI in Models.")
+    );
+
     // Finished: a later change to it is only a change.
     let later = turn(&fixture, "Add a step");
     let writing = later.writing().await;
