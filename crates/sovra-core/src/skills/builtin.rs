@@ -6,6 +6,13 @@ use super::{Skill, SkillAction, SkillKind};
 use crate::group::GroupPage;
 use crate::records::{RecordKind, RecordPage};
 
+/// The one example of a task for a workflow: on the Workflows page, on the
+/// skill's card and in its help, and in the message box's hint. It names a task
+/// Sovra can build, try and run today. The workflow it describes is written out
+/// in `workflow_desk/example_tests.rs`, so an example nobody can build fails there.
+pub const WORKFLOW_EXAMPLE: &str =
+    "Every weekday at nine, count the files in my Invoices folder and tell me how many there are.";
+
 /// Plain-English presentation metadata for a [`Skill`] on the Skills page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCardCopy {
@@ -237,8 +244,8 @@ impl Skill {
                 "/schedules ".to_owned(),
             ),
             "workflows" => (
-                "When an invoice arrives, read it, ask me if it is over 500, then file it.".to_owned(),
-                "/workflows When an invoice arrives, read it, ask me if it is over 500, then file it.".to_owned(),
+                WORKFLOW_EXAMPLE.to_owned(),
+                format!("/workflows {WORKFLOW_EXAMPLE}"),
             ),
             "agents" => (
                 "Open Models, turn on Choose an AI by how hard the question is under Your chat AI, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
@@ -869,7 +876,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "workflows",
             "Automate a task",
-            "Describe a task you want done the same way every time, like filing each new invoice. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Then try it without changing anything, turn it on and run it. One that is on also stands on Skills, and runs when you send its name in chat.",
+            "Describe a task you want done the same way every time, like counting the files in a folder every weekday at nine. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Then try it without changing anything, turn it on and run it. One that is on also stands on Skills, and runs when you send its name in chat.",
             SkillAction::Workflows,
             &["workflow", "automate"],
         ),

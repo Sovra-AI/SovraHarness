@@ -18,12 +18,12 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::models::SetupStage;
-use sovra_core::skills::{SkillAction, SkillKind};
+use sovra_core::skills::{SkillAction, SkillKind, WORKFLOW_EXAMPLE};
 use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
@@ -44,18 +44,11 @@ use crate::workflow_panel::words;
 const SKILL: &str = "workflows";
 
 const WHAT: &str = "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.";
-const EXAMPLE: &str =
-    "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
 const HOW: &str = "Describe a task and Sovra's helper shows you a short plan. Press Build it on the plan and it makes a draft for you, or build one here by hand: its steps, what each one says and when it starts. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
 const EMPTY: &str = "You have no workflows yet. Describe a task in chat, or press Start an empty workflow to build one step by step.";
-/// Said beside the message box when there is no AI to answer yet.
-const NO_AI: &str =
-    "Choose an AI first. Your words are kept in the message box, ready to send after that.";
-/// The same, said to a phone.
-const NO_AI_PHONE: &str = "Nothing was sent, because Sovra has no AI to answer it yet. Choose one in Sovra on your computer. Your words are kept in the message box there, ready to send.";
 /// Said when a chat with files could not be used.
 const NEW_CHAT: &str =
     "Started a new chat for this, because a workflow is planned in a chat without files.";
@@ -209,7 +202,7 @@ impl WorkflowsPage {
     }
 }
 
-fn send(command: DeskCommand, cx: &gpui_kit::App) -> bool {
+fn send(command: DeskCommand, cx: &App) -> bool {
     cx.global::<RuntimeClient>()
         .0
         .send(Command::WorkflowDesk(command))
@@ -222,8 +215,8 @@ impl Shell {
     /// **Describe a task in chat** all end here. The words go to chat as the
     /// person's own message, and the helper answers with a plan on a card.
     ///
-    /// With no AI ready nothing is sent: the words stay in the message box, and
-    /// the chat offers the way to choose one.
+    /// With no AI ready the task waits like any other message: it stands in the
+    /// chat, over the way to choose one, and is sent by itself after that.
     pub(crate) fn describe_workflow(
         &mut self,
         words: &str,
@@ -231,7 +224,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let message = format!("/{SKILL} {}", words.trim());
-        if crate::chat_view::needs_setup(&self.state) {
+        // The AI is chosen and only its key is missing. As for any other
+        // message, the page where the key goes opens and the words stay in the
+        // message box.
+        if crate::chat_view::needs_setup(&self.state)
+            && matches!(self.state.setup_stage, SetupStage::NeedsModelKey { .. })
+        {
             self.select_tab(NavTab::Chat, cx);
             // From chat the box still holds them, as they were typed. From
             // another page they go in, in front of what was being written.
@@ -250,19 +248,7 @@ impl Shell {
                 };
                 self.offer_words(&draft, window, cx);
             }
-            if matches!(self.state.setup_stage, SetupStage::NeedsModelKey { .. }) {
-                self.handle_llm_setup_action("selected-key", window, cx);
-                return;
-            }
-            self.state.offer_ai_setup();
-            self.chat.follow_latest();
-            let by_phone = crate::remote_control_view::is_remote_input(cx);
-            self.skill_menu.notice = Some(if by_phone { NO_AI_PHONE } else { NO_AI }.to_owned());
-            self.composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
-            self.refresh(cx);
+            self.handle_llm_setup_action("selected-key", window, cx);
             return;
         }
         self.clear_composer(window, cx);
@@ -453,8 +439,8 @@ impl Shell {
         self.workflows.lifting = Some(stop);
     }
 
-    /// Delete on a row whose workflow cannot be opened. It asks twice, like
-    /// every delete.
+    /// **Delete** on a row whose workflow cannot be opened, and the yes after
+    /// it. It asks twice, like every delete.
     fn delete_unreadable_workflow(&mut self, row: &WorkflowRow, cx: &mut Context<Self>) {
         if self.confirm_delete(format!("workflow:{}", row.id), cx) {
             let by = crate::workflow_panel::person_at(self.workspace(), cx);
@@ -583,6 +569,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     let t = design::tokens(cx);
     // A skill switched off on the Skills page cannot be started from here either.
     let skill_on = shell.skills.find(SKILL).is_some_and(|skill| skill.enabled);
+    let example = format!("For example: “{WORKFLOW_EXAMPLE}”");
     let column = v_flex()
         .id("workflows-column")
         .test_support()
@@ -592,7 +579,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .mx_auto()
         .gap(t.space.large)
         .child(intro(cx))
-        .child(note("workflows-example", EXAMPLE, Surface::Subtle, cx))
+        .child(note("workflows-example", example, Surface::Subtle, cx))
         .child(start(shell, skill_on, cx))
         .child(list(shell, cx));
     v_flex()
@@ -651,16 +638,12 @@ fn intro(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 }
 
 /// A paragraph a screen reader and a paired phone can read by its own name.
-fn note(
-    id: &'static str,
-    text: &'static str,
-    surface: Surface,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+fn note(id: &'static str, text: impl Into<SharedString>, surface: Surface, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     parts::words(id, text, Role::Note, TextRole::Body, Tone::Plain, cx)
         .p(t.space.medium)
         .sovra_surface(surface, cx)
+        .into_any_element()
 }
 
 /// The two ways to begin, and what each of them does.
@@ -1151,6 +1134,33 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
     let delete_key = format!("workflow:{}", one.id);
     let armed = PendingDelete::is(cx, &delete_key);
     let (off, gone) = (one.id.clone(), one.clone());
+    let deletes = cx.listener(move |shell: &mut Shell, _: &ClickEvent, _, cx| {
+        shell.delete_unreadable_workflow(&gone, cx);
+    });
+    // Asked, **Delete** itself becomes **Keep it**: the same control, so the
+    // keyboard stays on it and Enter pressed twice deletes nothing.
+    let answers: Vec<AnyElement> = if armed {
+        parts::keep_or_delete(
+            ("workflows-row-delete", at),
+            ("workflows-row-delete-yes", at),
+            Some(&called),
+            cx.listener(|shell, _, _, cx| {
+                shell.forget_pending_delete(cx);
+                cx.notify();
+            }),
+            deletes,
+            cx,
+        )
+        .into()
+    } else {
+        vec![
+            design::button(("workflows-row-delete", at), "Delete", cx)
+                .accessibility_label(format!("Delete {called}"))
+                .on_click(deletes)
+                .map(design::in_sight)
+                .into_any_element(),
+        ]
+    };
     v_flex()
         .id(("workflows-row", at))
         .test_support()
@@ -1188,31 +1198,12 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
                         }))
                         .map(design::in_sight)
                 }))
-                .child(
-                    design::button(
-                        ("workflows-row-delete", at),
-                        if armed {
-                            "Click again to delete"
-                        } else {
-                            "Delete"
-                        },
-                        cx,
-                    )
-                    .accessibility_label(if armed {
-                        format!("Click again to delete {called}")
-                    } else {
-                        format!("Delete {called}")
-                    })
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.delete_unreadable_workflow(&gone, cx);
-                    }))
-                    .map(design::in_sight),
-                ),
+                .children(answers),
         )
         .children(armed.then(|| {
             parts::said(
                 ("workflows-row-history", at),
-                words::DELETES_THE_HISTORY,
+                format!("{} {}", words::what_goes(&called), words::WHAT_STAYS),
                 Role::Note,
                 Tone::Plain,
                 cx,

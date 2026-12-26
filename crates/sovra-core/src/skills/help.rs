@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ConnectorId, Skill, SkillCatalog, SkillKind, required_connector};
+use super::{ConnectorId, Skill, SkillCatalog, SkillKind, WORKFLOW_EXAMPLE, required_connector};
 use crate::group::GroupPage;
 
 /// One distinct sub-page or destination offered by a multi-destination skill's in-chat help.
@@ -448,6 +448,9 @@ impl Skill {
         if matches!(self.kind, SkillKind::Workspace { .. }) {
             return None;
         }
+        if self.name == "workflows" {
+            return Some(format!("e.g. {WORKFLOW_EXAMPLE}"));
+        }
         if matches!(self.kind, SkillKind::Action(_)) {
             let example = match self.name.as_str() {
                 "browse-the-web" => "e.g. Check opening hours and ticket prices on kew.org",
@@ -456,7 +459,6 @@ impl Skill {
                 "new-session" => "e.g. Make my garden club website easier to read on phones",
                 "tell-sessions" => "e.g. The opening times moved to their own page",
                 "projects" => "e.g. Kitchen refit",
-                "workflows" => "e.g. When an invoice arrives, read it and file it",
                 "note" => "e.g. Budget: The limit is 500",
                 "todo" => "e.g. Call Malik tomorrow at 9am",
                 "project-meeting" => "e.g. Weekly planning",

@@ -900,21 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn the_card_that_asks_for_an_ai_sends_nothing_and_goes_once_there_is_one() {
-        let mut state = WorkspaceState::new(1);
-        state.models_loaded = true;
-        state.offer_ai_setup();
-        assert_eq!(state.messages.len(), 1);
-        assert!(!state.is_generating && state.queued_prompts.is_empty());
-        state.offer_ai_setup();
-        assert_eq!(state.messages[0].widgets.len(), 1, "one card, not two");
-        state.has_active_llm = true;
-        assert!(state.submit_prompt("/workflows count").is_some());
-        assert_eq!(state.messages.len(), 1);
-        assert_eq!(state.messages[0].role, crate::MessageRole::User);
-    }
-
-    #[test]
     fn without_an_ai_a_prompt_still_goes_out_when_the_group_can_answer() {
         let mut state = WorkspaceState::new(1);
         state.models_loaded = true;

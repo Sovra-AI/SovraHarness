@@ -1967,4 +1967,6 @@ pub fn version_with_hash(
 }
 
 #[cfg(test)]
+mod example_tests;
+#[cfg(test)]
 mod tests;

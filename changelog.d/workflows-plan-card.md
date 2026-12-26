@@ -11,13 +11,13 @@
 - **Every way to describe a task now builds one.** `/workflows`, `/workflow` and
   `/automate` with words after them, the example on the **Automate a task** card,
   and **Describe a task in chat** all send your words to the helper. Before, they
-  only showed your words back. With no AI chosen yet, your words stay in the
-  message box.
+  only showed your words back. With no AI chosen yet, your message waits in the
+  chat and is sent as soon as one is ready.
 - **The draft opens beside the chat and fills in as you watch.** You stay in the
   same chat and on the same page. In a small window the card has **Open the
   workflow** instead.
 - **The helper knows which workflow you mean.** In a workflow's own chat, and in
-  the chat where it was built, "make it 300 instead of 500" changes that one.
+  the chat where it was built, "start at ten instead of nine" changes that one.
 - **Enter pressed twice on a plan's button sends no half-written message.** With
   words waiting in the message box, press Tab to go on writing after **Build
   it**, **Change the plan**, **Not now** or **Carry on**.

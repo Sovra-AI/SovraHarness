@@ -14,10 +14,18 @@ use sovra_core::workflow_runs::LatestRun;
 use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
-/// Said wherever a workflow can be deleted, before the last press.
-pub(crate) const DELETES_THE_HISTORY: &str = "The history of its runs is deleted too. The files, \
-                                              folders and notes they made stay, and so does its \
-                                              chat.";
+/// What is gone for good when the workflow called `title` is deleted. Said
+/// wherever one can be, before the last press.
+pub(crate) fn what_goes(title: &str) -> String {
+    format!(
+        "“{title}”, all its versions and the history of its runs will be deleted. They cannot be \
+         brought back."
+    )
+}
+
+/// What a person need not fear for then. It stands beside [`what_goes`].
+pub(crate) const WHAT_STAYS: &str =
+    "The files, folders and notes its runs made stay, and so does its chat.";
 
 /// "3 things", "1 thing".
 fn things(count: usize) -> String {

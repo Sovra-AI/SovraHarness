@@ -503,60 +503,50 @@ impl WorkflowPane {
                 )
                 .into_any_element();
         }
-        let (words, yes) = if sure {
+        // The first yes only asks again. The second question has its yes in
+        // another place ([`parts::keep_or_delete`]), and the keyboard goes to
+        // the question and to neither answer.
+        let (id, asked, answers) = if sure {
             (
+                "workflow-delete-sure",
                 format!(
                     "Are you sure? Sovra has no way to bring “{title}” back once it is deleted."
                 ),
-                "Yes, delete it",
+                row.children(parts::keep_or_delete(
+                    "workflow-delete-no",
+                    "workflow-delete-yes",
+                    None,
+                    cx.listener(|pane, _, _, cx| pane.close_sheet(cx)),
+                    cx.listener(|pane, _, _, cx| pane.delete_now(cx)),
+                    cx,
+                )),
             )
         } else {
+            let ask_again = design::button("workflow-delete-first", "Delete", cx)
+                .danger()
+                .on_click(cx.listener(|pane, _, _, cx| {
+                    pane.sheet = Sheet::Delete { sure: true };
+                    pane.keyboard = Some(super::Keyboard::Sheet);
+                    cx.notify();
+                }))
+                .map(design::in_sight);
             (
-                format!(
-                    "“{title}” will be taken off your Workflows page and out of your saved \
-                     work, with every version kept of it."
-                ),
-                "Delete",
+                "workflow-delete-ask",
+                words::what_goes(title),
+                row.child(ask_again).child(keep),
             )
         };
         sheet
+            .child(parts::said(id, asked, Role::Note, Tone::Plain, cx))
+            // At both questions: what the person need not fear for.
             .child(parts::said(
-                if sure {
-                    "workflow-delete-sure"
-                } else {
-                    "workflow-delete-ask"
-                },
-                words,
+                "workflow-delete-stays",
+                words::WHAT_STAYS,
                 Role::Note,
                 Tone::Plain,
                 cx,
             ))
-            // At both questions: this is what the person cannot get back, and
-            // what they need not fear for.
-            .child(parts::said(
-                "workflow-delete-runs",
-                words::DELETES_THE_HISTORY,
-                Role::Note,
-                Tone::Plain,
-                cx,
-            ))
-            .child(
-                row.child(
-                    design::button("workflow-delete-yes", yes, cx)
-                        .danger()
-                        .on_click(cx.listener(move |pane, _, _, cx| {
-                            if sure {
-                                pane.delete_now(cx);
-                            } else {
-                                pane.sheet = Sheet::Delete { sure: true };
-                                pane.keyboard = Some(super::Keyboard::Sheet);
-                                cx.notify();
-                            }
-                        }))
-                        .map(design::in_sight),
-                )
-                .child(keep),
-            )
+            .child(answers)
             .into_any_element()
     }
 

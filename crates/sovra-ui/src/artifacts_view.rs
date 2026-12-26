@@ -20,9 +20,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, ClickEvent, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
@@ -1725,28 +1725,46 @@ impl ArtifactsView {
                     })),
             );
         }
-        actions = actions.child(
-            design::button(
+        // A workflow is deleted for good, with everything kept of it, so its
+        // yes stands apart, as on its own page. Other things only leave this list.
+        let asks_apart = self.confirm_delete && artifact.kind == ArtifactKind::Workflow;
+        let deletes = cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
+            if view.confirm_delete {
+                Self::send(ArtifactCommand::Delete { id: id.clone() }, cx);
+                view.open = None;
+                view.confirm_delete = false;
+            } else {
+                view.confirm_delete = true;
+            }
+            cx.notify();
+        });
+        actions = if asks_apart {
+            actions.children(crate::workflow_panel::parts::keep_or_delete(
                 "artifact-delete",
-                if self.confirm_delete {
-                    "Click again to delete"
-                } else {
-                    "Delete"
-                },
-                cx,
-            )
-            .ghost()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if view.confirm_delete {
-                    Self::send(ArtifactCommand::Delete { id: id.clone() }, cx);
-                    view.open = None;
+                "artifact-delete-yes",
+                None,
+                cx.listener(|view, _, _, cx| {
                     view.confirm_delete = false;
-                } else {
-                    view.confirm_delete = true;
-                }
-                cx.notify();
-            })),
-        );
+                    cx.notify();
+                }),
+                deletes,
+                cx,
+            ))
+        } else {
+            actions.child(
+                design::button(
+                    "artifact-delete",
+                    if self.confirm_delete {
+                        "Click again to delete"
+                    } else {
+                        "Delete"
+                    },
+                    cx,
+                )
+                .ghost()
+                .on_click(deletes),
+            )
+        };
         let organize = artifact.clone();
         let favorite = artifact.clone();
         let train_id = artifact.id.clone();
@@ -2090,10 +2108,11 @@ impl ArtifactsView {
             })
             .when(!self.editing, |detail| detail.child(actions))
             .children(
-                (self.confirm_delete && artifact.kind == ArtifactKind::Workflow).then(|| {
+                asks_apart.then(|| {
+                    use crate::workflow_panel::words;
                     crate::workflow_panel::parts::said(
                         "artifact-delete-history",
-                        crate::workflow_panel::words::DELETES_THE_HISTORY,
+                        format!("{} {}", words::what_goes(&artifact.title), words::WHAT_STAYS),
                         gpui_kit::Role::Note,
                         crate::workflow_panel::parts::Tone::Plain,
                         cx,

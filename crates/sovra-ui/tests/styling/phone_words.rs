@@ -371,6 +371,7 @@ fn words_after_new_chat_are_kept_in_an_empty_chat(cx: &mut TestAppContext) {
             "Nothing was sent. “plan the party” is still in the message box on your computer. Finish it and send it there."
         );
         assert_eq!(held(&desk, cx, "Message Sovra"), "plan the party");
+        is_the_example("chat-message-not-sent.json", &reply);
     }
     was_taken(&chat(&mut desk, cx, OTHER_WORDS).expect("taken"), None);
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
@@ -513,8 +514,13 @@ fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext
         }))
         .expect("the shell receives events");
     settle(cx);
-    // The second one waits behind the first, for the same thing.
-    for words in [OTHER_WORDS, "And the lemon tree"] {
+    // The others wait behind the first, for the same thing. A task for a
+    // workflow is a message like them.
+    for words in [
+        OTHER_WORDS,
+        "And the lemon tree",
+        "/workflows Count my invoices",
+    ] {
         let reply = chat(&mut desk, cx, words).expect("it waits for an AI");
         was_taken(&reply, Some(MessageWaits::ForAnAi.words()));
         assert!(took(&desk, cx, words));
@@ -523,20 +529,6 @@ fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext
             is_the_example("chat-message-waits-for-an-ai.json", &reply);
         }
     }
-
-    // A task for a workflow is not sent at all: it stands in the message box.
-    let reply = chat(&mut desk, cx, "/workflows File my invoices").expect("the desktop takes it");
-    let notice = was_not_taken(&reply);
-    assert!(notice.starts_with("Nothing was sent"), "{reply}");
-    assert!(notice.contains("on your computer"), "{reply}");
-    assert_eq!(
-        held(&desk, cx, "Message Sovra"),
-        "/workflows File my invoices"
-    );
-    is_the_example("chat-message-not-sent.json", &reply);
-    // And nobody typed it there, so what the phone sends next takes its place.
-    chat(&mut desk, cx, "Never mind").expect("nobody here typed it");
-    assert!(took(&desk, cx, "Never mind"));
 }
 
 /// A chat that has files in it, open on the computer.

@@ -255,17 +255,123 @@ fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
         assert_eq!(
             window.find("artifact-delete-history").label(),
             Some(
-                "The history of its runs is deleted too. The files, folders and notes they made \
-                 stay, and so does its chat."
+                "“Say hello”, all its versions and the history of its runs will be deleted. They \
+                 cannot be brought back. The files, folders and notes its runs made stay, and so \
+                 does its chat."
             )
         );
+        // Where Delete was there is now the way to keep it.
+        assert_eq!(window.find("artifact-delete").label(), Some("Keep it"));
         window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifact-delete-history").is_none());
+        assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
     })
     .expect("the window is open");
-    let deletes = std::iter::from_fn(|| commands.try_recv().ok())
-        .filter(|command| {
-            matches!(command, Command::Artifacts(ArtifactCommand::Delete { id }) if id == "art-2-0")
-        })
-        .count();
-    assert_eq!(deletes, 1, "the first press deletes nothing");
+    let deletes = || {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| {
+                matches!(command, Command::Artifacts(ArtifactCommand::Delete { id }) if id == "art-2-0")
+            })
+            .count()
+    };
+    assert_eq!(deletes(), 0, "keeping it deletes nothing");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        window.click("artifact-delete-yes", cx);
+    })
+    .expect("the window is open");
+    assert_eq!(deletes(), 1);
+}
+
+/// A second press where Delete was, quick or slow, deletes no workflow.
+#[gpui_kit::test]
+fn pressing_delete_again_in_the_same_place_deletes_no_workflow(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
+    for (width, height, scale) in [
+        (1100., 800., 100),
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+    ] {
+        for again in [2, 1] {
+            let where_ = format!("{width}×{height} at {scale}%, a press of count {again}");
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(ThemeMode::Dark, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.expect("the shell is built with its window");
+            events
+                .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![workflow()])))
+                .expect("the scripted runtime is listening");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.select_tab(NavTab::Artifacts, cx);
+                    shell.open_artifact("art-2-0", cx);
+                });
+                for _ in 0..3 {
+                    window.render_frame(cx);
+                }
+                let page = window.find("sovra-artifacts-view").bounds();
+                let below = window.find("artifact-delete").bounds().bottom() - page.center().y;
+                if below > px(0.) {
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        ScrollDelta::Pixels(point(px(0.), -below)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.click("artifact-delete", cx);
+                window.render_frame(cx);
+                let position = window.find("artifact-delete").bounds().center();
+                let modifiers = window.modifiers();
+                let (button, click_count) = (MouseButton::Left, again);
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button,
+                        position,
+                        modifiers,
+                        click_count,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button,
+                        position,
+                        modifiers,
+                        click_count,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+                // A double click leaves the question on the screen.
+                let asks = window.try_find("artifact-delete-history").is_some();
+                assert_eq!(asks, again == 2, "{where_}");
+                window.remove_window();
+            })
+            .expect("the window is open");
+            let deleted = std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                matches!(command, Command::Artifacts(ArtifactCommand::Delete { .. }))
+            });
+            assert!(!deleted, "{where_}");
+        }
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
 }

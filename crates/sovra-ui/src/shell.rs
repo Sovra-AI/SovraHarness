@@ -3794,7 +3794,7 @@ impl Shell {
         false
     }
 
-    fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
         self.delete_confirm_timer = None;
         if cx
             .try_global::<PendingDelete>()

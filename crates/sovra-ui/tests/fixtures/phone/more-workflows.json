@@ -237,7 +237,7 @@
     },
     {
       "target": "dc62c188aa4d89ee",
-      "label": "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”",
+      "label": "For example: “Every weekday at nine, count the files in my Invoices folder and tell me how many there are.”",
       "role": "Note",
       "visible": true,
       "bounds": {
@@ -999,5 +999,5 @@
   ],
   "code_session": null,
   "revision": "67ab5938bea6d5ca",
-  "view": "8155e989d814e55c"
+  "view": "163927f4729669c7"
 }

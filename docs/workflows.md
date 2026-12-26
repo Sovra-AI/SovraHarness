@@ -1,8 +1,9 @@
 # Workflows
 
 A workflow is a task Sovra does the same way every time. You say what you want
-in ordinary words, for example "When an invoice arrives, read it, ask me if it
-is over 500, then file it".
+in ordinary words, for example "Every weekday at nine, count the files in my
+Invoices folder and tell me how many there are." A workflow can also stop and ask
+you first, for example before it moves a file.
 
 **You can build a workflow, try it without changing anything, turn it on and
 run it.** You build it by hand or with Sovra's helper. Trying it shows what
@@ -55,8 +56,9 @@ Press a row to open the workflow. Two workflows may have the same name; the
 second is shown with a number, such as "Morning summary (2)".
 
 A workflow whose saved file cannot be read says so in its row and cannot be
-opened. You can still **Turn off** such a workflow and **Delete** it. Delete
-asks you to press it a second time.
+opened. You can still **Turn off** such a workflow and **Delete** it. Delete asks
+first: **Keep it** takes the place of Delete, and **Yes, delete it** stands beside
+it.
 
 ### Stop everything
 
@@ -646,12 +648,14 @@ one in use is marked **In use**.
 
 ### Delete
 
-**More → Delete** asks twice before deleting. A workflow that is on has to be
-turned off first, and the sheet offers **Turn it off**.
+**More → Delete** asks twice before deleting. After the first yes, **Keep it** is
+where you just pressed and **Yes, delete it** stands beside it, so a double click
+deletes nothing. The same question is asked on the Workflows page and in
+[Artifacts](teams-and-artifacts.md). A workflow that is on has to be turned off
+first, and the sheet offers **Turn it off**.
 
-Deleting takes the workflow off the Workflows page and out of
-[Artifacts](teams-and-artifacts.md). Sovra has no way to bring a deleted workflow back.
-The pane closes and the Workflows page says that it was deleted.
+Deleting takes the workflow and all its versions off the Workflows page and out
+of Artifacts. Sovra has no way to bring a deleted workflow back. The pane closes and the Workflows page says that it was deleted.
 
 The history of its runs is deleted too: what each run was given, what it gave
 back, its questions and your answers. A run that is still going is stopped
@@ -732,8 +736,8 @@ time of its own.
 4. Press **Build it**. The helper makes a draft and fills in its steps. You
    type nothing more.
 
-Typing `/workflows file my invoices` in any chat does the same in one step, and
-so does sending the example from **Skills**. You can also ask in an ordinary
+Typing `/workflows count the files in my Invoices folder every weekday at nine` in
+any chat does the same in one step, and so does sending the example from **Skills**. You can also ask in an ordinary
 chat, without the shortcut.
 
 ### The plan
@@ -796,13 +800,15 @@ stays. While the helper is at it, the pane says "Sovra's helper is building this
 now", and does not ask you to put right what is still missing.
 
 In the chat where it was built, and in the workflow's own chat, the helper knows
-which workflow you mean: "make it 300 instead of 500" changes that one. Changing
+which workflow you mean: "start at ten instead of nine" changes that one. Changing
 a workflow needs no plan.
 
 ### When it cannot start
 
-- **No AI is chosen yet.** Your words stay in the message box, and the chat
-  offers the way to choose one. Send them after that.
+- **No AI is chosen yet.** Your message stands in the chat with **Choose an AI
+  first**, and is sent by itself as soon as an AI is ready. When only the key of
+  the AI you chose is missing, the page to add it opens and your words stay in the
+  message box.
 - **The AI cannot use tools.** Sovra says so. Choose another AI in **Models**.
 - **The chat has files attached.** Sovra starts a new chat for the plan and says
   so. Files in the old chat are not read for it.

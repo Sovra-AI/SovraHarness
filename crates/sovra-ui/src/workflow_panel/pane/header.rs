@@ -189,7 +189,11 @@ impl WorkflowPane {
                     "Back to chat"
                 })
                 .tooltip("Every change is saved. Open it again from Workflows.")
-                .on_click(slot(crate::shell::Shell::leave_workflow))
+                // **Close** on a step and **Back** on a run can lie where this
+                // one is a moment later. Two quick presses there mean those.
+                .on_click(parts::pressed_once(slot(
+                    crate::shell::Shell::leave_workflow,
+                )))
                 .map(design::in_sight),
             )
             .into_any_element()

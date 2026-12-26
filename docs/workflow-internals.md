@@ -2724,7 +2724,7 @@ card. `WorkflowTurn::facts` therefore says, as each turn begins, what is true:
 - that the person asked for a workflow, when they used `/workflows`,
   `/workflow` or `/automate`;
 - the workflow this chat belongs to, by id and title, in a workflow's own chat
-  (`workflow_chat_id`), so "make it 300 instead of 500" needs no name;
+  (`workflow_chat_id`), so "start at ten instead of nine" needs no name;
 - the workflow that was made from the plan in this chat.
 
 Sovra's sentences are outside; what a model, a person or a workflow wrote is one
