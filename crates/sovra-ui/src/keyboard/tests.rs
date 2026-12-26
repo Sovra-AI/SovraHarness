@@ -1,10 +1,13 @@
-//! The keyboard into a box that already has words in it, from every place that puts it
-//! there by itself.
+//! The keyboard into a box that already has words in it and does something on Enter, from
+//! every place that puts it there by itself.
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, WindowHandle};
-use sovra_core::{Command, NavTab, Timestamp};
+use gpui_kit::{
+    AppContext as _, Context, Entity, ScrollDelta, TestAppContext, Window, WindowHandle, point, px,
+};
+use sovra_core::code::{CodeEvent, CodeSessionSummary, GitStatus, PermissionMode};
+use sovra_core::{Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 
 use crate::shell::Shell;
@@ -16,13 +19,14 @@ struct Bench {
     shell: Entity<Shell>,
     window: WindowHandle<Root>,
     commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
 }
 
 type OnShell = fn(&mut Shell, &mut Window, &mut Context<Shell>);
 
 impl Bench {
     fn open(cx: &mut TestAppContext) -> Self {
-        let (client, commands, _events) = Client::loopback();
+        let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
         let mut held = None;
         let window = cx.add_window(|window, cx| {
@@ -34,6 +38,7 @@ impl Bench {
             shell: held.expect("the shell was built"),
             window,
             commands,
+            events,
         };
         bench.act(cx, |shell, window, cx| {
             let projects = &mut shell.state.projects;
@@ -76,8 +81,57 @@ impl Bench {
         self.update(cx, |window, cx| window.press("enter", cx));
     }
 
+    /// Scrolls to a button on the page Code and clicks it.
+    fn click(&self, button: &'static str, cx: &mut TestAppContext) {
+        self.update(cx, |window, cx| {
+            for _ in 0..40 {
+                let one = window.find(button);
+                if one.visible() {
+                    break;
+                }
+                let pane = window.find("code-strip-scroll").bounds();
+                let up = pane.bottom() - one.bounds().bottom();
+                window.scroll(
+                    "code-strip-scroll",
+                    ScrollDelta::Pixels(point(px(0.), up)),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            window.click(button, cx);
+        });
+    }
+
     fn sent(&self) -> Vec<Command> {
         std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+
+    /// Whether the box of a form has the keyboard, and whether the area around it has.
+    fn form_place(&self, form: &Form, cx: &mut TestAppContext) -> (bool, bool) {
+        let mut place = (false, false);
+        self.update(cx, |window, _| {
+            let has = |id| {
+                window
+                    .try_find(id)
+                    .is_some_and(|one| one.focused() == Some(true))
+            };
+            // With the keyboard in the box, the area around it counts as having it too.
+            let field = has(form.field);
+            place = (field, !field && has(form.area));
+        });
+        place
+    }
+
+    fn form_words(&self, form: &Form, cx: &mut TestAppContext) -> String {
+        let mut words = String::new();
+        self.update(cx, |window, _| {
+            words = window
+                .find(form.field)
+                .value()
+                .unwrap_or_default()
+                .to_owned();
+        });
+        words
     }
 
     /// Whether the box itself has the keyboard, and whether the area around it has.
@@ -234,6 +288,115 @@ fn places() -> Vec<Place> {
     ]
 }
 
+/// A form on another page that keeps its words when it is put away, and does something with
+/// them on Enter.
+struct Form {
+    /// What opens the part of the page with the button.
+    parts: &'static [&'static str],
+    button: &'static str,
+    field: &'static str,
+    /// The area around the box.
+    area: &'static str,
+    /// The button that puts the form away.
+    away: &'static str,
+}
+
+/// Those of Code that save a checkpoint, or change the branch.
+fn forms() -> [Form; 4] {
+    const MORE: &[&str] = &["code-more"];
+    const ADVANCED: &[&str] = &["code-more", "code-more-advanced"];
+    let form = |parts, button, field, area| Form {
+        parts,
+        button,
+        field,
+        area,
+        away: "code-git-cancel",
+    };
+    [
+        form(
+            MORE,
+            "code-git-commit",
+            "code-git-message",
+            "code-git-message-area",
+        ),
+        form(
+            MORE,
+            "code-git-try",
+            "code-git-try-name",
+            "code-git-try-area",
+        ),
+        form(
+            ADVANCED,
+            "code-git-branch-action",
+            "code-git-branch-name",
+            "code-git-branch-area",
+        ),
+        form(
+            ADVANCED,
+            "code-git-worktree",
+            "code-git-worktree-name",
+            "code-git-worktree-area",
+        ),
+    ]
+}
+
+/// A session in a project with a file that is not saved yet, on the page Code.
+fn open_code(bench: &Bench, cx: &mut TestAppContext) {
+    let session = CodeSessionSummary {
+        feature: None,
+        last_active: None,
+        number: None,
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        engine: None,
+        agent: None,
+        id: "g".into(),
+        title: "Fix the calendar".into(),
+        folder: "/projects/garden".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        project: None,
+    };
+    let status = GitStatus::parse(&format!(
+        "# branch.oid {}\0# branch.head main\0? notes.txt\0",
+        "a".repeat(40)
+    ));
+    bench.act(cx, |shell, _, cx| shell.select_tab(NavTab::Code, cx));
+    for event in [
+        CodeEvent::Loaded {
+            sessions: vec![session.clone()],
+            sandboxed: false,
+        },
+        CodeEvent::Opened(session),
+        CodeEvent::Git {
+            session_id: "g".into(),
+            status: Some(status),
+        },
+    ] {
+        bench
+            .events
+            .send_blocking(Event::Code(event))
+            .expect("the shell listens");
+        cx.run_until_parked();
+    }
+}
+
+/// Opens the form, writes in it and puts it away. Its words stay.
+fn write_and_put_away(bench: &Bench, form: &Form, cx: &mut TestAppContext) {
+    for part in form.parts {
+        bench.click(part, cx);
+    }
+    bench.click(form.button, cx);
+    assert_eq!(bench.form_place(form, cx), (true, false), "{}", form.button);
+    bench.update(cx, |window, cx| window.input(WORDS, cx));
+    bench.click(form.away, cx);
+    bench.sent();
+}
+
 /// Writes in a box on another page.
 fn write(bench: &Bench, field: &'static str, cx: &mut TestAppContext) {
     bench.update(cx, |window, cx| window.click(field, cx));
@@ -243,7 +406,7 @@ fn write(bench: &Bench, field: &'static str, cx: &mut TestAppContext) {
 /// Goes to a button with Tab and presses it with Enter.
 fn press_by_key(bench: &Bench, button: &'static str, name: &str, cx: &mut TestAppContext) {
     let mut there = false;
-    for _ in 0..80 {
+    for _ in 0..160 {
         bench.update(cx, |window, cx| {
             there = window.find(button).focused() == Some(true);
             if !there {
@@ -296,6 +459,74 @@ fn a_second_enter_sends_nothing_from_any_place_that_goes_to_the_message_box(
         // And Tab goes on to the box itself.
         bench.update(cx, |window, cx| window.press("tab", cx));
         assert_eq!(bench.place(cx), (true, false), "{name}");
+        bench.update(cx, |window, _| window.remove_window());
+    }
+}
+
+/// A second Enter saves no checkpoint and changes no branch with words from before.
+#[gpui_kit::test]
+fn a_second_enter_sends_no_form_that_still_has_words_in_it(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for form in forms() {
+        let name = form.button;
+        let bench = Bench::open(cx);
+        open_code(&bench, cx);
+        write_and_put_away(&bench, &form, cx);
+        press_by_key(&bench, name, name, cx);
+        for _ in 0..2 {
+            bench.enter(cx);
+        }
+        let sent = bench.sent();
+        if sent.is_empty() {
+            assert_eq!(bench.form_words(&form, cx), WORDS, "{name}");
+            assert_eq!(bench.form_place(&form, cx), (false, true), "{name}");
+            // Tab goes on to the box, and there Enter does what it says.
+            bench.update(cx, |window, cx| window.press("tab", cx));
+            assert_eq!(bench.form_place(&form, cx), (true, false), "{name}");
+            bench.enter(cx);
+            assert_eq!(bench.sent().len(), 1, "{name}");
+        } else {
+            wrong.push(format!("{name}: {sent:?}"));
+        }
+        bench.update(cx, |window, _| window.remove_window());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Pressed again, the button puts the form away and keeps the keyboard. An empty box and a
+/// click go straight in, and what is typed around the box goes into it.
+#[gpui_kit::test]
+fn a_form_is_opened_and_put_away_by_its_own_button(cx: &mut TestAppContext) {
+    for form in forms() {
+        let name = form.button;
+        let bench = Bench::open(cx);
+        open_code(&bench, cx);
+        for part in form.parts {
+            bench.click(part, cx);
+        }
+        press_by_key(&bench, name, name, cx);
+        assert_eq!(bench.form_place(&form, cx), (true, false), "{name}: empty");
+        bench.update(cx, |window, cx| window.input(WORDS, cx));
+        // Back to the button, which puts the form away.
+        press_by_key(&bench, name, name, cx);
+        let mut has = false;
+        bench.update(cx, |window, _| {
+            assert!(window.try_find(form.field).is_none(), "{name}");
+            has = window.find(name).focused() == Some(true);
+        });
+        assert!(has, "{name} keeps the keyboard");
+        bench.enter(cx);
+        assert_eq!(bench.form_place(&form, cx), (false, true), "{name}");
+        bench.update(cx, |window, cx| window.input("!", cx));
+        assert_eq!(bench.form_words(&form, cx), format!("{WORDS}!"), "{name}");
+        assert_eq!(bench.form_place(&form, cx), (true, false), "{name}");
+        bench.click(form.away, cx);
+        bench.click(name, cx);
+        assert_eq!(
+            bench.form_place(&form, cx),
+            (true, false),
+            "{name}: clicked"
+        );
         bench.update(cx, |window, _| window.remove_window());
     }
 }

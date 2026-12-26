@@ -2,7 +2,7 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
-use gpui_kit::{KeyDownEvent, MouseButton, prelude::FluentBuilder as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
 use sovra_core::code::feature::Feature;
@@ -1017,32 +1017,10 @@ impl CodeView {
         div()
             .id("code-new-agent-prompt")
             .test_support()
-            .track_focus(area)
-            // Only then does it need a name: the box in it has one already.
-            .when(area.is_focused(window), |area| {
-                area.role(Role::Group).aria_label(PROMPT_LABEL)
+            .map(|this| {
+                let name = area.is_focused(window).then_some(PROMPT_LABEL);
+                crate::keyboard::around_box(this, area, name, &self.new_agent.prompt)
             })
-            // A press beside the words is a press on the box.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _, window, cx| {
-                    let field = view.new_agent.prompt.read(cx).focus_handle(cx);
-                    field.focus(window, cx);
-                    window.prevent_default();
-                }),
-            )
-            // So is typing on around it.
-            .on_key_down(cx.listener(|view, key: &KeyDownEvent, window, cx| {
-                if view.new_agent.prompt_area.is_focused(window)
-                    && let Some(letter) = crate::keyboard::letter(key)
-                {
-                    view.new_agent.prompt.update(cx, |input, cx| {
-                        input.focus_handle(cx).focus(window, cx);
-                        input.insert(letter.to_owned(), window, cx);
-                    });
-                    cx.stop_propagation();
-                }
-            }))
             .w_full()
             .min_w_0()
             .px(t.space.medium)

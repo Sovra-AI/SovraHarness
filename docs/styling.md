@@ -666,15 +666,17 @@ was. A view does two things for it:
 
 A message box is no safe place either: Enter there sends. After a press of Enter or Space it
 gets the keyboard only while Enter in it does nothing. With words in it, the area around it gets
-the keyboard. Tab goes on to the box, and so does a letter: somebody who types on is heard
-(`keyboard::letter`). `Shell::return_to_message_box` decides that for the
+the keyboard. Tab goes on to the box, and so does a letter: somebody who types on is heard.
+`keyboard::around_box` makes that area. `Shell::return_to_message_box` decides who gets it for the
 chat, and every place that goes to the box by itself uses it: a pane that closes, another page, a
 button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard/tests.rs`. The
 lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,
 such as a line of such a list, does not send them while it stays down:
 `Shell::enter_in_message_box`.
 The box of **New session** in Code starts a session on Enter. It follows the same rule:
-`CodeView::keyboard_to_prompt`.
+`CodeView::keyboard_to_prompt`. So do the forms of Code that save a checkpoint, or start or change a
+branch: `GitPanel::toggle`. They keep their words when they are put away. Any box that keeps words
+and does something with them on Enter needs this, and a place in that same file of tests.
 
 ### Verification
 

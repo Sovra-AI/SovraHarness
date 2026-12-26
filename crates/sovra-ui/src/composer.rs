@@ -333,32 +333,14 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     v_flex()
                         .id("chat-composer-input")
                         .test_support()
-                        .track_focus(&shell.composer_area)
-                        // Only then does it need a name. A phone reads every name on the
-                        // page, and the box has one already.
-                        .when(shell.before_message_box, |area| {
-                            area.role(Role::Group).aria_label("Your message")
+                        .map(|area| {
+                            crate::keyboard::around_box(
+                                area,
+                                &shell.composer_area,
+                                shell.before_message_box.then_some("Your message"),
+                                composer_input,
+                            )
                         })
-                        // A press beside the words is a press on the box.
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|shell, _, window, cx| {
-                                shell.focus_message_box(window, cx);
-                                window.prevent_default();
-                            }),
-                        )
-                        // So is typing on around it.
-                        .on_key_down(cx.listener(|shell, key: &KeyDownEvent, window, cx| {
-                            if shell.composer_area.is_focused(window)
-                                && let Some(letter) = crate::keyboard::letter(key)
-                            {
-                                shell.focus_message_box(window, cx);
-                                shell.composer_input.update(cx, |input, cx| {
-                                    input.insert(letter.to_owned(), window, cx);
-                                });
-                                cx.stop_propagation();
-                            }
-                        }))
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
