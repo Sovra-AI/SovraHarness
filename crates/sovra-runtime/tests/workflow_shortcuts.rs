@@ -13,7 +13,8 @@ use sovra_core::skills::{
     WorkflowSkill,
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
-use sovra_core::workflow_runs::WorkflowEvent;
+use sovra_core::workflow_runs::{WhyNot, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::DefinitionHash;
 use sovra_core::{Command, Event, MemoryStore, ScheduleCommand, ScheduleEvent};
 use sovra_runtime::{Client, RuntimeServices};
 
@@ -91,6 +92,14 @@ fn shortcuts(events: &Events, is: impl Fn(&[WorkflowSkill]) -> bool) -> Vec<Work
     }
 }
 
+/// The version the screens were told to run.
+fn told_version(told: &[WorkflowSkill], of: &WorkflowView) -> DefinitionHash {
+    told.iter()
+        .find(|workflow| workflow.id == of.id)
+        .unwrap()
+        .version
+}
+
 fn names(workflows: &[WorkflowSkill]) -> Vec<(&str, &Standing)> {
     let mut names: Vec<_> = workflows
         .iter()
@@ -148,6 +157,46 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
             ("morning-summary-2", &Standing::On)
         ]
     );
+
+    // Pressed with what the screens were told, the version in use starts, also while
+    // changes wait. A press for a version that was never in use does not.
+    let changed = change(
+        &client,
+        &events,
+        &second.id,
+        vec![add(1, say("again", "Hello again"))],
+    );
+    assert_ne!(changed.hash, second.hash);
+    for (press, seen) in [
+        ("by-name", told_version(&told, &second)),
+        ("not-in-use", changed.hash),
+    ] {
+        client
+            .send(Command::Workflow(WorkflowCommand::RunNow {
+                workflow: second.id.clone(),
+                seen,
+                press: press.into(),
+                by: PersonAt::ThisComputer,
+                scheduled_too: false,
+            }))
+            .unwrap();
+    }
+    let (mut ran, mut refused) = (false, None);
+    while !ran || refused.is_none() {
+        match recv(&events) {
+            Event::Workflow(WorkflowEvent::StartAnswered { press, answer, .. }) => {
+                assert_eq!(press, "by-name");
+                assert!(answer.run().is_some(), "{answer:?}");
+                ran = true;
+            }
+            Event::Workflow(WorkflowEvent::Refused(refusal)) if refusal.press.is_some() => {
+                assert_eq!(refusal.press.as_deref(), Some("not-in-use"));
+                refused = Some(refusal.kind);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(refused, Some(WhyNot::Changed));
 
     // A new title counts once the version that has it is the one in use.
     let renamed = change(
@@ -244,7 +293,7 @@ fn a_skill_has_the_name_first_whenever_it_comes() {
     on(&client, &events, "Weekly plan");
     let told = shortcuts(&events, |all| all.len() == 1);
     assert_eq!(told[0].name, "weekly-plan-2");
-    assert!(told[0].former.is_empty());
+    assert_eq!(told[0].former, [] as [String; 0]);
 
     // One that comes later takes the name of a workflow that has it.
     client
@@ -293,7 +342,7 @@ fn refused_prompt(client: &Client, events: &Events, prompt: &str) -> String {
 }
 
 /// Everything that sends words to the runtime without a person who presses: a schedule,
-/// and a prompt, which is also what a message from WhatsApp or Telegram becomes.
+/// and a prompt, which is also what a message from `WhatsApp` or Telegram becomes.
 #[test]
 fn a_schedule_and_a_prompt_do_not_start_a_workflow() {
     let folder = tempfile::tempdir().unwrap();

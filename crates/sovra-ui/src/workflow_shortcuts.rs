@@ -1,9 +1,8 @@
 //! Workflows as skills: their group on Skills, their lines in the menu under `/`, and
 //! what `/<name>` does when a person sends it, here or from their paired phone.
 //!
-//! All of it ends in [`Shell::run_workflow`], which goes the way of **Run** on
-//! Workflows. What may be run, and why not, is decided there and in
-//! `sovra_core::skills::workflows`.
+//! All of it ends in [`Shell::run_workflow`], which opens the workflow and presses the
+//! same **Run** as its button does. What came of it is said there.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -15,11 +14,13 @@ use gpui_kit::{
     div,
 };
 use sovra_core::skills::{Offered, Standing, WorkflowSkill};
-use sovra_core::workflows::{WorkflowId, in_quotes};
+use sovra_core::workflows::{DefinitionHash, WorkflowId, in_quotes};
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::skill_library::tile;
+use crate::workflow_panel::pane::running::Version;
+use crate::workflow_panel::person_at;
 use crate::workflow_panel::words::visible;
 
 /// The word that says what it is, wherever a workflow stands among skills. Its title is
@@ -52,19 +53,19 @@ impl Shell {
             .file_drafts
             .get(&self.state.session_id)
             .is_some_and(|draft| !draft.files.is_empty());
-        let id = match self.skills.workflow_call(text) {
+        let runs = match self.skills.workflow_call(text) {
             None => return false,
             Some(Err(refused)) => Err(refused.reason),
             Some(Ok(workflow)) if files => Err(format!(
                 "Nothing was started. The workflow {} takes no files. Remove them to run it.",
                 in_quotes(&workflow.title)
             )),
-            Some(Ok(workflow)) => Ok(workflow.id.clone()),
+            Some(Ok(workflow)) => Ok(Runs::of(workflow)),
         };
-        match id {
-            Ok(id) => {
+        match runs {
+            Ok(runs) => {
                 self.clear_composer(window, cx);
-                self.run_workflow(&id, cx);
+                self.run_workflow(&runs, cx);
             }
             Err(reason) => {
                 self.skill_menu.notice = Some(reason);
@@ -121,14 +122,37 @@ impl Shell {
             .focus(window, cx);
     }
 
-    /// Opens the workflow in its own place and presses **Run** there.
-    pub(crate) fn run_workflow(&mut self, id: &WorkflowId, cx: &mut Context<Self>) {
-        self.open_workflow(id.clone(), cx);
+    /// Opens the workflow in its own place and presses **Run** there, for the person whose
+    /// press this is. It starts the version in use, also while changes wait there.
+    fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) {
+        let by = person_at(&self.state, cx);
+        self.open_workflow(runs.id.clone(), cx);
+        self.workflow_pane.update(cx, |pane, cx| {
+            pane.run(Version::InUse(runs.version), runs.by_itself, by, cx);
+        });
     }
 
     /// The workflows that fit what is searched for on Skills.
     pub(crate) fn workflows_on_skills(&self, query: &str) -> Vec<&WorkflowSkill> {
         self.skills.search_workflows(query)
+    }
+}
+
+/// What a press of **Run** here starts.
+struct Runs {
+    id: WorkflowId,
+    version: DefinitionHash,
+    /// It has a time of its own, so this is **Run now**.
+    by_itself: bool,
+}
+
+impl Runs {
+    fn of(workflow: &WorkflowSkill) -> Self {
+        Self {
+            id: workflow.id.clone(),
+            version: workflow.version,
+            by_itself: workflow.by_itself,
+        }
     }
 }
 
@@ -207,7 +231,7 @@ pub(crate) fn card(
     let read = format!("{MARK} {title}\n{}\n{shortcut}", lines.join("\n"));
     // The same word as on the workflow's own page.
     let run = if workflow.by_itself { "Run now" } else { "Run" };
-    let (to_run, to_open) = (workflow.id.clone(), workflow.id.clone());
+    let (to_run, to_open) = (Runs::of(workflow), workflow.id.clone());
     v_flex()
         .id(("workflow-card", index))
         .test_support()

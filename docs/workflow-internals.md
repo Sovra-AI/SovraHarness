@@ -35,6 +35,7 @@ it follows is the
 | A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) |
 | The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) |
 | Starting a workflow at its set time, and saying when it starts next and when it did not start ([Starting at a set time](#starting-at-a-set-time)) |
+| Every workflow that is on as a skill: its shortcut, its card on Skills and its line in the menu under `/` ([The name under a slash](#the-name-under-a-slash)) |
 
 ## The parts
 
@@ -2095,9 +2096,12 @@ Skills while it is on. The rules are in `crates/sovra-core/src/skills/workflows.
   AI as words. Only the window asks `SkillCatalog::workflow_call`, for what a person
   typed there or sent from a paired phone.
 
-The window goes the way of **Run**: it opens the workflow and presses there
-(`crates/sovra-ui/src/workflow_shortcuts.rs`). The desk and the service that runs
-workflows check everything again.
+The window opens the workflow and presses **Run** there
+(`crates/sovra-ui/src/workflow_shortcuts.rs`). `WorkflowPane::run` is the one
+function behind the button, the card on Skills and the name. The button asks for
+the version on screen, once what was typed is saved. The other two ask for the
+version in use, whatever is being changed in the pane (`Version`). The service
+that runs workflows checks everything again.
 
 ### One try that worked comes first
 

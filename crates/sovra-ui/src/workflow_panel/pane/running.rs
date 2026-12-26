@@ -122,6 +122,17 @@ enum Start {
     Run { scheduled_too: bool },
 }
 
+/// Which version of the workflow a press is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Version {
+    /// The one on screen, with what was typed there: that is saved first.
+    OnScreen(DefinitionHash),
+    /// The one in use, pressed for where this pane is not looked at: by the
+    /// workflow's name in chat, or on its card on Skills. What is being
+    /// changed in the pane is neither run nor touched.
+    InUse(DefinitionHash),
+}
+
 /// One press of **Try it** or **Run**, until it is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Press {
@@ -438,14 +449,31 @@ impl WorkflowPane {
         self.running.unlisted = !Self::send_run(WorkflowCommand::ListRuns { workflow }, cx);
     }
 
+    /// **Run**, wherever it is pressed: the button here, the workflow's card
+    /// on Skills, and its name sent in chat. `scheduled_too` is set where the
+    /// button says **Run now**.
+    pub(crate) fn run(
+        &mut self,
+        version: Version,
+        scheduled_too: bool,
+        by: PersonAt,
+        cx: &mut Context<Self>,
+    ) {
+        self.press(Start::Run { scheduled_too }, version, by, cx);
+    }
+
     /// **Try it** or **Run** was pressed. What was typed and not saved is
     /// saved first, so that what is tried is what the person sees.
-    fn press(&mut self, start: Start, read: DefinitionHash, cx: &mut Context<Self>) {
+    fn press(&mut self, start: Start, version: Version, by: PersonAt, cx: &mut Context<Self>) {
         if self.running.press.is_some() {
             return;
         }
-        let editing = self.editor.read(cx).subject().is_some();
-        let saving = editing || !self.in_flight.is_empty();
+        let (read, on_screen) = match version {
+            Version::OnScreen(read) => (read, true),
+            Version::InUse(read) => (read, false),
+        };
+        let editing = on_screen && self.editor.read(cx).subject().is_some();
+        let saving = editing || (on_screen && !self.in_flight.is_empty());
         let name = self.running.name_a_press(start);
         self.running.refused = None;
         self.running.resumed = false;
@@ -456,7 +484,7 @@ impl WorkflowPane {
         self.running.press = Some(Press {
             start,
             name,
-            by: self.person_at(cx),
+            by,
             read: (!saving).then_some(read),
             sent: false,
         });
@@ -471,7 +499,7 @@ impl WorkflowPane {
             }
         }
         if !saving {
-            self.send_press(read, cx);
+            self.send_press_for(read, cx);
         }
         cx.notify();
     }
@@ -482,26 +510,27 @@ impl WorkflowPane {
         if !self.in_flight.is_empty() || self.editor.read(cx).subject().is_some() {
             return;
         }
-        let (Some(workflow), Some(press)) = (self.wanted.clone(), &mut self.running.press) else {
+        let Some(press) = self.running.press.as_ref().filter(|press| !press.sent) else {
             return;
         };
-        if press.sent {
-            return;
-        }
-        press.sent = true;
-        let Press {
-            start,
-            name,
-            by,
-            read,
-            ..
-        } = press.clone();
         // Someone else changed it between the frame and the press.
-        if read.is_some_and(|read| read != now) {
+        if press.read.is_some_and(|read| read != now) {
             self.running.press = None;
             self.look_again(cx);
             return;
         }
+        self.send_press_for(now, cx);
+    }
+
+    /// Sends the press that stands here, for the version `now`.
+    fn send_press_for(&mut self, now: DefinitionHash, cx: &mut Context<Self>) {
+        let (Some(workflow), Some(press)) = (self.wanted.clone(), &mut self.running.press) else {
+            return;
+        };
+        press.sent = true;
+        let Press {
+            start, name, by, ..
+        } = press.clone();
         let command = match start {
             Start::Try => WorkflowCommand::TryNow {
                 workflow,
@@ -895,7 +924,8 @@ impl WorkflowPane {
             .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
                 // A double click is one press, however soon the first is over.
                 if event.click_count() == 1 {
-                    pane.press(Start::Try, read, cx);
+                    let by = pane.person_at(cx);
+                    pane.press(Start::Try, Version::OnScreen(read), by, cx);
                 }
             }))
             .map(design::in_sight)
@@ -962,7 +992,8 @@ impl WorkflowPane {
                 })
                 .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
                     if event.click_count() == 1 {
-                        pane.press(start, read, cx);
+                        let by = pane.person_at(cx);
+                        pane.run(Version::OnScreen(read), scheduled_too, by, cx);
                     }
                 }))
                 .map(design::in_sight)

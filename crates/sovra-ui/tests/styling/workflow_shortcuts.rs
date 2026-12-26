@@ -1,15 +1,22 @@
 //! Workflows among the skills: their group on Skills, their lines in the menu under `/`,
 //! and `/<name>` sent at the computer and from a paired phone.
 
-use super::code_phone;
-use super::workflow_building::{Desk, Model, desk, frames, label, reveal, settle, there};
+use super::workflow_building::{
+    Desk, Model, add, desk, frames, label, reveal, settle, step, there, wait, wait_for,
+};
+use super::workflow_editing::{
+    connect_phone, open_from_list, phone, phone_sends, show_steps, type_into, value,
+};
+use super::workflow_running::{everything, hear, named, opened, watch};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{TestAppContext, px};
 use sovra_core::development::UiRequest;
 use sovra_core::skills::{SkillEvent, Standing, WorkflowSkill, builtin_skills};
-use sovra_core::workflow_desk::DeskCommand;
-use sovra_core::{Event, NavTab};
+use sovra_core::workflow_desk::{DeskCommand, PersonAt};
+use sovra_core::workflow_runs::{StartAnswer, WhyNot, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::{DefinitionHash, Edit, RunId};
+use sovra_core::{Command, Event, NavTab};
 
 const BOX: &str = "chat-composer-input";
 const PAGE: &str = "sovra-skills-view";
@@ -37,6 +44,42 @@ fn shortcut(model: &Model, name: &str) -> WorkflowSkill {
     }
 }
 
+/// What the `n`th press of **Run** in this window asks for.
+fn press(workflow: &WorkflowSkill, n: usize, by: PersonAt) -> WorkflowCommand {
+    WorkflowCommand::RunNow {
+        workflow: workflow.id.clone(),
+        seen: workflow.version,
+        press: named("run", n),
+        by,
+        scheduled_too: workflow.by_itself,
+    }
+}
+
+/// Everything the window sends when a workflow is run by its name or from its card: it is
+/// opened, its runs are asked for, and **Run** is pressed once.
+fn runs(workflow: &WorkflowSkill, n: usize, by: PersonAt) -> Vec<Command> {
+    vec![
+        Command::WorkflowDesk(DeskCommand::Open {
+            id: workflow.id.clone(),
+        }),
+        Command::Workflow(WorkflowCommand::ListRuns {
+            workflow: workflow.id.clone(),
+        }),
+        Command::Workflow(press(workflow, n, by)),
+    ]
+}
+
+/// What the service says to the `n`th press.
+fn answered(workflow: &WorkflowSkill, n: usize, answer: StartAnswer) -> WorkflowEvent {
+    WorkflowEvent::StartAnswered {
+        workflow: workflow.id.clone(),
+        press: named("run", n),
+        answer,
+    }
+}
+
+const HERE: PersonAt = PersonAt::ThisComputer;
+
 fn tell(
     events: &async_channel::Sender<Event>,
     cx: &mut TestAppContext,
@@ -44,7 +87,7 @@ fn tell(
 ) {
     events
         .send_blocking(Event::Skills(SkillEvent::Workflows(workflows)))
-        .unwrap();
+        .expect("the window listens");
     settle(cx);
 }
 
@@ -131,8 +174,26 @@ fn a_workflow_that_is_on_stands_on_skills_with_what_it_does_and_run(cx: &mut Tes
         );
         window.click(("workflow-card-run", 0usize), cx);
     });
-    assert_eq!(desk.sent(), [DeskCommand::Open { id: mine.id() }]);
+    assert_eq!(everything(&desk), runs(&first, 1, HERE));
     assert_eq!(desk.tab(cx), NavTab::Chat);
+
+    // One with a time of its own is run now, too, and its button says so.
+    hear(&desk, cx, answered(&first, 1, StartAnswer::Skipped));
+    let timed = WorkflowSkill {
+        by_itself: true,
+        ..first
+    };
+    tell(&desk.events, cx, vec![timed.clone()]);
+    show_skills(&desk, cx);
+    desk.with(cx, |window, cx| {
+        reveal(window, PAGE, ("workflow-card-run", 0usize), cx);
+        assert_eq!(
+            label(window, ("workflow-card-run", 0usize)),
+            format!("Run now: \"{copied}\"")
+        );
+        window.click(("workflow-card-run", 0usize), cx);
+    });
+    assert_eq!(everything(&desk), runs(&timed, 2, HERE));
 }
 
 #[gpui_kit::test]
@@ -141,38 +202,41 @@ fn the_menu_finds_a_workflow_and_only_sending_it_runs_it(cx: &mut TestAppContext
     let morning = model("wf-1", "Morning summary");
     let arabic = model("wf-2", "ملخص الصباح");
     let chinese = model("wf-3", "每天早上的摘要");
+    let morning = shortcut(&morning, "morning-summary");
+    let arabic = shortcut(&arabic, "my-workflow");
+    let chinese = shortcut(&chinese, "my-workflow-2");
     tell(
         &desk.events,
         cx,
-        vec![
-            shortcut(&morning, "morning-summary"),
-            shortcut(&arabic, "my-workflow"),
-            shortcut(&chinese, "my-workflow-2"),
-        ],
+        vec![morning.clone(), arabic.clone(), chinese.clone()],
     );
-    for (words, name, model) in [
+    for (at, (words, name, workflow)) in [
         ("/morning", "morning-summary", &morning),
         ("/Morning sum", "morning-summary", &morning),
         ("/ملخص الص", "my-workflow", &arabic),
         ("/每天", "my-workflow-2", &chinese),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         typed(&desk, cx, words);
         let offered = first_offered(&desk, cx).unwrap_or_else(|| panic!("no menu for {words}"));
         assert_eq!(
             offered,
             format!(
                 "/{name}. Workflow \"{}\". Runs when you send it",
-                model.definition.title
+                workflow.title
             )
         );
         // Enter takes the line, and nothing has started.
         key(&desk, cx, "enter");
         assert_eq!(held(&desk, cx), format!("/{name}"));
-        assert_eq!(desk.sent(), [], "{words}");
+        assert_eq!(everything(&desk), [], "{words}");
         // Sent, it runs, and the box is empty again.
         key(&desk, cx, "enter");
-        assert_eq!(desk.sent(), [DeskCommand::Open { id: model.id() }]);
+        assert_eq!(everything(&desk), runs(workflow, at + 1, HERE), "{words}");
         assert_eq!(held(&desk, cx), "");
+        hear(&desk, cx, answered(workflow, at + 1, StartAnswer::Skipped));
     }
 
     // Down to another line, and Enter takes that one instead.
@@ -180,7 +244,7 @@ fn the_menu_finds_a_workflow_and_only_sending_it_runs_it(cx: &mut TestAppContext
     key(&desk, cx, "down");
     key(&desk, cx, "enter");
     assert_eq!(held(&desk, cx), "/my-workflow-2");
-    assert_eq!(desk.sent(), []);
+    assert_eq!(everything(&desk), []);
 
     // A click and Tab choose it too, and words after it stay.
     typed(&desk, cx, " for Sam");
@@ -188,7 +252,7 @@ fn the_menu_finds_a_workflow_and_only_sending_it_runs_it(cx: &mut TestAppContext
     desk.with(cx, |window, cx| window.input("/morn", cx));
     key(&desk, cx, "tab");
     assert_eq!(held(&desk, cx), "/morning-summary for Sam");
-    assert_eq!(desk.sent(), []);
+    assert_eq!(everything(&desk), []);
 }
 
 #[gpui_kit::test]
@@ -214,7 +278,7 @@ fn what_cannot_run_says_why_and_the_words_stay(cx: &mut TestAppContext) {
         key(&desk, cx, "enter");
         assert_eq!(notice(&desk, cx).as_deref(), Some(says));
         assert_eq!(held(&desk, cx), words);
-        assert_eq!(desk.sent(), []);
+        assert_eq!(everything(&desk), []);
     }
 
     // It is turned off while its name stands in the box.
@@ -237,14 +301,26 @@ fn what_cannot_run_says_why_and_the_words_stay(cx: &mut TestAppContext) {
         notice(&desk, cx).as_deref(),
         Some("That workflow is no longer here.")
     );
-    assert_eq!(desk.sent(), []);
+    assert_eq!(everything(&desk), []);
 
     // Help shows it and starts nothing.
     workflow.standing = Standing::On;
     tell(&desk.events, cx, vec![workflow]);
     typed(&desk, cx, "/help morning-summary");
     key(&desk, cx, "enter");
-    assert_eq!(desk.sent(), [DeskCommand::Open { id: mine.id() }]);
+    let shown = everything(&desk);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(
+        shown[0],
+        Command::WorkflowDesk(DeskCommand::Open { id: mine.id() })
+    );
+    assert!(
+        matches!(
+            &shown[1],
+            Command::Workflow(WorkflowCommand::ListRuns { .. })
+        ),
+        "{shown:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -258,62 +334,219 @@ fn a_skill_of_that_name_is_what_runs(cx: &mut TestAppContext) {
     assert!(!offered.contains("Workflow \""), "{offered}");
     key(&desk, cx, "enter");
     key(&desk, cx, "enter");
-    assert_eq!(desk.sent(), []);
+    assert_eq!(everything(&desk), []);
     show_skills(&desk, cx);
     desk.with(cx, |window, _| {
         assert!(!there(window, ("workflow-card", 0usize)));
     });
 }
 
+/// What the phone called "Test phone" is told when it sends `text` in its chat, and what
+/// that sent on.
+fn phone_says(desk: &Desk, cx: &mut TestAppContext, text: &str) -> (Option<String>, Vec<Command>) {
+    let (look, _) = phone(desk, cx, None, UiRequest::Inspect {});
+    let (reply, mut sent) = phone(
+        desk,
+        cx,
+        look["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: None,
+            text: text.into(),
+            expect_attachments: false,
+        },
+    );
+    sent.extend(std::iter::from_fn(|| desk.commands.try_recv().ok()));
+    sent.retain(|command| matches!(command, Command::Workflow(_) | Command::WorkflowDesk(_)));
+    (reply["notice"].as_str().map(str::to_owned), sent)
+}
+
 #[gpui_kit::test]
 fn a_phone_runs_it_by_name_and_hears_why_not(cx: &mut TestAppContext) {
-    let mut desk = code_phone::Desk::open(cx, 1280., 900.);
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);
+    connect_phone(&desk, cx);
     let mine = model("wf-1", "Morning summary");
     let mut workflow = shortcut(&mine, "morning-summary");
     tell(&desk.events, cx, vec![workflow.clone()]);
-    let mut send = |cx: &mut TestAppContext, text: &str| {
-        let view = desk.look(cx);
-        desk.phone(
-            cx,
-            view["revision"].as_str(),
-            UiRequest::SendChat {
-                chat: None,
-                text: text.into(),
-                expect_attachments: false,
-            },
-        )
-        .unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
+    let on_phone = PersonAt::Phone {
+        device: "Test phone".to_owned(),
     };
-    let reply = send(cx, "/morning-summary now");
+    let (notice, sent) = phone_says(&desk, cx, "/morning-summary now");
     assert_eq!(
-        reply["notice"],
-        "Nothing was started. The workflow \"Morning summary\" takes no words after its name. \
-         Send /morning-summary alone to run it."
+        notice.as_deref(),
+        Some(
+            "Nothing was started. The workflow \"Morning summary\" takes no words after its \
+             name. Send /morning-summary alone to run it."
+        )
     );
-    let reply = send(cx, "/morning-summary");
-    assert!(reply.get("notice").is_none(), "{reply}");
+    assert_eq!(sent, []);
+    // It is the phone's press, by its name and on the card alike.
+    let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
+    assert_eq!(notice, None);
+    assert_eq!(sent, runs(&workflow, 1, on_phone.clone()));
+    hear(&desk, cx, answered(&workflow, 1, StartAnswer::Skipped));
+    show_skills(&desk, cx);
+    desk.with(cx, |window, cx| {
+        reveal(window, PAGE, ("workflow-card-run", 0usize), cx);
+    });
+    let mut sent = phone_sends(&desk, cx, "Run: \"Morning summary\"");
+    sent.retain(|command| matches!(command, Command::Workflow(_) | Command::WorkflowDesk(_)));
+    assert_eq!(sent, runs(&workflow, 2, on_phone));
+
     workflow.standing = Standing::Off;
     tell(&desk.events, cx, vec![workflow]);
-    let mut send = |cx: &mut TestAppContext, text: &str| {
-        let view = desk.look(cx);
-        desk.phone(
-            cx,
-            view["revision"].as_str(),
-            UiRequest::SendChat {
-                chat: None,
-                text: text.into(),
-                expect_attachments: false,
-            },
-        )
-        .unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
-    };
-    let reply = send(cx, "/morning-summary");
+    let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
     assert!(
-        reply["notice"]
-            .as_str()
-            .is_some_and(|said| said.starts_with("This workflow is off.")),
-        "{reply}"
+        notice.is_some_and(|said| said.starts_with("This workflow is off.")),
+        "a phone hears that it is off"
     );
+    assert_eq!(sent, []);
+}
+
+/// What only the service knows is said where the workflow is, in the service's own words,
+/// just as after a press of its own button.
+#[gpui_kit::test]
+fn what_came_of_it_stands_in_the_workflow(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let mine = model("wf-1", "Morning summary");
+    let workflow = shortcut(&mine, "morning-summary");
+    tell(&desk.events, cx, vec![workflow.clone()]);
+    let send = |cx: &mut TestAppContext, n: usize| {
+        typed(&desk, cx, "/morning-summary");
+        key(&desk, cx, "enter");
+        assert_eq!(everything(&desk), runs(&workflow, n, HERE));
+        desk.tell(cx, mine.opened());
+    };
+    let refused = |cx: &mut TestAppContext| {
+        desk.with(cx, |window, _| {
+            there(window, "workflow-run-refused").then(|| label(window, "workflow-run-refused"))
+        })
+    };
+
+    send(cx, 1);
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run"), "Run this workflow");
+        assert_eq!(window.find("workflow-run").disabled(), Some(true));
+    });
+    // Sent again before there is an answer: that is one press.
+    typed(&desk, cx, "/morning-summary");
+    key(&desk, cx, "enter");
+    let again = everything(&desk);
+    assert!(
+        !again
+            .iter()
+            .any(|command| matches!(command, Command::Workflow(WorkflowCommand::RunNow { .. }))),
+        "{again:?}"
+    );
+
+    let limit = "It has run 50 times today, which is its limit.";
+    let answers = [
+        (
+            answered(&workflow, 1, StartAnswer::Skipped),
+            StartAnswer::Skipped.words(),
+        ),
+        (
+            answered(
+                &workflow,
+                2,
+                StartAnswer::NotRun {
+                    kind: WhyNot::Limit,
+                    why: limit.to_owned(),
+                },
+            ),
+            limit.to_owned(),
+        ),
+        (
+            WorkflowEvent::Refused(
+                press(&workflow, 3, HERE).refused(WhyNot::Stopped, "All workflows are stopped."),
+            ),
+            "All workflows are stopped.".to_owned(),
+        ),
+    ];
+    for (at, (event, words)) in answers.into_iter().enumerate() {
+        if at > 0 {
+            send(cx, at + 1);
+            assert_eq!(refused(cx), None, "the last refusal is over");
+        }
+        hear(&desk, cx, event);
+        assert_eq!(refused(cx), Some(words));
+    }
+
+    send(cx, 4);
+    let run = RunId::from("r1");
+    hear(
+        &desk,
+        cx,
+        answered(&workflow, 4, StartAnswer::Started { run: run.clone() }),
+    );
+    assert_eq!(
+        everything(&desk),
+        [Command::Workflow(WorkflowCommand::OpenRun { run })]
+    );
+    hear(&desk, cx, opened(&mine, watch(&mine, "r1", false)));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-happened"), "It has started.");
+        assert_eq!(label(window, "workflow-run-bar-words"), "Running");
+    });
+}
+
+/// By its name the version in use runs. What somebody is changing there meanwhile is
+/// neither run nor saved nor lost.
+#[gpui_kit::test]
+fn it_runs_the_version_in_use_and_leaves_the_changes_alone(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 3000., 100), ThemeMode::Light);
+    let mut mine = Model::new("wf-1", "Morning summary", &[add(0, wait("pause"))]);
+    let _ = mine.turned_on();
+    let workflow = shortcut(&mine, "morning-summary");
+    let in_use: DefinitionHash = workflow.version;
+    tell(&desk.events, cx, vec![workflow.clone()]);
+    let _ = mine.edit(&[Edit::ReplaceStep {
+        step: step("pause"),
+        with: wait_for("pause", 5),
+    }]);
+    assert_ne!(mine.view().hash, in_use);
+    desk.open(cx, &mine);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "7");
+    });
+    everything(&desk);
+
+    typed(&desk, cx, "/morning-summary");
+    key(&desk, cx, "enter");
+    assert_eq!(everything(&desk), runs(&workflow, 1, HERE));
+    desk.tell(cx, mine.opened());
+    hear(&desk, cx, answered(&workflow, 1, StartAnswer::Skipped));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            StartAnswer::Skipped.words()
+        );
+        assert_eq!(value(window, "workflow-step-wait-for"), "7");
+        assert!(there(window, "workflow-step-wait-for-unsaved"));
+    });
+    assert_eq!(everything(&desk), []);
+}
+
+#[gpui_kit::test]
+fn the_named_workflow_starts_while_words_wait_in_another(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 3000., 100), ThemeMode::Light);
+    let other = Model::new("wf-2", "Evening tidy", &[add(0, wait("pause"))]);
+    let mut mine = Model::new("wf-1", "Morning summary", &[add(0, wait("pause"))]);
+    let _ = mine.turned_on();
+    let workflow = shortcut(&mine, "morning-summary");
+    tell(&desk.events, cx, vec![workflow.clone()]);
+    desk.open(cx, &other);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "7");
+    });
+    everything(&desk);
+
+    typed(&desk, cx, "/morning-summary");
+    key(&desk, cx, "enter");
+    assert_eq!(everything(&desk), runs(&workflow, 1, HERE));
 }
 
 #[gpui_kit::test]
@@ -403,5 +636,6 @@ fn the_card_is_worked_with_the_keyboard(cx: &mut TestAppContext) {
         );
         window.press("enter", cx);
     });
-    assert_eq!(desk.sent(), [DeskCommand::Open { id: mine.id() }]);
+    let workflow = shortcut(&mine, "morning-summary");
+    assert_eq!(everything(&desk), runs(&workflow, 1, HERE));
 }

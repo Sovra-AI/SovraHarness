@@ -1,4 +1,4 @@
-use super::super::{SkillCatalog, SkillEvent, SkillKind, builtin_skills, valid_name};
+use super::super::{Skill, SkillCatalog, SkillEvent, SkillKind, builtin_skills, valid_name};
 use super::*;
 use crate::workflows::Definition;
 
@@ -249,7 +249,7 @@ fn a_skill_takes_the_name_and_keeps_it() {
     // off, and nothing of the workflow starts or is offered under that name.
     assert_eq!(catalogue.workflows().len(), 1);
     assert!(catalogue.workflow_call("/weekly-plan").is_none());
-    assert!(catalogue.search_workflows("").is_empty());
+    assert_eq!(catalogue.search_workflows(""), [] as [&WorkflowSkill; 0]);
     assert!(
         catalogue
             .resolve("/weekly-plan")
@@ -362,7 +362,7 @@ fn nothing_that_looks_for_a_skill_finds_a_workflow() {
     let catalogue = desk.catalogue();
     assert_eq!(catalogue.skills(), SkillCatalog::default().skills());
     assert!(catalogue.find("morning-summary").is_none());
-    assert!(catalogue.search_all("morning summary").is_empty());
+    assert_eq!(catalogue.search_all("morning summary"), [] as [&Skill; 0]);
     assert!(catalogue.help_for("/morning-summary").is_none());
     let tools: Vec<String> = catalogue
         .skills()

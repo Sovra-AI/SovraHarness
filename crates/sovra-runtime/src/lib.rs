@@ -877,9 +877,11 @@ async fn serve(
         workflow_files,
         // With nothing that runs workflows, none can be tried either.
         workflow_services.is_some(),
-        events.clone(),
-        workflow_turned_off,
-        workflow_shortcuts,
+        workflow_desk::DeskTells {
+            events: events.clone(),
+            turned_off: workflow_turned_off,
+            shortcuts: workflow_shortcuts,
+        },
         &handle,
     );
     let workflow_builders = workflow_builder::ChatBuilders::new(workflow_desk.reader());

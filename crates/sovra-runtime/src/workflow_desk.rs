@@ -279,6 +279,16 @@ impl WorkflowTitles {
     }
 }
 
+/// Whom the desk tells what becomes of the workflows.
+pub(crate) struct DeskTells {
+    /// The window.
+    pub(crate) events: Sender<Event>,
+    /// Whoever ends the runs of one that was turned off.
+    pub(crate) turned_off: Sender<(WorkflowId, PersonAt)>,
+    /// Skills, which gives each one that is on a shortcut.
+    pub(crate) shortcuts: ShortcutLink,
+}
+
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
@@ -290,11 +300,14 @@ impl WorkflowDesk {
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
         can_try: bool,
-        events: Sender<Event>,
-        turned_off: Sender<(WorkflowId, PersonAt)>,
-        shortcuts: ShortcutLink,
+        tells: DeskTells,
         handle: &tokio::runtime::Handle,
     ) -> Self {
+        let DeskTells {
+            events,
+            turned_off,
+            shortcuts,
+        } = tells;
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let folders = Folders {
             files,
@@ -2154,9 +2167,11 @@ mod tests {
                 artifacts.clone(),
                 None,
                 true,
-                sender,
-                turned_off,
-                ShortcutLink::pair().1,
+                DeskTells {
+                    events: sender,
+                    turned_off,
+                    shortcuts: ShortcutLink::pair().1,
+                },
                 &tokio::runtime::Handle::current(),
             );
             Self {

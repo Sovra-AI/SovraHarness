@@ -53,7 +53,7 @@ pub(super) fn asked(desk: &Desk) -> Vec<WorkflowCommand> {
 }
 
 /// Every command to the desk or about runs, in the order they were sent.
-fn everything(desk: &Desk) -> Vec<Command> {
+pub(super) fn everything(desk: &Desk) -> Vec<Command> {
     std::iter::from_fn(|| desk.commands.try_recv().ok())
         .filter(|command| matches!(command, Command::Workflow(_) | Command::WorkflowDesk(_)))
         .collect()
@@ -67,7 +67,7 @@ pub(super) fn hear(desk: &Desk, cx: &mut TestAppContext, event: WorkflowEvent) {
 }
 
 /// The name of the `n`th press in a window of these tests.
-fn named(what: &str, n: usize) -> String {
+pub(super) fn named(what: &str, n: usize) -> String {
     format!("{what}-{:032x}-{n}", 0)
 }
 

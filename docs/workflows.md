@@ -195,7 +195,8 @@ is still going goes on.
 ### Run it
 
 **Run** is there once the workflow is on, and starts it. For a workflow with a
-set time the button says **Run now**. Its set times stay as they are.
+set time the button says **Run now**. Its set times stay as they are. From
+anywhere else, [run it by its name](#run-a-workflow-by-its-name).
 
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
@@ -660,8 +661,11 @@ Every workflow that is on is a skill, too. It has a shortcut made of its name:
   again to run it. You can type the name as you wrote it, in any alphabet.
 - **From a paired phone**, send `/morning-summary` as a message.
 
-All three do what **Run** in the workflow does, with the same checks and the
-same questions. `/help morning-summary` opens the workflow and starts nothing.
+All three open the workflow and press **Run** there, with the same checks and
+the same questions. What came of it stands there too: the run, or a line that
+says why it did not start. What runs is the version in use. Changes that are not
+in use yet stay as they are. `/help morning-summary` opens the workflow and
+starts nothing.
 
 About the shortcut:
 
