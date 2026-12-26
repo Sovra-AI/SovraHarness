@@ -3,4 +3,5 @@
   into the box of **New session**, and the same Enter started it there at once.
   So did a second Enter on the button that opens **New session** with a request
   still in its box, on **Cancel** or **Wait** in a question about the folder, and
-  on **Another folder…**. Now press Tab to go into the box, or press **Start**.
+  on **Another folder…**. Now type on or press Tab to go into the box, or press
+  **Start**.

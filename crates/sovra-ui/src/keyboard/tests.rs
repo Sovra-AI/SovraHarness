@@ -352,6 +352,31 @@ fn a_click_goes_straight_into_the_message_box_from_every_place(cx: &mut TestAppC
     }
 }
 
+/// Only Enter and Space may come twice. Somebody who types on is heard at once.
+#[gpui_kit::test]
+fn what_is_typed_around_the_box_goes_into_it(cx: &mut TestAppContext) {
+    let bench = Bench::open(cx);
+    bench.enter(cx);
+    bench.act(cx, |shell, window, cx| {
+        shell.return_to_message_box(window, cx);
+    });
+    for key in [
+        "space",
+        "enter",
+        "backspace",
+        "escape",
+        "secondary-b",
+        "left",
+    ] {
+        bench.update(cx, |window, cx| window.press(key, cx));
+        assert_eq!(bench.words(cx), WORDS, "{key}");
+    }
+    assert_eq!(bench.place(cx), (false, true));
+    bench.update(cx, |window, cx| window.input(", é and المزيد", cx));
+    assert_eq!(bench.words(cx), format!("{WORDS}, é and المزيد"));
+    assert_eq!(bench.place(cx), (true, false));
+}
+
 /// Escape and a shortcut press no button, and pressed twice they send nothing.
 #[gpui_kit::test]
 fn escape_goes_straight_back_into_the_message_box(cx: &mut TestAppContext) {

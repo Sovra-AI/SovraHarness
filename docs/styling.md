@@ -666,7 +666,8 @@ was. A view does two things for it:
 
 A message box is no safe place either: Enter there sends. After a press of Enter or Space it
 gets the keyboard only while Enter in it does nothing. With words in it, the area around it gets
-the keyboard, and Tab goes on to the box. `Shell::return_to_message_box` decides that for the
+the keyboard. Tab goes on to the box, and so does a letter: somebody who types on is heard
+(`keyboard::letter`). `Shell::return_to_message_box` decides that for the
 chat, and every place that goes to the box by itself uses it: a pane that closes, another page, a
 button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard/tests.rs`. The
 lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,

@@ -6,7 +6,7 @@
 //! presses Enter twice would set that one off as well. The next Tab goes on from
 //! the place where the button was.
 
-use gpui_kit::{App, Context, FocusHandle, KeystrokeEvent, Subscription, Window};
+use gpui_kit::{App, Context, FocusHandle, KeyDownEvent, KeystrokeEvent, Subscription, Window};
 
 use crate::shell::Shell;
 
@@ -185,6 +185,21 @@ impl Waits {
             cx.stop_propagation();
         }
     }
+}
+
+/// What a key writes, for the area around a box. There a person who types on is heard: the
+/// letter goes into the box, and the keyboard with it. Enter and Space press things and may
+/// come twice, so there they write nothing.
+pub(crate) fn letter(key: &KeyDownEvent) -> Option<&str> {
+    let pressed = &key.keystroke;
+    let held = &pressed.modifiers;
+    if held.control || held.platform || held.function || pressed.key == "space" {
+        return None;
+    }
+    pressed
+        .key_char
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
 /// Everything the Tab key goes through in the window now. GPUI has a way to go

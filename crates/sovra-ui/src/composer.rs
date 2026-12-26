@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnimationExt as _, AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -347,6 +347,18 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 window.prevent_default();
                             }),
                         )
+                        // So is typing on around it.
+                        .on_key_down(cx.listener(|shell, key: &KeyDownEvent, window, cx| {
+                            if shell.composer_area.is_focused(window)
+                                && let Some(letter) = crate::keyboard::letter(key)
+                            {
+                                shell.focus_message_box(window, cx);
+                                shell.composer_input.update(cx, |input, cx| {
+                                    input.insert(letter.to_owned(), window, cx);
+                                });
+                                cx.stop_propagation();
+                            }
+                        }))
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
@@ -703,14 +715,12 @@ impl ChatModelPicker {
             .mx_auto()
             .p(t.space.small)
             .gap(t.space.small)
-            .capture_key_down(
-                cx.listener(|shell, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        Self::close(shell, window, cx);
-                    }
-                }),
-            )
+            .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    Self::close(shell, window, cx);
+                }
+            }))
             .child(
                 h_flex()
                     .w_full()

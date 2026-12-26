@@ -942,6 +942,10 @@ fn enter_pressed_twice_starts_no_session_that_nobody_read(cx: &mut TestAppContex
         tab_to(&desk, "code-agents-new", cx);
         enter_twice(&desk, cx);
         assert_eq!(started(&desk), Vec::<String>::new(), "at {at:?}");
+        // Somebody who types on is in the box.
+        desk.draw(cx, |window, cx| window.input(", please", cx));
+        desk.draw(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(started(&desk), ["Mend the menu, please"], "at {at:?}");
     }
 }
 

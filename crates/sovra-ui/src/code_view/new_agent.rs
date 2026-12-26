@@ -2,7 +2,7 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
-use gpui_kit::{MouseButton, prelude::FluentBuilder as _};
+use gpui_kit::{KeyDownEvent, MouseButton, prelude::FluentBuilder as _};
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
 use sovra_core::code::feature::Feature;
@@ -1031,6 +1031,18 @@ impl CodeView {
                     window.prevent_default();
                 }),
             )
+            // So is typing on around it.
+            .on_key_down(cx.listener(|view, key: &KeyDownEvent, window, cx| {
+                if view.new_agent.prompt_area.is_focused(window)
+                    && let Some(letter) = crate::keyboard::letter(key)
+                {
+                    view.new_agent.prompt.update(cx, |input, cx| {
+                        input.focus_handle(cx).focus(window, cx);
+                        input.insert(letter.to_owned(), window, cx);
+                    });
+                    cx.stop_propagation();
+                }
+            }))
             .w_full()
             .min_w_0()
             .px(t.space.medium)
