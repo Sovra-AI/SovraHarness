@@ -979,7 +979,7 @@ impl Shell {
                     return;
                 }
                 // Keyboard and the Send button share help and project routing.
-                self.submit_composer(window, cx);
+                self.enter_in_message_box(window, cx);
             }
             "tab" if count > 0 => {
                 if !self.accept_project_suggestion(window, cx) {

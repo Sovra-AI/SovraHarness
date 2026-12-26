@@ -31,7 +31,8 @@
   second line instead of being cut off.
 - **What keeps a workflow off is one press from being put right.** Each reason
   under the switch has a button to the step or the limit it is about, and the
-  button that stands out is always what the workflow needs next.
+  button that stands out is always what the workflow needs next. **Open its
+  limits**, under a run that was not started, is as wide as its words.
 - **Closing Sovra says what stops and what goes on later.** The question lists
   what quitting stops, and apart from it what goes on when Sovra is opened
   again, such as a workflow that waits for you. The button is **Quit Sovra**.

@@ -266,6 +266,40 @@ fn the_same_holds_for_the_box_on_code(cx: &mut TestAppContext) {
     );
 }
 
+/// Both answers leave words in the box, and a second Enter there would set a helper to work.
+#[gpui_kit::test]
+fn an_answer_on_code_pressed_twice_sends_nothing(cx: &mut TestAppContext) {
+    const HEADER: &str = "Make the header green";
+    for (answer, left) in [(1_usize, HEADER), (2, "/goal")] {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        desk.load(cx, &[project("one", "Garden site", "/tmp/garden")]);
+        show(&desk, cx, NavTab::Code);
+        typed(&desk, cx, "code-draft", HEADER);
+        on_its_card(&mut desk, cx, "goal", "skill-use");
+        window(&desk, cx, |window, cx| {
+            let mut stops = 0;
+            while window.find(("code-unsent", answer)).focused() != Some(true) {
+                window.press("tab", cx);
+                window.render_frame(cx);
+                stops += 1;
+                assert!(stops < 120, "Tab does not reach answer {answer}");
+            }
+        });
+        for _ in 0..3 {
+            window(&desk, cx, |window, cx| window.press("enter", cx));
+        }
+        assert!(!asks_about(&mut desk, cx, "/goal"));
+        let sent = desk.sent();
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, CodeCommand::Send { .. })),
+            "answer {answer}: {sent:?}"
+        );
+        assert!(held(&desk, cx, CODE_BOX).starts_with(left), "{answer}");
+    }
+}
+
 /// The answer is given at the box, so a phone hears why nothing changed.
 #[gpui_kit::test]
 fn a_phone_is_told_that_a_message_waits(cx: &mut TestAppContext) {

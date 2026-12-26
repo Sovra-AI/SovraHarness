@@ -1106,7 +1106,8 @@ impl WorkflowPane {
             | WhyNot::PressUsed
             | WhyNot::NotNow => return None,
         };
-        Some(div().child(button).into_any_element())
+        // In a row, or it would be as wide as the pane.
+        Some(h_flex().w_full().min_w_0().child(button).into_any_element())
     }
 
     /// The way to the change Sovra's helper suggests, which is shown with its
