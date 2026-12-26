@@ -363,6 +363,32 @@ pub fn parse_memory_candidates(
     output: &str,
     known: &[FactId],
 ) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    checked(source, parse_output(output)?, known)
+}
+
+/// As [`parse_memory_candidates`], for details proposed for the first time: one that does
+/// not quote the message is left out and the others stay. Seen live: a small AI closed a
+/// quote with a full stop where the message had a comma, and every detail in the message was
+/// asked for three times and lost.
+pub fn parse_proposed_memories(
+    source: &Episode,
+    output: &str,
+    known: &[FactId],
+) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    let mut proposed = parse_output(output)?;
+    proposed.retain_mut(|candidate| {
+        if !source.content.contains(&candidate.evidence) {
+            candidate.evidence = candidate
+                .evidence
+                .trim_matches(|end: char| end.is_whitespace() || end.is_ascii_punctuation())
+                .into();
+        }
+        !candidate.evidence.is_empty() && source.content.contains(&candidate.evidence)
+    });
+    checked(source, proposed, known)
+}
+
+fn parse_output(output: &str) -> Result<Vec<MemoryCandidate>, MemoryError> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Output {
@@ -376,8 +402,16 @@ pub fn parse_memory_candidates(
     let parsed: Output = serde_json::from_str(unfenced(output)).map_err(|_| {
         MemoryError::InvalidInput("remembering requires complete structured output".into())
     })?;
-    validate_memory_batch(source, &parsed.memories)?;
-    for candidate in &parsed.memories {
+    Ok(parsed.memories)
+}
+
+fn checked(
+    source: &Episode,
+    memories: Vec<MemoryCandidate>,
+    known: &[FactId],
+) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    validate_memory_batch(source, &memories)?;
+    for candidate in &memories {
         if candidate
             .replaces
             .iter()
@@ -389,7 +423,7 @@ pub fn parse_memory_candidates(
             ));
         }
     }
-    Ok(parsed.memories)
+    Ok(memories)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -530,6 +564,49 @@ mod output_tests {
             parse_memory_candidates(&source, &legacy, &[]).unwrap(),
             vec![candidate]
         );
+    }
+
+    /// Regression, seen live with a 7B model.
+    #[test]
+    fn a_detail_without_its_quote_is_left_out_and_the_others_stay() {
+        let source = Episode {
+            id: EpisodeId("episode:1".into()),
+            session_id: "s1".into(),
+            kind: EpisodeKind::UserMessage,
+            content: "My sister Ana works at the bank. She starts at nine, and I like tea.".into(),
+            occurred_at: Timestamp(1),
+        };
+        let proposed = |quotes: &[&str]| {
+            let memories = quotes
+                .iter()
+                .map(|quote| {
+                    serde_json::json!({"content":quote,"evidence":quote,"entities":["user"],
+                        "valid_at":null,"replaces":null,"same_as":null})
+                })
+                .collect::<Vec<_>>();
+            serde_json::json!({ "memories": memories }).to_string()
+        };
+        let output = proposed(&[
+            "My sister Ana works at the bank.",
+            "She starts at nine.",
+            "Ana lives in Rome",
+            "...",
+        ]);
+        let kept = parse_proposed_memories(&source, &output, &[]).unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|memory| memory.evidence.as_str())
+                .collect::<Vec<_>>(),
+            ["My sister Ana works at the bank.", "She starts at nine"]
+        );
+        assert!(kept.iter().all(|memory| memory.validate(&source).is_ok()));
+        assert_eq!(
+            parse_proposed_memories(&source, &proposed(&["Ana lives in Rome"]), &[]).unwrap(),
+            Vec::new()
+        );
+        // Choosing between details already found stays all or nothing.
+        assert!(parse_memory_candidates(&source, &output, &[]).is_err());
+        assert!(parse_proposed_memories(&source, "Nothing to add.", &[]).is_err());
     }
 
     #[test]

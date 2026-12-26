@@ -340,11 +340,13 @@ impl Reader {
         // Reserve evidence space even when the extractor omitted the relevant detail.
         // An earlier helper reply that found nothing is not evidence; shown
         // again it was repeated instead of reading the files beside the question.
-        for source in sources
+        let sources = sources
             .unwrap_or_default()
             .into_iter()
-            .filter(|source| readable(&source.conversation) && !source.is_helper_absence_report())
-        {
+            .filter(|source| readable(&source.conversation) && !source.is_helper_absence_report());
+        // A lookup may be for the question itself; the turn's own search never is.
+        let asked = include_background.then_some(query.text.as_str());
+        for source in sovra_core::without_repeats(sources, asked) {
             context.push_source(source);
         }
         // More than are used: details kept to another project drop out below.

@@ -184,6 +184,7 @@ impl ModelsRuntime {
             pull_progress: async_channel::bounded(16),
             agent,
             execution: execution.clone(),
+            active_abilities: None,
             file_models: file_models.clone(),
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
@@ -306,6 +307,25 @@ type PullProgressChannel = (Sender<(u64, String)>, Receiver<(u64, String)>);
 /// Bytes received and total, from the Laya download to the actor.
 type LayaProgressChannel = (Sender<(u64, u64)>, Receiver<(u64, u64)>);
 
+/// The details of a model that decide how it is asked: what it takes, how much it reads
+/// and how much it writes. Its price, date or description change nothing.
+#[derive(PartialEq, Eq)]
+struct Abilities {
+    parameters: std::collections::BTreeSet<String>,
+    context_length: Option<u64>,
+    max_output_tokens: Option<u64>,
+}
+
+impl Abilities {
+    fn of(model: &ModelInfo) -> Self {
+        Self {
+            parameters: model.supported_parameters.iter().cloned().collect(),
+            context_length: model.context_length,
+            max_output_tokens: model.max_output_tokens,
+        }
+    }
+}
+
 struct ModelActor {
     memory_control: crate::remembering::MemoryControl,
     repository: ModelRepository,
@@ -322,6 +342,8 @@ struct ModelActor {
     pull_progress: PullProgressChannel,
     agent: AgentConfig,
     execution: Arc<RwLock<ModelExecution>>,
+    /// What the chat model could do when `execution` was built.
+    active_abilities: Option<Abilities>,
     file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
@@ -1308,6 +1330,7 @@ impl ModelActor {
             harness: Box::new(harness),
             timeout: sovra_providers::model_turn_timeout(&connection),
         };
+        self.active_abilities = Some(Abilities::of(&model));
         self.publish_memory().await;
         self.rebuild_file_models().await;
         self.emit(ModelEvent::PreferencesChanged(
@@ -1324,6 +1347,15 @@ impl ModelActor {
             .await;
         }
         Ok(())
+    }
+
+    /// Whether the list now says something else about what the chat model can do than when
+    /// it was set up. Sovra starts from the saved list and reads a new one just after, and
+    /// used to go by the old one until it was closed.
+    fn can_do_something_else(&self, active: &ModelKey) -> bool {
+        self.prepare(active).is_ok_and(|prepared| {
+            self.active_abilities.as_ref() != Some(&Abilities::of(&prepared.model))
+        })
     }
 
     async fn rebuild_file_models(&mut self) {
@@ -1737,10 +1769,15 @@ impl ModelActor {
                                     "it is no longer offered by this service.".to_owned(),
                                 )
                                 .await;
-                            } else if unavailable
+                            } else if unavailable {
+                                if let Err(error) = self.activate(&active, false).await {
+                                    self.mark_unavailable(error.0).await;
+                                }
+                            } else if self.can_do_something_else(&active)
                                 && let Err(error) = self.activate(&active, false).await
                             {
-                                self.mark_unavailable(error.0).await;
+                                // The one in use still answers.
+                                tracing::warn!(%error, "the chat model kept its older details");
                             }
                         }
                     }

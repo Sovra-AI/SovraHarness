@@ -132,7 +132,9 @@ profile can find them.
 Fact ranking uses reciprocal rank fusion, then applies item/byte limits and source
 validation. Meaning search uses a **search helper**; raw episodes are not embedded.
 A helper reply that only reports nothing was found, or a short reply that only
-announces a search, is left out of raw-source results. A raw-source quote is a
+announces a search or asks for more information, is left out of raw-source results.
+So is an earlier message in the same words as the question, and only the latest of the
+same sentence is sent. A lookup a helper makes itself still finds an earlier question. A raw-source quote is a
 window of at most 1,536 bytes around the matched words, not the whole message.
 Other saved statements from a conversation that already matched can be included
 when they share a word of at least four characters. Related facts can supplement

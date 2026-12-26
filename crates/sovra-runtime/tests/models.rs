@@ -1552,6 +1552,73 @@ async fn writing_a_message_loads_the_chosen_local_model() {
     stop(client).await;
 }
 
+/// Regression, seen live: the chat model was set up from the saved list, the new list came a
+/// second later, and what it said about the model counted only after the next start.
+#[tokio::test]
+async fn the_chat_model_follows_what_a_new_list_says_it_can_do() {
+    let learned = Arc::new(AtomicBool::new(false));
+    let says = learned.clone();
+    let server = Server::new(move |request| match request.path.as_str() {
+        "/api/tags" => Reply::json(&json!({"models":[{"model":"local:8b"}]})),
+        "/api/show" => {
+            let mut can = vec!["completion"];
+            if says.load(Ordering::SeqCst) {
+                can.push("tools");
+            }
+            Reply::json(&json!({"capabilities":can,"model_info":{"qwen.context_length":131_072}}))
+        }
+        _ => Reply {
+            status: 200,
+            content_type: "text/event-stream",
+            tail: None,
+            body: format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"id":"c","object":"chat.completion.chunk","created":1,"model":"local:8b","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"},"finish_reason":null}]}),
+                json!({"id":"c","object":"chat.completion.chunk","created":1,"model":"local:8b","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})
+            ),
+        },
+    });
+    let mut connection = ModelConnection::new("local", ProviderKind::Ollama);
+    connection.base_url = server.url();
+    let fixture = Fixture::new(connection, None);
+    let key = ModelKey {
+        connection_id: "local".into(),
+        model_id: "local:8b".into(),
+    };
+    let chosen = |event: &Event| matches!(event, Event::Models(ModelEvent::PreferencesChanged(p)) if p.active.is_some());
+    let client = fixture.start();
+    catalog(&client).await;
+    send(&client, ModelCommand::Activate { key });
+    event(&client, chosen).await;
+    stop(client).await;
+
+    learned.store(true, Ordering::SeqCst);
+    let client = fixture.start();
+    assert!(catalog(&client).await.models[0].supports("tools"));
+    event(&client, chosen).await;
+    client
+        .send(Command::RunPrompt {
+            context: None,
+            session_id: "follows".into(),
+            prompt: "Hello".into(),
+        })
+        .unwrap();
+    event(&client, |e| matches!(e, Event::AgentCompleted { .. })).await;
+    stop(client).await;
+    let requests = server.requests.lock().unwrap();
+    let asked = requests
+        .iter()
+        .find(|request| request.path == "/v1/chat/completions")
+        .unwrap();
+    assert!(
+        asked.body["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()),
+        "{}",
+        asked.body
+    );
+}
+
 /// Regression: one saved connection that no longer passed the checks blocked
 /// every model setting; then it was silently left out, so it could be neither
 /// seen nor removed.

@@ -259,6 +259,10 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   person's message. Instructions, tools and earlier messages stay byte for byte the
   same; the test `everything_before_the_new_message_reads_the_same_as_last_time`
   checks it.
+  A small AI is different: with the note there it lost the thread of the chat. For one
+  under 20 billion parameters the note stands after the instructions and tools and
+  before the chat (`NotePlace` in `admission.rs`, with the measurements). Try a change to
+  what an AI is sent on a small one, and compare the answers as well as the time.
   Most services keep what they have read by themselves. For Claude through OpenRouter,
   `prompt_cache.rs` asks for it once a message uses tools: [keeping costs 1.25 times
   the price and reading it again a tenth](https://openrouter.ai/docs/features/prompt-caching),
@@ -335,6 +339,22 @@ Two things remain. On X11 the window system wakes the program about every 8 ms, 
 in GPUI. After **Training** has been opened once, the graphics library keeps one thread
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
+
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 7.8 s | none; it now gets every tool |
+| Second | 7.0 s | 0.9 s | 9,401 of 10,335 |
+| Third | 7.0 s | 0.6 s | 9,400 of 9,927 |
+| Fourth | 6.9 s | 1.1 s | 9,401 of 10,478 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
 
 ## Schedules
 

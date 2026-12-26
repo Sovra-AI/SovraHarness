@@ -9,3 +9,10 @@
 - **Long chats with an AI on your own computer keep all their tools for longer.** Sovra
   treated a model as full when it was a third full. It now goes by the size the model
   itself reports.
+- **Saved details no longer include your own question.** When you asked something in the
+  same words before, that message and earlier replies that only asked for more
+  information were sent along as evidence, and a small AI could repeat an old wrong answer.
+- **One detail quoted wrongly no longer loses the others.** Sovra leaves out only the
+  detail whose words are not in your message.
+- **A chosen AI follows what its service says about it.** New abilities or a larger
+  memory counted only after Sovra was opened again.

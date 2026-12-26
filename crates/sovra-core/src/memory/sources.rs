@@ -126,6 +126,12 @@ const ABSENCE_REPORTS: &[&str] = &[
     "isn't a recorded",
     "isn't any recorded",
     "no recorded",
+    // It asked for more instead of answering, and its question is long past.
+    "i don't have enough information",
+    "i do not have enough information",
+    "i don't have enough context",
+    "i need more information",
+    "i need more context",
 ];
 
 /// Wording of a helper reply that only announces a search it is about to make.
@@ -141,6 +147,43 @@ const SEARCH_ANNOUNCEMENTS: &[&str] = &[
 
 /// Longer replies that announce a search usually go on to answer.
 const ANNOUNCEMENT_ONLY_BYTES: usize = 400;
+
+/// Whether two texts are the same words, whatever their capitals, spaces and punctuation.
+fn same_words(one: &str, other: &str) -> bool {
+    let words = |text| {
+        str::split(text, |letter: char| !letter.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+    };
+    words(one).eq(words(other))
+}
+
+/// Leaves out what tells an AI nothing: the question it is about to answer (`asked`), when
+/// the person asked it before in the same words, and all but the latest of the same
+/// sentence. Seen live: four copies of the question and two of an earlier wrong answer
+/// went with it, and a 7B model gave that answer once more.
+pub fn without_repeats(
+    sources: impl IntoIterator<Item = MemorySourceEvidence>,
+    asked: Option<&str>,
+) -> Vec<MemorySourceEvidence> {
+    let mut kept: Vec<MemorySourceEvidence> = Vec::new();
+    for source in sources {
+        if source.origin == MemorySourceOrigin::UserStatement
+            && asked.is_some_and(|asked| same_words(asked, &source.quote))
+        {
+            continue;
+        }
+        match kept
+            .iter_mut()
+            .find(|held| held.origin == source.origin && same_words(&held.quote, &source.quote))
+        {
+            Some(held) if held.source_time < source.source_time => *held = source,
+            Some(_) => {}
+            None => kept.push(source),
+        }
+    }
+    kept
+}
 
 impl MemorySourceEvidence {
     /// A helper reply saying it could not find something records that one
@@ -422,6 +465,47 @@ mod review_tests {
     }
 
     #[test]
+    fn the_question_itself_and_repeated_sentences_are_not_evidence() {
+        let evidence = |id: &str, kind, text: &str, at| {
+            let source = Episode {
+                id: EpisodeId(id.into()),
+                session_id: "chat".into(),
+                kind,
+                content: text.into(),
+                occurred_at: Timestamp(at),
+            };
+            MemorySourceEvidence::private_admitted(&source, &MemorySearch::default()).unwrap()
+        };
+        let user = EpisodeKind::UserMessage;
+        let sources = || {
+            [
+                evidence(
+                    "asked",
+                    user.clone(),
+                    "Which of the two cities is larger?",
+                    1,
+                ),
+                evidence("old", user.clone(), "I moved to Rome.", 2),
+                evidence("new", user.clone(), "i moved to rome", 5),
+                evidence("reply", EpisodeKind::AgentMessage, "I moved to Rome.", 3),
+                evidence("other", user.clone(), "I moved to Paris.", 4),
+            ]
+        };
+        let ids = |asked| {
+            without_repeats(sources(), asked)
+                .into_iter()
+                .map(|source| source.source_id.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(Some("which of the two cities is larger")),
+            ["new", "reply", "other"]
+        );
+        // Someone who looks for what they asked before finds it.
+        assert_eq!(ids(None), ["asked", "new", "reply", "other"]);
+    }
+
+    #[test]
     fn helper_replies_that_found_nothing_are_recognised_but_user_words_are_not() {
         let evidence = |kind, text: &str| {
             let source = Episode {
@@ -437,6 +521,7 @@ mod review_tests {
             "The search returned no results, which means there isn't a recorded weight reading for Sam.",
             "I couldn’t find any information about a specific thermometer reading.",
             "I don't have any information about that.",
+            "I don't have enough information to determine which of the two cities is larger. Please provide the names of the cities you are referring to.",
             "I need to search for information about Sam's weight. Let me look into your saved details to find this information.",
         ] {
             assert!(

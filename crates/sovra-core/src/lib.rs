@@ -160,9 +160,9 @@ pub use memory::{
     confirm_memory_duplicate, consolidation_context, default_search_helper, fuse_memory_sources,
     fuse_rrf, hide_memory_citation_tokens, is_about_person, is_self_label, layout_memory_graph,
     memory_chunk_end, memory_citation_refs, memory_citations, memory_graph, memory_graph_links,
-    memory_neighborhood, memory_source_citations, parse_memory_candidates, rank_profile,
-    statement_key, stored_version_link, validate_memory_batch, validate_memory_searches,
-    validate_memory_vectors,
+    memory_neighborhood, memory_source_citations, parse_memory_candidates, parse_proposed_memories,
+    rank_profile, statement_key, stored_version_link, validate_memory_batch,
+    validate_memory_searches, validate_memory_vectors, without_repeats,
 };
 pub use people::{
     EMPTY_PEOPLE_NOTE, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE, PeopleBook,

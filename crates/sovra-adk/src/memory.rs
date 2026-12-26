@@ -4,7 +4,7 @@ use adk_core::{Content, FinishReason, GenerateContentConfig, LlmRequest, Part};
 use futures::StreamExt as _;
 use sovra_core::{
     Episode, EpisodeKind, Fact, MAX_MEMORY_INPUT_BYTES, MAX_MEMORY_OUTPUT_BYTES, MemoryCandidate,
-    parse_memory_candidates,
+    parse_memory_candidates, parse_proposed_memories,
 };
 
 use crate::{AdkHarness, Error};
@@ -276,7 +276,12 @@ impl AdkHarness {
         }
         let ids = known.iter().map(|fact| fact.id.clone()).collect::<Vec<_>>();
         // Core validation errors contain rule descriptions, never the response or evidence.
-        parse_memory_candidates(source, &output, &ids).map_err(|error| {
+        let parsed = if candidates.is_some() {
+            parse_memory_candidates(source, &output, &ids)
+        } else {
+            parse_proposed_memories(source, &output, &ids)
+        };
+        parsed.map_err(|error| {
             Error::Memory(format!(
                 "The AI returned unsupported remembering data: {error}."
             ))
@@ -390,7 +395,6 @@ mod tests {
                 });
             for output in [
                 response("```json\n{}\n```"),
-                response(&VALID.replace("I live in Lisbon", "I live in Rome")),
                 response(&VALID.replace("\"replaces\":null", "\"replaces\":\"fact:unknown\"")),
                 response(&"x".repeat(MAX_MEMORY_OUTPUT_BYTES + 1)),
                 truncated,
@@ -406,6 +410,18 @@ mod tests {
                 harness.memory_output = OutputMode::JsonSchema;
                 assert!(harness.extract_memories(&source(), &[]).await.is_err());
             }
+            // An invented quote leaves nothing to keep, and asking again changes nothing.
+            let invented = VALID.replace("I live in Lisbon", "I live in Rome");
+            let model = Arc::new(Model {
+                response: response(&invented),
+                requests: Mutex::new(Vec::new()),
+            });
+            let harness =
+                AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, Vec::new()).unwrap();
+            assert_eq!(
+                harness.extract_memories(&source(), &[]).await.unwrap(),
+                Vec::new()
+            );
         });
     }
 
@@ -418,7 +434,10 @@ mod tests {
                     "complete structured output",
                 ),
                 (
-                    VALID.replace("I live in Lisbon", "private-fixture-quote"),
+                    VALID.replace(
+                        "[\"Lisbon\"]",
+                        &format!("[\"private-fixture{}\"]", "x".repeat(256)),
+                    ),
                     "bounded user-authored evidence",
                 ),
                 (

@@ -762,6 +762,7 @@ impl AdkHarness {
                 max_output_tokens: model.max_output_tokens,
             },
             server.filter(|_| connection.kind == ProviderKind::Ollama),
+            admission::NotePlace::for_model(connection, model),
         );
         Ok(llm)
     }
