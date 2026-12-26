@@ -161,6 +161,7 @@ impl ModelsRuntime {
             laya: laya.clone(),
             laya_install: None,
             laya_loading: false,
+            getting_ready: false,
             built: Vec::new(),
             details_in_flight: std::collections::BTreeSet::new(),
             laya_progress: async_channel::bounded(16),
@@ -287,6 +288,8 @@ enum Completed {
     },
     LayaInstalled(Result<(), String>),
     LayaLoaded(Result<(), String>),
+    /// An AI on this computer was loaded, or could not be. Sending the message says why.
+    Ready,
     TierTest {
         prompt: String,
         decision: sovra_core::ai_tiers::TierDecision,
@@ -328,6 +331,8 @@ struct ModelActor {
     laya_install: Option<AbortHandle>,
     /// Whether a background load of Laya is out.
     laya_loading: bool,
+    /// An AI on this computer is being loaded while the person writes.
+    getting_ready: bool,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
     /// Harnesses already built for tiers and file kinds, newest last. A phone
@@ -611,6 +616,34 @@ impl ModelActor {
                 .await
                 .unwrap_or_else(|_| Err("Laya stopped while loading.".into()));
             Completed::LayaLoaded(result)
+        });
+    }
+
+    /// Loads the AI on this computer that will answer the message being written. Not
+    /// when questions are shared out between several AIs: which one answers is known
+    /// only once the message is sent, and loading another could push that one out.
+    fn get_ready(&mut self) {
+        let active = self.saved.preferences.active.as_ref();
+        let routing = &self.saved.preferences.tier_routing;
+        let mut keys = ModelTier::ALL
+            .into_iter()
+            .filter_map(|tier| routing.resolve(tier, active).map(|(key, _)| key));
+        let first = keys.next();
+        let key = first.filter(|first| keys.all(|key| key == *first));
+        let (Some(key), Some(readiness), false) = (key, self.readiness.clone(), self.getting_ready)
+        else {
+            return;
+        };
+        let Ok(connection) = self.connection(&key.connection_id) else {
+            return;
+        };
+        if connection.kind != ProviderKind::Ollama {
+            return;
+        }
+        self.getting_ready = true;
+        self.jobs.spawn(async move {
+            readiness.loaded_context(&connection, &key.model_id).await;
+            Completed::Ready
         });
     }
 
@@ -1077,6 +1110,7 @@ impl ModelActor {
                     });
                 }
             }
+            ModelCommand::GetReady => self.get_ready(),
             ModelCommand::PullOllama {
                 connection_id,
                 model,
@@ -1620,9 +1654,11 @@ impl ModelActor {
             Completed::Test(_)
             | Completed::LayaInstalled(_)
             | Completed::LayaLoaded(_)
+            | Completed::Ready
             | Completed::TierTest { .. } => false,
         };
         match completed {
+            Completed::Ready => self.getting_ready = false,
             Completed::LayaInstalled(result) => {
                 self.laya_install = None;
                 match result {

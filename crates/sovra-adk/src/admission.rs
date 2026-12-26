@@ -3,8 +3,12 @@
 use adk_core::{Content, Llm, LlmRequest, LlmResponseStream, Part};
 use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
+use sovra_core::models::{ModelConnection, ModelReadiness};
 use sovra_core::{ContextBudget, ContextLimitError, ContextTrim};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 // Private middleware metadata is removed before measuring or calling a provider.
 // Indices identify our injected contents, never strings found in user text.
@@ -225,13 +229,89 @@ fn put_marks(request: &mut LlmRequest, marks: &Marks) -> adk_core::Result<()> {
     Ok(())
 }
 
+/// How many tokens the model's server made room for, once a call has asked it.
+/// Every copy of a harness shares one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Room(Arc<AtomicU64>);
+
+impl Room {
+    fn learn(&self, tokens: u64) {
+        self.0.store(tokens, Ordering::Relaxed);
+    }
+
+    /// `window`, but never more than there is room for.
+    pub(crate) fn within(&self, window: Option<u64>) -> Option<u64> {
+        match self.0.load(Ordering::Relaxed) {
+            0 => window,
+            room => Some(window.map_or(room, |window| window.min(room))),
+        }
+    }
+}
+
+/// The server a local model runs on, asked how much it made room for.
+pub(crate) struct Server {
+    pub(crate) readiness: Arc<dyn ModelReadiness>,
+    pub(crate) connection: ModelConnection,
+    pub(crate) model_id: String,
+    pub(crate) room: Room,
+}
+
 struct BudgetModel {
     inner: Arc<dyn Llm>,
     budget: ContextBudget,
+    server: Option<Server>,
 }
 
 pub(crate) fn wrap(inner: Arc<dyn Llm>, budget: ContextBudget) -> Arc<dyn Llm> {
-    Arc::new(BudgetModel { inner, budget })
+    wrap_served(inner, budget, None)
+}
+
+pub(crate) fn wrap_served(
+    inner: Arc<dyn Llm>,
+    budget: ContextBudget,
+    server: Option<Server>,
+) -> Arc<dyn Llm> {
+    Arc::new(BudgetModel {
+        inner,
+        budget,
+        server,
+    })
+}
+
+impl BudgetModel {
+    /// Fits the request to what the server made room for, where that is known and
+    /// the request can fit. A server with too little room for even the instructions
+    /// drops the start of the request, as it always has: a weaker answer rather than
+    /// none.
+    async fn fit(&self, request: &mut LlmRequest) -> adk_core::Result<()> {
+        if let Some(server) = &self.server {
+            if let Some(tokens) = server
+                .readiness
+                .loaded_context(&server.connection, &server.model_id)
+                .await
+            {
+                server.room.learn(tokens);
+            }
+            let room = server.room.within(self.budget.context_tokens);
+            if room != self.budget.context_tokens {
+                let mut fitted = request.clone();
+                let budget = ContextBudget {
+                    context_tokens: room,
+                    ..self.budget
+                };
+                if prepare(&mut fitted, budget).is_ok() {
+                    *request = fitted;
+                    return Ok(());
+                }
+                tracing::warn!(
+                    model = %server.model_id,
+                    room,
+                    "the local server made too little room for this request; raise its context length"
+                );
+            }
+        }
+        prepare(request, self.budget)
+    }
 }
 
 #[async_trait::async_trait]
@@ -250,7 +330,7 @@ impl Llm for BudgetModel {
         mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        prepare(&mut request, self.budget)?;
+        self.fit(&mut request).await?;
         strip_media_hints(&mut request);
         let mut call_ids = request
             .contents
@@ -282,7 +362,6 @@ pub(crate) fn complete_call_ids(
     content: &mut Content,
     used: &mut std::collections::HashSet<String>,
 ) {
-    use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for part in &content.parts {
         if let Part::FunctionCall { id: Some(id), .. } = part {
@@ -930,6 +1009,94 @@ mod tests {
         assert_ne!(ids[0], "sovra_call_0");
         assert_ne!(ids[1], "sovra_call_0");
         assert_eq!(ids[2], "provider-kept");
+    }
+
+    struct Roomy(u64);
+    #[async_trait::async_trait]
+    impl ModelReadiness for Roomy {
+        async fn ensure_ready(
+            &self,
+            _: &ModelConnection,
+        ) -> Result<(), sovra_core::models::ModelError> {
+            Ok(())
+        }
+        async fn loaded_context(&self, _: &ModelConnection, model_id: &str) -> Option<u64> {
+            assert_eq!(model_id, "local");
+            Some(self.0)
+        }
+    }
+
+    #[derive(Default)]
+    struct Sent(std::sync::Mutex<Vec<LlmRequest>>);
+    #[async_trait::async_trait]
+    impl Llm for Sent {
+        fn name(&self) -> &'static str {
+            "sent"
+        }
+        async fn generate_content(
+            &self,
+            request: LlmRequest,
+            _: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            self.0.lock().unwrap().push(request);
+            Ok(Box::pin(futures::stream::empty()))
+        }
+    }
+
+    /// A model trained on far more than its server made room for: earlier messages are
+    /// left out to fit, where the server used to drop the start, instructions and all.
+    #[tokio::test]
+    async fn a_request_fits_the_room_the_server_made_and_is_still_sent_when_it_cannot() {
+        let long_chat = || {
+            let mut request = LlmRequest::new(
+                "local",
+                vec![
+                    Content::new("system").with_text("Required instructions"),
+                    Content::new("user").with_text("CURRENT QUESTION"),
+                ],
+            );
+            mark_history(&mut request, 1, 20).unwrap();
+            request.contents.splice(
+                1..1,
+                std::iter::once(Content::new("system").with_text("Earlier conversation")).chain(
+                    (0..20)
+                        .map(|n| Content::new("user").with_text(format!("old {n} ").repeat(150))),
+                ),
+            );
+            request
+        };
+        for (room, whole) in [(8192, false), (262_144, true), (1024, true)] {
+            let sent = Arc::new(Sent::default());
+            let shared = Room::default();
+            let model = wrap_served(
+                sent.clone(),
+                budget(262_144),
+                Some(Server {
+                    readiness: Arc::new(Roomy(room)),
+                    connection: ModelConnection::new(
+                        "local",
+                        sovra_core::models::ProviderKind::Ollama,
+                    ),
+                    model_id: "local".into(),
+                    room: shared.clone(),
+                }),
+            );
+            assert_eq!(shared.within(Some(262_144)), Some(262_144));
+            drop(model.generate_content(long_chat(), false).await.unwrap());
+            assert_eq!(shared.within(Some(262_144)), Some(room.min(262_144)));
+            let sent = sent.0.lock().unwrap();
+            let text = serde_json::to_string(&sent[0].contents).unwrap();
+            assert!(text.contains("CURRENT QUESTION") && text.contains("Required instructions"));
+            assert_eq!(text.contains("old 0 "), whole, "room for {room}");
+            assert!(
+                !sent[0]
+                    .config
+                    .as_ref()
+                    .unwrap()
+                    .extensions
+                    .contains_key(MARKS)
+            );
+        }
     }
 
     struct Model(AtomicUsize);

@@ -42,6 +42,20 @@ Sovra. Sovra looks for `ollama` on `PATH` and in common desktop install location
 A server that was already running stays running when Sovra quits. A server
 Sovra started stops with the app.
 
+Sovra loads the chosen model as soon as you begin to write, so the answer does not
+wait for it. It does not do that when questions are shared out between several AIs.
+Ollama puts a model away again after five minutes without use.
+
+**How much text fits.** Ollama decides how much text a model has room for when it
+loads it, and that is often far less than the model can hold: 4,096 tokens on a
+graphics card with less than 24 GB
+([Ollama: context length](https://docs.ollama.com/context-length)). It drops the
+start of a longer request without saying so. Sovra asks the server how much room it
+made and leaves out older messages to fit. A server that Sovra starts makes room for
+32,768 tokens, unless `OLLAMA_CONTEXT_LENGTH` is set. If you start Ollama yourself,
+set it in Ollama's settings. When even your message, Sovra's instructions and its
+tools do not fit, Sovra still sends them and writes a warning to its log.
+
 ## Other programs
 
 Start the server and load a model in that program first. These presets share one

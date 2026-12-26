@@ -280,8 +280,9 @@ fn main() -> anyhow::Result<ExitCode> {
     );
     // One owner for the local model server, shared by chat and by Training's
     // "Add to Ollama", so Ollama is never started twice.
-    let local_servers: Arc<dyn sovra_core::models::ModelReadiness> =
-        Arc::new(sovra_runtime::LocalModelServers::new(ollama_programs()));
+    let local_servers: Arc<dyn sovra_core::models::ModelReadiness> = Arc::new(
+        sovra_runtime::LocalModelServers::new(ollama_programs()).with_context(ollama_context()),
+    );
     let model_outlets = Arc::new(sovra_providers::HttpModelOutlets::new(
         credential_store(&data_dir),
         Some(local_servers.clone()),
@@ -569,6 +570,14 @@ fn read_memory_extraction_slots() -> usize {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(sovra_core::DEFAULT_MEMORY_EXTRACTION_SLOTS)
+}
+
+/// How many tokens an Ollama that Sovra starts makes room for. `None` leaves the
+/// size to the person who has set one for Ollama themselves.
+fn ollama_context() -> Option<u32> {
+    std::env::var_os("OLLAMA_CONTEXT_LENGTH")
+        .is_none_or(|value| value.is_empty())
+        .then_some(32_768)
 }
 
 /// The search helper compiled into this copy of Sovra. A build made without its model

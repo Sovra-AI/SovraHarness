@@ -278,6 +278,8 @@ pub struct AdkHarness {
     /// The model's context window from the catalogue, when known; Code sessions
     /// compact against it.
     context_window: Option<u64>,
+    /// What the model's own server made room for, which can be less.
+    room: admission::Room,
     /// Interactive requests use one retry loop. Background tasks keep the SDK's
     /// short policy and do not inherit a chat's connection waits or notifications.
     interactive_llm: Option<Arc<dyn Llm>>,
@@ -565,9 +567,10 @@ impl AdkHarness {
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
         code_timeouts: adk_model::HttpTimeouts,
     ) -> Result<Self, Error> {
+        let room = admission::Room::default();
         let build = |retry, readiness, timeouts| {
             Self::selected_llm(
-                connection, model, secret, thinking, readiness, retry, timeouts,
+                connection, model, secret, thinking, readiness, retry, timeouts, &room,
             )
         };
         let llm = build(
@@ -614,6 +617,7 @@ impl AdkHarness {
             harness.secrets.push(secret.clone());
         }
         harness.context_window = model.context_length;
+        harness.room = room;
         harness.interactive_llm = Some(interactive);
         harness.code_model = Some(CodeModel {
             llm: code_llm,
@@ -632,6 +636,7 @@ impl AdkHarness {
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
         retry: adk_model::RetryConfig,
         timeouts: adk_model::HttpTimeouts,
+        room: &admission::Room,
     ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
             ProviderKind::OpenRouter => Arc::new(
@@ -737,13 +742,23 @@ impl AdkHarness {
             ProviderKind::Anthropic => llm,
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
+        let server = readiness
+            .clone()
+            .filter(|_| connection.kind == ProviderKind::Ollama)
+            .map(|readiness| admission::Server {
+                readiness,
+                connection: connection.clone(),
+                model_id: model.id.clone(),
+                room: room.clone(),
+            });
         let llm = readiness::wrap(llm, connection, readiness);
-        let llm = admission::wrap(
+        let llm = admission::wrap_served(
             llm,
             sovra_core::ContextBudget {
                 context_tokens: model.context_length,
                 max_output_tokens: model.max_output_tokens,
             },
+            server,
         );
         Ok(llm)
     }
@@ -1081,6 +1096,7 @@ impl AdkHarness {
             artifact_saver: None,
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
+            room: parent.map_or_else(admission::Room::default, |parent| parent.room.clone()),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
             code_model: parent.and_then(|parent| parent.code_model.clone()),
             root,

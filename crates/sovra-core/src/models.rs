@@ -1526,6 +1526,9 @@ pub enum ModelCommand {
     FetchDetails {
         key: ModelKey,
     },
+    /// The person began to write. An AI on this computer is loaded meanwhile, so the
+    /// answer does not wait for it.
+    GetReady,
     PullOllama {
         connection_id: String,
         model: String,
@@ -1637,6 +1640,14 @@ pub trait ModelProvider: Send + Sync {
 #[async_trait::async_trait]
 pub trait ModelReadiness: Send + Sync {
     async fn ensure_ready(&self, connection: &ModelConnection) -> Result<(), ModelError>;
+
+    /// How many tokens the server really made room for when it loaded this model,
+    /// loading it first when it is not. A local server often makes room for far less
+    /// than the model was trained on, and drops the oldest text over that without
+    /// saying so. `None` when the server does not tell.
+    async fn loaded_context(&self, _: &ModelConnection, _model_id: &str) -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(test)]

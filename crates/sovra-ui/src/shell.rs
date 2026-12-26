@@ -157,6 +157,8 @@ pub struct Shell {
     _rename_events: Subscription,
     /// Once a draft has been started, don't restart its introductory animation.
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
+    /// The message box held text when it last changed.
+    writing: bool,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
     pub(crate) phone_install: crate::phone_install_view::PhoneInstallUi,
@@ -312,11 +314,16 @@ impl Shell {
                     shift: false,
                 } => shell.submit_composer(window, cx),
                 InputEvent::Change => {
-                    if !shell.composer_input.read(cx).value().is_empty() {
+                    let writing = !shell.composer_input.read(cx).value().is_empty();
+                    if writing {
                         shell
                             .started_chat_drafts
                             .insert(shell.state.session_id.clone());
                     }
+                    if writing && !std::mem::replace(&mut shell.writing, writing) {
+                        shell.get_local_ai_ready(cx);
+                    }
+                    shell.writing = writing;
                     shell.composer_changed(window, cx);
                     cx.notify();
                 }
@@ -1641,6 +1648,7 @@ impl Shell {
             delete_confirm_timer: None,
             _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
+            writing: false,
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
             phone_install: crate::phone_install_view::PhoneInstallUi::default(),
@@ -1850,6 +1858,26 @@ impl Shell {
     /// The connections and their models, for naming the model an agent runs on.
     pub(crate) fn models_state<'a>(&self, cx: &'a App) -> &'a sovra_core::models::ModelsState {
         &self.models.read(cx).state
+    }
+
+    /// Has an AI on this computer loaded while the person writes. It takes seconds
+    /// to read one from disk, and they would otherwise wait for it after sending.
+    fn get_local_ai_ready(&self, cx: &App) {
+        let models = self.models_state(cx);
+        let local = models.preferences.active.as_ref().is_some_and(|active| {
+            models.connections.iter().any(|connection| {
+                connection.id == active.connection_id
+                    && connection.kind == sovra_core::models::ProviderKind::Ollama
+            })
+        });
+        if local
+            && let Err(error) = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Models(sovra_core::models::ModelCommand::GetReady))
+        {
+            tracing::debug!(%error, "the AI on this computer was not loaded in advance");
+        }
     }
 
     pub fn workspace(&self) -> &WorkspaceState {

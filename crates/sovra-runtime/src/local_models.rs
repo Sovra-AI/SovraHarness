@@ -22,6 +22,12 @@ pub struct LocalModelServers {
     /// Every model call checks readiness first; a turn with ten steps would
     /// otherwise ask the server ten times, one caller at a time.
     ready_until: std::sync::Mutex<BTreeMap<String, Instant>>,
+    /// What each server last said it made room for, by address and model; `None`
+    /// when it is too old to say.
+    rooms: std::sync::Mutex<BTreeMap<(String, String), (Instant, Option<u64>)>>,
+    /// The room a server started by Sovra makes for each model, unless the person
+    /// chose one themselves.
+    context: Option<u32>,
 }
 
 /// A server Sovra started. In a group of its own, so closing the terminal that started
@@ -34,6 +40,13 @@ struct Server {
 
 /// How long an answer from the server is trusted before it is asked again.
 const READY_FOR: Duration = Duration::from_secs(10);
+
+/// How long the size a model was loaded with is trusted. Only loading it again
+/// changes it, and a server does that when the model was away for minutes.
+const ROOM_FOR: Duration = Duration::from_secs(60);
+
+/// How long a server may take to load a model of many gigabytes from a slow disk.
+const LOADING: Duration = Duration::from_secs(300);
 
 /// What one check of a local address found.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,7 +73,19 @@ impl LocalModelServers {
                 .build()
                 .ok(),
             ready_until: std::sync::Mutex::new(BTreeMap::new()),
+            rooms: std::sync::Mutex::new(BTreeMap::new()),
+            context: None,
         }
+    }
+
+    /// Servers Sovra starts make room for this many tokens. Left to itself, Ollama
+    /// makes room for 4,096 on a graphics card with less than 24 GB, under half of
+    /// what Sovra's instructions and tools take before the person has said anything
+    /// (<https://docs.ollama.com/context-length>).
+    #[must_use]
+    pub fn with_context(mut self, tokens: Option<u32>) -> Self {
+        self.context = tokens;
+        self
     }
 
     fn recently_ready(&self, address: &str) -> bool {
@@ -142,6 +167,42 @@ impl LocalModelServers {
         }
     }
 
+    /// The size `model` is loaded with at `address`: `None` when it is not loaded,
+    /// `Some(None)` when the server is too old to say.
+    async fn room(client: &reqwest::Client, address: &str, model: &str) -> Option<Option<u64>> {
+        #[derive(serde::Deserialize)]
+        struct Running {
+            models: Vec<Loaded>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Loaded {
+            model: String,
+            context_length: Option<u64>,
+        }
+        let mut response = client
+            .get(format!("http://{address}/api/ps"))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if body.len() + chunk.len() > 256 * 1024 {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        // A name without a version means its newest one.
+        let named = |name: &str| name == model || name.strip_suffix(":latest") == Some(model);
+        serde_json::from_slice::<Running>(&body)
+            .ok()?
+            .models
+            .into_iter()
+            .find(|loaded| named(&loaded.model))
+            .map(|loaded| loaded.context_length.filter(|tokens| *tokens > 0))
+    }
+
     fn launch(&self, address: &str) -> Result<Server, ModelError> {
         for program in &self.programs {
             let mut command = Command::new(program);
@@ -152,6 +213,9 @@ impl LocalModelServers {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
+            if let Some(tokens) = self.context {
+                command.env("OLLAMA_CONTEXT_LENGTH", tokens.to_string());
+            }
             own_process_group(&mut command);
             match command.spawn() {
                 Ok(child) => {
@@ -247,6 +311,46 @@ impl ModelReadiness for LocalModelServers {
             }
             sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    async fn loaded_context(&self, connection: &ModelConnection, model_id: &str) -> Option<u64> {
+        let address = sovra_providers::ollama_bind_address(connection)?;
+        let client = self.client.as_ref()?;
+        let key = (address.clone(), model_id.to_owned());
+        let known = self
+            .rooms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .copied();
+        if let Some((asked, tokens)) = known
+            && asked.elapsed() < ROOM_FOR
+        {
+            return tokens;
+        }
+        // A server that is down reports it, with what to do, when the call itself runs.
+        self.ensure_ready(connection).await.ok()?;
+        let mut tokens = Self::room(client, &address, model_id).await;
+        if tokens.is_none() {
+            // Loading is what the call would wait for anyway. Without a size in the
+            // request the server uses the one it uses for the call.
+            client
+                .post(format!("http://{address}/api/generate"))
+                .timeout(LOADING)
+                .json(&serde_json::json!({"model": model_id}))
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            tokens = Self::room(client, &address, model_id).await;
+        }
+        let tokens = tokens?;
+        self.rooms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, (Instant::now(), tokens));
+        tokens
     }
 }
 

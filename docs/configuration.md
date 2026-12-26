@@ -33,7 +33,7 @@ model key can reveal an environment fallback; remove both to remove access.
 
 Ollama startup uses the executable on `PATH` or common desktop installation
 locations. Sovra sets the child server's `OLLAMA_HOST` to the selected loopback
-address and port. It does not change an existing service or start servers for
+address and port, and `OLLAMA_CONTEXT_LENGTH` to 32,768 unless you have set it. It does not change an existing service or start servers for
 remote URLs. See [local model setup](local-models.md) for startup limits,
 connection wait settings and the other supported server presets.
 

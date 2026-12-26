@@ -1484,6 +1484,74 @@ async fn local_startup_is_explicit_and_inference_reports_readiness_failures() {
     stop(client).await;
 }
 
+/// The AI on this computer is loaded while the person writes: only the chosen one, and
+/// only one on this computer.
+#[tokio::test]
+async fn writing_a_message_loads_the_chosen_local_model() {
+    #[derive(Default)]
+    struct Loads(Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl ModelReadiness for Loads {
+        async fn ensure_ready(&self, _: &ModelConnection) -> Result<(), ModelError> {
+            Ok(())
+        }
+        async fn loaded_context(&self, _: &ModelConnection, model_id: &str) -> Option<u64> {
+            self.0.lock().unwrap().push(model_id.into());
+            Some(32_768)
+        }
+    }
+    let server = Server::new(|_| Reply::json(&json!({"models":[]})));
+    let mut connection = ModelConnection::new("local", ProviderKind::Ollama);
+    connection.base_url = server.url();
+    connection.manual_models.push(ModelInfo {
+        id: "manual-chat".into(),
+        name: "Manual chat".into(),
+        manual: true,
+        output_modalities: vec!["text".into()],
+        ..ModelInfo::default()
+    });
+    let fixture = Fixture::new(connection.clone(), None);
+    let loads = Arc::new(Loads::default());
+    let client = sovra_runtime::start_with_models(
+        "test",
+        AgentConfig::default(),
+        None,
+        Some(ModelsConfig {
+            laya: None,
+            readiness: Some(loads.clone()),
+            repository: fixture.repo.clone(),
+            providers: vec![Arc::new(OllamaProvider)],
+        }),
+    )
+    .unwrap();
+    catalog(&client).await;
+    send(&client, ModelCommand::GetReady);
+    send(
+        &client,
+        ModelCommand::Activate {
+            key: ModelKey {
+                connection_id: connection.id.clone(),
+                model_id: "manual-chat".into(),
+            },
+        },
+    );
+    event(&client, |event| matches!(event, Event::Models(ModelEvent::PreferencesChanged(p)) if p.active.is_some())).await;
+    assert!(
+        loads.0.lock().unwrap().is_empty(),
+        "nothing is loaded before an AI is chosen and a message begun"
+    );
+    send(&client, ModelCommand::GetReady);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while loads.0.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the chosen model is loaded");
+    assert_eq!(*loads.0.lock().unwrap(), ["manual-chat"]);
+    stop(client).await;
+}
+
 /// Regression: one saved connection that no longer passed the checks blocked
 /// every model setting; then it was silently left out, so it could be neither
 /// seen nor removed.
