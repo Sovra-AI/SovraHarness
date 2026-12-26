@@ -31,15 +31,17 @@ pub(crate) fn render(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
-    let (primary, success, danger) = (theme.primary, theme.success, theme.danger);
+    let (primary, success, warning, danger) =
+        (theme.primary, theme.success, theme.warning, theme.danger);
     let live = !work.finished;
     // Open while working and folded when done, unless the reader chose: their
     // choice is kept as made, so hiding the steps mid-task keeps them hidden.
     let open = chosen.unwrap_or(live);
-    let (icon, accent) = match (live, work.stopped) {
-        (true, _) => (IconName::LoaderCircle, primary),
-        (false, false) => (IconName::CircleCheck, success),
-        (false, true) => (IconName::CircleAlert, danger),
+    let (icon, accent) = match Ending::of(work) {
+        None => (IconName::LoaderCircle, primary),
+        Some(Ending::AllWorked) => (IconName::CircleCheck, success),
+        Some(Ending::SomeFailed) => (IconName::TriangleAlert, warning),
+        Some(Ending::Stopped) => (IconName::CircleAlert, danger),
     };
     let total = work.total_steps();
     let mut caption = format!("{total} {}", if total == 1 { "step" } else { "steps" });
@@ -63,7 +65,14 @@ pub(crate) fn render(
                 .flex_1()
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
-                .text_ellipsis()
+                // What did not work stands at the end of it, and is not to be cut off.
+                .map(|line| {
+                    if live {
+                        line.text_ellipsis()
+                    } else {
+                        line.whitespace_normal()
+                    }
+                })
                 .child(if live {
                     ShimmerText::new(status).into_any_element()
                 } else {
@@ -168,6 +177,30 @@ pub(crate) fn render(
             .map(|(step_index, step)| render_step(step, index, step_index, cx)),
     );
     card.child(list)
+}
+
+/// How the work went, for the mark on its first line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    AllWorked,
+    SomeFailed,
+    Stopped,
+}
+
+impl Ending {
+    /// `None` while it still goes on. The check is only for work in which every step worked:
+    /// it stands above the words of an AI that may say more than it did.
+    fn of(work: &WorkActivity) -> Option<Self> {
+        work.finished.then(|| {
+            if work.stopped {
+                Self::Stopped
+            } else if work.failed_steps() > 0 {
+                Self::SomeFailed
+            } else {
+                Self::AllWorked
+            }
+        })
+    }
 }
 
 fn state_colour(state: StepState, cx: &Context<Shell>) -> Hsla {
@@ -305,26 +338,61 @@ fn render_step(
     if !step.helper.is_empty() {
         row = row.pl(t.space.medium);
     }
-    row.child(Icon::new(kind_icon(step.kind)).xsmall().text_color(
-        if step.state == StepState::Done {
-            t.text_secondary
-        } else {
-            accent
-        },
-    ))
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .sovra_text(TextRole::Caption, cx)
-            .text_ellipsis()
-            .child(step.label.clone()),
-    )
-    .child(
-        div()
-            .flex_shrink_0()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(accent)
-            .child(trailing),
-    )
+    // What a step was for matters less than that it did not work.
+    let (mark, colour) = match step.state {
+        StepState::Running => (kind_icon(step.kind), accent),
+        StepState::Done => (kind_icon(step.kind), t.text_secondary),
+        StepState::Failed => (IconName::CircleX, accent),
+    };
+    row.child(Icon::new(mark).xsmall().text_color(colour))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_ellipsis()
+                .child(step.label.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(accent)
+                .child(trailing),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use sovra_core::work::StepCall;
+
+    use super::*;
+
+    #[test]
+    fn the_check_is_only_for_work_in_which_every_step_worked() {
+        let after = |steps: &[bool], ok: bool| {
+            let mut work = WorkActivity::default();
+            for (n, worked) in steps.iter().enumerate() {
+                let id = format!("c{n}");
+                work.start(StepCall {
+                    id: &id,
+                    helper: "",
+                    helper_name: "",
+                    tool: "read_web_page",
+                    args: &serde_json::Value::Null,
+                    asks_helper: None,
+                    title: None,
+                    at_ms: 0,
+                });
+                work.finish_step(&id, *worked, 1);
+            }
+            assert_eq!(Ending::of(&work), None, "it still goes on");
+            work.finish(ok, 2);
+            Ending::of(&work)
+        };
+        assert_eq!(after(&[true, true], true), Some(Ending::AllWorked));
+        assert_eq!(after(&[true, false], true), Some(Ending::SomeFailed));
+        assert_eq!(after(&[true], false), Some(Ending::Stopped));
+        assert_eq!(after(&[true, false], false), Some(Ending::Stopped));
+    }
 }

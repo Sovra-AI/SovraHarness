@@ -163,6 +163,57 @@ fn the_work_log_shows_parallel_helpers_then_folds_when_done(cx: &mut TestAppCont
     }
 }
 
+/// Regression: a refused call had the same check as one that was done, under "Worked through
+/// 2 steps", over the words "I built it and turned it on".
+#[gpui_kit::test]
+fn a_step_that_did_not_work_is_said_on_the_first_line(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for case in SIZES {
+            let (window, events, session) = open(cx, mode, case);
+            let mut work = parallel_work();
+            work.finish_step("a.1", true, 1_400);
+            work.finish_step("a", true, 2_000);
+            work.finish_step("b", false, 2_600);
+            work.finish(true, 3_000);
+            snapshot(&events, &session, LiveActivity::Work(work));
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let log = window.find(("work-log", 0_usize));
+                let said = log.label().unwrap_or_default();
+                assert!(
+                    said.starts_with("Progress: Worked through 2 steps ")
+                        && said.ends_with(" · 1 didn’t work"),
+                    "{said}"
+                );
+                let line = window.find(("work-log-status", 0_usize)).bounds();
+                let one = window.find(("work-log-toggle", 0_usize)).bounds();
+                assert_inside(window, ("work-log-status", 0_usize), case.0);
+                if case.2 == 200 {
+                    assert!(
+                        line.size.height > one.size.height,
+                        "it goes on in the next line: {line:?}"
+                    );
+                }
+                window.click(("work-log-toggle", 0_usize), cx);
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let label = |at: usize| {
+                    let id = gpui_kit::SharedString::from(format!("work-step-0-{at}"));
+                    window.find(id).label().unwrap_or_default().to_owned()
+                };
+                assert!(label(0).ends_with(": 2.0s"), "{}", label(0));
+                assert!(label(1).ends_with(": Didn't work"), "{}", label(1));
+            })
+            .unwrap();
+            reset(cx);
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn the_team_card_is_a_kanban_board_of_members_working_side_by_side(cx: &mut TestAppContext) {
     let members = default_team();
