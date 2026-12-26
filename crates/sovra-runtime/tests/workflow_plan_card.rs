@@ -1025,7 +1025,8 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     assert_eq!(steps, ["list", "paid", "tell"]);
     assert_eq!(chat.open(&other).await.definition.steps, Vec::new());
 
-    // Every step as it is to be, with one left out: it is taken out.
+    // Every step as it is to be, with one left out. It may be forgotten, so nothing is
+    // changed until the helper leaves it out once more.
     let is = json!([
         { "id": "list" },
         { "do": "files.list", "id": "paid", "folder": folder("Paid") },
@@ -1035,9 +1036,16 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .says(
             &chat,
             "Say the number of paid ones here, and leave the notification out.",
-            vec![change(json!({ "steps": is })), Says::Words("Done.")],
+            vec![
+                change(json!({ "steps": is })),
+                change(json!({ "steps": is })),
+                Says::Words("Done."),
+            ],
         )
         .await;
+    let requests = chat.requests();
+    let told = read_by_the_model(&requests[requests.len() - 2]);
+    assert!(told.contains("so it would be gone"), "{told}");
     let now = chat.open(&id).await.definition;
     let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
     assert_eq!(steps, ["list", "paid", "say"]);

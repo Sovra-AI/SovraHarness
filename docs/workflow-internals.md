@@ -2590,9 +2590,12 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   changes it on the way. Of a longer one only the changes are asked for, and one that is
   too long to send is read first. Steps that come back under new names, in a list that
   begins as the workflow does and is no shorter, are taken for the steps they are copies
-  of. A step that is missing from such a list is taken out, and the answer says which
-  (`quoted.taken_out`), so that one the helper only forgot is put back.
-- **Nothing is there twice unless the person was asked** (`workflow_builder/twice.rs`,
+  of. A list that changes something and leaves a step out is refused once in a reply, with
+  the step named (`ChatPort::is_forgotten`), because a small AI forgets a step as easily
+  as it takes one out. The same list a second time takes it out, a list that does nothing
+  else takes it out at once, and the answer says what is gone
+  (`quoted.taken_out`), so that the person is told.
+- **Nothing is there twice unless the person was asked** (`workflow_builder/unasked.rs`,
   `steps_twice`). A change of the helper's that adds a step with the same action, words
   and settings as one that is there and stays is refused, and the helper is sent to ask.
   What a step is called does not count. The same step is taken in the reply to the

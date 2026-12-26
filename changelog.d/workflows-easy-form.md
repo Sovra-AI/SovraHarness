@@ -17,4 +17,5 @@
 - **A step the helper puts right is not shown as a mistake.** While Sovra's helper is still
   at work, a change that Sovra turned down is not in red. It is only when nothing put it
   right by the end of the reply.
-- **No step twice without asking you.** When Sovra's helper wants to add a step that your workflow has already, with the same words and settings, it has to ask you in the chat first. When it writes the steps of a workflow again, Sovra sees which of them you have already, whatever it calls them, and tells it which ones it left out.
+- **No step twice without asking you.** When Sovra's helper wants to add a step that your workflow has already, with the same words and settings, it has to ask you in the chat first. When it writes the steps of a workflow again, Sovra sees which of them you have already, whatever it calls them.
+- **A step the helper forgets is not lost.** When Sovra's helper changes something in your steps and leaves one out, Sovra changes nothing at first and tells it which one is missing. It is only taken out when the helper leaves it out again, and then the helper is told to say so.

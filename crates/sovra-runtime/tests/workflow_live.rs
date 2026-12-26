@@ -609,7 +609,7 @@ fn tasks() -> Vec<Task> {
         },
         Task {
             name: "open-ask",
-            tuned: false,
+            tuned: true,
             beside: Some(COUNTS),
             words: "Ask me if the number is right before it shows the notification.",
             judge: |workflow| {
@@ -619,6 +619,28 @@ fn tasks() -> Vec<Task> {
                     Step::AskMeFirst(ask) if ask.answer == AskKind::Approval => Ok(()),
                     other => Err(format!("it asks {other:?}")),
                 }
+            },
+        },
+        Task {
+            name: "open-out",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "I do not need the notification any more, so take it out.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                steps_are(steps, &[&["files.list"]])?;
+                is_text(done(steps, "files.list")?, "folder", "/home/sam/invoices")
+            },
+        },
+        Task {
+            name: "open-note",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "After the notification, save the number in a note called Invoices as well.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                steps_are(steps, &[&["files.list"], &["notify.show"], &["note.save"]])?;
+                says(done(steps, "note.save")?, "text", "count")
             },
         },
         Task {

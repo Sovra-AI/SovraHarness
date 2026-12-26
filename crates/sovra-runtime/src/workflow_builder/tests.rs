@@ -752,19 +752,45 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
             "{answer:?}"
         );
     }
-    // Every step written again takes out what is not among them, and the helper is told,
-    // because it may only have forgotten it.
+    // A step that is not among all the steps written again may only be forgotten, so the
+    // helper has to leave it out twice. Then it is told what is gone.
     let two = json!({ "steps": [{ "id": "wait" }, { "do": "chat.say", "text": "Hello" }] });
     let one = json!({ "steps": [{ "id": "wait" }, { "wait": "2 minutes" }] });
     for (steps, gone) in [
         (two, vec!["2. Wait 1 minute."]),
         (one, vec!["2. Do: say \"Hello\" in this workflow's chat."]),
     ] {
+        let was = fixture.open(&another.id).await.hash;
+        let answer = marked.port().ask(change(None, &steps)).await;
+        let BuilderAnswer::Refused(refused) = answer else {
+            panic!("it may be forgotten: {answer:?}");
+        };
+        let said = &refused.reasons[0];
+        assert!(said.contains("so it would be gone"), "{said}");
+        assert!(said.ends_with(gone[0]), "{said}");
+        assert_eq!(fixture.open(&another.id).await.hash, was);
         let answer = marked.port().ask(change(None, &steps)).await;
         let BuilderAnswer::Applied { taken_out, .. } = answer else {
             panic!("a change: {answer:?}");
         };
         assert_eq!(taken_out, gone);
+    }
+    // Another reply is told anew. A step that is named to be taken out is meant, and so is
+    // one that is all a list takes away.
+    let marked = writes(CHAT, Some(&another.id));
+    let hello = json!({ "do": "chat.say", "text": "Hello again" });
+    let other = json!({ "steps": [{ "id": "wait" }, hello] });
+    let answer = marked.port().ask(change(None, &other)).await;
+    assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+    let named = json!({ "edits": [{ "remove": "wait" }, { "add": hello }] });
+    let is_all = json!({ "steps": [{ "do": "chat.say", "text": "Hello again" }] });
+    for (call, left) in [(named, 2), (is_all, 1)] {
+        let answer = marked.port().ask(change(None, &call)).await;
+        assert!(
+            matches!(&answer, BuilderAnswer::Applied { view: now, taken_out, .. }
+                if now.definition.steps.len() == left && taken_out.len() == 1),
+            "{answer:?}"
+        );
     }
     let answer = marked.port().ask(call(Some(&view.id))).await;
     let BuilderAnswer::Refused(refused) = answer else {

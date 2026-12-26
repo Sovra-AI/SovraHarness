@@ -1,10 +1,12 @@
-//! A step the helper adds although the workflow does just that already.
+//! What a change of the helper's does that nobody asked for: a step that is there
+//! twice, and a step that is gone.
 //!
-//! A small AI that is to change one thing can write the whole workflow once
-//! more. Nobody asked for a file that is copied twice or two of the same
-//! notification, and nobody reads twelve steps to find out that six of them
-//! are there again. So Sovra compares, and the helper has to ask the person
-//! first. A person who adds a step by hand is asked nothing.
+//! A small AI that is to change one thing can write the whole workflow once more, or
+//! write it again and forget the last step. Nobody asked for two of the same
+//! notification or for none, and nobody reads twelve steps to find that out. So Sovra
+//! compares. For a step twice the helper has to ask the person first. A step it left
+//! out while it changed something else it has to leave out a second time. A person who changes a step by hand is asked
+//! nothing.
 
 use std::collections::BTreeMap;
 
@@ -52,6 +54,17 @@ pub fn steps_twice(before: &Definition, after: &Definition) -> Vec<Twice> {
         }
     }
     twice
+}
+
+/// The steps of `before` that are not in `after`, in their order.
+pub fn steps_gone(before: &Definition, after: &Definition) -> Vec<StepId> {
+    before
+        .outline()
+        .into_iter()
+        .map(|row| row.step.id())
+        .filter(|id| after.find(id).is_none())
+        .cloned()
+        .collect()
 }
 
 fn does_something(step: &Step) -> bool {
@@ -106,18 +119,12 @@ impl Refused {
     /// The change would put `twice` into the workflow once more, and the person has not
     /// been asked. `lines` is the workflow as it is.
     pub fn for_twice(twice: &[Twice], lines: &[Sentence]) -> Self {
-        let line = |twice: &Twice| {
-            lines
-                .iter()
-                .find(|line| line.step.as_ref() == Some(&twice.like))
-                .map_or_else(|| in_quotes(twice.like.as_str()), ToString::to_string)
-        };
         // Two are enough to see what went wrong.
         let reasons = twice.iter().take(2).map(|twice| {
             format!(
                 "The new step {} is one that is there already, once more: {}",
                 in_quotes(twice.step.as_str()),
-                line(twice)
+                line_of(&twice.like, lines)
             )
         });
         let mut refused = Self::plain("Nothing was changed.").with_fix(
@@ -129,6 +136,33 @@ impl Refused {
         refused.steps = twice.iter().map(|twice| twice.like.clone()).collect();
         refused
     }
+
+    /// Every step was to be written again, and `gone` are not among them. `lines` is
+    /// the workflow as it is.
+    pub fn for_gone(gone: &[StepId], lines: &[Sentence]) -> Self {
+        let reasons = gone.iter().map(|step| {
+            format!(
+                "\"steps\" leaves out the step {}, so it would be gone: {}",
+                in_quotes(step.as_str()),
+                line_of(step, lines)
+            )
+        });
+        let mut refused = Self::plain("Nothing was changed.").with_fix(
+            "Did the person ask for that? If so, send the same call again, and it is made. If \
+             not, send every step once more, with that one in its place and with its \"id\".",
+        );
+        refused.reasons.splice(0..0, reasons);
+        refused.steps = gone.to_vec();
+        refused
+    }
+}
+
+/// The step as the person reads it.
+fn line_of(step: &StepId, lines: &[Sentence]) -> String {
+    lines
+        .iter()
+        .find(|line| line.step.as_ref() == Some(step))
+        .map_or_else(|| in_quotes(step.as_str()), ToString::to_string)
 }
 
 #[cfg(test)]
@@ -286,6 +320,39 @@ mod tests {
                 .unwrap()
                 .contains("ask them that and end your reply")
         );
+        assert_eq!(refused.steps, [StepId::from("list")]);
+    }
+
+    #[test]
+    fn a_step_that_is_gone_is_named_also_when_an_if_took_it_along() {
+        let inside = Step::If(IfStep {
+            id: "if".into(),
+            left: Reference::new("list", ["count"]),
+            test: Comparison::IsEmpty,
+            then: vec![tell("say", "list")],
+            otherwise: vec![],
+        });
+        let was = workflow(&[list("list", "/home/sam/In"), inside]);
+        let only = workflow(&[list("list", "/home/sam/Other")]);
+        assert_eq!(steps_gone(&was, &only), [StepId::from("if"), "say".into()]);
+        assert_eq!(steps_gone(&only, &was), []);
+        assert_eq!(steps_gone(&was, &was), []);
+
+        let lines = crate::workflows::sentences(
+            &was,
+            &crate::workflows::builtin_actions(),
+            &crate::time_zone::LocalZone::utc(),
+        );
+        let refused = Refused::for_gone(&["list".into()], &lines);
+        assert_eq!(
+            refused.reasons,
+            [
+                "\"steps\" leaves out the step \"list\", so it would be gone: 1. Do: list the \
+                 files in \"In\".",
+                "Nothing was changed."
+            ]
+        );
+        assert!(refused.fix.unwrap().contains("send the same call again"));
         assert_eq!(refused.steps, [StepId::from("list")]);
     }
 }

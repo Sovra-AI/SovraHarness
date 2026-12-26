@@ -36,19 +36,20 @@
 //! Approvals live in memory for one run of Sovra. Nothing here is saved, so
 //! nothing saved can be taken for an approval.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::Sender;
 use async_trait::async_trait;
+use serde_json::Value as Json;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
     ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
     MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
     PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
-    easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_twice,
+    easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
@@ -476,6 +477,7 @@ impl ChatBuilders {
                 beside,
                 about_it,
                 compared: AtomicBool::new(false),
+                left_out: Mutex::new(BTreeSet::new()),
             }),
         }
     }
@@ -498,6 +500,9 @@ struct Turn {
     /// Whether the helper was asked in this turn to compare the plan with what it
     /// made. Once is enough.
     compared: AtomicBool,
+    /// The steps the helper was told it left out when it wrote them all again. When it
+    /// leaves them out once more it means to.
+    left_out: Mutex<BTreeSet<StepId>>,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -754,6 +759,17 @@ impl WorkflowTurn {
     }
 }
 
+/// Whether a part of a call holds anything.
+fn says_something(part: &Json) -> bool {
+    match part {
+        Json::Null => false,
+        Json::Bool(_) | Json::Number(_) => true,
+        Json::String(words) => !words.trim().is_empty(),
+        Json::Array(items) => !items.is_empty(),
+        Json::Object(parts) => !parts.is_empty(),
+    }
+}
+
 /// The port of one chat.
 struct ChatPort {
     shared: Arc<Shared>,
@@ -939,6 +955,15 @@ impl ChatPort {
         if let Some(refused) = self.is_there_already(&view, &edits, &catalogue, &zone) {
             return BuilderAnswer::Refused(refused);
         }
+        // A call that does nothing but take a step out is made for that.
+        let is_a_list = on.steps_are_all
+            && !says_something(&asked.edits)
+            && edits
+                .iter()
+                .any(|edit| !matches!(edit, Edit::RemoveStep { .. }));
+        if is_a_list && let Some(refused) = self.is_forgotten(&view, &edits, &catalogue, &zone) {
+            return BuilderAnswer::Refused(refused);
+        }
         let workflow = view.id.clone();
         let answer = desk
             .ask(HelperRequest::ApplyEdits {
@@ -997,6 +1022,34 @@ impl ChatPort {
             }
             None | Some(_) => {}
         }
+    }
+
+    /// Why a list of all steps that leaves some out, and is there for something else, is
+    /// not taken the first time in a reply. A small AI forgets a step as easily as it takes one out, and then says that
+    /// it is still there.
+    fn is_forgotten(
+        &self,
+        view: &WorkflowView,
+        edits: &[Edit],
+        catalogue: &ActionCatalogue,
+        zone: &LocalZone,
+    ) -> Option<Refused> {
+        let working = &view.definition;
+        let applied = apply_edits(working, edits, catalogue).ok()?;
+        let gone = steps_gone(working, &applied.definition);
+        let mut told = self
+            .turn
+            .left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if gone.iter().all(|step| told.contains(step)) {
+            return None;
+        }
+        told.extend(gone.iter().cloned());
+        Some(Refused::for_gone(
+            &gone,
+            &sentences(working, catalogue, zone),
+        ))
     }
 
     /// Why a change is not made that puts a step into the workflow once more, unless

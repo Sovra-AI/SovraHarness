@@ -724,7 +724,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     }
 
     // A step that is gone because it was left out: content of a workflow like the rest,
-    // and the way back when nobody asked for that.
+    // and the person hears of it.
     builder.answer_edits_with(BuilderAnswer::Applied {
         view: seen(&[say("hello", "Hello")]),
         widened: Vec::new(),
@@ -735,8 +735,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     assert_eq!(fewer["quoted"]["taken_out"], json!(["2. Wait 5 minutes."]));
     let next = fewer["next"].as_str().unwrap();
     assert!(
-        next.contains("put them back now with one more call")
-            && next.contains("Then tell the person"),
+        next.contains("no longer in the workflow. Name them, and tell the person"),
         "{next}"
     );
     assert!(widened["quoted"].get("taken_out").is_none());

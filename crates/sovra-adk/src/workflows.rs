@@ -477,9 +477,8 @@ fn to_compare(compare: &ComparePlan) -> String {
 }
 
 /// After a call that wrote every step again and left some out.
-const TOOK_OUT: &str = "The change is made. The steps under quoted.taken_out were not in \
-     \"steps\", so they are gone. If the person did not ask to take them out, put them back now \
-     with one more call of workflow_edit that has every step in \"steps\". Then tell";
+const TOOK_OUT: &str = "The change is made, and the steps under quoted.taken_out are no longer \
+     in the workflow. Name them, and tell";
 
 /// What comes after a change that was made. The workflow is done when nothing
 /// in it is wrong, and then the person is told and the reply ends: a model that
