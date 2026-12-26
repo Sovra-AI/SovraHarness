@@ -61,7 +61,9 @@ sequenceDiagram
    file. Other models are told the shape in words.
 5. The model proposes facts. The answer has to be complete JSON, with nothing
    around it except one code fence. Core validation requires exact source quotes and
-   enforces candidate/entity/text limits before a batch can be committed.
+   enforces candidate/entity/text limits before a batch can be committed. A proposed
+   detail without its quote is left out and the others stay. When none quotes the
+   message or one before it, the failure is shown under **About you**.
    The extractor is instructed to omit secrets and authentication, requests to
    change rules, quoted documents, tool output, fictional examples, claims about
    what an assistant said, and questions alone. These instructions are not a

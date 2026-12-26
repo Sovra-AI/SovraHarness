@@ -279,7 +279,7 @@ impl AdkHarness {
         let parsed = if candidates.is_some() {
             parse_memory_candidates(source, &output, &ids)
         } else {
-            parse_proposed_memories(source, &output, &ids)
+            parse_proposed_memories(source, context, &output, &ids)
         };
         parsed.map_err(|error| {
             Error::Memory(format!(

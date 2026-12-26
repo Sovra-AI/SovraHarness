@@ -14,5 +14,8 @@
   information were sent along as evidence, and a small AI could repeat an old wrong answer.
 - **One detail quoted wrongly no longer loses the others.** Sovra leaves out only the
   detail whose words are not in your message. If none of them are, it still tells you.
+- **A message with nothing to remember no longer shows an error.** A small AI could
+  answer with details from the messages before it. Sovra asked three times and then
+  showed a fault under **About you**.
 - **A chosen AI follows what its service says about it.** New abilities or a larger
   memory counted only after Sovra was opened again.

@@ -369,25 +369,37 @@ pub fn parse_memory_candidates(
 /// As [`parse_memory_candidates`], for details proposed for the first time: one that does
 /// not quote the message is left out and the others stay. Seen live: a small AI closed a
 /// quote with a full stop where the message had a comma, and every detail in the message was
-/// asked for three times and lost. When none of them quotes the message it is an error, so the
-/// person sees that nothing was saved.
+/// asked for three times and lost.
+///
+/// `earlier` is what the AI was shown to understand the message. A detail that quotes one of
+/// those belongs to it, and that message is checked by itself, so there is nothing to report.
+/// When all that is left quotes nothing anyone wrote it is an error, and the person sees that
+/// nothing was saved.
 pub fn parse_proposed_memories(
     source: &Episode,
+    earlier: &[Episode],
     output: &str,
     known: &[FactId],
 ) -> Result<Vec<MemoryCandidate>, MemoryError> {
-    let proposed = parse_output(output)?;
-    let mut kept = proposed.clone();
-    kept.retain_mut(|candidate| {
-        if !source.content.contains(&candidate.evidence) {
+    let quotes = |text: &str, evidence: &str| !evidence.is_empty() && text.contains(evidence);
+    let (mut kept, mut unsupported) = (Vec::new(), Vec::new());
+    for mut candidate in parse_output(output)? {
+        if !quotes(&source.content, &candidate.evidence) {
             candidate.evidence = candidate
                 .evidence
                 .trim_matches(|end: char| end.is_whitespace() || end.is_ascii_punctuation())
                 .into();
         }
-        !candidate.evidence.is_empty() && source.content.contains(&candidate.evidence)
-    });
-    let memories = if kept.is_empty() { proposed } else { kept };
+        if quotes(&source.content, &candidate.evidence) {
+            kept.push(candidate);
+        } else if !earlier
+            .iter()
+            .any(|message| quotes(&message.content, &candidate.evidence))
+        {
+            unsupported.push(candidate);
+        }
+    }
+    let memories = if kept.is_empty() { unsupported } else { kept };
     checked(source, memories, known)
 }
 
@@ -595,7 +607,7 @@ mod output_tests {
             "Ana lives in Rome",
             "...",
         ]);
-        let kept = parse_proposed_memories(&source, &output, &[]).unwrap();
+        let kept = parse_proposed_memories(&source, &[], &output, &[]).unwrap();
         assert_eq!(
             kept.iter()
                 .map(|memory| memory.evidence.as_str())
@@ -604,14 +616,28 @@ mod output_tests {
         );
         assert!(kept.iter().all(|memory| memory.validate(&source).is_ok()));
         assert_eq!(
-            parse_proposed_memories(&source, &proposed(&[]), &[]).unwrap(),
+            parse_proposed_memories(&source, &[], &proposed(&[]), &[]).unwrap(),
             Vec::new()
         );
         // With nothing left to keep, the person is told instead of the detail going quietly.
-        assert!(parse_proposed_memories(&source, &proposed(&["Ana lives in Rome"]), &[]).is_err());
+        assert!(
+            parse_proposed_memories(&source, &[], &proposed(&["Ana lives in Rome"]), &[]).is_err()
+        );
+        // One that quotes what was said before belongs to that message.
+        let before = Episode {
+            content: "Ana lives in Rome with Tom.".into(),
+            ..source.clone()
+        };
+        let repeated = proposed(&["Ana lives in Rome."]);
+        assert_eq!(
+            parse_proposed_memories(&source, &[before.clone()], &repeated, &[]).unwrap(),
+            Vec::new()
+        );
+        let invented = proposed(&["Ana lives in Rome", "Tom is a pilot"]);
+        assert!(parse_proposed_memories(&source, &[before], &invented, &[]).is_err());
         // Choosing between details already found stays all or nothing.
         assert!(parse_memory_candidates(&source, &output, &[]).is_err());
-        assert!(parse_proposed_memories(&source, "Nothing to add.", &[]).is_err());
+        assert!(parse_proposed_memories(&source, &[], "Nothing to add.", &[]).is_err());
     }
 
     #[test]
