@@ -27,13 +27,14 @@ use sovra_core::skills::{SkillAction, SkillKind, WORKFLOW_EXAMPLE};
 use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
-use sovra_core::workflows::{RunId, WorkflowId};
+use sovra_core::workflows::RunId;
 use sovra_core::{AgUiWidget, Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{PendingDelete, Shell};
 use crate::side_pane::SidePane;
+use crate::workflow_panel::builds::Builds;
 use crate::workflow_panel::pane::Seen;
 use crate::workflow_panel::pane::running::RESUMED;
 use crate::workflow_panel::parts::{self, Tone};
@@ -73,6 +74,8 @@ pub(crate) struct WorkflowsPage {
     /// Why the list could not be read.
     list_problem: Option<String>,
     for_cards: ListForCards,
+    /// What Sovra's helper builds, and in which chats the pane shows it.
+    pub(crate) builds: Builds,
     /// Something that happened to a workflow, said once at the top of the list.
     notice: Option<String>,
     /// **Stop everything** or **Let workflows run again** was pressed here
@@ -107,6 +110,7 @@ impl WorkflowsPage {
             create_problem: None,
             list_problem: None,
             for_cards: ListForCards::NotAsked,
+            builds: Builds::default(),
             notice: None,
             asked_of_all: false,
             resumed: false,
@@ -125,6 +129,7 @@ impl WorkflowsPage {
         self.create_problem = None;
         self.list_problem = None;
         self.for_cards = ListForCards::NotAsked;
+        self.builds.clear();
         self.notice = None;
         self.asked_of_all = false;
         self.resumed = false;
@@ -278,49 +283,36 @@ impl Shell {
     }
 
     /// Takes in where a plan stands, after the state has folded it into the
-    /// plan's card.
+    /// plan's card. From **Build it** on the pane shows how it is built, in the
+    /// chat it was asked for in and in no other.
     pub(crate) fn workflow_plan_event(&mut self, event: &PlanEvent, cx: &mut Context<Self>) {
         self.plan_heard(&event.plan, &event.standing);
-        if let PlanStanding::Built { workflow, reply } = &event.standing {
-            // It opens as the helper starts to fill it in, and not again when
-            // that is over: the person may have closed it meanwhile.
-            let going = *reply == BuildReply::Going;
-            if going {
-                self.show_draft(&event.session_id, workflow, cx);
+        let session = &event.session_id;
+        match &event.standing {
+            PlanStanding::Approved => {
+                self.workflows.builds.begin(session, &event.plan);
+                if self.state.session_id == *session {
+                    // The person has just asked for it, so it comes in front of
+                    // another pane. Beside the chat the keyboard stays there.
+                    self.side.bring(SidePane::Workflow);
+                }
             }
-            let desk = &self.state.workflow_desk;
-            self.workflow_pane.update(cx, |pane, cx| {
-                pane.building_heard(workflow, going, desk, cx);
-            });
+            PlanStanding::Built { workflow, reply } => {
+                let going = *reply == BuildReply::Going;
+                self.workflows
+                    .builds
+                    .made(session, &event.plan, workflow, going);
+                let desk = &self.state.workflow_desk;
+                self.workflow_pane.update(cx, |pane, cx| {
+                    pane.building_heard(workflow, going, desk, cx);
+                });
+            }
+            PlanStanding::Waiting => {}
+            PlanStanding::Declined | PlanStanding::Replaced | PlanStanding::Forgotten => {
+                self.workflows.builds.dropped(&event.plan);
+            }
         }
-    }
-
-    /// Puts the draft the helper has just made beside the chat it was asked for
-    /// in, so the person watches it fill in.
-    ///
-    /// Nobody is moved by it. No page or chat is changed, and the keyboard
-    /// stays where it is. For a person who is in another chat it waits beside
-    /// the one it belongs to, unless they have a workflow open already. Where a
-    /// pane would cover the chat it does not open by itself, because the
-    /// helper may be asking something there: the plan's card opens it.
-    fn show_draft(&mut self, session: &str, workflow: &WorkflowId, cx: &mut Context<Self>) {
-        let here = self.state.session_id == session;
-        if !self.side.docked() || (!here && self.workflow_pane.read(cx).shows()) {
-            return;
-        }
-        // Opened by itself: it takes its turn behind a pane the person opened.
-        self.side.open(SidePane::Workflow);
-        let sent = send(
-            DeskCommand::Open {
-                id: workflow.clone(),
-            },
-            cx,
-        );
-        let zone = self.state.local_zone_or_utc();
-        let desk = &self.state.workflow_desk;
-        let (id, beside) = (workflow.clone(), session.to_owned());
-        self.workflow_pane
-            .update(cx, |pane, cx| pane.show(id, beside, sent, desk, &zone, cx));
+        self.follow_builds(cx);
         cx.notify();
     }
 
@@ -527,8 +519,11 @@ impl Shell {
         let desk = &self.state.workflow_desk;
         // Read before the pane takes the event in: a pane that is gone no
         // longer says where it was.
-        let showing = self.state.active_tab == NavTab::Chat
-            && self.workflow_pane.read(cx).beside() == self.state.session_id;
+        let beside = self.workflow_pane.read(cx).beside().to_owned();
+        let showing = self.state.active_tab == NavTab::Chat && beside == self.state.session_id;
+        if let DeskEvent::Deleted { id } = event {
+            self.workflows.builds.gone(id);
+        }
         let seen = self
             .workflow_pane
             .update(cx, |pane, cx| pane.desk_event(event, desk, &zone, cx));
@@ -537,6 +532,7 @@ impl Shell {
             // person is taken to the list, which says what happened.
             self.state.workflow_desk.close();
             self.side.close(SidePane::Workflow);
+            self.workflows.builds.forget(&beside);
             self.workflows.notice = Some(if title.is_empty() {
                 "That workflow was deleted.".to_owned()
             } else {

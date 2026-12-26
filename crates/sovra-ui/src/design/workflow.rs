@@ -75,6 +75,12 @@ pub struct WorkflowTokens {
     /// too short for that and its header scrolls as one, so the picture is
     /// never squeezed to a strip.
     pub pane_picture_min_height: Rems,
+    /// The least height the picture keeps while a workflow is being built: a
+    /// box and a little air. The pane has nothing else to give room to then.
+    pub build_picture_min_height: Rems,
+    /// The widest a workflow is beside the chat. On a very wide screen the
+    /// rest is the chat's.
+    pub pane_max_width: Rems,
     /// How wide the step editor is where it sits beside the picture or the
     /// list.
     pub pane_editor_width: Rems,
@@ -167,6 +173,8 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid_min_step: rem(20.),
         reading_width: rem(320.),
         pane_picture_min_height: rem(320.),
+        build_picture_min_height: rem(144.),
+        pane_max_width: rem(1280.),
         pane_editor_width: rem(416.),
         pane_list_max_height: rem(192.),
         backdrop: if dark {

@@ -1234,11 +1234,18 @@ fn the_pane_fits_and_every_control_is_reached_by_keyboard_at_every_size(cx: &mut
                 );
                 let slot = window.find("side-pane").bounds();
                 if width >= 2560. {
-                    // Large or wider: half the room, with the chat beside it.
+                    // The chat beside it keeps the width it reads well at, and
+                    // the workflow has the rest, up to the width of a page.
                     let sidebar = window.find("sovra-sidebar").bounds();
-                    let half = (body.size.width - sidebar.size.width) / 2.;
+                    let layout = design::tokens(cx).layout;
+                    let reads = layout.reading_width.to_pixels(window.rem_size());
+                    let most = design::tokens(cx)
+                        .workflow
+                        .pane_max_width
+                        .to_pixels(window.rem_size());
+                    let rest = (body.size.width - sidebar.size.width - reads).min(most);
                     assert!(
-                        (slot.size.width - half).abs() <= px(1.),
+                        (slot.size.width - rest).abs() <= px(1.),
                         "the workflow does not share the room at {where_}: {slot:?}"
                     );
                     assert!(
@@ -1776,16 +1783,11 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         desk.open(cx, &model);
         let seen = model.view().hash;
         desk.with(cx, |window, cx| {
-            // It is said beside the switch, in a sentence, before anything is pressed.
-            reveal(window, "workflow-pane", "workflow-helper-built", cx);
-            assert_eq!(
-                label(window, "workflow-helper-built"),
-                format!("Worth knowing: {SAYS}"),
-                "{where_}"
-            );
-            press(window, "workflow-on", cx);
+            // One button for what is next, and no switch beside it.
+            assert!(!there(window, "workflow-on"), "{where_}");
+            press(window, "workflow-turn-on", cx);
         });
-        assert_eq!(desk.sent(), [], "the switch asks first at {where_}");
+        assert_eq!(desk.sent(), [], "the button asks first at {where_}");
         desk.with(cx, |window, cx| {
             let sheet = window.find("workflow-first-sheet");
             assert_eq!(
@@ -1818,7 +1820,7 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         assert_eq!(desk.sent(), [], "Not now turns nothing on at {where_}");
         desk.with(cx, |window, cx| {
             assert!(!there(window, "workflow-first-sheet"), "{where_}");
-            press(window, "workflow-on", cx);
+            press(window, "workflow-turn-on", cx);
         });
         desk.with(cx, |window, cx| press(window, "workflow-first-yes", cx));
         assert_eq!(
@@ -2264,7 +2266,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
         .record
         .note_change(Proposer::Helper, &PersonAt::ThisComputer);
     desk.open(cx, &model);
-    desk.with(cx, |window, cx| press(window, "workflow-on", cx));
+    desk.with(cx, |window, cx| press(window, "workflow-turn-on", cx));
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-first-sheet"));
     });
@@ -2276,7 +2278,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
         assert!(!there(window, "workflow-first-sheet"));
         assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
         // Looked at again, it is turned on.
-        press(window, "workflow-on", cx);
+        press(window, "workflow-turn-on", cx);
     });
     desk.with(cx, |window, cx| {
         assert!(!there(window, "workflow-problem"));

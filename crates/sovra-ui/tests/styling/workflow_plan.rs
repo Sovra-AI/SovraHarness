@@ -34,14 +34,14 @@ use sovra_ui::{Shell, design};
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
 const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
 const CHAT: &str = "chat-scroll-area";
-const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
+pub(super) const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
 /// Text that would like to be more than text.
 const HOSTILE: &str =
     "**Bold** [a link](https://example.com) <b>tag</b> `code` right\u{202E}left \u{200B}end";
 
-struct Desk {
-    window: gpui_kit::WindowHandle<Root>,
-    shell: Entity<Shell>,
+pub(super) struct Desk {
+    pub(super) window: gpui_kit::WindowHandle<Root>,
+    pub(super) shell: Entity<Shell>,
     commands: async_channel::Receiver<Command>,
     events: async_channel::Sender<Event>,
 }
@@ -52,13 +52,17 @@ fn settle(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn frames(window: &mut Window, cx: &mut App) {
+pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);
     }
 }
 
-fn desk(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16), mode: ThemeMode) -> Desk {
+pub(super) fn desk(
+    cx: &mut TestAppContext,
+    (width, height, scale): (f32, f32, u16),
+    mode: ThemeMode,
+) -> Desk {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| {
         sovra_ui::init(client, cx);
@@ -88,7 +92,11 @@ fn desk(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16), mode: 
 }
 
 impl Desk {
-    fn with<R>(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+    pub(super) fn with<R>(
+        &self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
         let result = cx
             .update_window(self.window.into(), |_, window, cx| {
                 frames(window, cx);
@@ -101,13 +109,13 @@ impl Desk {
         result
     }
 
-    fn tell(&self, cx: &mut TestAppContext, event: Event) {
+    pub(super) fn tell(&self, cx: &mut TestAppContext, event: Event) {
         self.events.send_blocking(event).unwrap();
         settle(cx);
         self.with(cx, |_, _| ());
     }
 
-    fn sent(&self) -> Vec<Command> {
+    pub(super) fn sent(&self) -> Vec<Command> {
         std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
     }
 
@@ -122,17 +130,17 @@ impl Desk {
             .collect()
     }
 
-    fn session(&self, cx: &mut TestAppContext) -> String {
+    pub(super) fn session(&self, cx: &mut TestAppContext) -> String {
         let shell = self.shell.clone();
         cx.update(|cx| shell.read(cx).workspace().session_id.clone())
     }
 
-    fn tab(&self, cx: &mut TestAppContext) -> NavTab {
+    pub(super) fn tab(&self, cx: &mut TestAppContext) -> NavTab {
         let shell = self.shell.clone();
         cx.update(|cx| shell.read(cx).workspace().active_tab)
     }
 
-    fn stands(&self, cx: &mut TestAppContext, plan: &str, standing: PlanStanding) {
+    pub(super) fn stands(&self, cx: &mut TestAppContext, plan: &str, standing: PlanStanding) {
         let assumptions = (standing == PlanStanding::Approved).then(|| vec!["As left".to_owned()]);
         let session_id = self.session(cx);
         self.tell(
@@ -147,7 +155,13 @@ impl Desk {
     }
 
     /// The helper shows a plan and ends its reply.
-    fn shows(&self, cx: &mut TestAppContext, plan: &str, lines: &[&str], assumptions: &[&str]) {
+    pub(super) fn shows(
+        &self,
+        cx: &mut TestAppContext,
+        plan: &str,
+        lines: &[&str],
+        assumptions: &[&str],
+    ) {
         let session_id = self.session(cx);
         self.stands(cx, plan, PlanStanding::Waiting);
         self.tell(
@@ -161,7 +175,7 @@ impl Desk {
         let _ = self.sent();
     }
 
-    fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+    pub(super) fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
         let id = id.into();
         self.with(cx, |window, cx| {
             reveal(window, id.clone(), cx);
@@ -178,7 +192,7 @@ fn card(plan: &str, lines: &[&str], assumptions: &[&str]) -> PlanCard {
     )
 }
 
-const LINES: [&str; 3] = [
+pub(super) const LINES: [&str; 3] = [
     "Every weekday at nine, look in your invoices folder",
     "Count the files in it",
     "Tell you how many there are",
@@ -190,15 +204,15 @@ fn part(name: &str, at: usize) -> ElementId {
     ElementId::Name(format!("workflow-plan-{name}-0-{at}").into())
 }
 
-fn whole(name: &'static str) -> ElementId {
+pub(super) fn whole(name: &'static str) -> ElementId {
     (name, 0usize).into()
 }
 
-fn there(window: &Window, id: impl Into<ElementId>) -> bool {
+pub(super) fn there(window: &Window, id: impl Into<ElementId>) -> bool {
     window.try_find(id).is_some()
 }
 
-fn label(window: &Window, id: impl Into<ElementId>) -> String {
+pub(super) fn label(window: &Window, id: impl Into<ElementId>) -> String {
     window.find(id).label().unwrap_or_default().to_owned()
 }
 
@@ -211,7 +225,7 @@ fn message_box(window: &Window) -> String {
 }
 
 /// Scrolls the conversation until the part is inside it.
-fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     for _ in 0..80 {
         window.render_frame(cx);
@@ -387,6 +401,7 @@ fn what_a_card_offers_afterwards_is_in_sight_when_the_tab_key_comes_to_it(cx: &m
         desk.stands(cx, "a", PlanStanding::Approved);
         let session_id = desk.session(cx);
         desk.helper_builds(cx, &session_id, "a", "w1");
+        desk.with(cx, |window, cx| window.click("workflow-close", cx));
         desk.tell(cx, listed(false, Some(1)));
         desk.stands(cx, "a", made(BuildReply::BrokeOff));
         desk.tell(
@@ -907,7 +922,11 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
         assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
         assert_eq!(label(window, whole("workflow-plan-standing")), BUILDING);
     });
-    // The card opens the workflow like any other: in its own chat.
+    // While it is being built the card leads to the pane, in this chat.
+    desk.click(cx, whole("workflow-plan-watch"));
+    assert_eq!(desk.session(cx), here, "the same chat");
+    // When it is done the card opens the workflow like any other: in its own chat.
+    desk.stands(cx, "a", made(BuildReply::Ended));
     desk.click(cx, whole("workflow-plan-open"));
     assert_eq!(desk.session(cx), workflow_chat_id(&one));
 
@@ -958,21 +977,20 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
     );
     assert_eq!(busy.session(cx), mine);
 
-    // Where a pane would cover the chat, the chat stays in view, and the card
-    // has the way to open it.
+    // In a small window it opens too, over the chat, with the way back to it.
     let small = self::desk(cx, (640., 420., 100), ThemeMode::Dark);
     small.shows(cx, "a", &LINES, &[]);
     small.stands(cx, "a", PlanStanding::Approved);
     let here = small.session(cx);
     small.helper_builds(cx, &here, "a", "w1");
-    assert_eq!(small.opened(), []);
+    assert_eq!(small.opened(), [one]);
+    small.with(cx, |window, cx| {
+        assert!(window.find("workflow-pane").visible());
+        window.click("workflow-close", cx);
+    });
     small.with(cx, |window, _| {
         assert!(!there(window, "workflow-pane"));
-    });
-    small.click(cx, whole("workflow-plan-open"));
-    assert_eq!(small.opened(), [one]);
-    small.with(cx, |window, _| {
-        assert!(window.find("workflow-pane").visible());
+        assert!(there(window, whole("workflow-plan")));
     });
 }
 
@@ -1008,6 +1026,8 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
         desk.stands(cx, "a", PlanStanding::Approved);
         let here = desk.session(cx);
         desk.helper_builds(cx, &here, "a", "w1");
+        // The card is what is read here, and the pane may lie over it.
+        desk.with(cx, |window, cx| window.click("workflow-close", cx));
         let says = |cx: &mut TestAppContext, on: bool, steps: Option<usize>| {
             desk.tell(cx, listed(on, steps));
             desk.with(cx, |window, cx| {
@@ -1026,7 +1046,8 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
         assert_eq!(says(cx, false, Some(2)), BUILDING, "{where_}");
         desk.with(cx, |window, _| {
             assert!(!there(window, whole("workflow-plan-carry-on")), "{where_}");
-            assert!(there(window, whole("workflow-plan-open")), "{where_}");
+            assert!(!there(window, whole("workflow-plan-open")), "{where_}");
+            assert!(there(window, whole("workflow-plan-watch")), "{where_}");
         });
 
         desk.stands(cx, "a", made(BuildReply::Ended));
@@ -1038,6 +1059,8 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
         );
         desk.with(cx, |window, _| {
             assert!(!there(window, whole("workflow-plan-carry-on")), "{where_}");
+            assert!(there(window, whole("workflow-plan-open")), "{where_}");
+            assert!(!there(window, whole("workflow-plan-watch")), "{where_}");
         });
         assert_eq!(
             says(cx, true, Some(1)),
@@ -1083,6 +1106,7 @@ fn a_build_that_broke_off_says_so_and_can_be_gone_on_with(cx: &mut TestAppContex
     desk.stands(cx, "a", PlanStanding::Approved);
     let here = desk.session(cx);
     desk.helper_builds(cx, &here, "a", "w1");
+    desk.with(cx, |window, cx| window.click("workflow-close", cx));
     desk.tell(cx, listed(false, Some(1)));
     desk.stands(cx, "a", made(BuildReply::BrokeOff));
     desk.tell(

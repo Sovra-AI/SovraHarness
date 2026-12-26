@@ -15,6 +15,8 @@
 //!   what is wrong with one ([`parse_edits`]);
 //! - what a workflow can be built from, written out from the catalogue and
 //!   the types themselves so it cannot drift from the code ([`guide`]);
+//! - what the pane beside the chat shows while the helper builds, and the one
+//!   thing it says first afterwards ([`watching()`], [`first_look`]);
 //! - a workflow as the helper reads it: sentences, saved form, blanks and
 //!   findings, cut to a size a model's context can take ([`reading`]).
 //!
@@ -39,6 +41,7 @@ mod guide;
 mod parse;
 mod plan;
 mod reading;
+mod watching;
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +55,10 @@ pub use plan::{
     within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
+pub use watching::{
+    BUILDING_TITLE, BuildView, Building, ChatNow, FirstLook, FirstThing, QUIET_AFTER_SECONDS,
+    ToChoose, Watched, chat_now, first_look, to_choose, watching,
+};
 
 // ---------------------------------------------------------------------------
 // Bounds

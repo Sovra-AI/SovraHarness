@@ -25,11 +25,11 @@ use gpui_kit::{Animation, App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
-pub(crate) use responsive::sidebar_height_probe;
 pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
+pub(crate) use responsive::{has_room_beside_a_whole_chat, low_pane_probe, sidebar_height_probe};
 pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
     mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,

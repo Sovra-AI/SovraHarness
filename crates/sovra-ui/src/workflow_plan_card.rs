@@ -10,6 +10,9 @@
 //! The lines and the assumptions were written by a model. They are drawn as
 //! plain text through [`parts::words`], which marks what does not show, each in
 //! a line of its own, and never inside a sentence or a button of Sovra's.
+//!
+//! The pane that shows the building asks this file where the plan stands
+//! ([`face_of`], [`can_carry_on`]), so that the card and the pane say the same.
 
 use std::rc::Rc;
 
@@ -26,7 +29,7 @@ use sovra_core::workflow_builder::{
     ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, PlanCard, PlanCommand, PlanFace,
     PlanId, PlanStanding, within_bounds,
 };
-use sovra_core::{Command, WorkspaceState};
+use sovra_core::{AgUiWidget, Command, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::chat_view::ChatPresentation;
@@ -293,6 +296,13 @@ impl Shell {
         self.answer_plan(card, command, place, window, cx);
     }
 
+    /// **Carry on**, here and in the pane beside the chat.
+    pub(crate) fn carry_on_building(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The plan is Sovra's own helper's to build.
+        self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
+        self.send_prompt_text(BUILD_IT, window, cx);
+    }
+
     /// **Change the plan**: a start in the message box for the person to
     /// finish. What they were writing there stays, after it. The plan waits
     /// until the helper shows a new one.
@@ -359,6 +369,39 @@ fn id(name: &str, place: Place, at: usize) -> ElementId {
     ElementId::Name(format!("workflow-plan-{name}-{}-{at}", place.widget).into())
 }
 
+/// Whether the chat on screen has an answer on its way, or one to come.
+pub(crate) fn working(state: &WorkspaceState) -> bool {
+    state.is_generating || !state.queued_prompts.is_empty()
+}
+
+/// What `card`, in the chat on screen, says now.
+pub(crate) fn face_of(state: &WorkspaceState, card: &PlanCard) -> PlanFace {
+    state.workflow_plans.face(card, working(state))
+}
+
+/// The card of `plan` in the chat on screen.
+pub(crate) fn card_of<'a>(state: &'a WorkspaceState, plan: &PlanId) -> Option<&'a PlanCard> {
+    state
+        .messages
+        .iter()
+        .rev()
+        .flat_map(|message| &message.widgets)
+        .find_map(|widget| match widget {
+            AgUiWidget::WorkflowPlan(card) if card.plan == *plan => Some(card),
+            _ => None,
+        })
+}
+
+/// Whether the helper can be sent on. What was made can be gone on with only
+/// while it is there.
+pub(crate) fn can_carry_on(face: &PlanFace, state: &WorkspaceState) -> bool {
+    let made = face.workflow().filter(|_| !gone(face, state));
+    let steps = made
+        .and_then(|made| state.workflow_desk.row(made))
+        .and_then(|row| row.steps);
+    face.can_carry_on(steps) && (made.is_some() || face.workflow().is_none())
+}
+
 /// The card as the chat draws it.
 pub(crate) fn render(
     card: &PlanCard,
@@ -368,8 +411,7 @@ pub(crate) fn render(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
-    let working = state.is_generating || !state.queued_prompts.is_empty();
-    let face = state.workflow_plans.face(card, working);
+    let face = face_of(state, card);
     let card = Rc::new(card.clone());
     let edits = chat.plan_edits.get(&card.plan);
     let waiting = face == PlanFace::Waiting;
@@ -581,11 +623,25 @@ fn actions(
         return Some(row.into_any_element());
     }
     let made = face.workflow().filter(|_| !gone(face, state));
-    let steps = made
-        .and_then(|made| state.workflow_desk.row(made))
-        .and_then(|row| row.steps);
-    // What was made can be gone on with only while it is there.
-    let carry_on = face.can_carry_on(steps) && (made.is_some() || face.workflow().is_none());
+    if let PlanFace::Building { workflow } = face {
+        // Beside this chat, and with the plan as long as there is no step.
+        let (plan, workflow) = (card.plan.clone(), workflow.clone());
+        return Some(
+            row.child(
+                design::button(
+                    ("workflow-plan-watch", place.widget),
+                    "Show it being built",
+                    cx,
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.show_build(&plan, workflow.as_ref(), cx);
+                }))
+                .map(design::in_sight),
+            )
+            .into_any_element(),
+        );
+    }
+    let carry_on = can_carry_on(face, state);
     let again = face.can_ask_again();
     if !carry_on && made.is_none() && !again {
         return None;
@@ -597,11 +653,7 @@ fn actions(
                 design::primary_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
                     .accessibility_label("Carry on building this workflow")
                     .on_click(cx.listener(|shell, _, window, cx| {
-                        // The plan is Sovra's own helper's to build.
-                        shell
-                            .state
-                            .set_room(sovra_core::teams::TeamRoom::ordinary());
-                        shell.send_prompt_text(BUILD_IT, window, cx);
+                        shell.carry_on_building(window, cx);
                         shell.return_to_message_box(window, cx);
                     }))
                     .map(design::in_sight),

@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
 use sovra_core::workflows::{
@@ -255,6 +255,17 @@ impl WorkflowPane {
         card.into_any_element()
     }
 
+    /// Opens the part of the pane something is put right in.
+    pub(super) fn put_right(&mut self, fix: Fix, window: &mut Window, cx: &mut Context<Self>) {
+        match fix {
+            Fix::Open(subject) => self.go_to(subject, cx),
+            Fix::Rename => {
+                self.sheet = Sheet::None;
+                self.begin_rename(window, cx);
+            }
+        }
+    }
+
     /// The buttons under a finding that open the parts it can be put right in.
     /// The first of them stands out when it is what the workflow needs next.
     pub(super) fn ways_to_fix(
@@ -279,12 +290,8 @@ impl WorkflowPane {
                     let words = fix.words(definition);
                     wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
                         .when(stands_out && at == 0, ButtonVariants::primary)
-                        .on_click(cx.listener(move |pane, _, window, cx| match fix.clone() {
-                            Fix::Open(subject) => pane.go_to(subject, cx),
-                            Fix::Rename => {
-                                pane.sheet = Sheet::None;
-                                pane.begin_rename(window, cx);
-                            }
+                        .on_click(cx.listener(move |pane, _, window, cx| {
+                            pane.put_right(fix.clone(), window, cx);
                         }))
                         .map(design::in_sight)
                 }))

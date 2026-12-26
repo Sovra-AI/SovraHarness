@@ -2057,9 +2057,12 @@ fn a_workflow_without_steps_is_no_fault_while_it_is_being_built(cx: &mut TestApp
     stands(cx, BuildReply::Going);
     desk.with(cx, |window, _| {
         assert_eq!(
-            label(window, "workflow-status"),
-            "Sovra's helper is building this now"
+            label(window, "workflow-build-says"),
+            "Sovra's helper is building it."
         );
+        // Beside another chat than the one it is built in, that one's Stop is
+        // not here.
+        assert!(!there(window, "workflow-build-stop"));
     });
     assert_eq!(faults(cx), [""; 0], "it is being built");
     for ended in [BuildReply::BrokeOff, BuildReply::Ended] {

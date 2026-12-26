@@ -1,6 +1,7 @@
 //! One box of the picture: its edge, its words at the detail its room holds,
 //! its marks and what the step is doing.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -9,7 +10,7 @@ use gpui_kit::{
     Pixels, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div, relative,
 };
-use sovra_core::workflows::Mark;
+use sovra_core::workflows::{Came, FLOW_BOX_WIDTH, Mark};
 
 use super::state::{Tone, kind_icon, mark_icon};
 use super::{FlowCanvas, Mode, StepState};
@@ -138,6 +139,7 @@ impl FlowCanvas {
         let selected = one.step.is_some() && one.step == self.selected;
         let on_cursor = self.cursor == Some(at) && focused && self.mode == Mode::Idle;
         let strong = selected || on_cursor || look == Look::Carried;
+        let came = self.came(at);
         let described = self.described(at);
         let secondary = t.text_secondary;
         let ring = cx.theme().ring;
@@ -158,11 +160,13 @@ impl FlowCanvas {
         let mark_rows = if s.reduced {
             0
         } else {
-            match one.marks.len() {
-                0 => 0,
-                1 | 2 => 1,
-                _ => 2,
-            }
+            // Two marks fit beside each other in a box of the usual width.
+            let beside = if one.rect.width < FLOW_BOX_WIDTH {
+                1
+            } else {
+                2
+            };
+            one.marks.len().div_ceil(beside).min(2)
         };
         let sentence_rows = room.saturating_sub(1 + mark_rows).min(3);
 
@@ -213,6 +217,9 @@ impl FlowCanvas {
                     .flex_shrink_0()
                     .text_color(mark_ink(*mark, cx)),
             );
+        }
+        if let Some(came) = came {
+            head = head.child(came_tag(at, came, s, cx));
         }
         if let Some(state) = state {
             let ink = tone_ink(state.tone(), cx);
@@ -269,6 +276,8 @@ impl FlowCanvas {
             .map(|one| {
                 if strong {
                     one.border_2().border_color(ring)
+                } else if came.is_some() {
+                    one.border_2().border_color(cx.theme().link)
                 } else {
                     one.border_1().border_color(w.box_border)
                 }
@@ -345,6 +354,33 @@ impl FlowCanvas {
                 .into_any_element(),
         }
     }
+}
+
+/// "New" on the step the last change was about, with an icon beside it. The
+/// thicker edge of the box is the same sign for somebody who glances at it.
+fn came_tag(at: usize, came: Came, s: Sizes, cx: &App) -> AnyElement {
+    h_flex()
+        .id(("workflow-flow-came", at))
+        .test_support()
+        .role(Role::Label)
+        .aria_label(came.words())
+        .flex_shrink_0()
+        .items_center()
+        .gap(s.gap.max(s.hair))
+        .text_color(cx.theme().link)
+        .child(
+            Icon::new(IconName::Sparkles)
+                .size(s.icon)
+                .flex_shrink_0()
+                .text_color(cx.theme().link),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(came.words()),
+        )
+        .into_any_element()
 }
 
 /// The edge that slides along the top of a running step. With reduced motion

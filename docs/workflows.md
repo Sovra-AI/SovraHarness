@@ -99,8 +99,9 @@ the workflow in a pane beside it.
   open the workflow from the Workflows page, and it is beside the chat again.
 - If you deleted the workflow's chat, the workflow opens beside the chat you
   are in.
-- In a wide window the pane takes half the room. **Full size** makes it cover
-  the chat, and **Show the chat** puts it back. **Close** puts it away.
+- In a wide window the pane takes half the room. On a very wide screen the chat
+  keeps the width it reads well at, and the pane takes more. **Full size** makes it
+  cover the chat, and **Show the chat** puts it back. **Close** puts it away.
 - In a smaller window the pane covers the chat, and **Back to chat** puts it
   away.
 
@@ -123,7 +124,9 @@ comes back when you close it.
 The workflow's name is at the top. Press it to rename the workflow: type the
 new name and press Enter or **Save**. Escape leaves the name as it was.
 
-Under the name one line says where the workflow stands:
+Under the name one line says where the workflow stands. Until a workflow that
+Sovra's helper made has been turned on, it is a sentence with what to do next
+([Watch it being built](#watch-it-being-built)). For every other workflow it is:
 
 | The line | Means |
 | --- | --- |
@@ -159,10 +162,10 @@ A try that ends because nobody answered its question, or because you said no or
 stopped it, has nothing wrong with it. It did not show the rest, so it says:
 "Try it again and answer, to see the rest."
 
-When Sovra's helper built any part of a workflow that has never been on, the
-pane says so under the switch: "Sovra's helper built parts of this. Read what
-it can do before you turn it on." Pressing the switch then shows everything
-the workflow can do and asks once: **Turn it on** or **Not now**.
+When Sovra's helper built any part of a workflow that has never been on,
+**Turn on** first shows everything the workflow can do, and says "Sovra's helper
+built parts of this. Read what it can do before you turn it on." It asks once:
+**Turn it on** or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
 Turning one on does not start it: press [**Run**](#run-it), or wait for its
@@ -628,9 +631,9 @@ keeps your workflow as a version, so you can bring it back. The version says
 "Kept before Sovra's helper changed it."
 
 While a workflow has never been on, the helper's changes are made at once,
-because nothing is in use yet. The pane then says "Sovra's helper built parts
-of this. Read what it can do before you turn it on." Turning such a workflow
-on shows what it can do first and asks: **Turn it on** or **Not now**.
+because nothing is in use yet. Turning such a workflow on shows what it can do
+first, says that the helper built parts of it, and asks: **Turn it on** or
+**Not now**.
 
 ### Versions
 
@@ -733,8 +736,8 @@ time of its own.
    after it.
 2. Type what you want done, in your own words, and press Enter.
 3. Sovra's helper answers with a plan on a card. Nothing is built yet.
-4. Press **Build it**. The helper makes a draft and fills in its steps. You
-   type nothing more.
+4. Press **Build it**. A pane opens, and you watch the helper make a draft and
+   fill in its steps. You type nothing more.
 
 Typing `/workflows count the files in my Invoices folder every weekday at nine` in
 any chat does the same in one step, and so does sending the example from **Skills**. You can also ask in an ordinary
@@ -765,8 +768,8 @@ page you pasted, so words alone never start it. One press builds one workflow.
 
 Afterwards the card says what became of the plan:
 
-- **Being built.** The helper is still at it. **Open the workflow** is there as
-  soon as there is a workflow to open.
+- **Being built.** The helper is still at it. **Show it being built** opens the
+  pane beside the chat ([Watch it being built](#watch-it-being-built)).
 - **Built.** The helper is done. The card names the workflow, and says how many
   steps it has and whether it is on. Sovra reads that from the workflow, and not
   from what the helper wrote. Sovra does not check whether the workflow matches
@@ -790,14 +793,42 @@ A plan is written by an AI. The card shows its words as plain text. Marks that a
 AI writes to make words bold or to start a list are left out. A character that does not show is written as "[hidden
 character]", and the card says so.
 
-### The draft
+### Watch it being built
 
-When there is room beside the chat, the draft opens there as soon as it is made,
-and you watch it fill in. You stay in the same chat and on the same page. In a
-smaller window, where it would cover the chat, press **Open the workflow** on
-the card instead. If you are in another chat with a workflow open, that one
-stays. While the helper is at it, the pane says "Sovra's helper is building this
-now", and does not ask you to put right what is still missing.
+A pane opens as soon as you press **Build it**, before there is a workflow.
+
+1. **Your plan.** Until the first step is made, the pane shows the lines you
+   approved. If nothing comes for 20 seconds it says that this can take a while.
+   An AI on your own computer can need a few minutes.
+2. **Each step as it is made.** Then you see the workflow itself, and it grows by
+   a step at a time. The step that was added, changed or moved last is marked, and
+   the picture follows it. Scroll or drag to look at another part, and the picture
+   stays there until you press **Show the newest step**.
+3. **What you will choose.** When the helper leaves something for you to fill in,
+   the pane shows its question under **You choose this next**.
+
+While it is being built there is nothing to do and nothing can go wrong: the pane
+has only **Stop**, **Close** and **Full size**. **Stop** is the same as in the chat,
+and what was made is kept.
+
+**When it is done**, one sentence says where the workflow stands, and one button
+stands out for what is next: choose what is missing, put something right, **Try
+it**, or **Turn on**. The rest is under **What this can do** and **More**. It stays
+that way until you turn the workflow on for the first time.
+
+**When it stopped early**, the pane offers the same way on as the card.
+
+You stay in the same chat and on the same page:
+
+- In a wide window the pane opens beside the chat, and you can go on typing.
+- In a smaller window, or with large text, it covers the chat. **Back to chat** or
+  Escape leads back. A line at the bottom shows what the helper says in the chat,
+  and tells you when it asks you something. With very large text in a small window
+  that line comes only when you are asked.
+- If you put the pane away, it stays away. **Show it being built** on the card
+  brings it back.
+- In another chat nothing opens. The pane is there when you come back to the chat
+  the plan is in.
 
 In the chat where it was built, and in the workflow's own chat, the helper knows
 which workflow you mean: "start at ten instead of nine" changes that one. Changing

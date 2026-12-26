@@ -56,7 +56,7 @@ impl SidePane {
     fn view(self, shell: &Shell, cx: &mut Context<Shell>) -> Option<SidePaneView> {
         match self {
             Self::Screen => shell.render_screen(cx).map(SidePaneView::half),
-            Self::Workflow => shell.render_workflow(cx).map(SidePaneView::half),
+            Self::Workflow => shell.render_workflow(cx).map(SidePaneView::rest),
             Self::Code => crate::code_panel::render(&shell.state, cx).map(SidePaneView::narrow),
         }
     }
@@ -77,6 +77,10 @@ pub(crate) struct SidePaneView {
 enum Room {
     /// Shares the room evenly with the chat.
     Half,
+    /// In a window with room for it the chat keeps its reading width and the
+    /// pane takes the rest, up to `workflow.pane_max_width`. In a smaller one
+    /// it is [`Self::Half`].
+    Rest,
     /// A fixed column of `layout.inspector_width`; the chat keeps the rest.
     Inspector,
 }
@@ -90,6 +94,14 @@ impl SidePaneView {
         }
     }
 
+    /// A pane that makes use of a very wide window.
+    pub(crate) fn rest(body: AnyElement) -> Self {
+        Self {
+            body,
+            room: Room::Rest,
+        }
+    }
+
     /// A pane that takes a narrow column and leaves the chat the rest.
     pub(crate) fn narrow(body: AnyElement) -> Self {
         Self {
@@ -99,11 +111,34 @@ impl SidePaneView {
     }
 }
 
+/// How much of the chat can be seen with a pane open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InWindow {
+    /// Nothing: the pane covers it.
+    NoChat,
+    /// The pane sits beside a chat that keeps its least width.
+    Chat,
+    /// The chat keeps its whole reading width, and the pane has as much again.
+    WholeChat,
+}
+
+impl InWindow {
+    fn of(window: design::WidthClass, roomy: bool) -> Self {
+        match (window.fits_side_pane(), roomy) {
+            (false, _) => Self::NoChat,
+            (true, false) => Self::Chat,
+            (true, true) => Self::WholeChat,
+        }
+    }
+}
+
 /// Which pane is beside the chat and how it sits there.
 pub(crate) struct SideSlot {
-    /// Whether the window has room for a pane beside the chat. The shell is the
-    /// only view that reads the window, so it tells the slot before every frame.
-    docked: bool,
+    /// The room the window has. The shell is the only view that reads the window,
+    /// so it tells the slot before every frame.
+    window: InWindow,
+    /// Whether the pane this frame draws leaves the chat exactly that.
+    chat_keeps_its_width: bool,
     /// Panes the person put away with Close or Back to chat, one bit each. A
     /// pane that is not put away shows as soon as it has something to show.
     closed: u8,
@@ -129,7 +164,8 @@ impl SideSlot {
     /// `window` is the whole window's width class, which only the shell may read.
     pub(crate) fn new(window: design::WidthClass, cx: &mut App) -> Self {
         Self {
-            docked: window.fits_side_pane(),
+            window: InWindow::of(window, false),
+            chat_keeps_its_width: false,
             closed: 0,
             order: SidePane::ALL.to_vec(),
             full: None,
@@ -142,15 +178,21 @@ impl SideSlot {
 
     /// Tells the slot how wide the whole window is. Large or wider has room for a
     /// pane beside the sidebar and a chat that keeps `layout.content_min_width`;
-    /// anything narrower has the pane cover the chat.
-    pub(crate) fn fit(&mut self, window: design::WidthClass) {
-        self.docked = window.fits_side_pane();
+    /// anything narrower has the pane cover the chat. `roomy` is whether a chat at
+    /// its reading width and as much again fit beside the sidebar.
+    pub(crate) fn fit(&mut self, window: design::WidthClass, roomy: bool) {
+        self.window = InWindow::of(window, roomy);
+    }
+
+    /// Whether the chat is to keep its reading width beside this frame's pane.
+    pub(crate) fn chat_keeps_its_width(&self) -> bool {
+        self.chat_keeps_its_width
     }
 
     /// Whether a pane sits beside the chat in this window. A pane offers Full
     /// size only then: where it covers the chat it already has all the room.
     pub(crate) fn docked(&self) -> bool {
-        self.docked
+        self.window != InWindow::NoChat
     }
 
     /// Lets `pane` show again once it has something to show.
@@ -158,12 +200,18 @@ impl SideSlot {
         self.closed &= !pane.bit();
     }
 
-    /// Opens `pane` because the person asked for it, so it comes in front of
-    /// any other pane and the keyboard goes to it.
-    pub(crate) fn ask(&mut self, pane: SidePane) {
+    /// Opens `pane` in front of any other, because of something the person did
+    /// in the chat. Beside the chat the keyboard stays there.
+    pub(crate) fn bring(&mut self, pane: SidePane) {
         self.open(pane);
         self.order.retain(|other| *other != pane);
         self.order.insert(0, pane);
+    }
+
+    /// Opens `pane` because the person asked for it, so it comes in front of
+    /// any other pane and the keyboard goes to it.
+    pub(crate) fn ask(&mut self, pane: SidePane) {
+        self.bring(pane);
         self.asked = true;
     }
 
@@ -204,12 +252,12 @@ impl SideSlot {
     /// to go: `true` tells the pane to put itself away.
     pub(crate) fn uncover_chat(&mut self, pane: SidePane) -> bool {
         self.set_full(pane, false);
-        !self.docked
+        !self.docked()
     }
 
     /// Whether `pane` sits beside the chat, and not over it.
     fn beside(&self, pane: SidePane) -> bool {
-        self.docked && !self.is_full(pane)
+        self.docked() && !self.is_full(pane)
     }
 
     /// Whether the pane this frame draws covers the chat and the sidebar.
@@ -265,6 +313,7 @@ impl Shell {
     /// builds the page, so a page with no slot leaves none on show.
     pub(crate) fn begin_side_pane(&mut self) {
         self.side.showing = None;
+        self.side.chat_keeps_its_width = false;
     }
 
     /// The pane in the slot, placed: a column beside the chat, or a layer over
@@ -289,8 +338,18 @@ impl Shell {
             // Holds the keyboard for the pane without being a stop of its own.
             .tab_stop(false)
             .h_full();
+        let roomy = self.side.window == InWindow::WholeChat;
+        self.side.chat_keeps_its_width = beside && roomy && matches!(view.room, Room::Rest);
         let slot = match (beside, view.room) {
-            (true, Room::Half) => slot
+            // As wide as it is ever to be, and it alone gives way to the chat.
+            (true, Room::Rest) if roomy => slot
+                .flex_basis(t.workflow.pane_max_width)
+                .flex_grow_0()
+                .flex_shrink_1()
+                .min_w_0()
+                .border_l_1()
+                .border_color(cx.theme().border),
+            (true, Room::Half | Room::Rest) => slot
                 .flex_1()
                 .min_w_0()
                 .border_l_1()
@@ -299,7 +358,9 @@ impl Shell {
                 .w(t.layout.inspector_width)
                 .max_w(t.layout.inspector_width)
                 .flex_shrink_0(),
-            (false, Room::Half | Room::Inspector) => slot.absolute().inset_0().occlude(),
+            (false, Room::Half | Room::Rest | Room::Inspector) => {
+                slot.absolute().inset_0().occlude()
+            }
         };
         Some(slot.child(view.body).into_any_element())
     }

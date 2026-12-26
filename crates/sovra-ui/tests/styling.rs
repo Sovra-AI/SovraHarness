@@ -120,6 +120,8 @@ mod workflow_shortcuts;
 mod workflow_step_editor;
 #[path = "styling/workflow_steps.rs"]
 mod workflow_steps;
+#[path = "styling/workflow_watch.rs"]
+mod workflow_watch;
 #[path = "styling/workflows_place.rs"]
 mod workflows_place;
 #[path = "styling/workspace_fit.rs"]

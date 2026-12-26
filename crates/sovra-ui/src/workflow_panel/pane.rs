@@ -13,9 +13,12 @@
 //! their place (`editing.rs`), the sheets that open inside the pane
 //! (`sheets.rs`), trying, running and stopping the workflow (`running.rs`), and a run on
 //! screen, live or over (`run_view.rs`), and the list of its runs under
-//! **Runs** (`runs_tab.rs`).
+//! **Runs** (`runs_tab.rs`). While Sovra's helper is still making the workflow
+//! the pane is only looked at, from the moment **Build it** is pressed
+//! (`building.rs`).
 
 mod bands;
+mod building;
 mod editing;
 mod header;
 mod run_view;
@@ -41,11 +44,12 @@ use sovra_core::workflow_desk::{
     Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, DefinitionHash, Edit, FindingKind, Place, Report, StepId,
-    WorkflowId, apply_edits, builtin_actions, layout, sentences,
+    ActionCatalogue, Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits,
+    builtin_actions, layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
+use super::flow_canvas::PictureFor;
 use super::parts::{self, Tone};
 use super::words::visible;
 use super::{
@@ -264,6 +268,9 @@ pub(crate) struct WorkflowPane {
     wanted: Option<WorkflowId>,
     /// The chat the pane was opened beside. Another chat does not show it.
     beside: String,
+    /// The build the pane shows, when it was opened for one.
+    watch: Option<building::Watch>,
+    reading: building::Reading,
     /// Its name, for the line that says it was deleted.
     title: String,
     stage: Stage,
@@ -364,6 +371,8 @@ impl WorkflowPane {
             zone,
             wanted: None,
             beside: String::new(),
+            watch: None,
+            reading: building::Reading::default(),
             title: String::new(),
             stage: Stage::Opening,
             sheet: Sheet::None,
@@ -438,15 +447,25 @@ impl WorkflowPane {
         zone: &LocalZone,
         cx: &mut Context<Self>,
     ) {
+        self.show_as(id, (beside, None), sent, desk, zone, cx);
+    }
+
+    /// The same. `watch` is the build it is shown for, when there is one.
+    fn show_as(
+        &mut self,
+        id: WorkflowId,
+        (beside, watch): (String, Option<building::Watch>),
+        sent: bool,
+        desk: &DeskState,
+        zone: &LocalZone,
+        cx: &mut Context<Self>,
+    ) {
         self.beside = beside;
+        self.watch = watch;
         let another = self.wanted.as_ref() != Some(&id);
         if another {
-            // What was typed about another workflow is not about this one. It
-            // is kept for when that one is opened again.
-            let typed = self.editor.update(cx, StepEditor::set_aside);
-            if let (Some(before), Some(typed)) = (self.wanted.take(), typed) {
-                self.unfinished.insert(before, typed);
-            }
+            self.set_typed_aside(cx);
+            self.reading.start_again();
             // A new picture starts from the top, at a size its words read at.
             let empty = Definition::draft(id.clone(), "");
             let scene = layout(&empty, &self.catalogue, zone);
@@ -486,9 +505,20 @@ impl WorkflowPane {
         cx.notify();
     }
 
+    /// What was typed about the workflow on screen is not about the next one.
+    /// It is kept for when this one is opened again.
+    fn set_typed_aside(&mut self, cx: &mut Context<Self>) {
+        let typed = self.editor.update(cx, StepEditor::set_aside);
+        if let (Some(before), Some(typed)) = (self.wanted.take(), typed) {
+            self.unfinished.insert(before, typed);
+        }
+    }
+
     /// Puts the pane away. It shows nothing until it is asked again.
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
         self.wanted = None;
+        self.watch = None;
+        self.reading.start_again();
         self.sheet = Sheet::None;
         self.selected = None;
         self.in_flight.clear();
@@ -773,6 +803,7 @@ impl WorkflowPane {
         } else {
             FirstTry::AsksFirst
         };
+        self.note_progress(view, cx);
         let scene = layout(&view.definition, &self.catalogue, &self.zone);
         let there = |step: &StepId| view.definition.find(step).is_some();
         match &self.sheet {
@@ -869,23 +900,11 @@ impl WorkflowPane {
     }
 
     /// Whether Sovra's helper is still writing the reply that builds this
-    /// workflow. What is missing from it is not yet something to put right.
+    /// workflow, which is then only looked at (`building.rs`).
     fn is_being_built(&self) -> bool {
         self.wanted
             .as_ref()
             .is_some_and(|workflow| self.building.contains(workflow))
-    }
-
-    /// What there is to put right in the workflow. That it has no steps is no
-    /// fault while the helper is adding them.
-    fn to_put_right(&self, report: &Report) -> Report {
-        let mut report = report.clone();
-        if self.is_being_built() {
-            report
-                .findings
-                .retain(|finding| finding.kind != FindingKind::NoSteps);
-        }
-        report
     }
 
     /// Whether the helper is at it, as the plan `workflow` was made from says
@@ -903,6 +922,9 @@ impl WorkflowPane {
             self.building.remove(workflow)
         };
         if news && self.wanted.as_ref() == Some(workflow) && self.stage == Stage::Open {
+            if going {
+                self.make_way();
+            }
             self.follow(desk, News::Same, cx);
             cx.notify();
         }
@@ -994,16 +1016,22 @@ impl WorkflowPane {
         if let Some((applied, lines, scene)) =
             ahead.filter(|_| self.drawn == run_view::Drawn::Working)
         {
-            let report = self.to_put_right(&applied.report);
             self.list.update(cx, |list, cx| {
-                list.set_workflow(&applied.definition, &lines, &report, &scene, cx);
+                list.set_workflow(&applied.definition, &lines, &applied.report, &scene, cx);
             });
-            self.canvas
-                .update(cx, |canvas, cx| canvas.set_scene(scene, cx));
+            let read = self.reading.calm.then(|| self.drawing(&applied.definition));
+            self.canvas.update(cx, |canvas, cx| match read {
+                Some(drawing) => canvas.set_drawing(drawing, PictureFor::FirstLook, None, cx),
+                None => canvas.set_scene(scene, cx),
+            });
         }
     }
 
     fn picture_event(&mut self, event: &FlowCanvasEvent, cx: &mut Context<Self>) {
+        if self.is_being_built() {
+            // It is only watched until the helper is done with it.
+            return;
+        }
         if self.looking_at_a_run() {
             // A run is looked at and not worked on: a step says what it did.
             if let FlowCanvasEvent::OpenStep { step } = event {
@@ -1400,10 +1428,18 @@ impl Render for WorkflowPane {
         let t = design::tokens(cx);
         let view = this.open_view(cx).filter(|_| this.stage == Stage::Open);
         let refusal = this.refusal(cx);
-        let is_open = view.is_some();
-        let parts = match view {
-            Some(view) => this.parts(view, refusal, cx),
-            None => vec![(None, this.opening(cx))],
+        let build = this
+            .build_shown(cx)
+            .filter(|_| !matches!(this.stage, Stage::Failed(_)));
+        let is_open = view.is_some() && build.is_none();
+        let parts = match (&build, view) {
+            (Some(build), _) => this
+                .building_parts(build, cx)
+                .into_iter()
+                .map(|part| (None, part))
+                .collect(),
+            (None, Some(view)) => this.parts(view, refusal, cx),
+            (None, None) => vec![(None, this.opening(cx))],
         };
         // What the person just caused to appear is brought into view: a line
         // under the picture is out of sight in a short pane, and a sheet is
@@ -1449,22 +1485,24 @@ impl Render for WorkflowPane {
                         &mut pane.width_class
                     })),
             )
-            .child(this.header(view, refusal, cx))
+            .children(build.is_none().then(|| this.header(view, refusal, cx)))
             .children(parts.into_iter().map(|(_, part)| part))
             // Says in one short line what the pane is, for a first look. A run
             // and the list of runs are not changed here.
             .children(
-                (!this.looking_at_a_run() && this.tab(cx) != Tab::Runs).then(|| {
-                    parts::words(
-                        "workflow-saved-as-you-go",
-                        "Every change here is saved as you make it.",
-                        Role::Note,
-                        TextRole::Caption,
-                        Tone::Quiet,
-                        cx,
-                    )
-                    .flex_shrink_0()
-                }),
+                (build.is_none() && !this.looking_at_a_run() && this.tab(cx) != Tab::Runs).then(
+                    || {
+                        parts::words(
+                            "workflow-saved-as-you-go",
+                            "Every change here is saved as you make it.",
+                            Role::Note,
+                            TextRole::Caption,
+                            Tone::Quiet,
+                            cx,
+                        )
+                        .flex_shrink_0()
+                    },
+                ),
             )
             // Reading on is something the person did: a question that comes
             // later does not take them away from it.
@@ -1473,18 +1511,31 @@ impl Render for WorkflowPane {
             }))
             .map(|pane| design::follows_keyboard(&this.scroll, pane));
         v_flex()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .child(design::low_pane_probe(cx, |pane: &mut Self| {
+                &mut pane.reading.low
+            }))
             // The pane's keys work from the bar over it as well.
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
                 pane.running.read_on();
                 let held = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && !held.modified() {
-                    if pane.back_out(cx) {
+                    if pane.escape_leads_back(cx) {
+                        let shell = pane.shell.clone();
+                        cx.defer(move |cx| {
+                            shell.update(cx, Shell::leave_workflow).ok();
+                        });
+                        cx.stop_propagation();
+                    } else if pane.back_out(cx) {
                         cx.stop_propagation();
                     }
+                    return;
+                }
+                if pane.is_being_built() {
                     return;
                 }
                 // A name being typed has its own Undo.
@@ -1508,8 +1559,9 @@ impl Render for WorkflowPane {
             }))
             // Over the pane and not in it: it stays in sight while the pane
             // is scrolled.
-            .children(this.run_bar(cx))
+            .children(build.is_none().then(|| this.run_bar(cx)).flatten())
             .child(pane)
+            .children(this.foot(cx))
     }
 }
 
@@ -1526,6 +1578,8 @@ impl Shell {
             self.state.workflow_runs.close_run();
             self.state.workflow_runs.close_runs();
         }
+        // What the person opens takes the place of a build in the same chat.
+        self.workflows.builds.put_away(&self.state.session_id);
         let sent = cx
             .global::<RuntimeClient>()
             .0
@@ -1584,6 +1638,8 @@ impl Shell {
     /// made. Text that was not is asked about before
     /// ([`Self::leave_workflow`]).
     pub(crate) fn close_workflow(&mut self, cx: &mut Context<Self>) {
+        let beside = self.workflow_pane.read(cx).beside().to_owned();
+        self.workflows.builds.put_away(&beside);
         self.state.workflow_desk.close();
         self.state.workflow_runs.close_run();
         self.state.workflow_runs.close_runs();
@@ -1592,11 +1648,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// The pane, when a workflow is open beside the chat on screen. Another
-    /// chat does not show it; it is there again when its own chat is.
+    /// The pane, when a workflow is open beside the chat on screen, or is being
+    /// built for it. Another chat does not show it; it is there again when its
+    /// own chat is.
     pub(crate) fn render_workflow(&self, cx: &App) -> Option<AnyElement> {
         let pane = self.workflow_pane.read(cx);
-        (pane.shows() && pane.beside() == self.state.session_id)
-            .then(|| self.workflow_pane.clone().into_any_element())
+        (pane.beside() == self.state.session_id
+            && (pane.shows() || pane.shows_a_build(&self.state)))
+        .then(|| self.workflow_pane.clone().into_any_element())
     }
 }

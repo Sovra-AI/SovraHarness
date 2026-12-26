@@ -268,6 +268,11 @@ impl Running {
         self.press.as_ref().is_some_and(|press| press.name == name)
     }
 
+    /// **Try it** or **Run** was pressed and has no answer yet.
+    pub(super) const fn is_pressed(&self) -> bool {
+        self.press.is_some()
+    }
+
     pub(super) const fn is_unlisted(&self) -> bool {
         self.unlisted
     }
@@ -949,12 +954,10 @@ impl WorkflowPane {
 
     /// **Try it**, **Turn on** and **Run**, for the row that holds the switch.
     pub(super) fn run_buttons(&self, view: &WorkflowView, cx: &Context<Self>) -> Vec<AnyElement> {
-        // Nothing is asked of the person while the helper still builds it.
-        let next = if self.is_being_built() {
-            Next::Nothing
-        } else {
-            stands_out(next(view), self.all_stopped(cx).is_some())
-        };
+        let next = stands_out(next(view), self.all_stopped(cx).is_some());
+        // Where the chat under the pane waits for an answer, the way back there
+        // is what stands out.
+        let marked = !self.is_asked_in_chat(cx);
         let read = view.hash;
         let pressed = self.running.press.as_ref().map(|press| press.start);
         // While a run is looked at that is still going, the bar over the pane
@@ -971,7 +974,7 @@ impl WorkflowPane {
                 cx,
             )
             .icon(IconName::Eye)
-            .when(next == Next::Try, ButtonVariants::primary)
+            .when(next == Next::Try && marked, ButtonVariants::primary)
             .disabled(busy)
             .accessibility_label("Try it. Nothing is changed or sent")
             .tooltip("Shows what each step would do. Nothing is changed or sent.")
@@ -988,7 +991,7 @@ impl WorkflowPane {
         if next == Next::TurnOn {
             row.push(
                 design::button("workflow-turn-on", "Turn on", cx)
-                    .primary()
+                    .when(marked, ButtonVariants::primary)
                     .disabled(busy)
                     .accessibility_label("Turn on this workflow")
                     .on_click(cx.listener(move |pane, _, _, cx| pane.turn_on(read, false, cx)))

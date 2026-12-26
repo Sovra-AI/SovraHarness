@@ -12,12 +12,19 @@
 //! keyboard and a screen reader. Only what reaches the pane is built or
 //! painted, and nothing is laid out again while the picture is moved: the
 //! scene is the layout.
+//!
+//! A workflow Sovra's helper is making, or has just made, is looked at and not
+//! yet worked on ([`PictureFor`]). It is drawn at its natural size at every
+//! width, with the lists of an **If** under each other where they do not fit
+//! beside each other, and while it is being made the picture follows the newest
+//! step (`watching.rs`).
 
 mod boxes;
 mod paint;
 mod scene_index;
 mod state;
 mod viewport;
+mod watching;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -35,7 +42,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, point, relative, size,
 };
 use sovra_core::workflows::{
-    BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, Mark, SequenceRef, Slot, StepId, slot_at,
+    BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, FlowShape, Mark, Newest, SequenceRef, Slot,
+    StepId, slot_at,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -45,6 +53,7 @@ use scene_index::SceneIndex;
 use viewport::{FlowView, Pane, even, units, whole};
 
 pub use state::StepState;
+pub(super) use watching::{Drawing, PictureFor};
 
 /// The icon of each kind of box. There is one table of them, the picture's,
 /// and the step list and the step editor read it through here.
@@ -160,6 +169,20 @@ fn heading_middle(s: Sizes, room: Pixels, plus_under: bool) -> Pixels {
     }
 }
 
+/// Where the picture looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Looks {
+    /// At the start of the workflow. It is placed again when its pane becomes
+    /// wider.
+    #[default]
+    AtTheStart,
+    /// Wherever the newest step is.
+    AtTheNewest,
+    /// Where a person dragged, scrolled or zoomed it, or walked with the
+    /// keyboard. They are left there.
+    WhereThePersonDid,
+}
+
 /// A workflow drawn as a picture. See the module documentation.
 pub struct FlowCanvas {
     scene: Rc<FlowScene>,
@@ -173,9 +196,15 @@ pub struct FlowCanvas {
     pane: Option<Pane>,
     /// Where the picture is looking. `None` until the pane is measured.
     view: Option<FlowView>,
-    /// Whether a person chose where the picture looks, or how large it is.
-    /// Until then it is placed again when its pane becomes wider.
-    looked: bool,
+    /// Who decides where the picture looks.
+    looks: Looks,
+    /// Draws the workflow in the shape its pane has room for. `None` for a
+    /// picture that was handed over as it is.
+    drawing: Option<Drawing>,
+    shape: FlowShape,
+    looked_at_for: PictureFor,
+    /// The step the last change was about, while the workflow is being made.
+    newest: Option<Newest>,
     /// The box the keyboard is on: a position in [`FlowScene::boxes`].
     cursor: Option<usize>,
     /// The keyboard moved last, so the words of the box it is on are shown in full.
@@ -220,7 +249,11 @@ impl FlowCanvas {
             width_class: WidthClass::Expanded,
             pane: None,
             view: None,
-            looked: false,
+            looks: Looks::default(),
+            drawing: None,
+            shape: FlowShape::SideBySide,
+            looked_at_for: PictureFor::Work,
+            newest: None,
             cursor: None,
             by_keyboard: false,
             gesture: Gesture::None,
@@ -232,6 +265,14 @@ impl FlowCanvas {
     /// the zoom are kept. A drag or a keyboard move in progress ends, because
     /// the gaps it was choosing between may be gone.
     pub fn set_scene(&mut self, scene: FlowScene, cx: &mut Context<Self>) {
+        self.drawing = None;
+        self.looked_at_for = PictureFor::Work;
+        self.newest = None;
+        self.shape = FlowShape::SideBySide;
+        self.take_scene(scene, cx);
+    }
+
+    fn take_scene(&mut self, scene: FlowScene, cx: &mut Context<Self>) {
         self.index = Rc::new(SceneIndex::of(&scene));
         self.scene = Rc::new(scene);
         self.gesture = Gesture::None;
@@ -241,7 +282,12 @@ impl FlowCanvas {
         }
         // A picture that shrank may have left the view looking at nothing.
         if let (Some(pane), Some(view)) = (self.pane, self.view) {
-            self.look(pane, view, cx);
+            match self.looked_at_for {
+                PictureFor::Work => self.look(pane, view, cx),
+                PictureFor::FirstLook | PictureFor::Building => {
+                    self.turn_to(pane, view, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -304,7 +350,7 @@ impl FlowCanvas {
         let smallest = design::tokens(cx).workflow.zoom_min;
         if let Some(pane) = self.pane {
             self.view = Some(self.fitted(pane, smallest, cx));
-            self.looked = true;
+            self.looks = Looks::WhereThePersonDid;
             cx.notify();
         }
     }
@@ -333,6 +379,10 @@ impl FlowCanvas {
     /// step, or the first step itself, is never out of sight.
     fn opening(&self, pane: Pane, cx: &App) -> FlowView {
         let w = design::tokens(cx).workflow;
+        if self.looked_at_for != PictureFor::Work {
+            // Read from the top at its natural size, whatever does not fit.
+            return self.fitted(pane, 1., cx);
+        }
         let top = self.scene.bounds.y;
         // Under the first box: the room kept for a first step, or the gap
         // above the first step and that step.
@@ -360,7 +410,7 @@ impl FlowCanvas {
         let steps = self.scene.steps_bounds;
         let cut = before.holds_across(view, steps) && !pane.holds_across(view, steps);
         let wider = pane.bounds.size.width > before.bounds.size.width;
-        if self.looked {
+        if self.looks == Looks::WhereThePersonDid {
             if cut {
                 pane.centred_across(view, steps)
             } else {
@@ -385,14 +435,23 @@ impl FlowCanvas {
         (w.zoom_min, w.zoom_max)
     }
 
-    /// Looks somewhere else, never so far that the picture is out of reach.
+    /// Looks somewhere else because the person did something, never so far that
+    /// the picture is out of reach.
     fn look(&mut self, pane: Pane, view: FlowView, cx: &mut Context<Self>) {
+        if self.turn_to(pane, view, cx) {
+            self.looks = Looks::WhereThePersonDid;
+        }
+    }
+
+    /// The same without the person. Returns whether the picture moved.
+    fn turn_to(&mut self, pane: Pane, view: FlowView, cx: &mut Context<Self>) -> bool {
         let next = pane.within_reach(view, self.scene.bounds, units(FLOW_BOX_HEIGHT));
-        if self.view != Some(next) {
+        let moves = self.view != Some(next);
+        if moves {
             self.view = Some(next);
-            self.looked = true;
             cx.notify();
         }
+        moves
     }
 
     fn reveal(&mut self, rect: FlowRect, cx: &mut Context<Self>) {
@@ -515,6 +574,8 @@ impl FlowCanvas {
         };
         match slot_at(&self.scene, whole(x), whole(y)) {
             Some(to) => cx.emit(FlowCanvasEvent::MoveStep { step, to }),
+            // In one column a box has one place, and goes back to it.
+            None if self.scene.one_column => {}
             None => cx.emit(FlowCanvasEvent::PlaceBox {
                 step,
                 x: even(x - grab.0),
@@ -755,6 +816,9 @@ impl FlowCanvas {
                     short(on),
                     self.target_name(target)
                 ),
+                None if self.scene.one_column => {
+                    format!("Moving {}. Let go over a gap to put it there.", short(on))
+                }
                 None => format!(
                     "Moving {}. Let go to leave its box here, or press Escape to put it back.",
                     short(on)
@@ -795,6 +859,9 @@ impl FlowCanvas {
             && !words.marks.is_empty()
         {
             parts.push(words.marks.clone());
+        }
+        if let Some(came) = self.came(at) {
+            parts.push(format!("{}.", came.words()));
         }
         if let Some(state) = self.state_of(at) {
             parts.push(format!("{}.", state.words()));
@@ -934,10 +1001,12 @@ impl FlowCanvas {
                             return;
                         }
                         let before = this.pane.replace(pane);
+                        this.fit_shape(window, cx);
                         this.view = Some(match (before, this.view) {
                             (Some(before), Some(view)) => this.resized(before, pane, view, cx),
                             (None, _) | (_, None) => this.opening(pane, cx),
                         });
+                        this.keep_newest_in_sight(cx);
                         // A notify during prepaint is dropped. The boxes are
                         // elements laid out before the pane is measured, so
                         // build them against the new bounds after this frame.
@@ -957,7 +1026,9 @@ impl FlowCanvas {
             .test_support()
             .role(Role::ListBox)
             .aria_label("Workflow picture")
-            .aria_description(if self.editable {
+            .aria_description(if self.looked_at_for == PictureFor::Building {
+                "Arrow keys move between steps. Plus and minus zoom, 0 shows the whole workflow."
+            } else if self.editable {
                 "Arrow keys move between steps. Enter opens a step. M moves it and A adds a step: \
                  choose where with the arrow keys, then press Enter. Plus and minus zoom, 0 shows \
                  the whole workflow."
@@ -1084,6 +1155,7 @@ impl FlowCanvas {
             .children(self.headings(frame, cx))
             .when(choosing, |area| area.children(self.targets(frame, cx)))
             .children(self.boxes(frame, focused, cx))
+            .children(self.coming_box(frame, cx))
             .when(self.editable && !choosing, |area| {
                 area.children(self.add_controls(frame, cx))
             })
@@ -1092,6 +1164,7 @@ impl FlowCanvas {
                 area.children(self.target_name_chip(frame, cx))
             })
             .children(self.reading(frame, focused, cx))
+            .children(self.back_to_the_newest(cx))
             .child(self.box_in_sight(focused, cx))
     }
 
@@ -1543,6 +1616,7 @@ impl FlowCanvas {
 impl Render for FlowCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = design::tokens(cx);
+        let building = self.looked_at_for == PictureFor::Building;
         v_flex()
             .id("workflow-flow")
             .test_support()
@@ -1554,8 +1628,10 @@ impl Render for FlowCanvas {
             .child(design::width_probe(cx, |view: &mut Self| {
                 &mut view.width_class
             }))
-            .child(self.toolbar(cx))
+            // While it is being made it is watched, and nothing is asked of
+            // the person: no buttons, and no words about what to press.
+            .when(!building, |page| page.child(self.toolbar(cx)))
             .child(self.picture(window, cx))
-            .child(self.status_line(cx))
+            .when(!building, |page| page.child(self.status_line(cx)))
     }
 }
