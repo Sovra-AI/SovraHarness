@@ -659,7 +659,14 @@ mod output_tests {
         };
         let repeated = proposed(&["Ana lives in Rome."]);
         assert_eq!(
-            parse_proposed_memories(&source, &[before.clone()], &repeated, &[], false).unwrap(),
+            parse_proposed_memories(
+                &source,
+                std::slice::from_ref(&before),
+                &repeated,
+                &[],
+                false
+            )
+            .unwrap(),
             Vec::new()
         );
         let invented = proposed(&["Ana lives in Rome", "Tom is a pilot"]);

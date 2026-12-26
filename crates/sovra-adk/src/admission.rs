@@ -72,22 +72,31 @@ pub(crate) enum NotePlace {
 /// answer.
 const SMALL_BILLIONS: f64 = 20.0;
 
-/// Whether this AI is a small one, which needs some things put to it more plainly.
-pub(crate) fn is_small(connection: &ModelConnection, model: &ModelInfo) -> bool {
-    sovra_core::parse_params_billions(model.parameter_size.as_deref()).map_or(
-        // A server that asks for no key is on this computer or beside it, and seldom
-        // says how large its models are.
-        connection.authentication == Authentication::None,
-        |billions| billions < SMALL_BILLIONS,
-    )
+/// A small AI loses the thread and takes a question for a fact where a large one does not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ModelSize {
+    Small,
+    #[default]
+    Large,
+}
+
+impl ModelSize {
+    pub(crate) fn of(connection: &ModelConnection, model: &ModelInfo) -> Self {
+        let small = sovra_core::parse_params_billions(model.parameter_size.as_deref()).map_or(
+            // A server that asks for no key is on this computer or beside it, and seldom
+            // says how large its models are.
+            connection.authentication == Authentication::None,
+            |billions| billions < SMALL_BILLIONS,
+        );
+        if small { Self::Small } else { Self::Large }
+    }
 }
 
 impl NotePlace {
     pub(crate) fn for_model(connection: &ModelConnection, model: &ModelInfo) -> Self {
-        if is_small(connection, model) {
-            Self::BeforeConversation
-        } else {
-            Self::BeforeMessage
+        match ModelSize::of(connection, model) {
+            ModelSize::Small => Self::BeforeConversation,
+            ModelSize::Large => Self::BeforeMessage,
         }
     }
 }

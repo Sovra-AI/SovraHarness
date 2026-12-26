@@ -251,8 +251,7 @@ pub struct AdkHarness {
     web_search_enabled: bool,
     tools_enabled: bool,
     memory_output: memory::OutputMode,
-    /// See [`admission::is_small`].
-    small: bool,
+    model_size: admission::ModelSize,
     /// The thinking level this harness was built with; `ModelDefault` lets a Code
     /// session ask for light reasoning on whatever service and model this is.
     thinking: sovra_core::ai_tiers::ThinkingLevel,
@@ -623,7 +622,7 @@ impl AdkHarness {
             provider: connection.name.clone(),
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
-        harness.small = admission::is_small(connection, model);
+        harness.model_size = admission::ModelSize::of(connection, model);
         harness.thinking = thinking;
         harness.provider_kind = connection.kind;
         harness.model_info = model.clone();
@@ -993,7 +992,7 @@ impl AdkHarness {
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
         built.memory_output = self.memory_output;
-        built.small = self.small;
+        built.model_size = self.model_size;
         // What the model is does not change when its tools or instruction do. Left
         // at the defaults, a later Code session would treat (say) a Claude model as
         // OpenAI-compatible, and the work log would show raw tool aliases.
@@ -1093,7 +1092,7 @@ impl AdkHarness {
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
-            small: false,
+            model_size: admission::ModelSize::default(),
             thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
             provider_kind: ProviderKind::OpenAiCompatible,
             model_info: ModelInfo::default(),

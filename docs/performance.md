@@ -349,12 +349,16 @@ version 0.66.0.
 
 | Message | Before | After | Tokens it did not read again |
 | --- | --- | --- | --- |
-| First | 7.1 s | 7.8 s | none; it now gets every tool |
-| Second | 7.0 s | 0.9 s | 9,401 of 10,335 |
-| Third | 7.0 s | 0.6 s | 9,400 of 9,927 |
-| Fourth | 6.9 s | 1.1 s | 9,401 of 10,478 |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
 
 After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
 
 ## Schedules
 

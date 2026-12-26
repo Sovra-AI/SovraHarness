@@ -7,7 +7,7 @@ use sovra_core::{
     parse_memory_candidates, parse_proposed_memories,
 };
 
-use crate::{AdkHarness, Error};
+use crate::{AdkHarness, Error, admission::ModelSize};
 
 #[derive(Clone, Copy)]
 pub(crate) enum OutputMode {
@@ -279,7 +279,13 @@ impl AdkHarness {
         let parsed = if candidates.is_some() {
             parse_memory_candidates(source, &output, &ids)
         } else {
-            parse_proposed_memories(source, context, &output, &ids, self.small)
+            parse_proposed_memories(
+                source,
+                context,
+                &output,
+                &ids,
+                self.model_size == ModelSize::Small,
+            )
         };
         parsed.map_err(|error| {
             Error::Memory(format!(
@@ -383,7 +389,7 @@ mod tests {
             let mut asked = source();
             asked.content = "Can I eat peanuts?".into();
             let answer = r#"{"memories":[{"content":"user can eat peanuts","evidence":"Can I eat peanuts?","entities":["user"],"valid_at":null,"replaces":null,"same_as":null}]}"#;
-            for (small, saved) in [(true, 0), (false, 1)] {
+            for (size, saved) in [(ModelSize::Small, 0), (ModelSize::Large, 1)] {
                 let model = Arc::new(Model {
                     response: response(answer),
                     requests: Mutex::new(Vec::new()),
@@ -391,7 +397,7 @@ mod tests {
                 let mut harness =
                     AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, Vec::new())
                         .unwrap();
-                harness.small = small;
+                harness.model_size = size;
                 let found = harness.extract_memories(&asked, &[]).await.unwrap();
                 assert_eq!(found.len(), saved);
             }
