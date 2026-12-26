@@ -21,19 +21,20 @@ chat, through tools that ask the desk
 it follows is the
 [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
-| Built | Not built |
-| --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time |
-| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
-| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
-| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | |
-| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
-| The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` | |
-| The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) | |
-| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) | |
-| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) | |
-| The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) | |
+| What is built |
+| --- |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app |
+| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask |
+| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) |
+| The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` |
+| The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) |
+| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) |
+| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) |
+| The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) |
+| Starting a workflow at its set time, and saying when it starts next and when it did not start ([Starting at a set time](#starting-at-a-set-time)) |
 
 ## The parts
 
@@ -620,8 +621,6 @@ a later piece.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- Starting a workflow at its time. A press of **Run** is the only start of a
-  real run, and the screens say so where a time is set (`NOT_BY_ITSELF`).
 
 ## The workflow as a picture
 
