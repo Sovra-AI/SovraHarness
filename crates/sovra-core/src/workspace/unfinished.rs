@@ -12,9 +12,11 @@ const ENDED: &str = "The AI stopped before it was finished, or didn’t answer. 
 
 const CLOSED: &str = "Note: Sovra was closed before this reply was finished. \
     Your message is kept. Ask Sovra to go on, or ask again.";
+/// A later question goes to the AI with the words of the chat, and without the steps. Told only
+/// to go on, it could do again what was done.
 const CLOSED_AFTER_STEPS: &str = "Note: Sovra was closed before this reply was finished. \
     Your message is kept. The steps above show what was done and what was not finished. \
-    Read them first, then ask Sovra to go on.";
+    The AI doesn’t see them again: read them first, then say what is left to do.";
 /// Nothing says why: the reply was stopped, or Sovra was closed.
 const NO_ANSWER: &str = "Note: Sovra has no answer saved for this message. \
     It may have been closed before one came. Ask again if you still need it.";
@@ -385,8 +387,8 @@ mod tests {
         assert_eq!(
             again.messages.last().unwrap().text,
             "Let me look\n\nNote: Sovra was closed before this reply was finished. Your message \
-             is kept. The steps above show what was done and what was not finished. Read them \
-             first, then ask Sovra to go on."
+             is kept. The steps above show what was done and what was not finished. The AI \
+             doesn’t see them again: read them first, then say what is left to do."
         );
         assert_eq!(again.messages.len(), 2);
         assert_eq!(again.messages[0], state.messages[0]);
