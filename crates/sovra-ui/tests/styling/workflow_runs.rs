@@ -605,7 +605,7 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
         assert!(!there(window, ("workflows-row-next", 0usize)));
     });
     hear(&desk, cx, set_time(&model, at, Some(skipped())));
-    let next_in_row = |window: &gpui_kit::Window| label(window, ("workflows-row-next", 0usize));
+    let next_in_row = |window: &Window| label(window, ("workflows-row-next", 0usize));
     desk.with(cx, |window, _| {
         assert_eq!(next_in_row(window), NEXT);
         assert_eq!(
