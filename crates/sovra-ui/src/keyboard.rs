@@ -17,6 +17,9 @@ pub(crate) struct KeyboardPlace {
     order: Vec<FocusHandle>,
     /// Set while the keyboard waits in an area for the next Tab.
     waits: Option<Waits>,
+    /// Whether the last thing the person pressed was a key and not the mouse. GPUI
+    /// counts a mouse that only moved as well, and a hand often lies on it.
+    by_key: bool,
     _listeners: [Subscription; 2],
 }
 
@@ -49,11 +52,23 @@ impl KeyboardPlace {
         Self {
             order: Vec::new(),
             waits: None,
+            by_key: false,
             _listeners: [keys, lost],
         }
     }
 
+    /// The person pressed the mouse. The shell says so for the whole window.
+    pub(crate) fn mouse_pressed(&mut self) {
+        self.by_key = false;
+    }
+
+    /// Whether what happens now comes from a key. The person may press it twice.
+    pub(crate) fn by_key(&self) -> bool {
+        self.by_key
+    }
+
     fn before_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+        self.by_key = true;
         // The second key of a shortcut is no Tab and no Enter.
         if window.has_pending_keystrokes() {
             return;

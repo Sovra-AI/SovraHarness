@@ -6,7 +6,7 @@
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::{NavTab, ScreenRoute};
@@ -294,7 +294,8 @@ impl Shell {
     /// keyboard: what is on screen is what the keys reach. A pane that opens by
     /// itself beside the chat leaves the keyboard where it is, so a sentence
     /// being typed is not cut off. When a pane that held the keyboard goes, the
-    /// message box gets it back.
+    /// message box gets it back, or the area around it while Enter would send what
+    /// is in the box.
     pub(crate) fn follow_side_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.side.showing;
         let before = std::mem::replace(&mut self.side.shown, now);
@@ -316,10 +317,7 @@ impl Shell {
                 if self.state.route == ScreenRoute::MainWorkspace
                     && self.state.active_tab == NavTab::Chat
                 {
-                    self.composer_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .focus(window, cx);
+                    self.return_to_message_box(window, cx);
                 } else {
                     // Another page is in front: Tab starts from its first control.
                     self.focus_shell(window, cx);
@@ -358,8 +356,8 @@ mod tests {
         window: WindowHandle<Root>,
         shell: Entity<Shell>,
         events: async_channel::Sender<Event>,
-        // Kept so sending a command from the shell never fails for a closed channel.
-        _commands: async_channel::Receiver<sovra_core::Command>,
+        // Also kept so sending a command from the shell never fails for a closed channel.
+        commands: async_channel::Receiver<sovra_core::Command>,
     }
 
     impl Bench {
@@ -384,7 +382,7 @@ mod tests {
                 window,
                 shell: shell.unwrap(),
                 events,
-                _commands: commands,
+                commands,
             }
         }
 
@@ -783,6 +781,189 @@ mod tests {
                 .unwrap();
                 cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
             }
+        }
+    }
+
+    /// How a pane is put away.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum ClosedBy {
+        Key,
+        /// With a hand on the mouse, which moves a little while the key is down.
+        KeyAndMovingMouse,
+        Mouse,
+    }
+
+    /// Opens `pane` for a chat whose message box holds `words`, and puts it away.
+    fn close_over_words(
+        cx: &mut TestAppContext,
+        size: (f32, f32, u16),
+        pane: SidePane,
+        words: &str,
+        closed: ClosedBy,
+    ) -> Bench {
+        let bench = Bench::open(cx, size, ThemeMode::Light);
+        let shell = bench.shell.clone();
+        let close = match pane {
+            SidePane::Screen => {
+                bench.save_screen(cx);
+                cx.update(|cx| shell.update(cx, |shell, cx| shell.open_artifact("due", cx)));
+                "screen-close"
+            }
+            SidePane::Workflow => {
+                open_workflow(&bench, cx);
+                "workflow-close"
+            }
+            SidePane::Code => {
+                bench.write_code(cx);
+                cx.update(|cx| shell.update(cx, |shell, cx| shell.show_code_panel(true, cx)));
+                "code-panel-close"
+            }
+        };
+        cx.update_window(bench.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let words = words.to_owned();
+            shell.update(cx, |shell, cx| {
+                shell
+                    .composer_input
+                    .update(cx, |input, cx| input.set_value(words, window, cx));
+            });
+            window.render_frame(cx);
+            let where_ = format!("{pane:?} {closed:?} {size:?}");
+            assert!(shell.read(cx).side_pane_focused(window, cx), "{where_}");
+            if closed == ClosedBy::Mouse {
+                window.click(close, cx);
+            } else {
+                for _ in 0..40 {
+                    if window.find(close).focused() == Some(true) {
+                        break;
+                    }
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                }
+                assert_eq!(window.find(close).focused(), Some(true), "{where_}");
+                let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                if closed == ClosedBy::KeyAndMovingMouse {
+                    window.dispatch_event(
+                        gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                            position: gpui_kit::point(px(3.), px(3.)),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                }
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+                    cx,
+                );
+            }
+            window.render_frame(cx);
+            assert!(window.try_find("side-pane").is_none(), "{where_}");
+        })
+        .unwrap();
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        bench
+    }
+
+    const WORDS: &str = "Please tell Sam that";
+
+    #[gpui_kit::test]
+    fn a_second_enter_after_closing_a_pane_sends_no_half_written_message(cx: &mut TestAppContext) {
+        for size in SIZES {
+            for pane in [SidePane::Screen, SidePane::Workflow, SidePane::Code] {
+                for closed in [ClosedBy::Key, ClosedBy::KeyAndMovingMouse] {
+                    let where_ = format!("{pane:?} {closed:?} {size:?}");
+                    let bench = close_over_words(cx, size, pane, WORDS, closed);
+                    let shell = bench.shell.clone();
+                    while bench.commands.try_recv().is_ok() {}
+                    let said = cx.update(|cx| shell.read(cx).state.messages.len());
+                    // What a key sets off comes when the window is done with it, so each
+                    // press is an update of its own.
+                    for _ in 0..2 {
+                        cx.update_window(bench.window.into(), |_, window, cx| {
+                            window.press("enter", cx);
+                            window.render_frame(cx);
+                        })
+                        .unwrap();
+                    }
+                    Bench::settle(cx);
+                    let sent: Vec<_> =
+                        std::iter::from_fn(|| bench.commands.try_recv().ok()).collect();
+                    assert!(sent.is_empty(), "{where_}: {sent:?}");
+                    cx.update_window(bench.window.into(), |_, window, cx| {
+                        let after = shell.read(cx);
+                        assert_eq!(after.state.messages.len(), said, "{where_}");
+                        assert_eq!(after.composer_input.read(cx).value(), WORDS, "{where_}");
+                        // The area around the box has the keyboard, and Tab goes on
+                        // to the box itself.
+                        assert!(!message_box_focused(&shell, window, cx), "{where_}");
+                        let area = window.find("chat-composer-input");
+                        assert_eq!(area.focused(), Some(true), "{where_}");
+                        assert_eq!(area.label(), Some("Your message"), "{where_}");
+                        window.press("tab", cx);
+                        window.render_frame(cx);
+                        assert!(message_box_focused(&shell, window, cx), "{where_}");
+                        // Then the box has the only name.
+                        assert_eq!(window.find("chat-composer-input").label(), None, "{where_}");
+                        window.remove_window();
+                    })
+                    .unwrap();
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_message_box_or_a_click_gets_the_keyboard_at_once(cx: &mut TestAppContext) {
+        for size in SIZES {
+            for pane in [SidePane::Screen, SidePane::Workflow, SidePane::Code] {
+                for (words, closed) in [
+                    ("", ClosedBy::Key),
+                    // Spaces and empty lines are no message: Enter sends nothing.
+                    (" \n ", ClosedBy::Key),
+                    ("", ClosedBy::Mouse),
+                    (WORDS, ClosedBy::Mouse),
+                ] {
+                    let bench = close_over_words(cx, size, pane, words, closed);
+                    let shell = bench.shell.clone();
+                    cx.update_window(bench.window.into(), |_, window, cx| {
+                        assert!(
+                            message_box_focused(&shell, window, cx),
+                            "{words:?} {pane:?} {closed:?} {size:?}"
+                        );
+                        window.remove_window();
+                    })
+                    .unwrap();
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_no_pane_and_so_moves_no_keyboard_to_the_message_box(cx: &mut TestAppContext) {
+        for size in SIZES {
+            let bench = Bench::open(cx, size, ThemeMode::Light);
+            open_workflow(&bench, cx);
+            let shell = bench.shell.clone();
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                for _ in 0..3 {
+                    window.press("escape", cx);
+                    window.render_frame(cx);
+                }
+                assert!(window.find("workflow-pane").visible(), "{size:?}");
+                assert!(shell.read(cx).side_pane_focused(window, cx), "{size:?}");
+                window.remove_window();
+            })
+            .unwrap();
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
         }
     }
 

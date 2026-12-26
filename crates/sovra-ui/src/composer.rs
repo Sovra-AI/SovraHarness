@@ -11,8 +11,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClipboardEntry, Context,
+    Entity, ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -330,6 +330,20 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     v_flex()
                         .id("chat-composer-input")
                         .test_support()
+                        .track_focus(&shell.composer_area)
+                        // Only then does it need a name. A phone reads every name on the
+                        // page, and the box has one already.
+                        .when(shell.before_message_box, |area| {
+                            area.role(Role::Group).aria_label("Your message")
+                        })
+                        // A press beside the words is a press on the box.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|shell, _, window, cx| {
+                                shell.focus_message_box(window, cx);
+                                window.prevent_default();
+                            }),
+                        )
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
@@ -446,6 +460,38 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .child(send),
         )
         .children(render_hint(shell, has_files, cx))
+}
+
+impl Shell {
+    pub(crate) fn focus_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
+    /// Whether Enter in the message box does something now: words or files are sent,
+    /// and an open help card starts what it is about.
+    fn enter_acts_in_message_box(&self, cx: &App) -> bool {
+        !self.composer_input.read(cx).value().trim().is_empty()
+            || self.skill_menu.help.is_some()
+            || self
+                .state
+                .file_drafts
+                .get(&self.state.session_id)
+                .is_some_and(|draft| !draft.files.is_empty())
+    }
+
+    /// Gives the chat the keyboard back after something else had it. A person who put
+    /// that away with Enter may press Enter twice, and must not send a message they
+    /// are still writing. So the area around the box gets it then.
+    pub(crate) fn return_to_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keyboard.by_key() && self.enter_acts_in_message_box(cx) {
+            self.composer_area.focus(window, cx);
+        } else {
+            self.focus_message_box(window, cx);
+        }
+    }
 }
 
 fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

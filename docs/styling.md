@@ -579,7 +579,12 @@ no pane has docking rules of its own.
   takes the keyboard, and Tab goes on to its controls. A pane that opens by
   itself beside the chat leaves the keyboard in the message box, so a sentence
   being typed is not cut off. **Close** and **Back to chat** give the keyboard
-  back to the message box.
+  back to the message box. Pressed with a key while words or files wait in the
+  box, they give it to the area around the box instead
+  (`Shell::return_to_message_box`): a second Enter would send a message the
+  person is still writing. The next Tab is on the box. The area is called “Your
+  message” only while it has the keyboard, because a phone reads every name on
+  the page. Escape puts no pane away.
 - **A new pane** is one name in the `side_panes!` list and one render function
   that returns a `SidePaneView`. It measures its own width with
   `design::width_probe`, as the screen pane does. A pane with keys of its own
