@@ -9,25 +9,46 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, IntoElement, Transformation, percentage};
+use gpui_kit::{
+    AnyElement, App, Context, EntityId, IntoElement, RenderOnce, Transformation, Window, percentage,
+};
+
+use super::moments;
 
 /// One full turn.
-const TURN: Duration = Duration::from_millis(900);
-/// Most spinners sit in views drawn by `Shell::render`, where every animation frame
-/// redraws the whole window; this keeps the turn smooth without a frame per refresh.
-const TURN_FPS: f32 = 30.;
+const TURN: Duration = Duration::from_millis(960);
+/// The turn goes in steps, as the busy signs of the operating systems do. Each step
+/// builds the page around the icon again, so there are no more than the eye needs.
+const STEPS: u32 = 12;
+
+/// Redraws `view` with the next step of the turning icons, about twelve times a second.
+/// For news that keeps arriving on a page where something turns anyway.
+pub(crate) fn redraw_with_spinners(view: EntityId, cx: &mut App) {
+    moments::redraw_at_next(view, TURN / STEPS, cx);
+}
 
 /// A loader icon that turns. Style the icon (size, colour) before passing it in.
 pub fn spinner(icon: Icon) -> AnyElement {
-    icon.with_animation(
-        "sovra-spinner",
-        // Synced to one app clock: every spinner on screen turns together, and one a
-        // list redraws under a new id carries on instead of restarting.
-        Animation::new(TURN).repeat_synced().with_max_fps(TURN_FPS),
-        |icon, turn| icon.transform(Transformation::rotate(percentage(turn))),
-    )
-    .into_any_element()
+    Turning { icon }.into_any_element()
+}
+
+#[derive(IntoElement)]
+struct Turning {
+    icon: Icon,
+}
+
+impl RenderOnce for Turning {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        turned(self.icon, window.current_view(), cx)
+    }
+}
+
+/// `icon` as far round as every other turning icon; `view` is redrawn for the next step.
+fn turned(icon: Icon, view: EntityId, cx: &mut App) -> Icon {
+    let step = moments::step(view, TURN, STEPS, cx);
+    #[expect(clippy::cast_precision_loss, reason = "a step is below twelve")]
+    let turn = step as f32 / STEPS as f32;
+    icon.transform(Transformation::rotate(percentage(turn)))
 }
 
 /// A status icon: the busy loader turns, every other icon stays still.
@@ -42,10 +63,12 @@ pub fn status_icon(name: IconName, style: impl FnOnce(Icon) -> Icon) -> AnyEleme
 }
 
 /// Gives a button its icon, turning the busy loader. Unlike `Button::loading`, the
-/// button stays pressable, for buttons that still do something while work runs.
-pub fn with_status_icon(button: Button, name: IconName) -> Button {
+/// button stays pressable, for buttons that still do something while work runs. `cx`
+/// is the view that draws the button.
+pub fn with_status_icon<V: 'static>(button: Button, name: IconName, cx: &mut Context<V>) -> Button {
     if is_busy(name) {
-        button.icon(Spinner::new().icon(Icon::new(name)))
+        let view = cx.entity_id();
+        button.icon(turned(Icon::new(name), view, cx))
     } else {
         button.icon(name)
     }
@@ -66,44 +89,59 @@ mod tests {
 
     struct Host {
         icon: IconName,
+        icons: usize,
         renders: Rc<Cell<usize>>,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders.set(self.renders.get() + 1);
-            div().child(status_icon(self.icon, |icon| icon))
+            div().children((0..self.icons).map(|_| status_icon(self.icon, |icon| icon)))
         }
     }
 
     /// Renders the icon, lets 300ms pass, and counts how often it was drawn.
-    fn renders_over_time(icon: IconName, cx: &mut TestAppContext) -> usize {
+    fn renders_over_time(icon: IconName, icons: usize, cx: &mut TestAppContext) -> usize {
         cx.update(gpui_kit::init);
         let renders = Rc::new(Cell::new(0));
         cx.open_window(size(px(100.), px(100.)), {
             let renders = renders.clone();
-            move |_, _| Host { icon, renders }
+            move |_, _| Host {
+                icon,
+                icons,
+                renders,
+            }
         });
         cx.run_until_parked();
         let first = renders.get();
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
+        for _ in 0..30 {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+        }
         renders.get() - first
     }
 
     #[gpui_kit::test]
     fn the_busy_loader_keeps_turning(cx: &mut TestAppContext) {
-        assert!(renders_over_time(IconName::LoaderCircle, cx) > 0);
+        assert!(renders_over_time(IconName::LoaderCircle, 1, cx) > 0);
+    }
+
+    /// Each icon used to keep its own time, so a page with ten was built ten times as
+    /// often as a page with one.
+    #[gpui_kit::test]
+    fn ten_loaders_redraw_the_page_no_more_than_one(cx: &mut TestAppContext) {
+        let ten = renders_over_time(IconName::LoaderCircle, 10, cx);
+        assert!((3..=4).contains(&ten), "300ms drew the page {ten} times");
     }
 
     #[gpui_kit::test]
     fn other_status_icons_stay_still(cx: &mut TestAppContext) {
-        assert_eq!(renders_over_time(IconName::CircleCheck, cx), 0);
+        assert_eq!(renders_over_time(IconName::CircleCheck, 1, cx), 0);
     }
 
     #[gpui_kit::test]
     fn reduced_motion_stops_the_turn(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
-        assert_eq!(renders_over_time(IconName::LoaderCircle, cx), 0);
+        assert_eq!(renders_over_time(IconName::LoaderCircle, 1, cx), 0);
     }
 }

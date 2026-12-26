@@ -66,18 +66,44 @@ impl PendingDelete {
     }
 }
 
-/// Whether `event` only adds words to a reply that is being written: the
-/// conversation changes, and nothing in the sidebar or the rest of the window.
-fn streams_reply_words(event: &sovra_core::Event) -> bool {
-    matches!(
-        event,
-        sovra_core::Event::AgentChunk { .. }
-            | sovra_core::Event::AgentThinkingChunk { .. }
-            | sovra_core::Event::AgUi {
-                event: sovra_core::AgUiEvent::TextMessageContent { .. },
-                ..
-            }
-    )
+/// What an event changes in the window. Later ones include the earlier ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Redraw {
+    /// Nothing the shell draws: another page shows it, or the open page redraws
+    /// itself.
+    Nothing,
+    /// Words of a reply still being written change the conversation, and nothing in
+    /// the sidebar or the rest of the window.
+    Conversation,
+    Everything,
+}
+
+/// What `event` changes while the page `open` is in front. Only what arrives many
+/// times a second while something works is told apart; when in doubt, everything.
+fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
+    use sovra_core::{Event, code::CodeEvent, file_index::IndexEvent};
+    match event {
+        Event::AgentChunk { .. }
+        | Event::AgentThinkingChunk { .. }
+        | Event::AgUi {
+            event: sovra_core::AgUiEvent::TextMessageContent { .. },
+            ..
+        } => Redraw::Conversation,
+        // `CodeView::observed` and `TrainingView::apply` redraw their own page.
+        Event::Code(CodeEvent::Delta { .. } | CodeEvent::Preparing { .. }) | Event::Training(_) => {
+            Redraw::Nothing
+        }
+        // The pages that show folders and how far each one is.
+        Event::FileIndex(IndexEvent::Progress(_))
+            if !matches!(
+                open,
+                NavTab::Knowledge | NavTab::Projects | NavTab::Artifacts
+            ) =>
+        {
+            Redraw::Nothing
+        }
+        _ => Redraw::Everything,
+    }
 }
 
 /// Whether a sign-in address handed over by a connected service may be opened in
@@ -524,6 +550,7 @@ impl Shell {
                     event,
                     sovra_core::Event::AgentChunk { .. }
                         | sovra_core::Event::AgentThinkingChunk { .. }
+                        | sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta { .. })
                 ) {
                     cx.background_executor().timer(FRAME_BUDGET).await;
                 }
@@ -554,6 +581,20 @@ impl Shell {
                         ) if previous_session == session_id => {
                             previous_text.push_str(text);
                             *previous_elapsed = *elapsed_ms;
+                        }
+                        (
+                            sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
+                                session_id,
+                                thinking,
+                                text,
+                            }),
+                            Some(sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
+                                session_id: previous_session,
+                                thinking: previous_thinking,
+                                text: previous_text,
+                            })),
+                        ) if previous_session == session_id && previous_thinking == thinking => {
+                            previous_text.push_str(text);
                         }
                         _ => batch.push(event),
                     }
@@ -632,9 +673,6 @@ impl Shell {
                         )
                     )
                 });
-                // Words of a reply still being written change the conversation
-                // and nothing else the window shows.
-                let only_streamed_words = batch.iter().all(streams_reply_words);
                 let mut return_from_google = false;
                 let applied = this.update(cx, |shell, cx| {
                     // The meter updates ten times a second. A standalone recording snapshot
@@ -646,11 +684,17 @@ impl Shell {
                         cx.notify();
                         return;
                     }
+                    let mut changed = batch
+                        .iter()
+                        .map(|event| redraw(event, shell.state.active_tab))
+                        .max()
+                        .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
                     // cards, and those arrive as their own events.)
-                    let only_streamed_words =
-                        only_streamed_words && !shell.state.messages.is_empty();
+                    if changed == Redraw::Conversation && shell.state.messages.is_empty() {
+                        changed = Redraw::Everything;
+                    }
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
@@ -1357,17 +1401,19 @@ impl Shell {
                             shell.chat.share.set_groups(groups);
                         }
                     }
-                    let persisted = !threads_to_persist.is_empty();
+                    if !threads_to_persist.is_empty() {
+                        changed = Redraw::Everything;
+                    }
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
-                    if only_streamed_words && !persisted {
+                    match changed {
+                        Redraw::Nothing => {}
                         // About a hundred of these arrive a second while a reply
                         // is written: the conversation is redrawn, the cached
                         // sidebar beside it is not built again.
-                        shell.refresh_transcript(cx);
-                    } else {
-                        shell.refresh(cx);
+                        Redraw::Conversation => shell.refresh_transcript(cx),
+                        Redraw::Everything => shell.refresh(cx),
                     }
                 });
                 if applied.is_err() {

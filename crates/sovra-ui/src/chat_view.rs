@@ -67,6 +67,7 @@ struct MarkdownMessage {
     widgets: Vec<AgUiWidget>,
     model: Option<ResponseModel>,
     thinking: Option<ThinkingView>,
+    seen: Seen,
 }
 
 struct ThinkingView {
@@ -243,6 +244,37 @@ impl ThinkingView {
     }
 }
 
+/// What a reply looked like when it was last fed. Every draw offers every reply of the
+/// conversation again, and nearly all of them are as they were.
+#[derive(Default)]
+struct Seen {
+    text: usize,
+    /// The last bytes, as [`SegmentedText`] tells replaced text from streamed text.
+    end: Vec<u8>,
+    thinking: usize,
+    streaming: bool,
+}
+
+impl Seen {
+    fn of(message: &ChatMessage, streaming: bool) -> Self {
+        let bytes = message.text.as_bytes();
+        Self {
+            text: bytes.len(),
+            end: bytes[bytes.len().saturating_sub(FED_TAIL_BYTES)..].to_vec(),
+            thinking: message.thinking.len(),
+            streaming,
+        }
+    }
+
+    fn is(&self, message: &ChatMessage, streaming: bool) -> bool {
+        self.text > 0
+            && self.text == message.text.len()
+            && self.thinking == message.thinking.len()
+            && self.streaming == streaming
+            && message.text.as_bytes().ends_with(&self.end)
+    }
+}
+
 impl MarkdownMessage {
     fn new(message: &ChatMessage, index: usize, streaming: bool, cx: &mut Context<Shell>) -> Self {
         let mut markdown = Self {
@@ -251,6 +283,7 @@ impl MarkdownMessage {
             widgets: message.widgets.clone(),
             model: message.model.clone(),
             thinking: None,
+            seen: Seen::default(),
         };
         markdown.feed(message, index, streaming, cx);
         markdown
@@ -266,6 +299,10 @@ impl MarkdownMessage {
         streaming: bool,
         cx: &mut Context<Shell>,
     ) -> bool {
+        if self.seen.is(message, streaming) {
+            return false;
+        }
+        self.seen = Seen::of(message, streaming);
         let visible = sovra_core::hide_memory_citation_tokens(&message.text);
         let visible = if streaming {
             crate::markdown_segments::hold_back_partial_citation(&visible)

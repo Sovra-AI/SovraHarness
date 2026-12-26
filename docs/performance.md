@@ -249,6 +249,14 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 - **Search once a message, check on every step.** A message is several model calls.
   Folder passages and saved details are found once and only their right to be read is
   checked again (`file_index/evidence.rs`).
+- **One clock for what moves by itself.** An animation redraws its view with
+  everything around it for each of its steps. A busy sign uses `design::spinner` or
+  `design::status_icon`, and anything else that repeats uses `design/moments.rs`: they
+  all change at the same moments, and nothing runs once they are off the screen. Do not
+  use `with_animation(..repeat())` or `Spinner` on a page; both redraw it on every
+  frame of the screen.
+- **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
+  many times a second and what they change. A new event of that kind belongs there.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
   longer, and a scan reads again only the files that changed
   (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
@@ -263,6 +271,14 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 
 A frame at 60 Hz has 16.7 ms for everything, so each of these used to take a fifth
 to a third of one on its own.
+
+Redraws of the Code page with 500 rows in half a second, counted by the headless test
+`words_in_a_long_coding_conversation_are_drawn_together`:
+
+| While | Before | After |
+| --- | --- | --- |
+| The helper thinks | about 35 | 6 |
+| Fifty words arrive | 132 | 15 |
 
 ## Schedules
 

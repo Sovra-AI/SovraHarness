@@ -2229,6 +2229,7 @@ fn official_card(
                 } else {
                     IconName::Cpu
                 },
+                cx,
             )
             .accessibility_label(format!("{name}: connect it, then start developing for it"))
             .disabled(busy)
@@ -2354,12 +2355,14 @@ fn official_card(
                 design::button(("plugin-official-connect", index), label.clone(), cx)
                 .ghost(),
                 icon,
+                cx,
                 )
                 .disabled(true)
         } else {
             design::with_status_icon(
                 design::primary_button(("plugin-official-connect", index), label.clone(), cx),
                 icon,
+                cx,
                 )
                 .disabled(busy)
         };
@@ -2472,6 +2475,7 @@ fn official_card(
             design::with_status_icon(
                 design::primary_button(("plugin-official-install", index), label, cx),
                 icon,
+                cx,
             )
             .accessibility_label(format!("{label} {title}"))
             .disabled(busy)

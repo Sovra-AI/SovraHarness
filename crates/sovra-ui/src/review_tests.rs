@@ -392,7 +392,55 @@ mod tests {
         frame(cx);
         assert_eq!(built(cx), settled);
 
+        // Whatever was still waiting to settle does so now.
+        for _ in 0..10 {
+            frame(cx);
+        }
+        // Neither does work on another page: a coding helper writing its reply, a
+        // folder being read, a model being trained.
+        let folder = sovra_core::file_index::IndexedRoot {
+            id: "r1".into(),
+            path: "/projects/garden".into(),
+            status: sovra_core::file_index::IndexStatus::Scanning,
+            progress: sovra_core::file_index::IndexProgress::default(),
+            issues: Vec::new(),
+            completed_at: None,
+            auto_refresh: true,
+            scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
+        };
+        let progress = sovra_core::Event::FileIndex(sovra_core::file_index::IndexEvent::Progress(
+            folder.clone(),
+        ));
+        for event in [
+            sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
+                session_id: "s1".into(),
+                thinking: false,
+                text: "I will start".into(),
+            }),
+            progress.clone(),
+        ] {
+            let before = built(cx);
+            events.send_blocking(event.clone()).unwrap();
+            frame(cx);
+            assert_eq!(
+                built(cx),
+                before,
+                "work elsewhere reuses the sidebar: {event:?}"
+            );
+        }
+        // The page that shows the folder is told.
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Knowledge, cx);
+        });
+        frame(cx);
+        let knowledge = built(cx);
+        events.send_blocking(progress).unwrap();
+        frame(cx);
+        assert!(built(cx) > knowledge, "Knowledge shows how far a folder is");
+
         // The end of the reply changes the conversation's row: built again.
+        let knowledge = built(cx);
         events
             .send_blocking(sovra_core::Event::AgentCompleted {
                 session_id: session.clone(),
@@ -400,7 +448,7 @@ mod tests {
             .unwrap();
         frame(cx);
         let finished = built(cx);
-        assert!(finished > settled, "a finished reply redraws the sidebar");
+        assert!(finished > knowledge, "a finished reply redraws the sidebar");
 
         // So does anything the person does to it.
         shell.update(cx, |shell, cx| {
@@ -508,5 +556,132 @@ mod tests {
             after, before,
             "the conversation was changed where it is, not copied"
         );
+    }
+
+    /// A long coding conversation is drawn a few times a second while its reply arrives,
+    /// not for every word, and the last word still shows.
+    #[gpui_kit::test]
+    fn words_in_a_long_coding_conversation_are_drawn_together(cx: &mut TestAppContext) {
+        use sovra_core::code::{CodeEntry, CodeEvent, CodeSessionSummary, PermissionMode};
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = CodeSessionSummary {
+            feature: None,
+            last_active: None,
+            number: None,
+            thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
+            engine: None,
+            agent: None,
+            id: "s1".into(),
+            title: "Garden website".into(),
+            folder: "/projects/garden".into(),
+            mode: PermissionMode::Manual,
+            model: None,
+            draft: String::new(),
+            archived: false,
+            device: None,
+            language: None,
+            worktree_root: None,
+            project: None,
+        };
+        let deliver = |event: CodeEvent, cx: &mut TestAppContext| {
+            events
+                .send_blocking(sovra_core::Event::Code(event))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(10));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Code, cx);
+        });
+        deliver(
+            CodeEvent::Loaded {
+                sessions: vec![session.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(CodeEvent::Opened(session), cx);
+        deliver(
+            CodeEvent::TurnStarted {
+                session_id: "s1".into(),
+                prompt: "Tidy the home page".into(),
+            },
+            cx,
+        );
+        shell.update(cx, |shell, _| {
+            let transcript = shell.state.code.transcripts.entry_mut("s1");
+            for n in 0..500 {
+                transcript.entries.insert(
+                    0,
+                    CodeEntry::Notice {
+                        text: format!("Step {n}"),
+                        error: false,
+                    },
+                );
+            }
+        });
+        deliver(
+            CodeEvent::Todos {
+                session_id: "s1".into(),
+                items: Vec::new(),
+            },
+            cx,
+        );
+        let drawn = |cx: &mut TestAppContext| {
+            shell.read_with(cx, |shell, cx| shell.code_view.read(cx).renders)
+        };
+        // Only what is told it changed is drawn, as on a real screen.
+        let pass = |cx: &mut TestAppContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(10));
+            cx.run_until_parked();
+        };
+        let start = drawn(cx);
+        for _ in 0..50 {
+            pass(cx);
+        }
+        let resting = drawn(cx) - start;
+        assert!(
+            (5..=8).contains(&resting),
+            "half a second of the busy sign drew {resting} times"
+        );
+        let before = drawn(cx);
+        for n in 0..50 {
+            events
+                .send_blocking(sovra_core::Event::Code(CodeEvent::Delta {
+                    session_id: "s1".into(),
+                    thinking: false,
+                    text: format!("word{n} "),
+                }))
+                .unwrap();
+            pass(cx);
+        }
+        // Each time, the words are drawn once as they come and once laid out.
+        let during = drawn(cx) - before;
+        assert!(
+            (1..=16).contains(&during),
+            "half a second drew {during} times"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.render_frame(cx);
+            let reply = window.find(("code-reply-text", 501_usize));
+            assert!(reply.label().is_some_and(|label| label.contains("word49")));
+        })
+        .unwrap();
     }
 }

@@ -514,6 +514,8 @@ pub(crate) struct CodeView {
     last_activity: HashMap<String, std::time::Instant>,
     /// Re-renders once a second while a turn runs so the elapsed time moves.
     turn_ticker: Option<Task<()>>,
+    #[cfg(test)]
+    pub(crate) renders: usize,
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
@@ -942,6 +944,8 @@ impl CodeView {
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
             turn_ticker: None,
+            #[cfg(test)]
+            renders: 0,
             picking: false,
             search,
             title,
@@ -1670,7 +1674,27 @@ impl CodeView {
                 self.refresh_folders(session_id, state, cx);
             }
         }
-        cx.notify();
+        match event {
+            CodeEvent::Delta { .. } | CodeEvent::Preparing { .. } => Self::redraw_words(state, cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// Redraws for words that are still arriving. Every row of a conversation is built
+    /// on every draw, because a paired phone reads all of them, so a long one shows
+    /// new words together with the next turn of its busy sign.
+    fn redraw_words(state: &CodeState, cx: &mut Context<Self>) {
+        const SHORT: usize = 50;
+        let rows = state
+            .active
+            .as_ref()
+            .and_then(|id| state.transcripts.get(id))
+            .map_or(0, |transcript| transcript.entries.len());
+        if rows <= SHORT {
+            cx.notify();
+        } else {
+            design::redraw_with_spinners(cx.entity_id(), cx);
+        }
     }
 
     /// Sends a session control the person asked for.
@@ -5253,6 +5277,10 @@ impl CodeView {
 
 impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         self.show_prepared_project(window, cx);
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);

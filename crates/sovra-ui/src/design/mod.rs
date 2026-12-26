@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+mod moments;
 mod palette;
 mod paragraph;
 mod responsive;
@@ -28,6 +29,7 @@ pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
+pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
@@ -39,20 +41,23 @@ pub use tokens::{
     SpaceTokens, TileTokens, TileTone, tokens,
 };
 
-/// Letters typed after the skills pill. The `/` itself is never drawn as text.
-pub(crate) fn help_hint_command(progress: f32) -> &'static str {
-    if progress < 0.12 {
-        "▏"
-    } else if progress < 0.22 {
-        "h▏"
-    } else if progress < 0.32 {
-        "he▏"
-    } else if progress < 0.42 {
-        "hel▏"
-    } else if progress < 0.52 {
-        "help▏"
-    } else {
-        "help"
+/// "help" typed after the skills pill, over and over. The `/` itself is never drawn as
+/// text. The whole word stands still for a person who asked for reduced motion.
+#[derive(gpui_kit::IntoElement)]
+pub(crate) struct TypedHelp;
+
+impl gpui_kit::RenderOnce for TypedHelp {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl gpui_kit::IntoElement {
+        /// What shows for each tenth of the time; the word rests for the second half.
+        const TYPED: [&str; 10] = [
+            "▏", "h▏", "he▏", "hel▏", "help▏", "help", "help", "help", "help", "help",
+        ];
+        let period = tokens(cx).motion.help_hint;
+        if cx.reduce_motion() || period.is_zero() {
+            return "help";
+        }
+        let step = moments::step(window.current_view(), period, 10, cx);
+        TYPED[step as usize % TYPED.len()]
     }
 }
 
