@@ -45,7 +45,11 @@ client, use **Use my own Google Cloud client** as described below.
   Sovra stops waiting and says so.
 - "Try asking" examples open Chat with the question filled in.
 - A saved desktop client takes precedence over environment configuration, then
-  build-time configuration. **Continue with Google** on the sign-in screen uses
+  build-time configuration. In a linked Git worktree, builds automatically read
+  `google-client.env` from the primary checkout at compile time (and
+  `cargo xtask dev` passes `SOVRA_DEV_GOOGLE_CLIENT_FILE` as a debug-only
+  runtime fallback) without copying ignored files into the worktree.
+  **Continue with Google** on the sign-in screen uses
   that same client and nothing else: openid, email, and profile only, on
   `http://127.0.0.1:<port>/callback`. An unverified email is refused. It does
   not switch on Email, Calendar, Files, Contacts, or To-dos, and signing out
@@ -167,9 +171,13 @@ and [desktop OAuth documentation](https://developers.google.com/identity/protoco
 4. Build with the client baked in, so the single binary needs no setup. Locally,
    copy `google-client.env.example` to the gitignored `google-client.env` and
    fill it in; `crates/sovra-app/build.rs` bakes it into every build (`cargo xtask
-   dev`, `run`, `dist`). CI and release pipelines set the same names as build
-   environment variables, which win over the file. The release workflow requires both
-   the Actions variable `SOVRA_GOOGLE_CLIENT_ID` and the Actions secret
+   dev`, `run`, `dist`). When building from a linked Git worktree that has no
+   `google-client.env` of its own, `crates/sovra-app/build.rs` automatically
+   reads `google-client.env` (and `github-client.env`) from the primary checkout
+   at compile time without copying ignored files into the worktree. CI and
+   release pipelines set the same names as build environment variables, which
+   win over the file. The release workflow requires both the Actions variable
+   `SOVRA_GOOGLE_CLIENT_ID` and the Actions secret
    `SOVRA_GOOGLE_CLIENT_SECRET` before compiling the installers:
 
    ```sh
@@ -177,9 +185,12 @@ and [desktop OAuth documentation](https://developers.google.com/identity/protoco
    ```
 
    The same variables at **run time** override the baked-in values. A client id
-   saved in Settings wins over both. That covers development, and people who
-   use their own client. Without a client id anywhere, the card asks for one.
-   **Connect Google** and **Continue with Google** stay off until a desktop
+   saved in Settings wins over both. In a linked worktree, `cargo xtask dev`
+   also passes `SOVRA_DEV_GOOGLE_CLIENT_FILE` pointing at the primary checkout's
+   `google-client.env` as a debug-only fallback (`SOVRA_DEV=1`) when no values
+   were baked in; release builds ignore it. That covers development, and people
+   who use their own client. Without a client id anywhere, the card asks for
+   one. **Connect Google** and **Continue with Google** stay off until a desktop
    client id is saved, set in the environment, or baked in.
 5. Use a separate client for development and check the configured test-user and
    publishing restrictions before testing.

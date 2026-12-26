@@ -4,6 +4,9 @@
 
 use std::path::Path;
 
+#[path = "src/client_env.rs"]
+mod client_env;
+
 /// Each env file and the names it may set.
 const FILES: [(&str, &[&str]); 2] = [
     (
@@ -46,33 +49,31 @@ fn main() {
         );
     }
 
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let primary_root = client_env::primary_checkout_root(&repo_root);
     for (name, keys) in FILES {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(name);
-        println!("cargo:rerun-if-changed={}", file.display());
-        let from_file = std::fs::read_to_string(&file).unwrap_or_default();
+        let local_file = repo_root.join(name);
+        println!("cargo:rerun-if-changed={}", local_file.display());
+        let from_local = std::fs::read_to_string(&local_file).unwrap_or_default();
+        let from_primary = if local_file.is_file() {
+            String::new()
+        } else if let Some(primary) = primary_root.as_deref() {
+            let primary_file = primary.join(name);
+            println!("cargo:rerun-if-changed={}", primary_file.display());
+            std::fs::read_to_string(&primary_file).unwrap_or_default()
+        } else {
+            String::new()
+        };
         for key in keys {
             println!("cargo:rerun-if-env-changed={key}");
             let value = std::env::var(key)
                 .ok()
                 .filter(|value| !value.trim().is_empty())
-                .or_else(|| lookup(&from_file, key));
+                .or_else(|| client_env::lookup(&from_local, key))
+                .or_else(|| client_env::lookup(&from_primary, key));
             if let Some(value) = value {
                 println!("cargo:rustc-env={key}={}", value.trim());
             }
         }
     }
-}
-
-/// `KEY=value` lines; `#` comments, blank lines and surrounding quotes are ignored.
-fn lookup(text: &str, key: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let (name, value) = line.trim().split_once('=')?;
-        if name.trim().trim_start_matches("export ").trim() != key {
-            return None;
-        }
-        let value = value.trim().trim_matches(['"', '\'']).trim();
-        (!value.is_empty()).then(|| value.to_owned())
-    })
 }

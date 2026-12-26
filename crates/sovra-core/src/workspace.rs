@@ -168,49 +168,53 @@ pub enum TourStep {
     Welcome,
     /// Models: give Sovra an AI to think with (`OpenRouter` online, or Ollama on this computer).
     ConnectAi,
-    /// Chat: ask the first question.
+    /// Chat: ask, speak, or drop in photos and documents.
     AskAnything,
     /// Skills: every built-in ability, each with an example to try.
     Skills,
-    /// Plugins: more skills and suggested connections from GitHub or a catalog.
-    Plugins,
-    /// Knowledge: what Sovra remembers and how to check or correct it.
+    /// Projects: chats, files, notes, meetings and task boards kept together.
+    Projects,
+    /// Knowledge: memories, connected folders and relationships across files.
     Knowledge,
-    /// Connections: Google, GitHub, `WhatsApp` and Telegram.
-    Connections,
+    /// Artifacts: saved documents, custom screens and company records.
+    SavedWork,
     /// Team: specialist helpers that think a question through together.
     Team,
-    /// Code: a helper that works on software in a folder on this computer.
-    Code,
-    /// Schedules: jobs that repeat on their own.
+    /// Connections: Google, Microsoft 365, GitHub, messaging, databases and storage.
+    Connections,
+    /// Plugins: Made by Sovra (Chrome, Voice) and community plugins.
+    Plugins,
+    /// Schedules: one-time and repeating jobs that run on their own.
     Schedules,
-    /// Artifacts: everything made and kept.
-    SavedWork,
-    /// Groups: share with family or a team.
+    /// Code: build and fix software with Sovra or your favorite coding helpers.
+    Code,
+    /// Groups: share with family or a team and borrow/lend AI.
     Groups,
-    /// Settings: personal instructions, language, look and text size.
-    MakeItYours,
+    /// Training: teach your own small AI or teach a real chat AI on your writing.
     Training,
-    /// Projects: chats, files and notes for one thing, kept together.
-    Projects,
+    /// Settings → Account & security: local account, password, lock and local encryption.
+    PrivacyAndSecurity,
+    /// Settings: personal instructions, appearance, phone pairing and background work.
+    MakeItYours,
 }
 
 impl TourStep {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
-        Self::Projects,
         Self::Skills,
-        Self::Plugins,
+        Self::Projects,
         Self::Knowledge,
-        Self::Connections,
-        Self::Team,
-        Self::Code,
-        Self::Schedules,
         Self::SavedWork,
+        Self::Team,
+        Self::Connections,
+        Self::Plugins,
+        Self::Schedules,
+        Self::Code,
         Self::Groups,
         Self::Training,
+        Self::PrivacyAndSecurity,
         Self::MakeItYours,
     ];
 
@@ -222,42 +226,60 @@ impl TourStep {
             Self::Welcome => 0,
             Self::ConnectAi => 1,
             Self::AskAnything => 2,
-            Self::Projects => 3,
-            Self::Skills => 4,
-            Self::Plugins => 5,
-            Self::Knowledge => 6,
-            Self::Connections => 7,
-            Self::Team => 8,
-            Self::Code => 9,
+            Self::Skills => 3,
+            Self::Projects => 4,
+            Self::Knowledge => 5,
+            Self::SavedWork => 6,
+            Self::Team => 7,
+            Self::Connections => 8,
+            Self::Plugins => 9,
             Self::Schedules => 10,
-            Self::SavedWork => 11,
+            Self::Code => 11,
             Self::Groups => 12,
             Self::Training => 13,
-            Self::MakeItYours => 14,
+            Self::PrivacyAndSecurity => 14,
+            Self::MakeItYours => 15,
         }
     }
 
-    /// 1-based position, for "Step 3 of 11".
+    /// 1-based position in the tour, e.g. "Step 3 of 16".
     pub fn step_number(self) -> usize {
         self.index() + 1
+    }
+
+    /// Short plain-English chapter label grouping the 16 stops into 4 calm stages.
+    pub fn chapter(self) -> &'static str {
+        match self {
+            Self::Welcome | Self::ConnectAi | Self::AskAnything => "Getting started",
+            Self::Skills | Self::Projects | Self::Knowledge | Self::SavedWork | Self::Team => {
+                "Everyday work"
+            }
+            Self::Connections
+            | Self::Plugins
+            | Self::Schedules
+            | Self::Code
+            | Self::Groups
+            | Self::Training => "Connect & build",
+            Self::PrivacyAndSecurity | Self::MakeItYours => "Privacy & yours",
+        }
     }
 
     pub fn target_tab(self) -> NavTab {
         match self {
             Self::Welcome | Self::AskAnything => NavTab::Chat,
             Self::ConnectAi => NavTab::Models,
-            Self::Projects => NavTab::Projects,
             Self::Skills => NavTab::Skills,
-            Self::Plugins => NavTab::Plugins,
+            Self::Projects => NavTab::Projects,
             Self::Knowledge => NavTab::Knowledge,
-            Self::Connections => NavTab::Connections,
-            Self::Team => NavTab::Team,
-            Self::Code => NavTab::Code,
-            Self::Schedules => NavTab::Schedules,
             Self::SavedWork => NavTab::Artifacts,
+            Self::Team => NavTab::Team,
+            Self::Connections => NavTab::Connections,
+            Self::Plugins => NavTab::Plugins,
+            Self::Schedules => NavTab::Schedules,
+            Self::Code => NavTab::Code,
             Self::Groups => NavTab::Groups,
             Self::Training => NavTab::Training,
-            Self::MakeItYours => NavTab::Settings,
+            Self::PrivacyAndSecurity | Self::MakeItYours => NavTab::Settings,
         }
     }
 
@@ -265,19 +287,20 @@ impl TourStep {
         match self {
             Self::Welcome => "Welcome to Sovra",
             Self::ConnectAi => "Give Sovra a brain",
-            Self::AskAnything => "Ask anything",
-            Self::Projects => "Keep one thing together",
+            Self::AskAnything => "Ask, speak or drop in a file",
             Self::Skills => "See everything Sovra can do",
-            Self::Plugins => "Add more from others",
-            Self::Knowledge => "Sovra remembers for you",
-            Self::Connections => "Link your apps",
+            Self::Projects => "Keep one project together",
+            Self::Knowledge => "Sovra remembers & reads your folders",
+            Self::SavedWork => "Saved work, custom screens & records",
             Self::Team => "Meet your AI team",
-            Self::Code => "Build and fix software",
+            Self::Connections => "Link your apps & storage",
+            Self::Plugins => "Add Chrome, Voice & extra tools",
             Self::Schedules => "Put jobs on autopilot",
-            Self::SavedWork => "Find your saved work",
+            Self::Code => "Build and fix software",
             Self::Groups => "Share with family or a team",
-            Self::Training => "Teach your own small AI",
-            Self::MakeItYours => "Make Sovra yours",
+            Self::Training => "Teach your own AI",
+            Self::PrivacyAndSecurity => "Keep your data private & locked",
+            Self::MakeItYours => "Make Sovra yours & use it anywhere",
         }
     }
 
@@ -285,49 +308,52 @@ impl TourStep {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::Welcome => {
-                "Sovra is your own AI helper. It can write, research, sort your files, remember what matters to you and send messages for you. This short tour shows you every part, one page at a time. Press Next to go on, or End tour to leave. You can watch it again anytime."
+                "Sovra is your own private AI helper on this computer. It can write, research, read your folders, remember what matters to you and link to your apps. Jump to any step along the bar above, or press End tour anytime."
             }
             Self::ConnectAi => {
-                "Sovra needs an AI to think with. Choose one of two easy ways. OpenRouter is online: one free account gives you hundreds of AIs, and some cost nothing. Ollama is free and private: the AI runs on this computer, so nothing leaves it, but it works best on a newer computer."
+                "Sovra needs an AI to think with. Choose OpenRouter online for hundreds of AIs (including free ones) with one account, or Ollama for a free private AI right on this computer. Once connected, you can also let Sovra pick a quick AI for easy questions and a stronger one for hard ones."
             }
             Self::AskAnything => {
-                "Type in the box at the bottom and press Enter. Ask the way you would ask a friend. The answer appears as it is written. Type / in the box to see shortcuts, or /help to see every skill."
-            }
-            Self::Projects => {
-                "Doing up a kitchen, taking a course or planning a trip? Give it a name here, then add its files, folders and notes. Every chat you start inside can use them, and what you say in a project stays in that project."
+                "Type in the box below and press Enter, just like asking a friend. Drag in or paste photos and documents to talk about them, use the microphone to speak instead of typing, or press the speaker to hear a reply read aloud. Type / to see shortcuts, or /help for every skill."
             }
             Self::Skills => {
-                "Each card is one thing Sovra can do for you, from searching the web to tidying a folder. You never need special words: just ask in chat. If you are not sure what to ask, press Try an example on any card."
+                "Each card is a ready-made skill — from deep web research and household budgets to building your own screen or checking contracts. You never need to memorize commands: just ask in plain words, or press Try an example on any card."
             }
-            Self::Plugins => {
-                "People share extra skills on GitHub or in lists called catalogs. Paste an address here to add them. Each one arrives switched off: look at what's included, then press Turn on. Nothing from it is run on your computer, and you choose when to update."
+            Self::Projects => {
+                "Planning a trip, renovating a room or running a job? Give it a name here to keep its chats, files, notes, meetings and task board in one tidy place. Turn meeting action lines into board cards, link a software project, or share the project with your group."
             }
             Self::Knowledge => {
-                "When you tell Sovra something worth keeping, like a birthday or your doctor's name, it saves it here so you never have to repeat yourself. Open any detail to see where it came from, correct it, or tell Sovra to forget it."
-            }
-            Self::Connections => {
-                "Link Google for Gmail, Calendar and Drive, GitHub for code, or WhatsApp and Telegram for messages. Then Sovra can check your day, find an email or write a message for you. Nothing is sent until you press Send."
-            }
-            Self::Team => {
-                "Sovra has a team of helpers, each good at something different: writing, research, numbers, code and more. Ask a big question and they talk it through together, then one of them sums up what to do."
-            }
-            Self::Code => {
-                "Open a folder with a program or website in it and say what you want changed. Sovra reads the files, makes the changes, runs the checks and shows you every change before or as it makes it. Press Undo changes to put things back."
-            }
-            Self::Schedules => {
-                "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
+                "When you mention something worth keeping — a birthday, a doctor or how you like things done — Sovra saves it here so you never repeat yourself. You can also connect folders on this computer so Sovra reads, sorts and maps connections across your files, and edit or forget any detail anytime."
             }
             Self::SavedWork => {
-                "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
+                "Letters, checklists, tables, code and pictures you save from chat live here so nothing gets lost. Ask Sovra to build an interactive screen of your own — like a packing tracker — and keep it here too. Switch to Records at the top to keep formal company decisions, supplier pages and recovery plans."
+            }
+            Self::Team => {
+                "Sovra includes specialist helpers for writing, research, numbers, budgets, code and more. Talk to one helper for a focused job, or bring several into the same chat so they talk a big question through together and sum up a clear plan."
+            }
+            Self::Connections => {
+                "Connect Google (Gmail, Calendar and Drive), Microsoft 365 (Outlook and OneDrive), GitHub, WhatsApp or Telegram so Sovra can check your day or draft messages. You can also set up a database on this computer, link online file storage, or plug in extra tool servers. Nothing is sent until you approve it."
+            }
+            Self::Plugins => {
+                "Under Made by Sovra, turn on Chrome to watch Sovra browse and read websites in its own safe window, or Voice to speak and listen locally. Under Your plugins, add community skills, interactive charts or sealed-box tools from GitHub, a folder or a catalog — each arrives switched off until you check and approve it."
+            }
+            Self::Schedules => {
+                "Describe a one-time or repeating task in plain words — like a weekday morning news summary or a timed WhatsApp reminder — and Sovra runs it at that time. You can pause or change any job whenever you like. Keep Sovra open so scheduled jobs can run."
+            }
+            Self::Code => {
+                "Open a project folder (or a Raspberry Pi) and say what you want built or fixed. Pick Sovra's helper or tools like Claude, Codex, Grok, OpenCode or Antigravity, run several coding sessions side by side, use the built-in terminal, set a goal, or carry on interrupted work. Press Undo changes anytime."
             }
             Self::Groups => {
-                "Link up with people you trust, like your family or a small team, to pass notes, lists and questions to each other privately. Nothing is shared until you press Share."
+                "Start a private group with people you trust using an invite link that works from anywhere. Share notes, saved work, memories or helpers, choose roles like Viewer or Contributor, send a private note to one person, or let an older laptop borrow another group computer's AI. Nothing leaves until you press Share."
             }
             Self::Training => {
-                "Teach a small AI from your own writing, right on this computer. Pick the sample, paste some text or choose a text file, then press Start training and watch it learn: a live chart, its speed, and what it writes right now. If you are in a group, the group's computers that have turned on Help the group train join in, and everyone in the group gets the finished AI. Pause or stop whenever you like; what it has learned is always kept. It continues text in the style you taught it. It does not replace your chat AI."
+                "Teach a small AI on your own writing (or folders you marked OK to train on), alone or together with your group's computers. Or use Teach a real AI on this page to teach a downloaded chat AI your own words and compare its answers side by side. Everything stays on this computer."
+            }
+            Self::PrivacyAndSecurity => {
+                "Your account stays on this computer. Here you can add a password, sign out, or turn on local data encryption to lock your saved chats, memories and files with a passphrase only you know — backed up by a one-time recovery key. Once turned on, lock Sovra anytime with /lock."
             }
             Self::MakeItYours => {
-                "Write personal instructions, like \"keep answers short\" or \"I live in Dubai\", and Sovra follows them every time. Here you can also change the language, light or dark look, and text size."
+                "Write personal instructions Sovra follows in every chat, and pick your language, light or dark look and text size. Press This computer at the top to pair your Android phone or iPhone. Closing the window lets active work carry on in the background, and you can send bug reports or check for updates here too."
             }
         }
     }
@@ -340,34 +366,44 @@ impl TourStep {
                 "Not sure? Choose OpenRouter. It takes about two minutes and works on any computer.",
             ),
             Self::AskAnything => {
-                Some("Press Try a question to fill in an example, then press Enter.")
+                Some("Press Try a question below to fill in an example, then press Enter.")
+            }
+            Self::Skills => {
+                Some("Try searching Skills for \"budget\", \"research\" or \"letter\".")
             }
             Self::Projects => {
                 Some("Type a name, like \"Kitchen refit\", and press Create project.")
             }
-            Self::Skills => Some("Try: \"Find the best-rated pizza places near me.\""),
             Self::Knowledge => {
                 Some("Try telling Sovra in chat: \"Remember that my sister's birthday is 4 May.\"")
             }
-            Self::Connections => Some(
-                "Open any link to see what it needs. Each one is separate, and you can remove it anytime.",
+            Self::SavedWork => Some(
+                "Press Save under any chat reply to keep it here, or try /build-ui in chat to make a custom screen.",
             ),
             Self::Team => Some("Try: \"Plan a week-long family trip to Italy on a budget.\""),
+            Self::Connections => Some(
+                "Use the search box to find what you want to link, like \"email\" or \"storage\". Every link can be removed anytime.",
+            ),
+            Self::Plugins => Some(
+                "Look under Made by Sovra to try Chrome or Voice, or switch to Your plugins to add one from GitHub.",
+            ),
+            Self::Schedules => {
+                Some("Press Create schedule, then describe what Sovra should do and when.")
+            }
             Self::Code => {
                 Some("Press Open project and choose a folder. Nothing changes until you ask.")
             }
-            Self::Schedules => {
-                Some("Press Create schedule, then type what Sovra should do and when.")
-            }
-            Self::Training => Some(
-                "Press Start training to try the garden sample. Nothing starts, and no text leaves this computer, until you press the button.",
+            Self::Groups => Some(
+                "Press Start a group or Join a group — everything walks you through step by step.",
             ),
-            Self::SavedWork | Self::Groups => None,
-            Self::Plugins => {
-                Some("Try pasting github.com/anthropics/skills, then press Add from GitHub.")
-            }
+            Self::Training => Some(
+                "Press Start training to try the built-in garden sample — nothing starts until you press the button.",
+            ),
+            Self::PrivacyAndSecurity => Some(
+                "Encryption is optional and can be turned on or off anytime right here without restarting Sovra.",
+            ),
             Self::MakeItYours => {
-                Some("Press Take a tour at the top of this page to watch this tour again.")
+                Some("Press Take a tour at the top of Settings anytime to watch this tour again.")
             }
         }
     }
@@ -739,6 +775,13 @@ impl WorkspaceState {
         self.tour_step = Some(prev);
         self.active_tab = prev.target_tab();
         Some(prev)
+    }
+
+    /// Jumps directly to a chosen step in the guided tour.
+    pub fn jump_to_tour_step(&mut self, step: TourStep) -> TourStep {
+        self.tour_step = Some(step);
+        self.active_tab = step.target_tab();
+        step
     }
 
     /// Ends or skips the interactive system tour and marks onboarding completed.

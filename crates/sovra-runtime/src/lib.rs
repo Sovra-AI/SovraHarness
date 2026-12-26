@@ -778,7 +778,8 @@ async fn serve(
         Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google = google::GoogleRuntime::start(google, events.clone(), &handle);
+    let google =
+        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),

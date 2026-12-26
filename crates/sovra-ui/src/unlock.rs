@@ -79,25 +79,61 @@ impl UnlockUi {
                     shell.submit_unlock_passphrase(cx);
                 }
             }),
-            cx.subscribe_in(&recovery_key_input, window, |shell, _, event, _, cx| {
-                if matches!(
-                    event,
-                    InputEvent::PressEnter {
-                        secondary: false,
-                        shift: false,
+            cx.subscribe_in(
+                &recovery_key_input,
+                window,
+                |shell, _, event, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        if shell
+                            .unlock
+                            .new_passphrase_input
+                            .read(cx)
+                            .value()
+                            .is_empty()
+                        {
+                            shell
+                                .unlock
+                                .new_passphrase_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_unlock_recovery(cx);
+                        }
                     }
-                ) {
-                    shell.submit_unlock_recovery(cx);
-                }
-            }),
+                },
+            ),
             cx.subscribe_in(
                 &new_passphrase_input,
                 window,
-                |shell, _, event, _, cx| match event {
+                |shell, _, event, window, cx| match event {
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
-                    } => shell.submit_unlock_recovery(cx),
+                    } => {
+                        if shell
+                            .unlock
+                            .confirm_passphrase_input
+                            .read(cx)
+                            .value()
+                            .is_empty()
+                        {
+                            shell
+                                .unlock
+                                .confirm_passphrase_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_unlock_recovery(cx);
+                        }
+                    }
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 },
@@ -250,12 +286,23 @@ pub(crate) fn render_unlock_screen(
     let t = design::tokens(cx);
     let busy = vault.busy;
     let error = unlock.local_error.clone().or_else(|| vault.error.clone());
-    let subtitle =
-        "Your local data is encrypted on this computer. Enter your passphrase to unlock.";
+    let (title, subtitle) = if unlock.recovery_mode {
+        (
+            "Recover access to Sovra",
+            "Use your saved recovery key to unlock Sovra and set a new passphrase.",
+        )
+    } else {
+        (
+            "Sovra is locked",
+            "Enter your passphrase to open Sovra and access your chats and files.",
+        )
+    };
 
     v_flex()
         .id("sovra-unlock-screen")
         .test_support()
+        .role(Role::ScrollView)
+        .aria_label("Unlock Sovra")
         .flex_1()
         .min_h_0()
         .w_full()
@@ -294,9 +341,9 @@ pub(crate) fn render_unlock_screen(
                                         .id("unlock-title")
                                         .test_support()
                                         .role(Role::Heading)
-                                        .aria_label("Sovra is locked")
+                                        .aria_label(title)
                                         .sovra_text(TextRole::PageTitle, cx)
-                                        .child("Sovra is locked"),
+                                        .child(title),
                                 )
                                 .child(
                                     div()
@@ -381,10 +428,16 @@ fn render_passphrase_form(
             .ghost()
             .w_full()
             .disabled(busy)
-            .on_click(cx.listener(|shell, _, _, cx| {
+            .on_click(cx.listener(|shell, _, window, cx| {
                 shell.unlock.recovery_mode = true;
                 shell.unlock.local_error = None;
                 shell.state.vault.error = None;
+                shell
+                    .unlock
+                    .recovery_key_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
                 cx.notify();
             })),
         )
@@ -399,19 +452,11 @@ fn render_recovery_form(
     let t = design::tokens(cx);
     let new_pass = unlock.new_passphrase_input.read(cx).value().to_string();
     let strength = (!new_pass.is_empty()).then(|| password_strength(&new_pass));
+    let key_hint = "Spaces, dashes, and letter case don't matter.";
 
     v_flex()
         .w_full()
         .gap(t.space.small)
-        .child(
-            div()
-                .w_full()
-                .text_color(t.text_secondary)
-                .sovra_text(TextRole::Caption, cx)
-                .child(design::paragraph(
-                    "Enter the 32-character recovery key you saved when turning on local encryption, then choose a new passphrase.",
-                )),
-        )
         .child(
             design::paragraph("Recovery key")
                 .id("unlock-recovery-key-label")
@@ -422,6 +467,17 @@ fn render_recovery_form(
                 .id("unlock-recovery-key-input")
                 .aria_label("Recovery key")
                 .disabled(busy),
+        )
+        .child(
+            div()
+                .id("unlock-recovery-key-hint")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(key_hint)
+                .w_full()
+                .text_color(t.text_secondary)
+                .sovra_text(TextRole::Caption, cx)
+                .child(design::paragraph(key_hint)),
         )
         .child(
             design::paragraph("New passphrase")
@@ -504,10 +560,11 @@ fn render_recovery_form(
                 .ghost()
                 .w_full()
                 .disabled(busy)
-                .on_click(cx.listener(|shell, _, _, cx| {
+                .on_click(cx.listener(|shell, _, window, cx| {
                     shell.unlock.recovery_mode = false;
                     shell.unlock.local_error = None;
                     shell.state.vault.error = None;
+                    shell.unlock.focus_passphrase(window, cx);
                     cx.notify();
                 })),
         )
@@ -523,8 +580,10 @@ pub(crate) fn render_recovery_key_modal(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let key_for_copy = recovery_key.to_owned();
-    let key_display = recovery_key.to_owned();
+    let groups: Vec<String> = recovery_key.split('-').map(str::to_owned).collect();
     let explanation = "Write this down or save it in a password manager. If you forget your passphrase, this recovery key is the only way to unlock your encrypted data.";
+    let reassurance =
+        "Take your time — this key is shown only once so nobody else can read it later.";
 
     v_flex()
         .id("vault-recovery-modal")
@@ -554,13 +613,27 @@ pub(crate) fn render_recovery_key_modal(
                         .w_full()
                         .gap(t.space.compact)
                         .child(
-                            div()
-                                .id("vault-recovery-title")
-                                .test_support()
-                                .role(Role::Heading)
-                                .aria_label("Save your recovery key")
-                                .sovra_text(TextRole::PageTitle, cx)
-                                .child("Save your recovery key"),
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(
+                                    Icon::new(IconName::ShieldCheck)
+                                        .size(t.layout.icon_medium)
+                                        .text_color(t.accent.green),
+                                )
+                                .child(
+                                    div()
+                                        .id("vault-recovery-title")
+                                        .test_support()
+                                        .role(Role::Heading)
+                                        .aria_label("Save your recovery key")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .sovra_text(TextRole::PageTitle, cx)
+                                        .child("Save your recovery key"),
+                                ),
                         )
                         .child(
                             div()
@@ -571,23 +644,43 @@ pub(crate) fn render_recovery_key_modal(
                                 .text_color(t.text_secondary)
                                 .sovra_text(TextRole::Body, cx)
                                 .child(design::paragraph(explanation)),
+                        )
+                        .child(
+                            div()
+                                .id("vault-recovery-reassurance")
+                                .test_support()
+                                .role(Role::Note)
+                                .aria_label(reassurance)
+                                .text_color(t.text_secondary)
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(design::paragraph(reassurance)),
                         ),
                 )
                 .child(
                     // Never put the actual recovery key in `aria_label`.
-                    div()
+                    h_flex()
                         .id("vault-recovery-key-display")
                         .test_support()
                         .role(Role::Note)
                         .aria_label("One-time recovery key")
                         .w_full()
                         .min_w_0()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(t.space.compact)
                         .p(t.space.medium)
                         .sovra_surface(Surface::Subtle, cx)
                         .font_family(cx.theme().mono_font_family.clone())
                         .sovra_text(TextRole::SectionTitle, cx)
-                        .whitespace_normal()
-                        .child(key_display),
+                        .children(groups.into_iter().map(|group| {
+                            div()
+                                .px(t.space.compact)
+                                .py(t.space.hair)
+                                .rounded(t.radius.small)
+                                .bg(t.tiles.neutral.background)
+                                .whitespace_nowrap()
+                                .child(group)
+                        })),
                 )
                 .child(
                     design::button(

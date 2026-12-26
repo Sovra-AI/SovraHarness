@@ -1813,7 +1813,14 @@ fn a_newcomer_is_walked_through_sovra_after_first_signing_in(cx: &mut TestAppCon
         assert!(window.find("sovra-tour-coach-bar").visible());
         assert_eq!(
             window.find("tour-step-count").label(),
-            Some(format!("Guided tour · Step 1 of {}", TourStep::COUNT).as_str())
+            Some(
+                format!(
+                    "Guided tour · Step 1 of {} · {}",
+                    TourStep::COUNT,
+                    TourStep::Welcome.chapter()
+                )
+                .as_str()
+            )
         );
         assert!(window.find("tour-step-explanation").visible());
         assert!(window.try_find("tour-prev-btn").is_none());
@@ -2025,6 +2032,83 @@ fn every_tour_step_fits_the_smallest_window_with_double_text(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn every_tour_step_fits_a_wide_monitor(cx: &mut TestAppContext) {
     assert_tour_fits(cx, 2560., 1440., 100, gpui_kit::component::ThemeMode::Dark);
+}
+
+#[gpui_kit::test]
+fn tour_progress_jump_opens_privacy_and_security_and_make_it_yours_offers_phone_pairing(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::TourStep;
+
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    sign_in_newcomer(cx, &events);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::Welcome)
+        );
+
+        // Clicking segment 14 jumps straight to Step 15 (PrivacyAndSecurity),
+        // switches to Settings, and opens Account & security automatically.
+        window.click(("tour-progress-step", 14usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::PrivacyAndSecurity)
+        );
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert_eq!(
+            window.find("tour-step-count").label(),
+            Some("Guided tour · Step 15 of 16 · Privacy & yours")
+        );
+        assert!(window.find("settings-account-security").visible());
+        assert_eq!(
+            window.find("tour-step-tip").label(),
+            TourStep::PrivacyAndSecurity.try_this()
+        );
+        assert!(
+            window
+                .find("tour-step-tip")
+                .label()
+                .is_some_and(|label| !label.is_empty()),
+            "tour-step-tip must expose a non-empty aria_label for inspection"
+        );
+
+        // Advancing to Step 16 (MakeItYours) returns to main Settings and offers Pair a phone.
+        window.click("tour-next-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::MakeItYours)
+        );
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert!(window.try_find("settings-account-security").is_none());
+        assert!(window.find("tour-pair-phone-btn").visible());
+        assert_eq!(
+            window.find("tour-step-tip").label(),
+            TourStep::MakeItYours.try_this()
+        );
+
+        // Clicking Pair a phone opens phone controls without closing the tour.
+        window.click("tour-pair-phone-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::MakeItYours)
+        );
+        assert!(window.find("sovra-tour-coach-bar").visible());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

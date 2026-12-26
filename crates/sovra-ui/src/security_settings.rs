@@ -1,5 +1,5 @@
 //! Settings → Account & security: local account management (rename, password,
-//! sign out) and local AES-256 data encryption controls.
+//! sign out) and local data encryption controls.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -11,9 +11,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::Command;
 use sovra_core::auth::{AuthCommand, AuthEvent, AuthProvider, AuthState, password_strength};
@@ -29,22 +29,40 @@ use crate::settings_view::settings_section;
 use crate::shell::Shell;
 use crate::unlock::strength_color;
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent inline disclosure toggles for account and vault forms"
-)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum AccountPanel {
+    #[default]
+    None,
+    Rename,
+    Password,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum VaultPanel {
+    #[default]
+    None,
+    Enable,
+    UnlockMode,
+    ChangePassphrase,
+    RegenKey,
+    Disable,
+}
+
 pub(crate) struct SecuritySettings {
     shell: Option<WeakEntity<Shell>>,
     auth: AuthState,
     vault: VaultStatus,
     /// Optional helpful banner (e.g. when `/lock` was used before encryption was turned on).
     pub(crate) prompt_notice: Option<String>,
+    /// Tracks the last prompt that auto-opened the Enable panel so Cancel stays closed.
+    last_auto_opened_prompt: Option<String>,
     local_auth_error: Option<String>,
     local_vault_error: Option<String>,
+    account_panel: AccountPanel,
+    vault_panel: VaultPanel,
+    boundary_details_open: bool,
     // Account forms
-    rename_open: bool,
     rename_input: Entity<InputState>,
-    password_open: bool,
     set_password_email_input: Entity<InputState>,
     current_password_input: Entity<InputState>,
     new_password_input: Entity<InputState>,
@@ -55,15 +73,11 @@ pub(crate) struct SecuritySettings {
     enable_unlock_mode: UnlockMode,
     enable_auto_lock: AutoLockDuration,
     // Manage encryption forms (when vault is on)
-    unlock_mode_open: bool,
     unlock_mode_pass_input: Entity<InputState>,
-    change_pass_open: bool,
     change_current_pass_input: Entity<InputState>,
     change_new_pass_input: Entity<InputState>,
     change_confirm_pass_input: Entity<InputState>,
-    regen_key_open: bool,
     regen_pass_input: Entity<InputState>,
-    disable_open: bool,
     disable_pass_input: Entity<InputState>,
     disable_confirmed: bool,
     pending_wipe_secrets: bool,
@@ -89,6 +103,12 @@ impl SecuritySettings {
         if let Some(shell) = entity.read(cx).shell.as_ref().and_then(WeakEntity::upgrade) {
             shell.update(cx, Shell::lock_vault);
         }
+    }
+
+    fn is_name_only(&self) -> bool {
+        self.auth
+            .session()
+            .is_some_and(|s| s.provider == AuthProvider::Password && s.email.trim().is_empty())
     }
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -150,30 +170,256 @@ impl SecuritySettings {
                 .placeholder("Current encryption passphrase")
                 .masked(true)
         });
-        let mut subscriptions = Vec::new();
-        for live in [
-            &new_password_input,
-            &enable_passphrase_input,
-            &change_new_pass_input,
-        ] {
-            subscriptions.push(
-                cx.subscribe_in(live, window, |_, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
+
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &rename_input,
+                window,
+                |view, _, event: &InputEvent, _, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_rename(cx);
                     }
-                }),
-            );
-        }
+                },
+            ),
+            cx.subscribe_in(
+                &set_password_email_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        if view.new_password_input.read(cx).value().is_empty() {
+                            view.new_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_password_change(view.is_name_only(), window, cx);
+                        }
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &current_password_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        if view.new_password_input.read(cx).value().is_empty() {
+                            view.new_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_password_change(view.is_name_only(), window, cx);
+                        }
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &new_password_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        if view.confirm_password_input.read(cx).value().is_empty() {
+                            view.confirm_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_password_change(view.is_name_only(), window, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &confirm_password_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_password_change(view.is_name_only(), window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &enable_passphrase_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        if view.enable_confirm_input.read(cx).value().is_empty() {
+                            view.enable_confirm_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_enable_encryption(window, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &enable_confirm_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_enable_encryption(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &unlock_mode_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_unlock_mode_switch(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &change_current_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        if view.change_new_pass_input.read(cx).value().is_empty() {
+                            view.change_new_pass_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_change_passphrase(window, cx);
+                        }
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &change_new_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        if view.change_confirm_pass_input.read(cx).value().is_empty() {
+                            view.change_confirm_pass_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            view.submit_change_passphrase(window, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &change_confirm_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_change_passphrase(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &regen_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_regenerate_recovery(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &disable_pass_input,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        view.submit_disable_encryption(window, cx);
+                    }
+                },
+            ),
+        ];
+
         Self {
             shell: None,
             auth: AuthState::default(),
             vault: VaultStatus::default(),
             prompt_notice: None,
+            last_auto_opened_prompt: None,
             local_auth_error: None,
             local_vault_error: None,
-            rename_open: false,
+            account_panel: AccountPanel::None,
+            vault_panel: VaultPanel::None,
+            boundary_details_open: false,
             rename_input,
-            password_open: false,
             set_password_email_input,
             current_password_input,
             new_password_input,
@@ -182,20 +428,82 @@ impl SecuritySettings {
             enable_confirm_input,
             enable_unlock_mode: UnlockMode::PassphraseEveryLaunch,
             enable_auto_lock: AutoLockDuration::Off,
-            unlock_mode_open: false,
             unlock_mode_pass_input,
-            change_pass_open: false,
             change_current_pass_input,
             change_new_pass_input,
             change_confirm_pass_input,
-            regen_key_open: false,
             regen_pass_input,
-            disable_open: false,
             disable_pass_input,
             disable_confirmed: false,
             pending_wipe_secrets: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn open_account_panel(
+        &mut self,
+        panel: AccountPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.wipe_secrets(window, cx);
+        self.local_auth_error = None;
+        self.local_vault_error = None;
+        self.vault_panel = VaultPanel::None;
+        self.disable_confirmed = false;
+        self.account_panel = panel;
+        match panel {
+            AccountPanel::None => {}
+            AccountPanel::Rename => {
+                if let Some(session) = self.auth.session() {
+                    let current = session.full_name.clone();
+                    self.rename_input.update(cx, |input, cx| {
+                        input.set_value(current, window, cx);
+                    });
+                }
+                self.rename_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+            }
+            AccountPanel::Password => {
+                let first = if self.is_name_only() {
+                    &self.set_password_email_input
+                } else {
+                    &self.current_password_input
+                };
+                first.read(cx).focus_handle(cx).focus(window, cx);
+            }
+        }
+    }
+
+    fn open_vault_panel(&mut self, panel: VaultPanel, window: &mut Window, cx: &mut Context<Self>) {
+        self.wipe_secrets(window, cx);
+        self.local_auth_error = None;
+        self.local_vault_error = None;
+        self.account_panel = AccountPanel::None;
+        self.disable_confirmed = false;
+        self.vault_panel = panel;
+        let first = match panel {
+            VaultPanel::None => None,
+            VaultPanel::Enable => Some(&self.enable_passphrase_input),
+            VaultPanel::UnlockMode => Some(&self.unlock_mode_pass_input),
+            VaultPanel::ChangePassphrase => Some(&self.change_current_pass_input),
+            VaultPanel::RegenKey => Some(&self.regen_pass_input),
+            VaultPanel::Disable => Some(&self.disable_pass_input),
+        };
+        if let Some(input) = first {
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    fn close_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wipe_secrets(window, cx);
+        self.account_panel = AccountPanel::None;
+        self.vault_panel = VaultPanel::None;
+        self.disable_confirmed = false;
+        self.local_auth_error = None;
+        self.local_vault_error = None;
     }
 
     pub(crate) fn observed_auth(&mut self, event: &AuthEvent, cx: &mut Context<Self>) {
@@ -205,8 +513,7 @@ impl SecuritySettings {
             | AuthEvent::SignedOut
             | AuthEvent::SignedIn { .. } => {
                 self.local_auth_error = None;
-                self.rename_open = false;
-                self.password_open = false;
+                self.account_panel = AccountPanel::None;
                 self.pending_wipe_secrets = true;
             }
             _ => {}
@@ -217,7 +524,13 @@ impl SecuritySettings {
     pub(crate) fn observed_vault(&mut self, event: &VaultEvent, cx: &mut Context<Self>) {
         let was_enabled = self.vault.enabled;
         self.vault.apply(event);
+        let status_succeeded = matches!(
+            event,
+            VaultEvent::Status(status)
+                if !status.busy && status.error.is_none() && status.notice.is_some()
+        );
         if self.vault.enabled != was_enabled
+            || status_succeeded
             || matches!(
                 event,
                 VaultEvent::Locked | VaultEvent::Unlocked | VaultEvent::RecoveryKeyReady { .. }
@@ -225,10 +538,8 @@ impl SecuritySettings {
         {
             self.local_vault_error = None;
             self.prompt_notice = None;
-            self.unlock_mode_open = false;
-            self.change_pass_open = false;
-            self.regen_key_open = false;
-            self.disable_open = false;
+            self.last_auto_opened_prompt = None;
+            self.vault_panel = VaultPanel::None;
             self.disable_confirmed = false;
             self.pending_wipe_secrets = true;
         }
@@ -361,6 +672,9 @@ impl SecuritySettings {
     }
 
     fn submit_enable_encryption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.busy {
+            return;
+        }
         let passphrase = self.enable_passphrase_input.read(cx).value().to_string();
         let confirm = self.enable_confirm_input.read(cx).value().to_string();
         let strength = password_strength(&passphrase);
@@ -393,6 +707,9 @@ impl SecuritySettings {
     }
 
     fn submit_change_passphrase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.busy {
+            return;
+        }
         let current_passphrase = self.change_current_pass_input.read(cx).value().to_string();
         let new_passphrase = self.change_new_pass_input.read(cx).value().to_string();
         let confirm = self.change_confirm_pass_input.read(cx).value().to_string();
@@ -424,6 +741,9 @@ impl SecuritySettings {
     }
 
     fn submit_unlock_mode_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.busy {
+            return;
+        }
         let current_passphrase = self.unlock_mode_pass_input.read(cx).value().to_string();
         if current_passphrase.is_empty() {
             self.local_vault_error = Some("Enter your current passphrase to confirm.".into());
@@ -445,6 +765,9 @@ impl SecuritySettings {
     }
 
     fn submit_regenerate_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.busy {
+            return;
+        }
         let current_passphrase = self.regen_pass_input.read(cx).value().to_string();
         if current_passphrase.is_empty() {
             self.local_vault_error = Some("Enter your current passphrase to confirm.".into());
@@ -459,6 +782,9 @@ impl SecuritySettings {
     }
 
     fn submit_disable_encryption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.busy {
+            return;
+        }
         let current_passphrase = self.disable_pass_input.read(cx).value().to_string();
         if current_passphrase.is_empty() {
             self.local_vault_error = Some("Enter your current passphrase to confirm.".into());
@@ -504,6 +830,8 @@ impl SecuritySettings {
         let auth_notice = self.auth.notice.clone();
         let new_pw = self.new_password_input.read(cx).value().to_string();
         let pw_strength = (!new_pw.is_empty()).then(|| password_strength(&new_pw));
+        let rename_open = self.account_panel == AccountPanel::Rename;
+        let password_open = self.account_panel == AccountPanel::Password;
 
         v_flex()
             .id("settings-account-card")
@@ -560,11 +888,21 @@ impl SecuritySettings {
             )
             .when_some(auth_notice, |card, notice| {
                 card.child(design::announced(
-                    caption(notice.clone(), cx)
+                    h_flex()
                         .id("settings-auth-notice")
                         .test_support()
                         .role(Role::Status)
-                        .aria_label(notice),
+                        .aria_label(notice.clone())
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.compact)
+                        .child(
+                            Icon::new(IconName::CircleCheck)
+                                .small()
+                                .text_color(t.accent.green),
+                        )
+                        .child(div().flex_1().min_w_0().child(caption(notice, cx))),
                 ))
             })
             .when_some(auth_error, |card, error| {
@@ -584,38 +922,23 @@ impl SecuritySettings {
                     .gap(t.space.small)
                     .when(is_local_password_account, |row| {
                         row.child(
-                            design::button(
-                                "settings-rename-toggle",
-                                if self.rename_open {
-                                    "Cancel rename"
-                                } else {
-                                    "Rename"
-                                },
-                                cx,
-                            )
-                            .small()
-                            .on_click(cx.listener(
-                                |view, _, window, cx| {
-                                    view.rename_open = !view.rename_open;
-                                    view.local_auth_error = None;
-                                    if view.rename_open
-                                        && let Some(session) = view.auth.session()
-                                    {
-                                        let current = session.full_name.clone();
-                                        view.rename_input.update(cx, |input, cx| {
-                                            input.set_value(current, window, cx);
-                                        });
+                            design::button("settings-rename-toggle", "Rename", cx)
+                                .small()
+                                .selected(rename_open)
+                                .toggled(rename_open)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    if view.account_panel == AccountPanel::Rename {
+                                        view.close_panels(window, cx);
+                                    } else {
+                                        view.open_account_panel(AccountPanel::Rename, window, cx);
                                     }
                                     cx.notify();
-                                },
-                            )),
+                                })),
                         )
                         .child(
                             design::button(
                                 "settings-password-toggle",
-                                if self.password_open {
-                                    "Cancel password"
-                                } else if is_name_only {
+                                if is_name_only {
                                     "Add password"
                                 } else {
                                     "Change password"
@@ -623,15 +946,23 @@ impl SecuritySettings {
                                 cx,
                             )
                             .small()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.password_open = !view.password_open;
-                                view.local_auth_error = None;
-                                cx.notify();
-                            })),
+                            .selected(password_open)
+                            .toggled(password_open)
+                            .on_click(cx.listener(
+                                |view, _, window, cx| {
+                                    if view.account_panel == AccountPanel::Password {
+                                        view.close_panels(window, cx);
+                                    } else {
+                                        view.open_account_panel(AccountPanel::Password, window, cx);
+                                    }
+                                    cx.notify();
+                                },
+                            )),
                         )
                     })
                     .child(
                         design::button("settings-sign-out-btn", "Sign out", cx)
+                            .ghost()
                             .small()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if let Some(shell) =
@@ -642,9 +973,11 @@ impl SecuritySettings {
                             })),
                     ),
             )
-            .when(self.rename_open && is_local_password_account, |card| {
+            .when(rename_open && is_local_password_account, |card| {
                 card.child(
                     v_flex()
+                        .id("settings-rename-panel")
+                        .test_support()
                         .w_full()
                         .gap(t.space.compact)
                         .pt(t.space.small)
@@ -658,19 +991,39 @@ impl SecuritySettings {
                                 .w_full(),
                         )
                         .child(
-                            h_flex().child(
-                                design::primary_button("settings-rename-submit", "Save name", cx)
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::primary_button(
+                                        "settings-rename-submit",
+                                        "Save name",
+                                        cx,
+                                    )
                                     .small()
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.submit_rename(cx);
-                                    })),
-                            ),
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
+                                            view.submit_rename(cx);
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    design::button("settings-rename-cancel", "Cancel", cx)
+                                        .ghost()
+                                        .small()
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.close_panels(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 )
             })
-            .when(self.password_open && is_local_password_account, |card| {
+            .when(password_open && is_local_password_account, |card| {
                 card.child(
                     v_flex()
+                        .id("settings-password-panel")
+                        .test_support()
                         .w_full()
                         .gap(t.space.compact)
                         .pt(t.space.small)
@@ -722,23 +1075,35 @@ impl SecuritySettings {
                                 .w_full(),
                         )
                         .child(
-                            h_flex().child(
-                                design::primary_button(
-                                    "settings-password-submit",
-                                    if is_name_only {
-                                        "Save password"
-                                    } else {
-                                        "Change password"
-                                    },
-                                    cx,
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::primary_button(
+                                        "settings-password-submit",
+                                        if is_name_only {
+                                            "Save password"
+                                        } else {
+                                            "Change password"
+                                        },
+                                        cx,
+                                    )
+                                    .small()
+                                    .on_click(cx.listener(
+                                        move |view, _, window, cx| {
+                                            view.submit_password_change(is_name_only, window, cx);
+                                        },
+                                    )),
                                 )
-                                .small()
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        view.submit_password_change(is_name_only, window, cx);
-                                    },
-                                )),
-                            ),
+                                .child(
+                                    design::button("settings-password-cancel", "Cancel", cx)
+                                        .ghost()
+                                        .small()
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.close_panels(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 )
             })
@@ -749,14 +1114,19 @@ impl SecuritySettings {
         let vault = &self.vault;
         let busy = vault.busy;
         let status_label = if vault.enabled {
-            "Encrypted (AES-256)"
+            "Encryption on"
         } else {
-            "Not encrypted"
+            "Off"
         };
         let (pill_bg, pill_fg) = if vault.enabled {
             (t.status_pill_background, cx.theme().foreground)
         } else {
             (t.tiles.neutral.background, t.tiles.neutral.foreground)
+        };
+        let summary_text = if vault.enabled {
+            "Your chats, saved memories, attachments, and coding sessions are locked on this computer."
+        } else {
+            "Lock your chats, saved memories, attachments, and coding sessions on this computer whenever Sovra is closed or locked."
         };
         let protected = if vault.encrypted_stores.is_empty() {
             default_encrypted_store_labels()
@@ -831,6 +1201,13 @@ impl SecuritySettings {
                             .child(status_label),
                     ),
             )
+            .child(
+                caption(summary_text, cx)
+                    .id("settings-vault-summary")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(summary_text),
+            )
             .when_some(self.prompt_notice.clone(), |card, prompt| {
                 card.child(
                     caption(prompt.clone(), cx)
@@ -842,11 +1219,21 @@ impl SecuritySettings {
             })
             .when_some(vault.notice.clone(), |card, notice| {
                 card.child(design::announced(
-                    caption(notice.clone(), cx)
+                    h_flex()
                         .id("settings-vault-notice")
                         .test_support()
                         .role(Role::Status)
-                        .aria_label(notice),
+                        .aria_label(notice.clone())
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.compact)
+                        .child(
+                            Icon::new(IconName::CircleCheck)
+                                .small()
+                                .text_color(t.accent.green),
+                        )
+                        .child(div().flex_1().min_w_0().child(caption(notice, cx))),
                 ))
             })
             .when_some(error, |card, message| {
@@ -860,56 +1247,105 @@ impl SecuritySettings {
                 ))
             })
             .child(
-                v_flex()
-                    .w_full()
-                    .gap(t.space.hair)
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child("What's protected"),
+                h_flex().child(
+                    design::button(
+                        "settings-vault-boundary-toggle",
+                        "What's protected & what isn't",
+                        cx,
                     )
-                    .children(protected.into_iter().map(|item| {
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_start()
-                            .gap(t.space.compact)
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .small()
-                                    .text_color(t.accent.green),
-                            )
-                            .child(div().flex_1().min_w_0().child(caption(item, cx)))
+                    .ghost()
+                    .small()
+                    .icon(if self.boundary_details_open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .toggled(self.boundary_details_open)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.boundary_details_open = !view.boundary_details_open;
+                        cx.notify();
                     })),
+                ),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(t.space.hair)
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child("What stays outside"),
-                    )
-                    .children(outside.into_iter().map(|item| {
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_start()
-                            .gap(t.space.compact)
-                            .child(
-                                Icon::new(IconName::Info)
-                                    .small()
-                                    .text_color(t.text_secondary),
-                            )
-                            .child(div().flex_1().min_w_0().child(caption(item, cx)))
-                    })),
-            )
+            .when(self.boundary_details_open, |card| {
+                card.child(
+                    v_flex()
+                        .id("settings-vault-boundary-details")
+                        .test_support()
+                        .w_full()
+                        .gap(t.space.small)
+                        .p(t.space.small)
+                        .sovra_surface(Surface::Matte, cx)
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap(t.space.hair)
+                                .child(
+                                    div()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .child("What's protected"),
+                                )
+                                .children(protected.into_iter().map(|item| {
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap(t.space.compact)
+                                        .child(
+                                            Icon::new(IconName::Check)
+                                                .small()
+                                                .text_color(t.accent.green),
+                                        )
+                                        .child(div().flex_1().min_w_0().child(caption(item, cx)))
+                                })),
+                        )
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap(t.space.hair)
+                                .child(
+                                    div()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .child("What stays outside"),
+                                )
+                                .children(outside.into_iter().map(|item| {
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap(t.space.compact)
+                                        .child(
+                                            Icon::new(IconName::Info)
+                                                .small()
+                                                .text_color(t.text_secondary),
+                                        )
+                                        .child(div().flex_1().min_w_0().child(caption(item, cx)))
+                                })),
+                        ),
+                )
+            })
             .map(|card| {
                 if vault.enabled {
                     card.child(self.render_encryption_enabled_controls(busy, cx))
-                } else {
+                } else if self.vault_panel == VaultPanel::Enable {
                     card.child(self.render_encryption_enable_form(busy, cx))
+                } else {
+                    card.child(
+                        h_flex().pt(t.space.compact).child(
+                            design::primary_button(
+                                "settings-encrypt-open-btn",
+                                "Turn on encryption",
+                                cx,
+                            )
+                            .disabled(busy)
+                            .on_click(cx.listener(
+                                |view, _, window, cx| {
+                                    view.open_vault_panel(VaultPanel::Enable, window, cx);
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                    )
                 }
             })
     }
@@ -962,44 +1398,62 @@ impl SecuritySettings {
                     .disabled(busy)
                     .w_full(),
             )
-            .child(caption("When Sovra opens", cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .child(
-                        design::button("settings-enable-unlock-ask", "Ask every time", cx)
-                            .small()
-                            .selected(self.enable_unlock_mode == UnlockMode::PassphraseEveryLaunch)
-                            .toggled(self.enable_unlock_mode == UnlockMode::PassphraseEveryLaunch)
-                            .disabled(busy)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.enable_unlock_mode = UnlockMode::PassphraseEveryLaunch;
-                                cx.notify();
-                            })),
+            .map(|form| {
+                if keychain_ok {
+                    form.child(caption("When Sovra opens", cx)).child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(t.space.compact)
+                            .child(
+                                design::button("settings-enable-unlock-ask", "Ask every time", cx)
+                                    .small()
+                                    .selected(
+                                        self.enable_unlock_mode
+                                            == UnlockMode::PassphraseEveryLaunch,
+                                    )
+                                    .toggled(
+                                        self.enable_unlock_mode
+                                            == UnlockMode::PassphraseEveryLaunch,
+                                    )
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.enable_unlock_mode = UnlockMode::PassphraseEveryLaunch;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                design::button(
+                                    "settings-enable-unlock-keychain",
+                                    "Unlock automatically on this computer",
+                                    cx,
+                                )
+                                .small()
+                                .selected(
+                                    self.enable_unlock_mode == UnlockMode::OsKeychainAutoUnlock,
+                                )
+                                .toggled(
+                                    self.enable_unlock_mode == UnlockMode::OsKeychainAutoUnlock,
+                                )
+                                .disabled(busy)
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.enable_unlock_mode = UnlockMode::OsKeychainAutoUnlock;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     )
-                    .child(
-                        design::button(
-                            "settings-enable-unlock-keychain",
-                            "OS keychain auto-unlock",
-                            cx,
-                        )
-                        .small()
-                        .selected(self.enable_unlock_mode == UnlockMode::OsKeychainAutoUnlock)
-                        .toggled(self.enable_unlock_mode == UnlockMode::OsKeychainAutoUnlock)
-                        .disabled(busy || !keychain_ok)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.enable_unlock_mode = UnlockMode::OsKeychainAutoUnlock;
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .when(!keychain_ok, |form| {
-                form.child(caption(
-                    "OS keychain auto-unlock is unavailable in this development session.",
-                    cx,
-                ))
+                } else {
+                    let note = "Sovra will ask for your passphrase when it opens.";
+                    form.child(
+                        caption(note, cx)
+                            .id("settings-enable-unlock-note")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(note),
+                    )
+                }
             })
             .child(caption("Auto-lock after inactivity", cx))
             .child(
@@ -1021,21 +1475,33 @@ impl SecuritySettings {
                 ),
             )
             .child(
-                h_flex().child(
-                    design::primary_button(
-                        "settings-encrypt-enable-btn",
-                        if busy {
-                            "Encrypting…"
-                        } else {
-                            "Turn on local encryption"
-                        },
-                        cx,
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button(
+                            "settings-encrypt-enable-btn",
+                            if busy {
+                                "Encrypting…"
+                            } else {
+                                "Turn on encryption"
+                            },
+                            cx,
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.submit_enable_encryption(window, cx);
+                        })),
                     )
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.submit_enable_encryption(window, cx);
-                    })),
-                ),
+                    .child(
+                        design::button("settings-encrypt-cancel-btn", "Cancel", cx)
+                            .ghost()
+                            .disabled(busy)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.close_panels(window, cx);
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 
@@ -1046,13 +1512,24 @@ impl SecuritySettings {
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let vault = &self.vault;
-        let next_mode_label = match vault.unlock_mode {
-            UnlockMode::PassphraseEveryLaunch => "Switch to OS keychain auto-unlock",
-            UnlockMode::OsKeychainAutoUnlock => "Switch to ask every time",
+        let show_unlock_switch =
+            vault.keychain_available || vault.unlock_mode == UnlockMode::OsKeychainAutoUnlock;
+        let unlock_summary = match vault.unlock_mode {
+            UnlockMode::PassphraseEveryLaunch => "Asks for your passphrase when Sovra opens",
+            UnlockMode::OsKeychainAutoUnlock => "Unlocks automatically on this computer",
         };
-        let can_switch_mode = match vault.unlock_mode {
-            UnlockMode::PassphraseEveryLaunch => vault.keychain_available,
-            UnlockMode::OsKeychainAutoUnlock => true,
+        let auto_lock_summary = match vault.auto_lock {
+            AutoLockDuration::Off => "Auto-lock is off".to_owned(),
+            other => format!("Auto-locks after {}", other.label()),
+        };
+        let status_line = format!("{unlock_summary} · {auto_lock_summary}");
+        let unlock_switch_prompt = match vault.unlock_mode {
+            UnlockMode::PassphraseEveryLaunch => {
+                "Enter your current passphrase to unlock Sovra automatically on this computer."
+            }
+            UnlockMode::OsKeychainAutoUnlock => {
+                "Enter your current passphrase to ask for your passphrase every time Sovra opens."
+            }
         };
         let new_pass = self.change_new_pass_input.read(cx).value().to_string();
         let new_strength = (!new_pass.is_empty()).then(|| password_strength(&new_pass));
@@ -1064,17 +1541,25 @@ impl SecuritySettings {
             .border_t_1()
             .border_color(t.material_border)
             .child(
+                caption(status_line.clone(), cx)
+                    .id("settings-vault-unlock-mode-status")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(status_line),
+            )
+            .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("settings-vault-lock-btn", "Lock Sovra now", cx)
+                        design::primary_button("settings-vault-lock-btn", "Lock Sovra", cx)
                             .icon(IconName::Lock)
                             .small()
                             .disabled(busy)
                             .on_click(cx.listener(|view, _, _, cx| {
-                                if let Some(shell) = view.shell.as_ref().and_then(WeakEntity::upgrade)
+                                if let Some(shell) =
+                                    view.shell.as_ref().and_then(WeakEntity::upgrade)
                                 {
                                     shell.update(cx, Shell::lock_vault);
                                 }
@@ -1083,104 +1568,23 @@ impl SecuritySettings {
                     .child(
                         design::button(
                             "settings-vault-change-pass-toggle",
-                            if self.change_pass_open {
-                                "Cancel passphrase change"
-                            } else {
-                                "Change passphrase"
-                            },
+                            "Change passphrase",
                             cx,
                         )
                         .small()
+                        .selected(self.vault_panel == VaultPanel::ChangePassphrase)
+                        .toggled(self.vault_panel == VaultPanel::ChangePassphrase)
                         .disabled(busy)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.change_pass_open = !view.change_pass_open;
-                            view.local_vault_error = None;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        design::button(
-                            "settings-vault-regen-key-toggle",
-                            if self.regen_key_open {
-                                "Cancel new recovery key"
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if view.vault_panel == VaultPanel::ChangePassphrase {
+                                view.close_panels(window, cx);
                             } else {
-                                "Generate new recovery key"
-                            },
-                            cx,
-                        )
-                        .small()
-                        .disabled(busy)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.regen_key_open = !view.regen_key_open;
-                            view.local_vault_error = None;
+                                view.open_vault_panel(VaultPanel::ChangePassphrase, window, cx);
+                            }
                             cx.notify();
                         })),
                     ),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(t.space.compact)
-                    .child(caption(
-                        format!("Unlock mode: {}", vault.unlock_mode.label()),
-                        cx,
-                    ))
-                    .child(
-                        h_flex().child(
-                            design::button(
-                                "settings-vault-unlock-mode-toggle",
-                                if self.unlock_mode_open {
-                                    "Cancel unlock mode change"
-                                } else {
-                                    next_mode_label
-                                },
-                                cx,
-                            )
-                            .small()
-                            .disabled(busy || !can_switch_mode)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.unlock_mode_open = !view.unlock_mode_open;
-                                view.local_vault_error = None;
-                                cx.notify();
-                            })),
-                        ),
-                    ),
-            )
-            .when(self.unlock_mode_open, |col| {
-                col.child(
-                    v_flex()
-                        .w_full()
-                        .gap(t.space.compact)
-                        .p(t.space.small)
-                        .sovra_surface(Surface::Matte, cx)
-                        .child(caption(
-                            "Enter your current passphrase to change how Sovra unlocks.",
-                            cx,
-                        ))
-                        .child(
-                            Input::new(&self.unlock_mode_pass_input)
-                                .id("settings-vault-unlock-passphrase")
-                                .aria_label("Current encryption passphrase")
-                                .mask_toggle()
-                                .disabled(busy)
-                                .w_full(),
-                        )
-                        .child(
-                            h_flex().child(
-                                design::primary_button(
-                                    "settings-vault-unlock-confirm-btn",
-                                    "Confirm unlock mode",
-                                    cx,
-                                )
-                                .small()
-                                .disabled(busy)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.submit_unlock_mode_switch(window, cx);
-                                })),
-                            ),
-                        ),
-                )
-            })
             .child(
                 v_flex()
                     .id("settings-vault-autolock")
@@ -1215,9 +1619,76 @@ impl SecuritySettings {
                         ),
                     ),
             )
-            .when(self.change_pass_open, |col| {
-                col.child(
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .when(show_unlock_switch, |row| {
+                        row.child(
+                            design::button(
+                                "settings-vault-unlock-mode-toggle",
+                                "Switch unlock method",
+                                cx,
+                            )
+                            .ghost()
+                            .small()
+                            .selected(self.vault_panel == VaultPanel::UnlockMode)
+                            .toggled(self.vault_panel == VaultPanel::UnlockMode)
+                            .disabled(busy)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                if view.vault_panel == VaultPanel::UnlockMode {
+                                    view.close_panels(window, cx);
+                                } else {
+                                    view.open_vault_panel(VaultPanel::UnlockMode, window, cx);
+                                }
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .child(
+                        design::button("settings-vault-regen-key-toggle", "New recovery key", cx)
+                            .ghost()
+                            .small()
+                            .selected(self.vault_panel == VaultPanel::RegenKey)
+                            .toggled(self.vault_panel == VaultPanel::RegenKey)
+                            .disabled(busy)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                if view.vault_panel == VaultPanel::RegenKey {
+                                    view.close_panels(window, cx);
+                                } else {
+                                    view.open_vault_panel(VaultPanel::RegenKey, window, cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::button(
+                            "settings-vault-disable-toggle",
+                            "Turn off encryption…",
+                            cx,
+                        )
+                        .ghost()
+                        .small()
+                        .selected(self.vault_panel == VaultPanel::Disable)
+                        .toggled(self.vault_panel == VaultPanel::Disable)
+                        .disabled(busy)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if view.vault_panel == VaultPanel::Disable {
+                                view.close_panels(window, cx);
+                            } else {
+                                view.open_vault_panel(VaultPanel::Disable, window, cx);
+                            }
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .map(|col| match self.vault_panel {
+                VaultPanel::None | VaultPanel::Enable => col,
+                VaultPanel::ChangePassphrase => col.child(
                     v_flex()
+                        .id("settings-vault-change-pass-panel")
+                        .test_support()
                         .w_full()
                         .gap(t.space.compact)
                         .p(t.space.small)
@@ -1262,30 +1733,92 @@ impl SecuritySettings {
                                 .w_full(),
                         )
                         .child(
-                            h_flex().child(
-                                design::primary_button(
-                                    "settings-vault-change-pass-submit",
-                                    "Update passphrase",
-                                    cx,
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::primary_button(
+                                        "settings-vault-change-pass-submit",
+                                        "Update passphrase",
+                                        cx,
+                                    )
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.submit_change_passphrase(window, cx);
+                                    })),
                                 )
-                                .small()
-                                .disabled(busy)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.submit_change_passphrase(window, cx);
-                                })),
-                            ),
+                                .child(
+                                    design::button(
+                                        "settings-vault-change-pass-cancel",
+                                        "Cancel",
+                                        cx,
+                                    )
+                                    .ghost()
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.close_panels(window, cx);
+                                        cx.notify();
+                                    })),
+                                ),
                         ),
-                )
-            })
-            .when(self.regen_key_open, |col| {
-                col.child(
+                ),
+                VaultPanel::UnlockMode => col.child(
                     v_flex()
+                        .id("settings-vault-unlock-mode-panel")
+                        .test_support()
+                        .w_full()
+                        .gap(t.space.compact)
+                        .p(t.space.small)
+                        .sovra_surface(Surface::Matte, cx)
+                        .child(caption(unlock_switch_prompt, cx))
+                        .child(
+                            Input::new(&self.unlock_mode_pass_input)
+                                .id("settings-vault-unlock-passphrase")
+                                .aria_label("Current encryption passphrase")
+                                .mask_toggle()
+                                .disabled(busy)
+                                .w_full(),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::primary_button(
+                                        "settings-vault-unlock-confirm-btn",
+                                        "Save unlock method",
+                                        cx,
+                                    )
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.submit_unlock_mode_switch(window, cx);
+                                    })),
+                                )
+                                .child(
+                                    design::button("settings-vault-unlock-cancel", "Cancel", cx)
+                                        .ghost()
+                                        .small()
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.close_panels(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                ),
+                VaultPanel::RegenKey => col.child(
+                    v_flex()
+                        .id("settings-vault-regen-key-panel")
+                        .test_support()
                         .w_full()
                         .gap(t.space.compact)
                         .p(t.space.small)
                         .sovra_surface(Surface::Matte, cx)
                         .child(caption(
-                            "Your previous recovery key will stop working as soon as a new one is generated.",
+                            "Your previous recovery key will stop working as soon as a new one is created.",
                             cx,
                         ))
                         .child(
@@ -1297,52 +1830,43 @@ impl SecuritySettings {
                                 .w_full(),
                         )
                         .child(
-                            h_flex().child(
-                                design::primary_button(
-                                    "settings-vault-regen-submit",
-                                    "Generate new recovery key",
-                                    cx,
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::primary_button(
+                                        "settings-vault-regen-submit",
+                                        "Create new recovery key",
+                                        cx,
+                                    )
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.submit_regenerate_recovery(window, cx);
+                                    })),
                                 )
-                                .small()
-                                .disabled(busy)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.submit_regenerate_recovery(window, cx);
-                                })),
-                            ),
+                                .child(
+                                    design::button("settings-vault-regen-cancel", "Cancel", cx)
+                                        .ghost()
+                                        .small()
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.close_panels(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
-                )
-            })
-            .child(
-                h_flex().pt(t.space.compact).child(
-                    design::button(
-                        "settings-vault-disable-toggle",
-                        if self.disable_open {
-                            "Keep local encryption on"
-                        } else {
-                            "Turn off local encryption…"
-                        },
-                        cx,
-                    )
-                    .ghost()
-                    .small()
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.disable_open = !view.disable_open;
-                        view.disable_confirmed = false;
-                        view.local_vault_error = None;
-                        cx.notify();
-                    })),
                 ),
-            )
-            .when(self.disable_open, |col| {
-                col.child(
+                VaultPanel::Disable => col.child(
                     v_flex()
+                        .id("settings-vault-disable-panel")
+                        .test_support()
                         .w_full()
                         .gap(t.space.compact)
                         .p(t.space.small)
                         .sovra_surface(Surface::Matte, cx)
                         .child(caption(
-                            "Decrypts your local Sovra data back to normal files on this computer and removes your recovery key.",
+                            "Removes encryption from your saved Sovra data on this computer and deletes your recovery key.",
                             cx,
                         ))
                         .child(
@@ -1364,21 +1888,34 @@ impl SecuritySettings {
                                 })),
                         )
                         .child(
-                            h_flex().child(
-                                design::button(
-                                    "settings-vault-disable-submit",
-                                    "Turn off local encryption",
-                                    cx,
+                            h_flex()
+                                .flex_wrap()
+                                .gap(t.space.small)
+                                .child(
+                                    design::button(
+                                        "settings-vault-disable-submit",
+                                        "Turn off encryption",
+                                        cx,
+                                    )
+                                    .danger()
+                                    .small()
+                                    .disabled(busy || !self.disable_confirmed)
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.submit_disable_encryption(window, cx);
+                                    })),
                                 )
-                                .danger()
-                                .small()
-                                .disabled(busy || !self.disable_confirmed)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.submit_disable_encryption(window, cx);
-                                })),
-                            ),
+                                .child(
+                                    design::button("settings-vault-disable-cancel", "Cancel", cx)
+                                        .ghost()
+                                        .small()
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.close_panels(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
-                )
+                ),
             })
     }
 }
@@ -1388,10 +1925,19 @@ impl Render for SecuritySettings {
         if self.pending_wipe_secrets {
             self.wipe_secrets(window, cx);
         }
+        if !self.vault.enabled
+            && self.prompt_notice.is_some()
+            && self.last_auto_opened_prompt != self.prompt_notice
+        {
+            self.last_auto_opened_prompt.clone_from(&self.prompt_notice);
+            self.open_vault_panel(VaultPanel::Enable, window, cx);
+        } else if self.prompt_notice.is_none() {
+            self.last_auto_opened_prompt = None;
+        }
         settings_section(
             "settings-account-security",
             "Account & security",
-            "Manage your Sovra account, sign out, or protect your local data with AES-256 encryption.",
+            "Manage your Sovra account, sign out, or lock your local data on this computer.",
             cx,
         )
         .child(self.render_account_card(cx))

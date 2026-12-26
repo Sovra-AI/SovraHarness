@@ -2076,7 +2076,7 @@
     },
     {
       "target": "4ea1b9443730ac5c",
-      "label": "Manage your account, sign out, or turn on local AES-256 encryption.",
+      "label": "Manage your account, sign out, or lock your local data on this computer.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -2140,7 +2140,7 @@
     },
     {
       "target": "08ae54efe0bd433a",
-      "label": "Not encrypted",
+      "label": "Off",
       "role": "Status",
       "visible": false,
       "bounds": {
@@ -2978,5 +2978,5 @@
   ],
   "code_session": null,
   "revision": "b51ce7d76d3c1e66",
-  "view": "c2ea9b2ea98eab7a"
+  "view": "471b02f73dd87d80"
 }

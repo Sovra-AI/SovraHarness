@@ -194,6 +194,7 @@ pub struct Shell {
     workspace_loaded: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
+    pub(crate) login_add_password: bool,
     login_email_input: Entity<InputState>,
     login_password_input: Entity<InputState>,
     login_confirm_password_input: Entity<InputState>,
@@ -206,6 +207,8 @@ pub struct Shell {
     vault_enabling_from_setup: bool,
     /// Auth field to focus on the next frame after an `AuthEvent::Failed`.
     pending_focus_auth_field: Option<sovra_core::auth::AuthField>,
+    /// Focus the primary field once on arriving at `ScreenRoute::Login`.
+    pending_focus_login: bool,
     /// Enter and live change subscriptions for the login and setup fields.
     _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
@@ -447,7 +450,28 @@ impl Shell {
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
-                    } => shell.submit_login_in(window, cx),
+                    } => {
+                        let creating = shell
+                            .state
+                            .auth
+                            .creating_account(shell.login_create_account);
+                        if creating
+                            && !shell.login_password_input.read(cx).value().is_empty()
+                            && shell
+                                .login_confirm_password_input
+                                .read(cx)
+                                .value()
+                                .is_empty()
+                        {
+                            shell
+                                .login_confirm_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_login_in(window, cx);
+                        }
+                    }
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 },
@@ -471,7 +495,27 @@ impl Shell {
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
-                    } => shell.submit_login_in(window, cx),
+                    } => {
+                        if !shell
+                            .login_encrypt_passphrase_input
+                            .read(cx)
+                            .value()
+                            .is_empty()
+                            && shell
+                                .login_encrypt_confirm_input
+                                .read(cx)
+                                .value()
+                                .is_empty()
+                        {
+                            shell
+                                .login_encrypt_confirm_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_login_in(window, cx);
+                        }
+                    }
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 },
@@ -1324,7 +1368,12 @@ impl Shell {
                                         shell.unlock.pending_focus_passphrase = true;
                                     }
                                 }
-                                sovra_core::VaultEvent::Failed { .. } => {}
+                                sovra_core::VaultEvent::Failed { .. } => {
+                                    if shell.state.route == ScreenRoute::Unlock {
+                                        shell.unlock.pending_focus_passphrase =
+                                            !shell.unlock.recovery_mode;
+                                    }
+                                }
                             }
                         }
                         // The Groups tab renders this computer's group and its knowledge.
@@ -1366,6 +1415,7 @@ impl Shell {
                                     shell.advanced_signin_open = false;
                                     shell.advanced_signin_return_workspace = false;
                                     shell.login_create_account = false;
+                                    shell.login_add_password = false;
                                     if let Some((passphrase, unlock_mode)) =
                                         shell.pending_setup_encryption.take()
                                     {
@@ -1386,7 +1436,9 @@ impl Shell {
                                     shell.advanced_signin_open = false;
                                     shell.advanced_signin_return_workspace = false;
                                     shell.workspace_loaded = false;
+                                    shell.login_add_password = false;
                                     shell.pending_setup_encryption = None;
+                                    shell.vault_enabling_from_setup = false;
                                 }
                                 sovra_core::AuthEvent::Failed { field, .. } => {
                                     shell.pending_setup_encryption = None;
@@ -1427,6 +1479,7 @@ impl Shell {
                             }
                             shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
                         }
+                        let was_login = shell.state.route == ScreenRoute::Login;
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
                                 event
@@ -1437,6 +1490,9 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        if !was_login && shell.state.route == ScreenRoute::Login {
+                            shell.pending_focus_login = true;
+                        }
                         if let sovra_core::Event::Vault(vault_event) = &event
                             && matches!(
                                 vault_event,
@@ -1444,7 +1500,13 @@ impl Shell {
                                     | sovra_core::VaultEvent::Failed { .. }
                             )
                         {
+                            let setup_failed = shell.vault_enabling_from_setup
+                                && matches!(vault_event, sovra_core::VaultEvent::Failed { .. });
                             shell.vault_enabling_from_setup = false;
+                            if setup_failed {
+                                shell.maybe_load_workspace_data(cx);
+                                shell.open_security_settings(None, cx);
+                            }
                         }
                         if matches!(&event, sovra_core::Event::Auth(_) | sovra_core::Event::Vault(_))
                             && !shell.vault_enabling_from_setup
@@ -1855,6 +1917,7 @@ impl Shell {
             workspace_loaded: false,
             login_name_input,
             login_create_account: false,
+            login_add_password: false,
             login_email_input,
             login_password_input,
             login_confirm_password_input,
@@ -1865,6 +1928,7 @@ impl Shell {
             pending_setup_encryption: None,
             vault_enabling_from_setup: false,
             pending_focus_auth_field: None,
+            pending_focus_login: false,
             _login_input_events: login_input_events,
             knowledge_times_open: false,
             knowledge_open: std::collections::BTreeSet::new(),
@@ -2729,6 +2793,7 @@ impl Shell {
 
     pub(crate) fn continue_local_profile(&mut self, account_id: String, cx: &mut Context<Self>) {
         self.login_create_account = false;
+        self.login_add_password = false;
         self.submit_auth(
             sovra_core::AuthCommand::ContinueLocalProfile { account_id },
             cx,
@@ -2742,11 +2807,46 @@ impl Shell {
         self.submit_auth(sovra_core::AuthCommand::ContinueAsGuest, cx);
     }
 
+    pub(crate) fn toggle_login_add_password(
+        &mut self,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.login_add_password = checked;
+        if checked {
+            self.login_email_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        } else {
+            for input in [
+                &self.login_email_input,
+                &self.login_password_input,
+                &self.login_confirm_password_input,
+            ] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn focus_login_primary(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let creating = self.state.auth.creating_account(self.login_create_account);
+        let target = if creating {
+            &self.login_name_input
+        } else {
+            &self.login_email_input
+        };
+        target.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     pub(crate) fn switch_login_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.auth.busy() {
             return;
         }
         self.login_create_account = !self.login_create_account;
+        self.login_add_password = false;
         self.login_encrypt_enabled = false;
         self.pending_setup_encryption = None;
         self.state.auth.error = None;
@@ -2760,6 +2860,7 @@ impl Shell {
         ] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.focus_login_primary(window, cx);
         cx.notify();
     }
 
@@ -2818,8 +2919,11 @@ impl Shell {
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
         self.login_create_account = false;
+        self.login_add_password = false;
         self.login_encrypt_enabled = false;
         self.pending_setup_encryption = None;
+        self.vault_enabling_from_setup = false;
+        self.pending_focus_login = true;
         self.advanced_signin_open = false;
         self.advanced_signin_return_workspace = false;
         self.workspace_loaded = false;
@@ -4286,14 +4390,35 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn apply_tour_step_view(&mut self, step: sovra_core::TourStep, cx: &mut Context<Self>) {
+        self.select_tab(step.target_tab(), cx);
+        if step == sovra_core::TourStep::PrivacyAndSecurity {
+            self.models.update(cx, |models, cx| {
+                models.security_open = true;
+                models.remote_only = false;
+                models.closing_open = false;
+                cx.notify();
+            });
+        }
+    }
+
     pub fn start_system_tour(&mut self, cx: &mut Context<Self>) {
         let step = self.state.start_tour();
-        self.select_tab(step.target_tab(), cx);
+        self.apply_tour_step_view(step, cx);
+    }
+
+    pub(crate) fn jump_to_system_tour_step(
+        &mut self,
+        step: sovra_core::TourStep,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.jump_to_tour_step(step);
+        self.apply_tour_step_view(step, cx);
     }
 
     pub fn next_system_tour_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.state.next_tour_step() {
-            self.select_tab(next.target_tab(), cx);
+            self.apply_tour_step_view(next, cx);
         } else {
             let _ = cx.global::<RuntimeClient>().0.send(Command::Models(
                 sovra_core::models::ModelCommand::SetOnboardingCompleted { completed: true },
@@ -4308,7 +4433,7 @@ impl Shell {
 
     pub fn prev_system_tour_step(&mut self, cx: &mut Context<Self>) {
         if let Some(prev) = self.state.prev_tour_step() {
-            self.select_tab(prev.target_tab(), cx);
+            self.apply_tour_step_view(prev, cx);
         }
     }
 
@@ -4477,6 +4602,7 @@ impl Render for Shell {
             && self.state.route == ScreenRoute::Login
             && !self.advanced_signin_open
         {
+            self.pending_focus_login = false;
             match field {
                 sovra_core::auth::AuthField::FullName => self
                     .login_name_input
@@ -4495,11 +4621,11 @@ impl Render for Shell {
                     .focus(window, cx),
                 sovra_core::auth::AuthField::General => {}
             }
-        }
-        if self.state.route == ScreenRoute::Unlock
-            && std::mem::take(&mut self.unlock.pending_focus_passphrase)
+        } else if self.state.route == ScreenRoute::Login
+            && !self.advanced_signin_open
+            && std::mem::take(&mut self.pending_focus_login)
         {
-            self.unlock.focus_passphrase(window, cx);
+            self.focus_login_primary(window, cx);
         }
         if self.state.route == ScreenRoute::Unlock
             && std::mem::take(&mut self.unlock.pending_focus_passphrase)
@@ -4507,7 +4633,8 @@ impl Render for Shell {
             self.unlock.focus_passphrase(window, cx);
         }
         let in_workspace = self.state.route == ScreenRoute::MainWorkspace
-            && self.state.vault.pending_recovery_key.is_none();
+            && self.state.vault.pending_recovery_key.is_none()
+            && !self.vault_enabling_from_setup;
         let body_view = self.render_body(cx);
         let crash = &self.state.github.bug_reports;
         let actions = in_workspace.then_some(crash).and_then(|crash| {
@@ -4954,6 +5081,53 @@ impl Shell {
         }));
     }
 
+    fn render_vault_setup_progress(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("vault-setup-screen")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .overflow_y_scroll()
+            .p(t.space.large)
+            .child(
+                v_flex()
+                    .id("vault-setup-progress")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label("Setting up your local encryption…")
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .my_auto()
+                    .max_w(t.layout.dialog_width)
+                    .sovra_surface(Surface::Glass, cx)
+                    .items_center()
+                    .gap(t.space.small)
+                    .p(t.space.large)
+                    .child(
+                        gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Lock)
+                            .size(t.layout.icon_medium)
+                            .text_color(cx.theme().link),
+                    )
+                    .child(
+                        div()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child("Setting up your local encryption…"),
+                    )
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(design::paragraph(
+                                "Encrypting your saved data on this computer. This takes just a moment.",
+                            )),
+                    ),
+            )
+    }
+
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         self.ensure_turn_ticker(cx);
@@ -4968,6 +5142,9 @@ impl Shell {
                 cx,
             )
             .into_any_element();
+        }
+        if self.vault_enabling_from_setup {
+            return Self::render_vault_setup_progress(cx).into_any_element();
         }
         match self.state.route {
             ScreenRoute::Unlock => {
@@ -5014,6 +5191,7 @@ impl Shell {
             ScreenRoute::Login => render_login_screen(
                 &LoginInputs {
                     name: &self.login_name_input,
+                    add_password: self.login_add_password,
                     email: &self.login_email_input,
                     password: &self.login_password_input,
                     confirm_password: &self.login_confirm_password_input,

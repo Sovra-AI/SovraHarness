@@ -3,6 +3,7 @@
 //! Process setup and wiring only: installer hooks, paths, logging, runtime, UI.
 //! Logic belongs in the library crates.
 
+mod client_env;
 mod logging;
 mod updater;
 
@@ -843,8 +844,28 @@ fn read_google_sources() -> sovra_google::ClientSources {
         baked: client_config(
             option_env!("SOVRA_GOOGLE_CLIENT_ID").map(str::to_owned),
             option_env!("SOVRA_GOOGLE_CLIENT_SECRET").map(str::to_owned),
-        ),
+        )
+        .or_else(read_dev_google_client_file),
     }
+}
+
+/// Debug-only fallback for `cargo xtask dev`: reads the primary checkout's
+/// `google-client.env` when no client values were baked in at compile time.
+/// Release builds ignore this variable completely.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sovra-app reads development fallback configuration once at startup"
+)]
+fn read_dev_google_client_file() -> Option<sovra_google::ClientConfig> {
+    if !cfg!(debug_assertions) || std::env::var("SOVRA_DEV").as_deref() != Ok("1") {
+        return None;
+    }
+    let file = std::env::var_os("SOVRA_DEV_GOOGLE_CLIENT_FILE")?;
+    let contents = std::fs::read_to_string(file).ok()?;
+    client_config(
+        client_env::lookup(&contents, "SOVRA_GOOGLE_CLIENT_ID"),
+        client_env::lookup(&contents, "SOVRA_GOOGLE_CLIENT_SECRET"),
+    )
 }
 
 /// The public client id of Sovra's GitHub OAuth App (device flow on). The

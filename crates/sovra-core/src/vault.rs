@@ -37,7 +37,9 @@ pub enum VaultError {
     WrongPassphrase,
     #[error("That recovery key isn't right. Check every group of four characters and try again.")]
     WrongRecoveryKey,
-    #[error("Encrypted local data could not be verified. It may be damaged or from another vault.")]
+    #[error(
+        "Encrypted local data could not be verified. It may be damaged or encrypted with a different setup."
+    )]
     InvalidCiphertext,
     #[error("Local encryption failed: {0}")]
     Crypto(String),
@@ -250,7 +252,7 @@ impl UnlockMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::PassphraseEveryLaunch => "Ask for my passphrase when Sovra opens",
-            Self::OsKeychainAutoUnlock => "Unlock automatically on this computer (OS keychain)",
+            Self::OsKeychainAutoUnlock => "Unlock automatically while signed in to this computer",
         }
     }
 }
@@ -347,11 +349,11 @@ impl std::fmt::Debug for VaultStatus {
 #[must_use]
 pub fn default_encrypted_store_labels() -> Vec<String> {
     vec![
-        "Chats, memory, artifacts, projects & decisions (memory database)".into(),
-        "Chat attachments & coding file snapshots".into(),
-        "Coding agent sessions, transcripts & interrupted-turn records".into(),
-        "Schedules, notifications, model settings & connected-service lists".into(),
-        "Groups history, plugin workspace data, terminal rules & paired-phone list".into(),
+        "Your chats, saved memories, documents, and projects".into(),
+        "Chat attachments and coding file undo snapshots".into(),
+        "Your coding sessions and saved transcripts".into(),
+        "Schedules, notifications, AI settings, and linked service lists".into(),
+        "Your Groups history, plugin data, terminal rules, and paired phones".into(),
     ]
 }
 
@@ -359,10 +361,10 @@ pub fn default_encrypted_store_labels() -> Vec<String> {
 #[must_use]
 pub fn default_outside_boundary_labels() -> Vec<String> {
     vec![
-        "Public downloaded AI weights (Laya, local voice & tuning base models)".into(),
-        "External-program data (Chrome browser profile, local MySQL/WhatsApp databases)".into(),
-        "Application logs (owner-only folder) & folders you opened outside Sovra".into(),
-        "Data you send to cloud AI models, connected services or Groups".into(),
+        "Public AI downloads (such as Laya and local voice files — no personal data)".into(),
+        "Data kept by other apps on this computer (Chrome, WhatsApp, or local databases)".into(),
+        "App activity logs (owner-only folder) and folders you opened outside Sovra".into(),
+        "Messages you send to online AI services, linked apps, or Groups".into(),
     ]
 }
 

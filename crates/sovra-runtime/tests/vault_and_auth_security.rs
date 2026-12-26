@@ -926,3 +926,136 @@ fn full_vault_lifecycle_enable_lock_throttle_unlock_recovery_and_disable() {
 
     harness.shutdown();
 }
+
+#[derive(Debug, Default)]
+struct StubGoogleConnector {
+    client: Mutex<Option<sovra_core::google::DesktopClient>>,
+}
+
+#[async_trait::async_trait]
+impl sovra_core::google::GoogleConnector for StubGoogleConnector {
+    fn unavailable_reason(&self) -> Option<String> {
+        self.client
+            .lock()
+            .expect("google lock")
+            .is_none()
+            .then(|| "No Google desktop client configured.".into())
+    }
+
+    fn desktop_client(&self) -> Option<sovra_core::google::DesktopClient> {
+        self.client.lock().expect("google lock").clone()
+    }
+
+    fn save_desktop_client(
+        &self,
+        client_id: &str,
+        client_secret: Option<String>,
+    ) -> Result<(), sovra_core::google::GoogleError> {
+        let id = client_id.trim();
+        if id.is_empty() {
+            return Err(sovra_core::google::GoogleError::Failed(
+                "Enter a Google desktop client ID.".into(),
+            ));
+        }
+        *self.client.lock().expect("google lock") = Some(sovra_core::google::DesktopClient {
+            client_id: id.to_owned(),
+            client_secret: client_secret
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+        });
+        Ok(())
+    }
+
+    fn restore(
+        &self,
+    ) -> Result<Option<sovra_core::google::GoogleAccount>, sovra_core::google::GoogleError> {
+        Ok(None)
+    }
+
+    fn begin_sign_in(
+        &self,
+        _services: &std::collections::BTreeSet<sovra_core::google::GoogleService>,
+        _login_hint: Option<&str>,
+    ) -> Result<Box<dyn sovra_core::google::GoogleSignIn>, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+
+    async fn complete_sign_in(
+        &self,
+        _grant: sovra_core::google::AuthorizationGrant,
+    ) -> Result<sovra_core::google::GoogleAccount, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+
+    fn save(
+        &self,
+        _account: &sovra_core::google::GoogleAccount,
+    ) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    async fn revoke(&self) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    fn forget(&self) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    async fn call(
+        &self,
+        _request: sovra_core::google::GoogleRequest,
+    ) -> Result<serde_json::Value, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+}
+
+#[test]
+fn saving_google_client_refreshes_auth_google_ready_without_restart() {
+    let store = Arc::new(TestMemory::new());
+    let connector = Arc::new(StubGoogleConnector::default());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new(move || {
+            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        google: Some(connector),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::Load));
+    let initial_ready = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Loaded { google_ready, .. }) => Some(*google_ready),
+        _ => None,
+    });
+    assert!(
+        !initial_ready,
+        "google_ready must start false before a desktop client is saved"
+    );
+
+    harness.send(Command::Google(
+        sovra_core::google::GoogleCommand::SaveClient {
+            client_id: "saved-desktop.apps.googleusercontent.com".into(),
+            client_secret: Some(sovra_core::google::ClientSecret::new("fixture-secret")),
+        },
+    ));
+
+    let mut saw_google_ready = false;
+    let mut saw_not_connected = false;
+    harness.wait_for(|e| {
+        match e {
+            Event::Auth(AuthEvent::Loaded { google_ready, .. }) if *google_ready => {
+                saw_google_ready = true;
+            }
+            Event::Google(sovra_core::google::GoogleEvent::Changed(
+                sovra_core::google::GoogleState::NotConnected,
+            )) => {
+                saw_not_connected = true;
+            }
+            _ => {}
+        }
+        (saw_google_ready && saw_not_connected).then_some(())
+    });
+
+    harness.shutdown();
+}

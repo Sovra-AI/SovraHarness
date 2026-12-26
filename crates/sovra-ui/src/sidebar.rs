@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::InputState,
@@ -292,10 +292,15 @@ fn render_collapsed_sidebar(
     )
     .child(Icon::new(IconName::Plus).small().text_color(link))
     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx)));
+    let profile_label = if state.user.full_name.is_empty() {
+        "Account & security".to_owned()
+    } else {
+        format!("{} — Account & security", state.user.full_name)
+    };
     let profile = rail_btn(
         "sidebar-user-profile",
-        "Account & security",
-        "Account & security",
+        profile_label.clone(),
+        profile_label,
         cx,
     )
     .child(
@@ -311,6 +316,7 @@ fn render_collapsed_sidebar(
     .on_click(cx.listener(|shell, _, _, cx| shell.open_security_settings(None, cx)));
     let lock_btn = state.vault.enabled.then(|| {
         rail_btn("sidebar-lock-btn", "Lock Sovra", "Lock Sovra", cx)
+            .disabled(state.vault.busy)
             .child(
                 Icon::new(IconName::Lock)
                     .small()
@@ -736,6 +742,7 @@ fn render_user_profile(
                 design::button("sidebar-lock-btn", "", cx)
                     .tooltip("Lock Sovra")
                     .accessibility_label("Lock Sovra")
+                    .disabled(state.vault.busy)
                     .ghost()
                     .small()
                     .min_h(t.layout.compact_control_height)

@@ -425,3 +425,96 @@ fn sign_in_refuses_when_no_desktop_client_exists() {
     assert!(matches!(again, GoogleState::Unavailable { .. }));
     session.shutdown();
 }
+
+#[test]
+fn primary_checkout_root_resolves_linked_worktree_commondir_to_primary_env() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let primary = root.path().join("SovraHarness");
+    let wt_gitdir = primary.join(".git").join("worktrees").join("feat-branch");
+    let linked = root.path().join("SovraHarness-feat-branch");
+    std::fs::create_dir_all(&wt_gitdir).expect("create worktree gitdir");
+    std::fs::create_dir_all(&linked).expect("create linked worktree");
+
+    std::fs::write(
+        primary.join("google-client.env"),
+        "# comment\nexport SOVRA_GOOGLE_CLIENT_ID=\"primary-id.apps.googleusercontent.com\"\nSOVRA_GOOGLE_CLIENT_SECRET='primary-secret'\n",
+    )
+    .expect("write primary env");
+    std::fs::write(wt_gitdir.join("commondir"), "../..\n").expect("write commondir");
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", wt_gitdir.display()),
+    )
+    .expect("write linked .git file");
+
+    let resolved = super::client_env::primary_checkout_root(&linked)
+        .expect("linked worktree resolves primary checkout");
+    assert_eq!(
+        resolved,
+        std::fs::canonicalize(&primary).expect("canonical primary")
+    );
+    let env_text =
+        std::fs::read_to_string(resolved.join("google-client.env")).expect("read primary env");
+    assert_eq!(
+        super::client_env::lookup(&env_text, "SOVRA_GOOGLE_CLIENT_ID").as_deref(),
+        Some("primary-id.apps.googleusercontent.com")
+    );
+    assert_eq!(
+        super::client_env::lookup(&env_text, "SOVRA_GOOGLE_CLIENT_SECRET").as_deref(),
+        Some("primary-secret")
+    );
+    assert!(
+        !linked.join("google-client.env").exists(),
+        "resolving primary env must never copy files into the worktree"
+    );
+}
+
+#[test]
+fn primary_checkout_root_falls_back_to_git_ancestor_and_supports_relative_gitdir() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let primary = root.path().join("SovraHarness");
+    let wt_gitdir = primary.join(".git").join("worktrees").join("no-commondir");
+    let linked = root.path().join("SovraHarness-no-commondir");
+    std::fs::create_dir_all(&wt_gitdir).expect("create worktree gitdir");
+    std::fs::create_dir_all(&linked).expect("create linked worktree");
+
+    // Relative gitdir and no commondir file: walk up to `.git` ancestor.
+    std::fs::write(
+        linked.join(".git"),
+        "gitdir: ../SovraHarness/.git/worktrees/no-commondir\n",
+    )
+    .expect("write linked .git file");
+
+    let resolved = super::client_env::primary_checkout_root(&linked)
+        .expect("fallback ancestor resolves primary checkout");
+    assert_eq!(
+        resolved,
+        std::fs::canonicalize(&primary).expect("canonical primary")
+    );
+}
+
+#[test]
+fn primary_checkout_root_returns_none_for_normal_git_directory() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let repo = root.path().join("SovraHarness");
+    std::fs::create_dir_all(repo.join(".git")).expect("create normal .git dir");
+
+    assert_eq!(super::client_env::primary_checkout_root(&repo), None);
+}
+
+#[test]
+fn client_env_lookup_ignores_comments_and_blank_values() {
+    let text = "\
+# SOVRA_GOOGLE_CLIENT_ID=commented-out
+SOVRA_GOOGLE_CLIENT_ID=   
+export SOVRA_GITHUB_CLIENT_ID = 'gh-id-123'
+";
+    assert_eq!(
+        super::client_env::lookup(text, "SOVRA_GOOGLE_CLIENT_ID"),
+        None
+    );
+    assert_eq!(
+        super::client_env::lookup(text, "SOVRA_GITHUB_CLIENT_ID").as_deref(),
+        Some("gh-id-123")
+    );
+}

@@ -9,10 +9,11 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex, tooltip::Tooltip,
+    v_flex,
 };
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, relative,
 };
@@ -78,6 +79,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::Schedules => IconName::Calendar,
         TourStep::SavedWork => IconName::Archive,
         TourStep::Groups => IconName::House,
+        TourStep::PrivacyAndSecurity => IconName::Lock,
         TourStep::MakeItYours => IconName::Settings,
     }
 }
@@ -100,22 +102,42 @@ fn render_tour_coach_bar(
     let total = TourStep::COUNT;
     let tone = step_tone(step, cx);
 
+    let step_count_label = format!(
+        "Guided tour · Step {step_num} of {total} · {}",
+        step.chapter()
+    );
+
     let progress = h_flex()
         .id("tour-progress")
         .test_support()
         .aria_label(format!("Step {step_num} of {total}"))
         .w_full()
         .gap(t.space.hair)
-        .children(TourStep::ALL.iter().map(|other| {
+        .children(TourStep::ALL.into_iter().enumerate().map(|(i, s)| {
+            let tip = format!("{}. {}", s.step_number(), s.title());
             div()
+                .id(("tour-progress-step", i))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(format!("Go to step {}: {}", s.step_number(), s.title()))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .flex_1()
-                .h(t.layout.tour_progress)
-                .rounded(t.radius.pill)
-                .bg(if other.step_number() <= step_num {
-                    tone.foreground
-                } else {
-                    t.subtle
-                })
+                .py(t.space.hair)
+                .cursor_pointer()
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.jump_to_system_tour_step(s, cx);
+                }))
+                .child(
+                    div()
+                        .w_full()
+                        .h(t.layout.tour_progress)
+                        .rounded(t.radius.pill)
+                        .bg(if s.step_number() <= step_num {
+                            tone.foreground
+                        } else {
+                            t.subtle
+                        }),
+                )
         }));
 
     let heading = h_flex()
@@ -131,10 +153,10 @@ fn render_tour_coach_bar(
                     div()
                         .id("tour-step-count")
                         .test_support()
-                        .aria_label(format!("Guided tour · Step {step_num} of {total}"))
+                        .aria_label(step_count_label.clone())
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(format!("Guided tour · Step {step_num} of {total}")),
+                        .child(step_count_label),
                 )
                 .child(
                     div()
@@ -149,6 +171,7 @@ fn render_tour_coach_bar(
     let explanation = div()
         .id("tour-step-explanation")
         .test_support()
+        .role(Role::Note)
         .aria_label(step.explanation())
         .w_full()
         .max_w(t.layout.reading_width)
@@ -163,6 +186,8 @@ fn render_tour_coach_bar(
         h_flex()
             .id("tour-step-tip")
             .test_support()
+            .role(Role::Note)
+            .aria_label(tip)
             .w_full()
             .max_w(t.layout.reading_width)
             .items_start()
@@ -194,6 +219,8 @@ fn render_tour_coach_bar(
     let body = v_flex()
         .id("tour-card-body")
         .test_support()
+        .role(Role::ScrollView)
+        .aria_label("Tour details")
         .w_full()
         .min_h_0()
         .max_h(t.layout.tour_card_max_height)
@@ -419,6 +446,15 @@ fn render_tour_actions(step: TourStep, cx: &mut Context<Shell>) -> impl IntoElem
                         window,
                         cx,
                     );
+                })),
+        );
+    }
+    if step == TourStep::MakeItYours {
+        actions = actions.child(
+            design::button("tour-pair-phone-btn", "Pair a phone", cx)
+                .small()
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.open_remote_control(cx);
                 })),
         );
     }

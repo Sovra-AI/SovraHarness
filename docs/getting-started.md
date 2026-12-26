@@ -69,12 +69,13 @@ appears under **Connections → Google** as **Signed in (identity only)**. Choos
 
 To create a local account on a fresh workspace, type your
 name and press **Create account & start**, or choose **Continue as guest** and
-use Sovra without a name, email, or password. Email and password are optional
-and must be supplied together; when you enter a password, live strength feedback
-and a **Confirm password** field appear. To encrypt Sovra's local data at rest
-on this computer from the start, check **Encrypt Sovra's local data on this
-computer** (reusing your account password when set, or choosing a 15+-character
-encryption passphrase for name-only signups). Press Enter in the password box
+use Sovra without a name, email, or password. To protect your account with a
+sign-in password, check **Add an email and password (optional)** — email and
+password are supplied together, with live strength feedback and a **Confirm
+password** field. To encrypt Sovra's local data on this computer from the
+start, check **Encrypt Sovra's local data on this computer** (reusing your
+account password when set, or choosing a 15+-character encryption passphrase
+for name-only signups). Press Enter in the password box
 to sign in or finish creating the account. A name-only account can be reopened
 with **Sign in to Sovra** and that name on this computer. A guest visit is
 remembered on the next launch until you sign out. Creating an account or
@@ -93,11 +94,36 @@ see [Login and local encryption](login-and-server-alpha.md) and
 ## The guided tour
 
 The first time you sign in, on an empty Chat page, a guided tour opens above
-the page and walks you through Sovra in 15 short steps: what Sovra is, giving
-it an AI, asking a question, **Projects**, **Skills**, **Plugins**, **Knowledge**,
-**Connections**, the AI **Team**, **Code**, **Schedules**, saved work
-(**Artifacts**), **Groups**, **Training** and **Settings**. Each step says
-what the page is for in everyday words and suggests one thing to try.
+the page and walks you through Sovra in **16 short steps** grouped into
+**4 chapters**. Each step opens the page it is about, explains what it is for
+in everyday words, and suggests one thing to try:
+
+- **Getting started:** **Welcome to Sovra**, **Give Sovra a brain**
+  (OpenRouter, Ollama, plus automatic difficulty sorting in **Models**), and
+  **Ask, speak or drop in a file** (chat, photos and documents, voice dictation
+  and read-aloud).
+- **Everyday work:** **See everything Sovra can do** (**Skills**), **Keep one
+  project together** (**Projects** with meetings, task board, linked code and
+  group sharing), **Sovra remembers & reads your folders** (**Knowledge**,
+  connected folders and file map), **Saved work, custom screens & records**
+  (**Artifacts**, `/build-ui` custom screens, and **Records** for company
+  decisions, suppliers and plans), and **Meet your AI team** (**Team**).
+- **Connect & build:** **Link your apps & storage** (Google, Microsoft 365,
+  GitHub, WhatsApp, Telegram, local databases, online storage and extra tool
+  servers), **Add Chrome, Voice & extra tools** (**Plugins** — **Made by
+  Sovra** Chrome and Voice plus community plugins switched off until approved),
+  **Put jobs on autopilot** (**Schedules** — one-time and repeating jobs, timed
+  messages), **Build and fix software** (**Code** — Sovra, Claude, Codex, Grok,
+  OpenCode or Antigravity, parallel sessions, terminal, Goals, Raspberry Pi,
+  carry on and undo), **Share with family or a team** (**Groups** — invite
+  links, roles, private notes, borrow or lend AI), and **Teach your own AI**
+  (**Training** — small AI, marked folders and **Teach a real AI**).
+- **Privacy & yours:** **Keep your data private & locked** (opens
+  **Settings → Account & security** for your local account, password, optional
+  local encryption and recovery key, and `/lock`), and **Make Sovra yours & use
+  it anywhere** (**Settings** — personal instructions, language, look and text
+  size, **This computer** phone pairing for Android and iPhone, background work
+  when closing the window, bug reports and updates).
 
 Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 
@@ -109,9 +135,10 @@ Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 
 If an AI already works, the step says so and asks you to press **Next**. If a
 service is connected but no AI is chosen, press **Pick your AI**, then **Use
-this model**. **End tour** leaves at any point and is remembered. Until you
+this model**. Click any segment in the tour progress bar to jump straight to
+that step. **End tour** leaves at any point and is remembered. Until you
 finish or skip it, **Take a guided tour** is at the bottom of the sidebar.
-After that, **Take a tour** in **Settings** is how you watch it again.
+After that, press **Take a tour** in **Settings** anytime to watch it again.
 
 ## Send your first message
 

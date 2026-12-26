@@ -8,6 +8,7 @@
 use gpui_kit::assets::IconName; // full Lucide catalog; component::IconName is a small subset
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
@@ -28,6 +29,7 @@ use crate::unlock::strength_color;
 
 pub(crate) struct LoginInputs<'a> {
     pub(crate) name: &'a Entity<InputState>,
+    pub(crate) add_password: bool,
     pub(crate) email: &'a Entity<InputState>,
     pub(crate) password: &'a Entity<InputState>,
     pub(crate) confirm_password: &'a Entity<InputState>,
@@ -60,6 +62,8 @@ pub(crate) fn render_login_screen(
     v_flex()
         .id("sovra-login-screen")
         .test_support()
+        .role(Role::ScrollView)
+        .aria_label("Sign in")
         .flex_1()
         .min_h_0()
         .w_full()
@@ -132,8 +136,9 @@ fn login_form(
     let t = design::tokens(cx);
     let busy = auth.busy();
     let error_field = auth.error.as_ref().map(|(field, _)| *field);
+    let show_credentials = !creating || inputs.add_password;
     let password_value = inputs.password.read(cx).value().to_string();
-    let has_account_password = !password_value.is_empty();
+    let has_account_password = show_credentials && !password_value.is_empty();
     let password_strength_value =
         (creating && has_account_password).then(|| password_strength(&password_value));
     let encrypt_pass_value = inputs.encrypt_passphrase.read(cx).value().to_string();
@@ -143,6 +148,7 @@ fn login_form(
         && !has_account_password
         && !encrypt_pass_value.is_empty())
     .then(|| password_strength(&encrypt_pass_value));
+    let guest_hint = design::chrome(cx, ChromeKey::LoginGuestHint);
 
     let submit_label = match (busy, creating) {
         (true, true) => design::chrome(cx, ChromeKey::LoginCreating),
@@ -203,14 +209,10 @@ fn login_form(
                             )),
                     )
                     .child(
-                        design::button(
-                            "login-open-saved-advanced-btn",
-                            advanced_signin_label(cx),
-                            cx,
-                        )
-                        .small()
-                        .disabled(busy)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
+                        design::button("login-advanced-btn", advanced_signin_label(cx), cx)
+                            .small()
+                            .disabled(busy)
+                            .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
                     ),
             )
         })
@@ -228,6 +230,7 @@ fn login_form(
                     ),
                     cx,
                 )
+                .ghost()
                 .w_full()
                 .disabled(busy)
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -236,6 +239,7 @@ fn login_form(
             )
         })
         .when(!creating && !auth.local_profiles.is_empty(), |form| {
+            let divider_label = "Or sign in with email & password";
             form.child(
                 v_flex().w_full().gap(t.space.small).children(
                     auth.local_profiles
@@ -263,6 +267,18 @@ fn login_form(
                         }),
                 ),
             )
+            .child(
+                div()
+                    .id("login-or-email-divider")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(divider_label)
+                    .w_full()
+                    .pt(t.space.compact)
+                    .text_color(t.text_secondary)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(design::paragraph(divider_label)),
+            )
         })
         .when(creating, |form| {
             form.child(
@@ -281,64 +297,44 @@ fn login_form(
                             .text_color(t.text_secondary),
                     ),
             )
-        })
-        .child(
-            design::paragraph(design::chrome(cx, ChromeKey::LoginEmail))
-                .id("login-email-label")
-                .text_color(email_label_color)
-                .sovra_text(TextRole::Caption, cx),
-        )
-        .child(
-            Input::new(inputs.email)
-                .id("login-email-input")
-                .aria_label(design::chrome(cx, ChromeKey::LoginEmail))
-                .prefix(
-                    Icon::new(IconName::Mail)
-                        .small()
-                        .text_color(t.text_secondary),
-                ),
-        )
-        .child(
-            design::paragraph(design::chrome(cx, ChromeKey::LoginPassword))
-                .id("login-password-label")
-                .text_color(password_label_color)
-                .sovra_text(TextRole::Caption, cx),
-        )
-        .child(
-            Input::new(inputs.password)
-                .id("login-password-input")
-                .aria_label(design::chrome(cx, ChromeKey::LoginPassword))
-                .mask_toggle()
-                .prefix(
-                    Icon::new(IconName::Lock)
-                        .small()
-                        .text_color(t.text_secondary),
-                ),
-        )
-        .when_some(password_strength_value, |form, strength| {
-            form.child(
-                div()
-                    .id("login-password-strength")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(strength.label())
-                    .w_full()
-                    .text_color(strength_color(strength, cx))
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(design::paragraph(strength.label())),
+            .child(
+                Checkbox::new("login-add-password-checkbox")
+                    .cursor_pointer()
+                    .label("Add an email and password (optional)")
+                    .checked(inputs.add_password)
+                    .disabled(busy)
+                    .on_click(cx.listener(|shell, checked: &bool, window, cx| {
+                        shell.toggle_login_add_password(*checked, window, cx);
+                    })),
             )
         })
-        .when(creating && has_account_password, |form| {
+        .when(show_credentials, |form| {
             form.child(
-                design::paragraph("Confirm password")
-                    .id("login-confirm-password-label")
+                design::paragraph(design::chrome(cx, ChromeKey::LoginEmail))
+                    .id("login-email-label")
+                    .text_color(email_label_color)
+                    .sovra_text(TextRole::Caption, cx),
+            )
+            .child(
+                Input::new(inputs.email)
+                    .id("login-email-input")
+                    .aria_label(design::chrome(cx, ChromeKey::LoginEmail))
+                    .prefix(
+                        Icon::new(IconName::Mail)
+                            .small()
+                            .text_color(t.text_secondary),
+                    ),
+            )
+            .child(
+                design::paragraph(design::chrome(cx, ChromeKey::LoginPassword))
+                    .id("login-password-label")
                     .text_color(password_label_color)
                     .sovra_text(TextRole::Caption, cx),
             )
             .child(
-                Input::new(inputs.confirm_password)
-                    .id("login-confirm-password-input")
-                    .aria_label("Confirm password")
+                Input::new(inputs.password)
+                    .id("login-password-input")
+                    .aria_label(design::chrome(cx, ChromeKey::LoginPassword))
                     .mask_toggle()
                     .prefix(
                         Icon::new(IconName::Lock)
@@ -346,10 +342,43 @@ fn login_form(
                             .text_color(t.text_secondary),
                     ),
             )
+            .when_some(password_strength_value, |form, strength| {
+                form.child(
+                    div()
+                        .id("login-password-strength")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(strength.label())
+                        .w_full()
+                        .text_color(strength_color(strength, cx))
+                        .sovra_text(TextRole::Caption, cx)
+                        .child(design::paragraph(strength.label())),
+                )
+            })
+            .when(creating && has_account_password, |form| {
+                form.child(
+                    design::paragraph("Confirm password")
+                        .id("login-confirm-password-label")
+                        .text_color(password_label_color)
+                        .sovra_text(TextRole::Caption, cx),
+                )
+                .child(
+                    Input::new(inputs.confirm_password)
+                        .id("login-confirm-password-input")
+                        .aria_label("Confirm password")
+                        .mask_toggle()
+                        .prefix(
+                            Icon::new(IconName::Lock)
+                                .small()
+                                .text_color(t.text_secondary),
+                        ),
+                )
+            })
         })
         .when(creating && !vault.enabled, |form| {
             let keychain_ok = vault.keychain_available;
             let encrypt_mode = inputs.encrypt_unlock_mode;
+            let encrypt_desc = "Locks your chats, memory, files, and coding sessions on this computer whenever Sovra is closed or locked.";
             form.child(
                 v_flex()
                     .id("login-encrypt-card")
@@ -373,12 +402,14 @@ fn login_form(
                     .when(inputs.encrypt_enabled, |card| {
                         card.child(
                             div()
+                                .id("login-encrypt-description")
+                                .test_support()
+                                .role(Role::Note)
+                                .aria_label(encrypt_desc)
                                 .w_full()
                                 .text_color(t.text_secondary)
                                 .sovra_text(TextRole::Caption, cx)
-                                .child(design::paragraph(
-                                    "Protects your chats, memory, attachments, and coding sessions with AES-256 encryption when Sovra is closed or locked.",
-                                )),
+                                .child(design::paragraph(encrypt_desc)),
                         )
                         .map(|card| {
                             if has_account_password {
@@ -447,54 +478,68 @@ fn login_form(
                                 )
                             }
                         })
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .flex_wrap()
-                                .gap(t.space.compact)
-                                .child(
-                                    design::button(
-                                        "login-unlock-ask",
-                                        "Ask when Sovra opens",
-                                        cx,
-                                    )
-                                    .small()
-                                    .selected(encrypt_mode == UnlockMode::PassphraseEveryLaunch)
-                                    .toggled(encrypt_mode == UnlockMode::PassphraseEveryLaunch)
-                                    .disabled(busy)
-                                    .on_click(cx.listener(|shell, _, _, cx| {
-                                        shell.login_encrypt_unlock_mode =
-                                            UnlockMode::PassphraseEveryLaunch;
-                                        cx.notify();
-                                    })),
+                        .map(|card| {
+                            if keychain_ok {
+                                card.child(
+                                    h_flex()
+                                        .w_full()
+                                        .flex_wrap()
+                                        .gap(t.space.compact)
+                                        .child(
+                                            design::button(
+                                                "login-unlock-ask",
+                                                "Ask when Sovra opens",
+                                                cx,
+                                            )
+                                            .small()
+                                            .selected(
+                                                encrypt_mode == UnlockMode::PassphraseEveryLaunch,
+                                            )
+                                            .toggled(
+                                                encrypt_mode == UnlockMode::PassphraseEveryLaunch,
+                                            )
+                                            .disabled(busy)
+                                            .on_click(cx.listener(|shell, _, _, cx| {
+                                                shell.login_encrypt_unlock_mode =
+                                                    UnlockMode::PassphraseEveryLaunch;
+                                                cx.notify();
+                                            })),
+                                        )
+                                        .child(
+                                            design::button(
+                                                "login-unlock-keychain",
+                                                "Unlock automatically on this computer",
+                                                cx,
+                                            )
+                                            .small()
+                                            .selected(
+                                                encrypt_mode == UnlockMode::OsKeychainAutoUnlock,
+                                            )
+                                            .toggled(
+                                                encrypt_mode == UnlockMode::OsKeychainAutoUnlock,
+                                            )
+                                            .disabled(busy)
+                                            .on_click(cx.listener(|shell, _, _, cx| {
+                                                shell.login_encrypt_unlock_mode =
+                                                    UnlockMode::OsKeychainAutoUnlock;
+                                                cx.notify();
+                                            })),
+                                        ),
                                 )
-                                .child(
-                                    design::button(
-                                        "login-unlock-keychain",
-                                        "Unlock automatically (OS keychain)",
-                                        cx,
-                                    )
-                                    .small()
-                                    .selected(encrypt_mode == UnlockMode::OsKeychainAutoUnlock)
-                                    .toggled(encrypt_mode == UnlockMode::OsKeychainAutoUnlock)
-                                    .disabled(busy || !keychain_ok)
-                                    .on_click(cx.listener(|shell, _, _, cx| {
-                                        shell.login_encrypt_unlock_mode =
-                                            UnlockMode::OsKeychainAutoUnlock;
-                                        cx.notify();
-                                    })),
-                                ),
-                        )
-                        .when(!keychain_ok, |card| {
-                            card.child(
-                                div()
-                                    .w_full()
-                                    .text_color(t.text_secondary)
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .child(design::paragraph(
-                                        "Automatic OS keychain unlock is unavailable in this development session.",
-                                    )),
-                            )
+                            } else {
+                                let note = "Sovra will ask for your passphrase when it opens.";
+                                card.child(
+                                    div()
+                                        .id("login-unlock-ask-note")
+                                        .test_support()
+                                        .role(Role::Note)
+                                        .aria_label(note)
+                                        .w_full()
+                                        .text_color(t.text_secondary)
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .child(design::paragraph(note)),
+                                )
+                            }
                         })
                     }),
             )
@@ -539,6 +584,7 @@ fn login_form(
                 design::chrome(cx, ChromeKey::LoginContinueGuest),
                 cx,
             )
+            .ghost()
             .w_full()
             .disabled(busy)
             .on_click(cx.listener(|shell, _, _, cx| {
@@ -549,21 +595,23 @@ fn login_form(
             div()
                 .id("login-guest-hint")
                 .test_support()
+                .role(Role::Note)
+                .aria_label(guest_hint)
                 .w_full()
                 .min_w_0()
                 .text_color(t.text_secondary)
                 .sovra_text(TextRole::Caption, cx)
-                .child(design::paragraph(design::chrome(
-                    cx,
-                    ChromeKey::LoginGuestHint,
-                ))),
+                .child(design::paragraph(guest_hint)),
         )
-        .child(
-            design::button("login-advanced-btn", advanced_signin_label(cx), cx)
-                .w_full()
-                .disabled(busy)
-                .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
-        )
+        .when(!auth.has_saved_advanced_setup, |form| {
+            form.child(
+                design::button("login-advanced-btn", advanced_signin_label(cx), cx)
+                    .ghost()
+                    .w_full()
+                    .disabled(busy)
+                    .on_click(cx.listener(|shell, _, _, cx| shell.open_advanced_signin(cx))),
+            )
+        })
         // Only offered when this copy can sign in with Google; otherwise the button
         // would lead to an error about setup the person cannot do yet.
         .when(auth.google_ready, |form| {

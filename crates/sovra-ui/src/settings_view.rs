@@ -2,6 +2,7 @@
 //! visible active-key preview, guided Ollama & OpenAI-compatible URL setup, and explained
 //! Agentic AI settings (always-on context, reply style, memory, tools, and guardrails).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Theme, ThemeMode,
     button::ButtonVariants as _, checkbox::Checkbox, h_flex, input::Input, v_flex,
@@ -209,6 +210,7 @@ impl ModelsView {
                 .gap(t.space.small)
                 .child(
                     design::button("settings-security-back", "Back to Settings", cx)
+                        .icon(IconName::ArrowLeft)
                         .small()
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.security_open = false;
@@ -524,11 +526,7 @@ impl ModelsView {
     fn render_security_summary_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let encrypted = self.security_settings.read(cx).vault_enabled();
-        let status = if encrypted {
-            "Encrypted (AES-256)"
-        } else {
-            "Not encrypted"
-        };
+        let status = if encrypted { "Encryption on" } else { "Off" };
         let mut actions = h_flex().flex_wrap().gap(t.space.small).child(
             design::primary_button(
                 "settings-open-security-card",
@@ -566,7 +564,7 @@ impl ModelsView {
         settings_section(
             "settings-account-security-summary",
             "Account & security",
-            "Manage your account, sign out, or turn on local AES-256 encryption.",
+            "Manage your account, sign out, or lock your local data on this computer.",
             cx,
         )
         .child(

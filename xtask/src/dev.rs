@@ -279,17 +279,45 @@ fn launch_direct(root: &Path, executable: &Path, slot: &Slot<'_>) -> anyhow::Res
         .context("Sovra built successfully but could not prepare the development sign-in plugin")?;
     let mut command = Command::new(binary);
     command.current_dir(root);
-    command.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
-    // Dev rebuilds change the binary signature; skip the keychain so reloads never prompt.
-    command.env("SOVRA_DEV", "1");
-    if std::env::var_os("RUST_BACKTRACE").is_none() {
-        command.env("RUST_BACKTRACE", "1");
-    }
+    configure_launch(&mut command, root, second);
     println!(
         "Launching Sovra Development from {}",
         command.get_program().to_string_lossy()
     );
     crate::run(&mut command).context("Sovra built successfully but the development app exited with an error. See the app output above.")
+}
+
+pub(crate) fn configure_launch(command: &mut Command, root: &Path, second: bool) {
+    command.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
+    // Use the development credential store so rebuilds never trigger a keychain prompt.
+    command.env("SOVRA_DEV", "1");
+    if let Some(file) = primary_google_client_file(root) {
+        command.env("SOVRA_DEV_GOOGLE_CLIENT_FILE", file);
+    }
+    if std::env::var_os("RUST_BACKTRACE").is_none() {
+        command.env("RUST_BACKTRACE", "1");
+    }
+}
+
+/// Git lists the primary checkout first. Pass only its config path to the app
+/// so linking the worktree copies neither settings nor secrets.
+fn primary_google_client_file(root: &Path) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = parse_primary_worktree_path(&output.stdout)?;
+    let file = Path::new(path).join("google-client.env");
+    file.is_file().then_some(file)
+}
+
+fn parse_primary_worktree_path(porcelain_z: &[u8]) -> Option<&str> {
+    let first = porcelain_z.split(|&byte| byte == 0).next()?;
+    std::str::from_utf8(first.strip_prefix(b"worktree ")?).ok()
 }
 
 pub(crate) fn budget_gib() -> u64 {
@@ -473,5 +501,16 @@ mod tests {
         assert_eq!(std::fs::read(&binary).unwrap(), contents);
         assert_eq!(dir_size(&dir), contents.len() as u64);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_first_worktree_path_from_porcelain_output() {
+        let porcelain =
+            b"worktree /repo/primary\0HEAD abc\0branch refs/heads/main\0\0worktree /repo/linked\0";
+        assert_eq!(
+            parse_primary_worktree_path(porcelain),
+            Some("/repo/primary")
+        );
+        assert_eq!(parse_primary_worktree_path(b"HEAD abc\0"), None);
     }
 }

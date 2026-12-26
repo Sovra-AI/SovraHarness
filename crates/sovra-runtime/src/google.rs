@@ -42,6 +42,7 @@ impl GoogleRuntime {
     pub(crate) fn start(
         connector: Option<Arc<dyn GoogleConnector>>,
         events: Sender<Event>,
+        on_client_saved: Option<Arc<dyn Fn() + Send + Sync>>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(32);
@@ -50,6 +51,7 @@ impl GoogleRuntime {
             connector: connector.clone(),
             state: state.clone(),
             events,
+            on_client_saved,
             messages: messages.clone(),
             handle: handle.clone(),
             pending: None,
@@ -159,6 +161,7 @@ struct Worker {
     connector: Option<Arc<dyn GoogleConnector>>,
     state: Arc<RwLock<GoogleState>>,
     events: Sender<Event>,
+    on_client_saved: Option<Arc<dyn Fn() + Send + Sync>>,
     messages: Sender<Message>,
     handle: tokio::runtime::Handle,
     pending: Option<Pending>,
@@ -242,7 +245,12 @@ impl Worker {
                 })
                 .await;
                 match saved {
-                    Ok(()) => self.restore_account(&connector).await,
+                    Ok(()) => {
+                        if let Some(notify) = &self.on_client_saved {
+                            notify();
+                        }
+                        self.restore_account(&connector).await;
+                    }
                     Err(error) => {
                         self.notice(error.to_string()).await;
                         let connector = connector.clone();

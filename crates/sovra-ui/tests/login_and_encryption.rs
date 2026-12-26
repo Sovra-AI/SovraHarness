@@ -107,6 +107,15 @@ fn signup_strength_confirm_enter_and_opt_in_encryption_with_recovery_modal(
         }))
         .unwrap();
     events
+        .send_blocking(Event::Vault(VaultEvent::Status(VaultStatus {
+            loaded: true,
+            enabled: false,
+            locked: false,
+            keychain_available: true,
+            ..VaultStatus::default()
+        })))
+        .unwrap();
+    events
         .send_blocking(Event::Auth(AuthEvent::AdvancedSetup(Some(SignInSetup {
             provider: SignInProvider::SupabaseProject,
             address: "https://org.supabase.co".into(),
@@ -133,10 +142,23 @@ fn signup_strength_confirm_enter_and_opt_in_encryption_with_recovery_modal(
         sovra_ui::design::set_ui_language(UiLanguage::english(), cx);
         window.render_frame(cx);
 
-        // 2. Live PasswordStrength + Confirm password mismatch blocks submit.
+        // 2. Progressive disclosure: email & password stay tucked behind checkbox until opted in.
+        assert!(window.try_find("login-email-input").is_none());
+        assert!(window.try_find("login-password-input").is_none());
         reveal(window, "sovra-login-screen", "login-name-input", cx);
         window.click("login-name-input", cx);
         window.input("Ada Lovelace", cx);
+
+        reveal(
+            window,
+            "sovra-login-screen",
+            "login-add-password-checkbox",
+            cx,
+        );
+        window.click("login-add-password-checkbox", cx);
+        window.render_frame(cx);
+
+        // Live PasswordStrength + Confirm password mismatch blocks submit.
         reveal(window, "sovra-login-screen", "login-email-input", cx);
         window.click("login-email-input", cx);
         window.input("ada@example.com", cx);
@@ -154,7 +176,7 @@ fn signup_strength_confirm_enter_and_opt_in_encryption_with_recovery_modal(
         window.render_frame(cx);
         assert_eq!(
             window.find("login-password-strength").label(),
-            Some("Strong password")
+            Some("Strong")
         );
 
         reveal(
@@ -421,6 +443,10 @@ fn unlock_screen_boot_gating_recovery_chrome_isolation_and_remote_guard(cx: &mut
         assert_eq!(shell.read(cx).workspace().route, ScreenRoute::Unlock);
         assert!(window.find("sovra-unlock-screen").visible());
         assert_eq!(window.find("unlock-title").label(), Some("Sovra is locked"));
+        assert_eq!(
+            window.find("unlock-subtitle").label(),
+            Some("Enter your passphrase to open Sovra and access your chats and files.")
+        );
         // Workspace chrome hidden while locked; Development mode indicator remains visible!
         assert!(window.try_find("status-model").is_none());
         assert!(window.try_find("notifications-bell").is_none());
@@ -475,9 +501,23 @@ fn unlock_screen_boot_gating_recovery_chrome_isolation_and_remote_guard(cx: &mut
             Some("That passphrase isn't right.")
         );
 
-        // 5. Switch to Recovery mode, verify live strength & mismatch validation, then submit.
+        // 5. Switch to Recovery mode, verify dynamic title/subtitle, live strength, then submit.
         window.click("unlock-use-recovery-btn", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("unlock-title").label(),
+            Some("Recover access to Sovra")
+        );
+        assert_eq!(
+            window.find("unlock-subtitle").label(),
+            Some("Use your saved recovery key to unlock Sovra and set a new passphrase.")
+        );
+        window.click("unlock-back-passphrase-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("unlock-title").label(), Some("Sovra is locked"));
+        window.click("unlock-use-recovery-btn", cx);
+        window.render_frame(cx);
+
         window.click("unlock-recovery-key-input", cx);
         window.input("ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345-6789", cx);
         window.click("unlock-new-passphrase-input", cx);
@@ -485,7 +525,7 @@ fn unlock_screen_boot_gating_recovery_chrome_isolation_and_remote_guard(cx: &mut
         window.render_frame(cx);
         assert_eq!(
             window.find("unlock-new-passphrase-strength").label(),
-            Some("Strong password")
+            Some("Strong")
         );
         window.click("unlock-confirm-passphrase-input", cx);
         window.input("brand-new-strong-passphrase!", cx);
@@ -564,7 +604,52 @@ fn settings_account_security_and_lock_encryption_skills(cx: &mut TestAppContext)
     settle(cx);
     drain(&commands);
 
-    // 1. `/lock` while unencrypted opens Account & security with a helpful prompt.
+    // 1. Opening Account & security directly keeps Enable form & boundary details collapsed.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("sidebar-user-profile", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert!(window.find("settings-account-security").visible());
+        assert_eq!(
+            window.find("settings-vault-status-pill").label(),
+            Some("Off")
+        );
+        assert!(window.try_find("settings-vault-boundary-details").is_none());
+        assert!(window.try_find("settings-encrypt-enable-form").is_none());
+        assert!(window.try_find("settings-encrypt-open-btn").is_some());
+
+        // Toggle "What's protected & what isn't" disclosure.
+        reveal(
+            window,
+            "settings-sections",
+            "settings-vault-boundary-toggle",
+            cx,
+        );
+        window.click("settings-vault-boundary-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-vault-boundary-details").is_some());
+        window.click("settings-vault-boundary-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-vault-boundary-details").is_none());
+
+        // Enter-key submission for Account Rename in Security Settings.
+        reveal(window, "settings-sections", "settings-rename-toggle", cx);
+        window.click("settings-rename-toggle", cx);
+        window.render_frame(cx);
+        for _ in 0..20 {
+            window.press("backspace", cx);
+        }
+        window.input("Ada Byron", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(drain(&commands).into_iter().any(|cmd| matches!(
+        cmd,
+        Command::Auth(AuthCommand::RenameAccount { full_name }) if full_name == "Ada Byron"
+    )));
+
+    // 2. `/lock` while unencrypted opens Account & security with prompt + auto-opened Enable form.
     cx.update_window(window.into(), |_, window, cx| {
         run_slash_action(&shell, "/lock", window, cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
@@ -572,43 +657,66 @@ fn settings_account_security_and_lock_encryption_skills(cx: &mut TestAppContext)
         assert!(window.find("settings-local-encryption").visible());
         assert_eq!(
             window.find("settings-vault-status-pill").label(),
-            Some("Not encrypted")
+            Some("Off")
         );
         assert!(window.try_find("settings-vault-prompt").is_some());
+        assert!(window.try_find("settings-encrypt-enable-form").is_some());
         assert!(window.try_find("sidebar-lock-btn").is_none());
 
-        // 2. Enable local encryption from Settings.
+        // Cancel closes Enable form, then re-open via primary CTA and submit via Enter stepping!
         reveal(
             window,
             "settings-sections",
-            "settings-encrypt-passphrase-input",
+            "settings-encrypt-cancel-btn",
             cx,
         );
-        window.click("settings-encrypt-passphrase-input", cx);
+        window.click("settings-encrypt-cancel-btn", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-encrypt-enable-form").is_none());
+
+        reveal(window, "settings-sections", "settings-encrypt-open-btn", cx);
+        window.click("settings-encrypt-open-btn", cx);
+        window.render_frame(cx);
         window.input("my-local-vault-passphrase!", cx);
-        reveal(
-            window,
-            "settings-sections",
-            "settings-encrypt-confirm-input",
-            cx,
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .try_find("settings-encrypt-strength")
+                .and_then(|n| n.label().map(str::to_owned))
+                .as_deref(),
+            Some("Strong"),
+            "enable passphrase input should have received auto-focused typing"
         );
-        window.click("settings-encrypt-confirm-input", cx);
-        window.input("my-local-vault-passphrase!", cx);
-        reveal(
-            window,
-            "settings-sections",
-            "settings-encrypt-enable-btn",
-            cx,
-        );
-        window.click("settings-encrypt-enable-btn", cx);
+        // Enter in passphrase advances focus to confirm input without error.
+        window.press("enter", cx);
     })
     .unwrap();
     settle(cx);
-    assert!(drain(&commands).into_iter().any(|cmd| matches!(
-        cmd,
-        Command::Vault(VaultCommand::Enable { passphrase, .. })
-            if passphrase == "my-local-vault-passphrase!"
-    )));
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-vault-error").is_none());
+        assert_eq!(
+            window.find("settings-encrypt-confirm-input").focused(),
+            Some(true),
+            "Enter in passphrase should advance focus to confirm input"
+        );
+        window.input("my-local-vault-passphrase!", cx);
+        window.render_frame(cx);
+        // Enter in confirm submits Enable encryption cleanly!
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx);
+    let sent = drain(&commands);
+    assert!(
+        sent.iter().any(|cmd| matches!(
+            cmd,
+            Command::Vault(VaultCommand::Enable { passphrase, .. })
+                if passphrase == "my-local-vault-passphrase!"
+        )),
+        "expected VaultCommand::Enable, got: {sent:?}"
+    );
 
     // 3. Vault now enabled -> status pill updates, sidebar lock button appears, auto-lock & lock work.
     events
@@ -627,9 +735,75 @@ fn settings_account_security_and_lock_encryption_skills(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert_eq!(
             window.find("settings-vault-status-pill").label(),
-            Some("Encrypted (AES-256)")
+            Some("Encryption on")
+        );
+        assert!(
+            window
+                .try_find("settings-vault-unlock-mode-status")
+                .is_some()
         );
         assert!(window.try_find("sidebar-lock-btn").is_some());
+
+        // Mutual exclusion: opening Change Passphrase closes RegenKey.
+        reveal(
+            window,
+            "settings-sections",
+            "settings-vault-regen-key-toggle",
+            cx,
+        );
+        window.click("settings-vault-regen-key-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-vault-regen-key-panel").is_some());
+        assert!(
+            window
+                .try_find("settings-vault-change-pass-panel")
+                .is_none()
+        );
+
+        reveal(
+            window,
+            "settings-sections",
+            "settings-vault-change-pass-toggle",
+            cx,
+        );
+        window.click("settings-vault-change-pass-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-vault-change-pass-panel")
+                .is_some()
+        );
+        assert!(window.try_find("settings-vault-regen-key-panel").is_none());
+    })
+    .unwrap();
+
+    // Panel auto-closes when VaultEvent::Status arrives with a success notice.
+    events
+        .send_blocking(Event::Vault(VaultEvent::Status(VaultStatus {
+            loaded: true,
+            enabled: true,
+            locked: false,
+            keychain_available: true,
+            has_recovery_key: true,
+            busy: false,
+            error: None,
+            notice: Some("Encryption passphrase updated.".into()),
+            ..VaultStatus::default()
+        })))
+        .unwrap();
+    settle(cx);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-vault-change-pass-panel")
+                .is_none()
+        );
+        assert_eq!(
+            window.find("settings-vault-notice").label(),
+            Some("Encryption passphrase updated.")
+        );
 
         // Change auto-lock to 15 minutes (index 1).
         reveal(window, "settings-sections", "settings-vault-autolock", cx);
@@ -715,10 +889,13 @@ fn login_and_unlock_responsive_matrix(cx: &mut TestAppContext) {
             settle(cx);
 
             cx.update_window(window.into(), |_, window, cx| {
+                // Keychain unavailable: unlock-mode button pair is hidden, replaced by calm note.
+                assert!(window.try_find("login-unlock-ask").is_none());
+                assert!(window.try_find("login-unlock-keychain").is_none());
                 for id in [
                     "login-name-input",
                     "login-encrypt-passphrase-input",
-                    "login-unlock-ask",
+                    "login-unlock-ask-note",
                     "login-error",
                     "login-submit-btn",
                 ] {

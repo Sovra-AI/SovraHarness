@@ -18,15 +18,18 @@ account setup or anytime under **Settings → Account & security**.
 
 ## Start locally, without setup
 
-On first launch, enter your name and choose **Create account & start**. Leave
-email and password blank for a name-only profile, or add an email and password
-(at least 15 characters) with live password-strength feedback and **Confirm
-password**. You can also check **Encrypt Sovra's local data on this computer**
-during setup (reusing your account password when set, or choosing a dedicated
-15+-character encryption passphrase for name-only signups). None of this
-requires a network, server, API key or app registration. **Continue as guest**
-also opens Sovra without creating an account. After signing out, choose your
-saved name to reopen a name-only profile.
+On first launch, Create Account shows your name first, along with two optional
+toggles: **Add an email and password (optional)** and **Encrypt Sovra's local
+data on this computer**. Type your name and choose **Create account & start**
+for a name-only profile, or check **Add an email and password (optional)** to
+add an email and a password (at least 15 characters) with live
+password-strength feedback and **Confirm password**. Check **Encrypt Sovra's
+local data on this computer** to encrypt local data during setup (reusing your
+account password when set, or choosing a dedicated 15+-character encryption
+passphrase for name-only signups). None of this requires a network, server, API
+key or app registration. **Continue as guest** also opens Sovra without
+creating an account. After signing out, choose your saved name to reopen a
+name-only profile.
 
 Email/password accounts are also local: the email is an identifier, not a verified
 mailbox, and there is no email delivery or password-reset service. Keep the password
@@ -83,15 +86,18 @@ turned on or off without restarting Sovra.
 ### Turn it on and save your recovery key
 
 - **During first-time account setup:** On the Create Account screen, check
-  **Encrypt Sovra's local data on this computer**. If you entered an account
-  password above, Sovra reuses it as your encryption passphrase; for a
-  name-only signup, Sovra prompts for a dedicated passphrase of at least 15
-  characters.
+  **Encrypt Sovra's local data on this computer**. If you checked **Add an
+  email and password (optional)** and entered an account password above, Sovra
+  reuses it as your encryption passphrase; for a name-only signup, Sovra
+  prompts for a dedicated passphrase of at least 15 characters.
 - **Anytime later:** Open **Settings → Account & security** (also reachable via
-  `/encryption`, `/security`, `/local-encryption`, or clicking your account
-  profile in the sidebar), choose a passphrase of at least 15 characters, pick
-  an unlock mode and optional idle auto-lock period, and select
-  **Turn on local encryption**.
+  `/encryption`, `/security`, `/local-encryption`, clicking your account
+  profile in the sidebar, or Stop 15 of the built-in guided tour, **Keep your
+  data private & locked**). The section shows a clean status summary
+  (**Encryption on** or **Off**) and a collapsible **What's protected & what
+  isn't** panel. When encryption is off, select **Turn on encryption**, choose
+  a passphrase of at least 15 characters, pick an unlock mode and optional idle
+  **Auto-lock** period, and confirm.
 
 As soon as encryption is turned on, Sovra shows a one-time **160-bit Crockford
 Base32 recovery key** (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, 8 groups of
@@ -99,7 +105,7 @@ Base32 recovery key** (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, 8 groups of
 key wraps an independent copy of the encryption key so you can recover your
 data and set a new passphrase if you ever forget your passphrase. It is shown
 only once and is never saved in plaintext on disk. You can replace it anytime
-with **Generate new recovery key** in **Settings → Account & security** (which
+with **New recovery key** in **Settings → Account & security** (which
 invalidates the previous key).
 
 ### Unlock modes, locking and auto-lock
@@ -113,13 +119,15 @@ invalidates the previous key).
   in `SOVRA_DEV=1` debug launches so plaintext `dev-credentials/` files are
   never used for vault keys.
 
-You can switch unlock modes, change your passphrase (which re-wraps the DEK
-without re-encrypting every file), or turn encryption off anytime under
-**Settings → Account & security** after entering your current passphrase.
+While **Encryption on** is active under **Settings → Account & security**, you
+can switch unlock modes, adjust **Auto-lock**, use **Change passphrase**
+(which re-wraps the DEK without re-encrypting every file), generate a
+**New recovery key**, or select **Turn off encryption** after entering your
+current passphrase.
 
-Lock Sovra anytime with **Lock Sovra now** in **Settings → Account & security**,
+Lock Sovra anytime with **Lock Sovra** in **Settings → Account & security**,
 the **Lock Sovra** button in the sidebar, the `/lock` skill, or optional idle
-auto-lock (**Off**, **15 minutes**, **30 minutes**, or **1 hour**). Locking
+**Auto-lock** (**Off**, **15 minutes**, **30 minutes**, or **1 hour**). Locking
 flushes encrypted memory to disk, unmounts the in-memory store, wipes the DEK
 from memory, clears visible UI workspace state, pauses paired-phone remote
 control (`"Sovra is locked on this computer."`), and shows the Unlock screen.

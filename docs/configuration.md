@@ -10,10 +10,11 @@ and Models. Environment changes require restarting the app.
 | --- | --- |
 | `SOVRA_DEV=1` | Debug builds use separate development credentials, start Development mode on, and disable the OS-keychain auto-unlock option for local encryption so plaintext `dev-credentials/` is never used for vault keys. Release builds ignore this exception. `cargo xtask dev` sets it. |
 | `SOVRA_DATA_DIR` | Overrides the app data root only in debug builds with `SOVRA_DEV=1`; ignored in release builds. Use a separate directory for isolated development data in the primary slot. The `--second` slot always uses the separate SovraHarnessSecondDevelopment profile. |
-| `SOVRA_GITHUB_CLIENT_ID` | GitHub device-flow client ID, from startup environment or build-time values. Without it, use a pasted key. |
+| `SOVRA_GITHUB_CLIENT_ID` | GitHub device-flow client ID, from startup environment or build-time values (including `github-client.env` in the repository root or, in linked Git worktrees, the primary checkout). Without it, use a pasted key. |
 | `OPENROUTER_API_KEY`, `OLLAMA_API_KEY` | Fallback keys for the built-in connections at their default destinations. A saved key takes precedence. |
 | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | Agent configuration fallback; Gemini takes precedence. This does not replace the Models setup flow. |
-| `SOVRA_GOOGLE_CLIENT_ID`, `SOVRA_GOOGLE_CLIENT_SECRET` | Desktop OAuth client fallback: saved Settings client, then startup environment, then build-time values. See [Google](google.md). |
+| `SOVRA_GOOGLE_CLIENT_ID`, `SOVRA_GOOGLE_CLIENT_SECRET` | Desktop OAuth client fallback: saved Settings client, then startup environment, then build-time values (including `google-client.env` in the repository root or, in linked Git worktrees, the primary checkout). See [Google](google.md). |
+| `SOVRA_DEV_GOOGLE_CLIENT_FILE` | Debug-only (`SOVRA_DEV=1`) fallback path to a `google-client.env` file used when no Google client was baked in at compile time. `cargo xtask dev` passes the primary checkout's file automatically without copying it into a linked worktree; release builds ignore it. |
 | `SOVRA_SEARXNG_URL` | Optional additional web-search source. Omitting it does not disable other web search. |
 | `SOVRA_SYSTEM_AUDIO_DEVICE` | macOS only. The BlackHole device receiving playback for [computer audio recording](projects.md#record-a-meeting). Accepts `BlackHole 2ch`, `BlackHole 16ch` or `BlackHole 64ch`. |
 | `SOVRA_MEMORY_EXTRACTION_SLOTS` | Background memory-extraction capacity, read once at startup. Unset, unreadable, or `0` means 4; any other value is limited to 1–16. See [memory limits](memory-capture-and-recall.md#limits-in-force). |

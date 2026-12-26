@@ -90,12 +90,8 @@ pub(crate) fn run(root: &Path, executable: &Path, slot: &Slot<'_>) -> anyhow::Re
         .arg(&log)
         .arg("--stderr")
         .arg(&log)
-        .arg(&bundle)
-        .env("SOVRA_DEV", "1");
-    launch.env("SOVRA_SECOND_DEVELOPMENT", if second { "1" } else { "0" });
-    if std::env::var_os("RUST_BACKTRACE").is_none() {
-        launch.env("RUST_BACKTRACE", "1");
-    }
+        .arg(&bundle);
+    crate::dev::configure_launch(&mut launch, root, second);
     let mut child = OwnedChild(
         launch
             .spawn()

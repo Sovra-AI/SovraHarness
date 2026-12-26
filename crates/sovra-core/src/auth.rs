@@ -179,8 +179,8 @@ impl PasswordStrength {
         match self {
             Self::TooShort => "Too short — use at least 15 characters",
             Self::Weak => "Weak — add more words or symbols",
-            Self::Good => "Good password",
-            Self::Strong => "Strong password",
+            Self::Good => "Good — strong enough",
+            Self::Strong => "Strong",
         }
     }
 
