@@ -1535,3 +1535,62 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
         }
     }
 }
+
+/// An example pressed on Skills while the workflow covers its chat: the words, or the
+/// question about the message that is there, are what the person comes to see.
+#[gpui_kit::test]
+fn words_for_the_box_are_seen_where_a_workflow_covers_the_chat(cx: &mut TestAppContext) {
+    const MINE: &str = "Dear Sam, about Friday";
+    const BOX: &str = "Message Sovra";
+    for size in SMALL {
+        for typed in [None, Some(MINE)] {
+            let where_ = format!("{size:?} {typed:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            let model = morning();
+            desk.list(cx, vec![model.row()]);
+            chat_alone(&desk, cx, &model);
+            if let Some(words) = typed {
+                desk.with(cx, |window, cx| {
+                    window.click("chat-composer-input", cx);
+                    window.input(words, cx);
+                });
+            }
+            desk.open(cx, &model);
+            desk.with(cx, |window, _| {
+                assert!(!there(window, "chat-composer-input"), "{where_}");
+            });
+            let shell = desk.shell.clone();
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+            });
+            desk.with(cx, |window, cx| {
+                reveal(window, "sovra-skills-view", "skill-search", cx);
+                window.click("skill-search", cx);
+                window.input("table", cx);
+            });
+            desk.with(cx, |window, cx| {
+                let example = ("skill-try-example", 0_usize);
+                reveal(window, "sovra-skills-view", example, cx);
+                window.click(example, cx);
+            });
+            desk.with(cx, |window, cx| {
+                frames(window, cx);
+                assert!(there(window, "chat-composer-input"), "{where_}");
+                let held = window
+                    .find_by_label(BOX)
+                    .value()
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(words) = typed {
+                    assert_eq!(held, words, "{where_}");
+                    assert!(there(window, ("composer-unsent", 1_usize)), "{where_}");
+                } else {
+                    assert!(held.starts_with("/table "), "{where_}: {held}");
+                    assert_eq!(window.find_by_label(BOX).focused(), Some(true), "{where_}");
+                }
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}

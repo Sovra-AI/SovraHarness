@@ -160,6 +160,7 @@ impl Shell {
                     words: words.to_owned(),
                     ordinary_room,
                 });
+                self.show_message_box(cx);
             }
             cx.notify();
             return;
@@ -168,6 +169,9 @@ impl Shell {
             self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
         }
         self.rewrite_words(words, window, cx);
+        if !self.box_is_left_alone() {
+            self.show_message_box(cx);
+        }
     }
 
     /// What the open chat's box asks about.
