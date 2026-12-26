@@ -10,7 +10,7 @@ use super::workflow_editing::{
 use super::workflow_running::{everything, hear, named, opened, watch};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{TestAppContext, px};
+use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext, px};
 use sovra_core::development::UiRequest;
 use sovra_core::skills::{SkillEvent, Standing, WorkflowSkill, builtin_skills};
 use sovra_core::workflow_desk::{DeskCommand, PersonAt};
@@ -109,6 +109,22 @@ fn typed(desk: &Desk, cx: &mut TestAppContext, words: &str) {
 
 fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
     desk.with(cx, |window, cx| window.press(key, cx));
+}
+
+/// Enter that stays down a little long: it comes again and again, and is let go once.
+fn hold_enter(desk: &Desk, cx: &mut TestAppContext) {
+    let keystroke = Keystroke::parse("enter").unwrap();
+    for _ in 0..4 {
+        let pressed = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            // On X11 a key that repeats does not say so.
+            is_held: false,
+            prefer_character_input: false,
+        });
+        desk.with(cx, |window, cx| window.dispatch_event(pressed, cx));
+    }
+    let let_go = PlatformInput::KeyUp(KeyUpEvent { keystroke });
+    desk.with(cx, |window, cx| window.dispatch_event(let_go, cx));
 }
 
 fn held(desk: &Desk, cx: &mut TestAppContext) -> String {
@@ -253,6 +269,40 @@ fn the_menu_finds_a_workflow_and_only_sending_it_runs_it(cx: &mut TestAppContext
     key(&desk, cx, "tab");
     assert_eq!(held(&desk, cx), "/morning-summary for Sam");
     assert_eq!(everything(&desk), []);
+}
+
+/// Enter takes the line, and Enter again sends it. One long press is not both.
+#[gpui_kit::test]
+fn enter_held_on_a_line_of_the_menu_only_takes_it(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);
+    let morning = shortcut(&model("wf-1", "Morning summary"), "morning-summary");
+    tell(&desk.events, cx, vec![morning.clone()]);
+    typed(&desk, cx, "/morning");
+    hold_enter(&desk, cx);
+    assert_eq!(everything(&desk), []);
+    assert_eq!(held(&desk, cx), "/morning-summary");
+    // Let go and pressed again, it runs. Held, it still runs once.
+    hold_enter(&desk, cx);
+    assert_eq!(everything(&desk), runs(&morning, 1, HERE));
+    assert_eq!(held(&desk, cx), "");
+
+    // The same for a skill put in front of words that are there.
+    let sent = |desk: &Desk| {
+        std::iter::from_fn(|| desk.commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::RunPrompt { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    typed(&desk, cx, " three phones");
+    key(&desk, cx, "home");
+    desk.with(cx, |window, cx| window.input("/tabl", cx));
+    hold_enter(&desk, cx);
+    assert_eq!(sent(&desk), Vec::<String>::new());
+    assert_eq!(held(&desk, cx), "/table three phones");
+    key(&desk, cx, "enter");
+    assert_eq!(sent(&desk), ["/table three phones"]);
 }
 
 #[gpui_kit::test]

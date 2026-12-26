@@ -665,7 +665,9 @@ was. A view does two things for it:
   an identity of its own.
 
 A message box is no safe place either: Enter there sends. After a key it gets the keyboard only
-while Enter in it does nothing. `Shell::return_to_message_box` decides that for the chat.
+while Enter in it does nothing. `Shell::return_to_message_box` decides that for the chat. And
+Enter that put words into the box, such as a line of the menu under `/`, does not send them
+while it stays down: `Shell::enter_in_message_box`.
 
 ### Verification
 

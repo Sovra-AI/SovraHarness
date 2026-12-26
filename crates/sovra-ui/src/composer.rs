@@ -495,6 +495,20 @@ impl Shell {
             self.focus_message_box(window, cx);
         }
     }
+
+    /// Enter in the message box, also while a menu stands over it. One press does one
+    /// thing: when it put words into the box, holding it a little long does not send them.
+    pub(crate) fn enter_in_message_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keyboard.enter_is_held() {
+            return;
+        }
+        let before = self.composer_input.read(cx).value();
+        self.submit_composer(window, cx);
+        let now = self.composer_input.read(cx).value();
+        if now != before && !now.is_empty() {
+            self.keyboard.enter_put_words();
+        }
+    }
 }
 
 fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

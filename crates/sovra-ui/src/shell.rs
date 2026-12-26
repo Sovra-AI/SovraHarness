@@ -331,7 +331,7 @@ impl Shell {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
-                } => shell.submit_composer(window, cx),
+                } => shell.enter_in_message_box(window, cx),
                 InputEvent::Change => {
                     let held = shell.composer_input.read(cx).value();
                     // Until a restored draft is drawn, the box holds another chat's text.
@@ -4427,6 +4427,7 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .capture_any_mouse_down(cx.listener(|shell, _, _, _| shell.keyboard.mouse_pressed()))
+            .capture_key_up(cx.listener(|shell, _, _, _| shell.keyboard.key_let_go()))
             .size_full()
             // After a key press the interface library treats nothing as under
             // the pointer until the mouse moves, and a file dragged in from

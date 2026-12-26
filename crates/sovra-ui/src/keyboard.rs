@@ -20,7 +20,19 @@ pub(crate) struct KeyboardPlace {
     /// Whether the last thing the person pressed was a key and not the mouse. GPUI
     /// counts a mouse that only moved as well, and a hand often lies on it.
     by_key: bool,
-    _listeners: [Subscription; 2],
+    enter: Enter,
+    _listeners: [Subscription; 3],
+}
+
+/// The Enter key. Held a little long it comes again and again, and on some systems
+/// nothing tells that from a second press but that it was not let go in between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enter {
+    Up,
+    Down,
+    /// Still down after it put words into the message box, such as a line of the menu
+    /// under `/`. Nobody has read them yet, so it does not send them as well.
+    PutWords,
 }
 
 /// The keyboard is in an area because a control in it is gone.
@@ -49,11 +61,16 @@ impl KeyboardPlace {
             let whole = shell.focus_handle();
             shell.keyboard.lost(whole, window, cx);
         });
+        // A key let go in another window is not heard of here.
+        let away = cx.observe_window_activation(window, |shell, _, _| {
+            shell.keyboard.enter = Enter::Up;
+        });
         Self {
             order: Vec::new(),
             waits: None,
             by_key: false,
-            _listeners: [keys, lost],
+            enter: Enter::Up,
+            _listeners: [keys, lost, away],
         }
     }
 
@@ -67,8 +84,31 @@ impl KeyboardPlace {
         self.by_key
     }
 
+    /// The person let go of a key. The shell says so for the whole window.
+    pub(crate) fn key_let_go(&mut self) {
+        self.enter = Enter::Up;
+    }
+
+    /// Enter put words into the message box. Pressed again it may send them, and held it
+    /// may not.
+    pub(crate) fn enter_put_words(&mut self) {
+        if self.enter == Enter::Down {
+            self.enter = Enter::PutWords;
+        }
+    }
+
+    /// Whether this is still the press of Enter that put the words there.
+    pub(crate) fn enter_is_held(&self) -> bool {
+        self.enter == Enter::PutWords
+    }
+
     fn before_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         self.by_key = true;
+        if event.keystroke.key != "enter" {
+            self.enter = Enter::Up;
+        } else if self.enter == Enter::Up {
+            self.enter = Enter::Down;
+        }
         // The second key of a shortcut is no Tab and no Enter.
         if window.has_pending_keystrokes() {
             return;
