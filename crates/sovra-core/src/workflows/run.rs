@@ -269,8 +269,8 @@ impl StartedBy {
     }
 
     /// The same for a run that started at `started_at`, with the time on the
-    /// person's clock. One that started by itself long after its time says
-    /// when it was due and why it is late.
+    /// person's clock. One that started by itself later than it was due says
+    /// both times, and for one that is much later the likely reason.
     pub fn words_at(&self, started_at: Timestamp, zone: &LocalZone) -> String {
         match self {
             Self::ByHand { .. } => self.words(),
