@@ -352,21 +352,39 @@ impl std::error::Error for Refusal {}
 struct Names {
     /// The number each step has in the workflow as it is now.
     now: BTreeMap<StepId, String>,
+    /// The number each step the change adds would have, when it adds more
+    /// than one: then a new step is told from the others by it.
+    new: BTreeMap<StepId, String>,
 }
 
 impl Names {
     fn of(definition: &Definition) -> Self {
         Self {
             now: definition.numbers(),
+            new: BTreeMap::new(),
         }
     }
 
-    /// "step 4", or "the new step "send"" for one the change would add.
+    /// The same for a change that would turn `was` into `next`.
+    fn of_change(was: &Definition, next: &Definition) -> Self {
+        let now = was.numbers();
+        let mut new = next.numbers();
+        new.retain(|id, _| !now.contains_key(id));
+        if new.len() == 1 {
+            new.clear();
+        }
+        Self { now, new }
+    }
+
+    /// "step 4", or "the new step" for one the change would add. The name a
+    /// step is saved under is not a person's to read: a refusal carries it in
+    /// [`Refusal::steps`], where the helper finds it.
     fn step(&self, id: &StepId) -> String {
-        self.now.get(id).map_or_else(
-            || format!("the new step {}", in_quotes(id.as_str())),
-            |number| format!("step {number}"),
-        )
+        match (self.now.get(id), self.new.get(id)) {
+            (Some(number), _) => format!("step {number}"),
+            (None, Some(number)) => format!("the new step {number}"),
+            (None, None) => "the new step".to_owned(),
+        }
     }
 
     /// The same, to start a sentence with.
@@ -398,7 +416,6 @@ enum Fault {
     NotADoStep(StepId),
     NameMustStay {
         step: StepId,
-        given: StepId,
     },
     NameTaken(StepId),
     NoExactWayBack,
@@ -410,19 +427,16 @@ impl Fault {
         let refusal = match self {
             Self::NoSuchStep(id) => Refusal::new(
                 RefusalKind::NoSuchStep,
-                format!(
-                    "There is no step called {} in this workflow.",
-                    in_quotes(id.as_str())
-                ),
-            ),
+                "This workflow has no such step. It may have been removed.".to_owned(),
+            )
+            .about(&id),
             Self::NoIfCalled(id) => Refusal::new(
                 RefusalKind::NoSuchPlace,
-                format!(
-                    "There is no \"If\" step called {} in this workflow, so nothing can be \
-                     put under it.",
-                    in_quotes(id.as_str())
-                ),
-            ),
+                "The \"If\" step this would go under is not in this workflow. It may have been \
+                 removed."
+                    .to_owned(),
+            )
+            .about(&id),
             Self::NotAnIf(id) => Refusal::new(
                 RefusalKind::NoSuchPlace,
                 format!(
@@ -482,14 +496,12 @@ impl Fault {
                 ),
             )
             .about(&id),
-            Self::NameMustStay { step, given } => Refusal::new(
+            Self::NameMustStay { step } => Refusal::new(
                 RefusalKind::NameMustStay,
                 format!(
-                    "A step keeps its name when what it does is changed. {} is called {}, \
-                     and the new one is called {}.",
-                    names.start(&step),
-                    in_quotes(step.as_str()),
-                    in_quotes(given.as_str())
+                    "A step keeps its name when what it does is changed. {} would get another \
+                     one.",
+                    names.start(&step)
                 ),
             )
             .with_fix(format!("Call the new one {}.", in_quotes(step.as_str())))
@@ -513,11 +525,8 @@ impl Fault {
 fn name_taken(definition: &Definition, id: &StepId) -> Refusal {
     Refusal::new(
         RefusalKind::NameTaken,
-        format!(
-            "There is already a step called {} in this workflow. Every step needs its own \
-             name.",
-            in_quotes(id.as_str())
-        ),
+        "This workflow already has a step with that name. Every step needs its own name."
+            .to_owned(),
     )
     .with_fix(format!(
         "Call the new step something else, such as \"{}\".",
@@ -710,10 +719,7 @@ fn change(definition: &mut Definition, edit: &Edit, mode: Mode) -> Result<Vec<Ed
         Edit::MoveStep { step, to } => move_step(definition, step, to)?,
         Edit::ReplaceStep { step, with } => {
             if with.id() != step {
-                return Err(Fault::NameMustStay {
-                    step: step.clone(),
-                    given: with.id().clone(),
-                });
+                return Err(Fault::NameMustStay { step: step.clone() });
             }
             let spot =
                 spot_of(&definition.steps, step).ok_or_else(|| Fault::NoSuchStep(step.clone()))?;
@@ -1089,7 +1095,7 @@ fn refusal_for(
     next: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Refusal {
-    let names = Names::of(was);
+    let names = Names::of_change(was, next);
     let step = finding.step.as_ref();
     let named = |id: Option<&StepId>| id.map_or_else(|| "a step".to_owned(), |id| names.step(id));
     let start = |id: Option<&StepId>| capital(&named(id));
@@ -1107,10 +1113,9 @@ fn refusal_for(
                     Refusal::new(
                         RefusalKind::BadName,
                         format!(
-                            "{} cannot be used as a step's name. A step's name can only use \
-                             small letters, digits, \"-\" and \"_\", and at most \
-                             {MAX_STEP_NAME_CHARS} of them.",
-                            in_quotes(id)
+                            "Sovra cannot use the name of the new step. A step's name can only \
+                             use small letters, digits, \"-\" and \"_\", and at most \
+                             {MAX_STEP_NAME_CHARS} of them."
                         ),
                     )
                     .with_fix(format!("Use a name such as \"{}\".", was.new_step_id(id)))

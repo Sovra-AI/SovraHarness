@@ -341,6 +341,11 @@ pub struct DeskRefusal {
     pub kind: Option<RefusalKind>,
 }
 
+/// Why a step the person added or changed could not be saved under the name
+/// their screen gave it.
+const CHANGED_MEANWHILE: &str =
+    "This workflow changed at the same moment, so this was not done. Try it again.";
+
 impl DeskRefusal {
     /// A refusal the desk itself gives.
     pub fn plain(asked: Asked, by: Proposer, reason: impl Into<String>) -> Self {
@@ -362,7 +367,24 @@ impl DeskRefusal {
     }
 
     /// A refusal from the checked edits, in the same words.
+    ///
+    /// The helper names the steps it adds. For the person their screen does,
+    /// from the workflow it shows, so a name that does not fit means that the
+    /// workflow changed under it. They are told that, and not about names
+    /// they never see.
     pub fn from_core(asked: Asked, by: Proposer, refusal: Refusal) -> Self {
+        let about_a_name = matches!(
+            refusal.kind,
+            RefusalKind::NameTaken | RefusalKind::NameMustStay | RefusalKind::BadName
+        );
+        let refusal = match by {
+            Proposer::Person if about_a_name => Refusal {
+                reason: CHANGED_MEANWHILE.to_owned(),
+                fix: None,
+                ..refusal
+            },
+            Proposer::Person | Proposer::Helper => refusal,
+        };
         Self {
             asked,
             by,

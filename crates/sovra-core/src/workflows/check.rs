@@ -22,7 +22,7 @@ use super::definition::{
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
-use super::summary::{Called, MadeBy, input_name, span_words};
+use super::summary::{Called, MadeBy, REMOVED_STEP, input_name, span_words};
 use texts::{Place, Places, Reader};
 
 mod passwords;
@@ -520,11 +520,9 @@ impl<'a> Checker<'a> {
             self.error(
                 FindingKind::Names,
                 None,
-                format!(
-                    "This workflow's short name ({}) can only use small letters, digits, \
-                     \"-\" and \"_\", and at most {MAX_ID_CHARS} of them.",
-                    in_quotes(definition.id.as_str())
-                ),
+                "Sovra cannot use the name this workflow is saved under. Make a new workflow in \
+                 its place."
+                    .to_owned(),
             );
         }
         if definition.title.trim().is_empty() {
@@ -974,10 +972,8 @@ impl<'a> Checker<'a> {
                 FindingKind::StepName,
                 Some(id),
                 format!(
-                    "Step {number} has a name Sovra cannot use ({}). A step's name can \
-                     only use small letters, digits, \"-\" and \"_\", and at most \
-                     {MAX_STEP_NAME_CHARS} of them.",
-                    in_quotes(id.as_str())
+                    "Sovra cannot use the name step {number} is saved under. Remove the step and \
+                     add it again."
                 ),
             );
         }
@@ -986,9 +982,8 @@ impl<'a> Checker<'a> {
                 FindingKind::StepName,
                 Some(id),
                 format!(
-                    "Step {number} has the same name as step {first} ({}). Every step \
-                     needs its own name.",
-                    in_quotes(id.as_str())
+                    "Step {number} is saved under the same name as step {first}, so Sovra cannot \
+                     tell them apart. Remove step {number} and add it again."
                 ),
             );
         }
@@ -1096,7 +1091,7 @@ impl<'a> Checker<'a> {
             .any(|reference| reference.step == asked.id)
         {
             let theirs = self.everywhere.get(&asked.id).map_or_else(
-                || in_quotes(asked.id.as_str()),
+                || REMOVED_STEP.to_owned(),
                 |theirs| format!("step {theirs}"),
             );
             self.input = only_input_using(step, &asked.id);
@@ -1373,16 +1368,15 @@ impl<'a> Checker<'a> {
                      that point."
                 ),
                 (None, Some(_) | None) => format!(
-                    "Step {number} uses a result of {}, and there is no step with \
-                     that name.",
-                    in_quotes(from.as_str())
+                    "Step {number} uses a result of {REMOVED_STEP}. Use a step that runs before \
+                     step {number}, or take it out."
                 ),
             };
             self.error(FindingKind::Reference, Some(id), message);
             return None;
         };
         let theirs = self.everywhere.get(from).map_or_else(
-            || in_quotes(from.as_str()),
+            || REMOVED_STEP.to_owned(),
             |theirs| format!("step {theirs}"),
         );
         let called = self.called(reference).with_step(&theirs);
@@ -2249,8 +2243,8 @@ mod tests {
             "a short name with spaces",
             definition,
             FindingKind::Names,
-            "This workflow's short name (\"My Invoices\") can only use small letters, digits, \
-             \"-\" and \"_\", and at most 64 of them.",
+            "Sovra cannot use the name this workflow is saved under. Make a new workflow in its \
+             place.",
         );
 
         let mut definition = invoices();
@@ -2310,7 +2304,8 @@ mod tests {
             "two steps with one name",
             definition,
             FindingKind::StepName,
-            "Step 3 has the same name as step 1 (\"read\"). Every step needs its own name.",
+            "Step 3 is saved under the same name as step 1, so Sovra cannot tell them apart. \
+             Remove step 3 and add it again.",
         );
 
         let mut definition = invoices();
@@ -2319,8 +2314,7 @@ mod tests {
             "a step name with spaces",
             definition,
             FindingKind::StepName,
-            "Step 3 has a name Sovra cannot use (\"File It!\"). A step's name can only use \
-             small letters, digits, \"-\" and \"_\", and at most 40 of them.",
+            "Sovra cannot use the name step 3 is saved under. Remove the step and add it again.",
         );
 
         let mut definition = one_step("weather.today");
@@ -2398,7 +2392,8 @@ mod tests {
             "a result of a step that is not there",
             definition,
             FindingKind::Reference,
-            "Step 3 uses a result of \"ghost\", and there is no step with that name.",
+            "Step 3 uses a result of a step that was removed. Use a step that runs before step 3, \
+             or take it out.",
         );
 
         // Who a message goes to is a place, and a place is written in the
@@ -3535,6 +3530,47 @@ mod tests {
                 .any(|finding| finding.kind == FindingKind::Reference),
             "the last step was not checked"
         );
+    }
+
+    /// The name a step is saved under is made up by whoever added it, and
+    /// nobody sees it. A person knows a step by its number.
+    #[test]
+    fn no_sentence_names_a_step_or_a_workflow_by_what_it_is_saved_under() {
+        fn saved_under(definition: &Definition) -> BTreeSet<String> {
+            let mut names = BTreeSet::from([definition.id.to_string()]);
+            for row in definition.outline() {
+                names.insert(row.step.id().to_string());
+                let used = references_of(row.step);
+                names.extend(used.iter().map(|reference| reference.step.to_string()));
+            }
+            names
+        }
+        let zone = crate::time_zone::LocalZone::utc();
+        let mut looked_at = 0;
+        for (what, definition, _, _) in refused() {
+            let names = saved_under(&definition);
+            let mut said: Vec<String> = check(&definition, &catalogue())
+                .findings
+                .into_iter()
+                .map(|finding| finding.message)
+                .collect();
+            said.extend(
+                crate::workflows::sentences(&definition, &catalogue(), &zone)
+                    .into_iter()
+                    .map(|line| line.text),
+            );
+            said.push(crate::workflows::can_do_card(&definition, &catalogue(), &zone).text());
+            for sentence in said {
+                looked_at += 1;
+                for name in &names {
+                    assert!(
+                        !sentence.contains(&format!("\"{name}\"")),
+                        "{what}: {sentence}"
+                    );
+                }
+            }
+        }
+        assert!(looked_at > 100, "{looked_at}");
     }
 
     #[test]

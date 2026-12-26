@@ -597,8 +597,8 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     }));
 
     builder.answer_edits_with(BuilderAnswer::Refused(
-        Refused::plain("The new step \"send\" cannot be undone once it is done.")
-            .with_fix("Put a yes-or-no question directly before the new step \"send\".")
+        Refused::plain("The new step cannot be undone once it is done.")
+            .with_fix("Put a yes-or-no question directly before the new step.")
             .at_edit(1),
     ));
     let refused = call(
@@ -612,8 +612,8 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         json!({
             "result": "refused",
             "changed": false,
-            "reason": "The new step \"send\" cannot be undone once it is done.",
-            "fix": "Put a yes-or-no question directly before the new step \"send\".",
+            "reason": "The new step cannot be undone once it is done.",
+            "fix": "Put a yes-or-no question directly before the new step.",
             "which_edit": 2,
         })
     );

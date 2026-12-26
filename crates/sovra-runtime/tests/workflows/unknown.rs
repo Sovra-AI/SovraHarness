@@ -35,7 +35,10 @@ async fn a_lost_answer_to_a_step_that_cannot_be_put_back_becomes_a_question() {
     let run = sent(&rig, &driver).await;
 
     let trouble = until("Sovra to ask what happened", async || {
-        let open = driver.open_questions().await.unwrap();
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
         open.into_iter()
             .map(|open| open.wait)
             .find(|wait| matches!(wait.asked, Asked::CannotTell { .. }))
@@ -90,7 +93,10 @@ async fn why_a_runner_cannot_tell_is_on_the_question_about_a_call_that_was_cut_o
     };
     let driver = rig.driver().await;
     let trouble = until("Sovra to ask what happened", async || {
-        let open = driver.open_questions().await.unwrap();
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
         open.into_iter()
             .map(|open| open.wait)
             .find(|wait| matches!(wait.asked, Asked::CannotTell { .. }))
@@ -135,7 +141,10 @@ async fn did_not_work(
     driver: &sovra_runtime::workflows::WorkflowDriver,
 ) -> sovra_core::workflows::WaitOpened {
     until("Sovra to say that the step did not work", async || {
-        let open = driver.open_questions().await.unwrap();
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
         open.into_iter()
             .map(|open| open.wait)
             .find(|wait| matches!(wait.asked, Asked::Failed { .. }))

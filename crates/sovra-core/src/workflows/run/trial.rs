@@ -38,9 +38,9 @@ use crate::workflows::effects::{
     UndoSource,
 };
 use crate::workflows::run::LimitHit;
-use crate::workflows::shown::in_quotes;
 use crate::workflows::summary::{
-    Called, MadeBy, Said, action_words, call_words, not_known, value_said, way_back_words,
+    Called, MadeBy, REMOVED_STEP, Said, action_words, call_words, not_known, value_said,
+    way_back_words,
 };
 
 /// What a trial run records about one action when it starts: what it needs
@@ -1245,10 +1245,10 @@ impl Walk<'_> {
         !self.stand_ins_under(step).is_empty()
     }
 
-    /// "step 2.1", or the step's own name in quotes when it has no number.
+    /// "step 2.1", or what a step that is not there is called.
     fn named(&self, step: &StepId) -> String {
         self.numbers.get(step).map_or_else(
-            || in_quotes(step.as_str()),
+            || REMOVED_STEP.to_owned(),
             |number| format!("step {number}"),
         )
     }

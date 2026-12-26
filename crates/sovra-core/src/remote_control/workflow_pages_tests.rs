@@ -1399,7 +1399,7 @@ fn a_run_whose_step_the_person_said_was_done_says_so() {
         &carried.watch(),
         &kept,
         Some(&finished()),
-        &[trouble.clone()],
+        std::slice::from_ref(&trouble),
     );
     assert_eq!(page["run"]["steps"][3]["state"], "cannot_tell");
     assert_eq!(page["run"]["steps"][3]["why"], IN_BOTH);

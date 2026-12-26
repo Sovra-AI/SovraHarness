@@ -540,8 +540,11 @@ fn a_result_has_its_words_whether_or_not_it_can_be_used() {
         words("weather", &["due_date", "year"]),
         "the due date year from step 1"
     );
-    // A step that is gone is called by its own name.
-    assert_eq!(words("ghost", &["total"]), "the total from \"ghost\"");
+    // Nobody ever saw the name of a step that is gone.
+    assert_eq!(
+        words("ghost", &["total"]),
+        "the total from a step that was removed"
+    );
 }
 
 /// Asks for four things, of which two have the same words beside the box and

@@ -1198,7 +1198,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
     };
     assert_eq!(proposal, waiting[0]);
     assert!(
-        reason.contains("already a step called \"tell-0\""),
+        reason.contains("already has a step with that name"),
         "{reason}"
     );
     assert_eq!(view.proposals.len(), MAX_PROPOSALS - 1);
@@ -1636,17 +1636,19 @@ fn a_refused_change_leaves_the_saved_copy_byte_for_byte_and_gives_the_reason_and
         assert_eq!(refusal.by, by);
         assert_eq!(refusal.kind, Some(RefusalKind::NameTaken));
         assert_eq!(refusal.edit, Some(0));
-        assert_eq!(
-            refusal.reasons,
-            [
-                "There is already a step called \"hello\" in this workflow. Every step needs its \
-              own name."
-            ]
-        );
-        assert_eq!(
-            refusal.fix.as_deref(),
-            Some("Call the new step something else, such as \"hello-2\".")
-        );
+        // The helper chose the name. The person never saw one.
+        let (reason, fix) = match by {
+            Proposer::Helper => (
+                "This workflow already has a step with that name. Every step needs its own name.",
+                Some("Call the new step something else, such as \"hello-2\"."),
+            ),
+            Proposer::Person => (
+                "This workflow changed at the same moment, so this was not done. Try it again.",
+                None,
+            ),
+        };
+        assert_eq!(refusal.reasons, [reason]);
+        assert_eq!(refusal.fix.as_deref(), fix);
         // A batch is all or nothing: the good edit beside the bad one is not made.
         let event = edit_as(
             &client,

@@ -15,3 +15,5 @@
 - **A step you said was done says that it was you.** After **It did happen: carry
   on**, the step and the run say who said so and from where, and that Sovra did
   not see it happen itself.
+- A sentence about a step that is no longer in a workflow says "a step that was
+  removed", and never shows the name Sovra keeps it under.

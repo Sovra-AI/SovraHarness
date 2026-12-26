@@ -629,7 +629,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     }));
     assert_eq!(
         refused["fix"],
-        "Put a yes-or-no question directly before the new step \"move\"."
+        "Put a yes-or-no question directly before the new step."
     );
 
     // The fix is accepted, and the checker calls the draft ready.

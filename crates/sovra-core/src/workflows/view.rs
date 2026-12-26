@@ -20,7 +20,7 @@ use super::run::{
 use super::shown::{in_quotes, on_one_line};
 use super::store::RunSummary;
 use super::summary::{
-    all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
+    REMOVED_STEP, all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
     no_way_back_words, span_words, value_words,
 };
 use crate::Timestamp;
@@ -415,10 +415,10 @@ fn not_let_through(state: &RunState, id: &StepId) -> Option<String> {
     }
 }
 
-/// "step 2.1", or the step's own name in quotes when it has no number.
+/// "step 2.1", or what a step that is not there is called.
 fn named(numbers: &BTreeMap<StepId, String>, step: &StepId) -> String {
     numbers.get(step).map_or_else(
-        || in_quotes(step.as_str()),
+        || REMOVED_STEP.to_owned(),
         |number| format!("step {number}"),
     )
 }

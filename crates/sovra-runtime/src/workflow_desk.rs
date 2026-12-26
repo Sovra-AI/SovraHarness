@@ -2482,7 +2482,7 @@ mod tests {
         assert_eq!(refusal.by, Proposer::Helper);
         assert_eq!(
             refusal.reasons,
-            ["There is no step called \"nobody\" in this workflow."]
+            ["This workflow has no such step. It may have been removed."]
         );
         // And a draft it may not make is refused to it too: a name that
         // looks like a key is never saved.

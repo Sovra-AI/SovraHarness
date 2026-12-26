@@ -1567,7 +1567,8 @@ fn a_step_that_could_not_be_done_ends_one_way_and_not_the_trial() {
         sim.outcome(),
         trial_end(Outcome::Failed {
             step: StepId::from("broken"),
-            reason: "Sovra needed the nothing from \"nowhere\", and it was not there.".to_owned()
+            reason: "Sovra needed the nothing from a step that was removed, and it was not there."
+                .to_owned()
         })
     );
 }

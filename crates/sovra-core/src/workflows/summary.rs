@@ -266,6 +266,10 @@ pub(super) fn no_way_back_words() -> String {
     format!("{HAS_NO_WAY_BACK}.")
 }
 
+/// What a step that is not in the workflow is called. The name it was saved
+/// under was never shown to anybody.
+pub(super) const REMOVED_STEP: &str = "a step that was removed";
+
 /// What made an earlier result, as far as that decides what the result is
 /// called.
 #[derive(Debug, Clone, Copy)]
@@ -476,7 +480,7 @@ pub(super) fn reference_words(
     reference: &Reference,
 ) -> String {
     let from = numbers.get(&reference.step).map_or_else(
-        || in_quotes(reference.step.as_str()),
+        || REMOVED_STEP.to_owned(),
         |number| format!("step {number}"),
     );
     match (made_by, reference.field.as_slice()) {

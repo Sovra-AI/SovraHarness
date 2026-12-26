@@ -611,7 +611,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
     );
     assert_eq!(
         refused.fix.as_deref(),
-        Some("Put a yes-or-no question directly before the new step \"move\".")
+        Some("Put a yes-or-no question directly before the new step.")
     );
     assert_eq!(fixture.open(&view.id).await.hash, view.hash);
 

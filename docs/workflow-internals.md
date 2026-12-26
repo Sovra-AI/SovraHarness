@@ -1049,12 +1049,18 @@ A `Refusal` has a kind, a reason, a fix where one is obvious, the steps it is
 about, and which edit of a batch could not be made. The reason is written for
 a person with no technical knowledge. A step that is in the workflow is named
 by the number the person sees now, because the workflow stays as it is. A
-step the change would have added is named as new:
+step the change would have added is "the new step", with its number when there
+is more than one:
 
-> The new step "send" cannot be undone once it is done, so it needs a
+> The new step cannot be undone once it is done, so it needs a
 > yes-or-no question directly before it, and one that stops the workflow when
 > nobody answers. This change would leave it without one. Put a yes-or-no
-> question directly before the new step "send".
+> question directly before the new step.
+
+The name a step or a workflow is saved under is in no sentence a person reads.
+Nobody but the helper and the files knows it. A refusal and a finding carry it
+beside their words, where the helper finds it, and a step that is gone is "a
+step that was removed".
 
 Five things to know:
 

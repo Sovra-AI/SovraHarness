@@ -44,7 +44,9 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{Called, MadeBy, input_name_in, named_in, reference_words};
+use super::summary::{
+    Called, MadeBy, REMOVED_STEP, capitalised, input_name_in, named_in, reference_words,
+};
 use crate::Timestamp;
 use crate::group::ContentHash;
 
@@ -4271,10 +4273,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// "Step 2.1", or the step's own name when it has no number.
+    /// "Step 2.1", or what a step that is not there is called.
     fn called(&self, step: &StepId) -> String {
         self.numbers.get(step).map_or_else(
-            || in_quotes(step.as_str()),
+            || capitalised(REMOVED_STEP),
             |number| format!("Step {number}"),
         )
     }
