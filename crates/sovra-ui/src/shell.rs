@@ -830,6 +830,11 @@ impl Shell {
                                     } else {
                                         crate::knowledge_view::PatternPlace::Found(message.clone())
                                     };
+                            } else if let sovra_core::skills::SkillEvent::Workflows(workflows) =
+                                event
+                            {
+                                // Whatever Skills says at the moment is about something else.
+                                shell.skills.set_workflows(workflows.clone());
                             } else {
                                 shell.skill_library.notice = match shell.skills.apply(event) {
                                     Ok(issues) => issues.join("\n"),
@@ -2622,6 +2627,9 @@ impl Shell {
             && self.state.is_project_document_request(invocation.arguments)
         {
             text = invocation.arguments.into();
+        }
+        if self.submit_workflow(&text, window, cx) || self.show_named_workflow(&text, window, cx) {
+            return;
         }
         // Pressing Enter on an empty box while a skill's help card is open triggers
         // its primary action (or in-chat connector setup), giving full keyboard access

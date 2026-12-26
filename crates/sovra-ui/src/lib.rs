@@ -84,6 +84,7 @@ mod window_bound;
 mod window_host;
 mod work_log;
 pub mod workflow_panel;
+mod workflow_shortcuts;
 mod workflows_view;
 
 use gpui_kit::{App, Global};

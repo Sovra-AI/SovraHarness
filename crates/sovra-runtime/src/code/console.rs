@@ -410,7 +410,8 @@ fn shell() -> CommandBuilder {
 
 /// A plain shell for the tests. The person's own reads their start-up files first. That is
 /// most of a terminal test's time, more than it waits for on a busy computer, and not what
-/// it is about. This one says nothing before a command's output.
+/// it is about. This one says nothing before a command's output. The price: no test starts
+/// the shell a person really gets, the one line above.
 #[cfg(all(test, unix))]
 fn shell() -> CommandBuilder {
     let mut shell = CommandBuilder::new("/bin/sh");

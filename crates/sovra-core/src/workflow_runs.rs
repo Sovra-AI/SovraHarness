@@ -42,6 +42,8 @@ use crate::workflows::{
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
+/// Said when somebody wants to run a workflow that is off.
+pub const IS_OFF: &str = "This workflow is off. Turn it on before you run it.";
 /// What a screen shows for a run that waits only for runs that were stopped
 /// and have not finished their last step.
 pub const WAITS_FOR_A_STOPPED_RUN: &str =
@@ -333,10 +335,7 @@ pub fn may_run_now(
     scheduled_too: bool,
 ) -> Result<DefinitionHash, Refused> {
     if !standing.on {
-        return Err(Refused::new(
-            WhyNot::Off,
-            "This workflow is off. Turn it on before you run it.",
-        ));
+        return Err(Refused::new(WhyNot::Off, IS_OFF));
     }
     let Some(version) = &standing.in_use else {
         return Err(Refused::new(

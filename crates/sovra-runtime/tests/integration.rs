@@ -36,4 +36,5 @@ mod voice;
 mod workflow_chat_tools;
 mod workflow_desk;
 mod workflow_runs;
+mod workflow_shortcuts;
 mod workflows;

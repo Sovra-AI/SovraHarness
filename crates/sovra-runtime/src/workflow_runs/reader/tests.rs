@@ -303,8 +303,11 @@ impl Sovra {
             artifacts,
             None,
             true,
-            sender.clone(),
-            turned_off,
+            crate::workflow_desk::DeskTells {
+                events: sender.clone(),
+                turned_off,
+                shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
+            },
             &handle,
         );
         let services = store.map(|store| BringUp {

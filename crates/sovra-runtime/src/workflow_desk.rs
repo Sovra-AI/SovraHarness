@@ -17,6 +17,8 @@
 //! - **Undo is for this run.** The way back from a change is kept in memory
 //!   and is never saved.
 
+mod shortcuts;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -29,7 +31,7 @@ use sovra_core::artifacts::{
 };
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
-    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
+    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, KeptWhy,
     MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, PersonAt, Proposal, ProposalId, Proposer, Settled,
     Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
     WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
@@ -46,6 +48,8 @@ use tokio::sync::{Notify, oneshot};
 use crate::artifacts::ArtifactRuntime;
 use crate::workflows::DefinitionSource;
 
+pub(crate) use shortcuts::ShortcutLink;
+
 /// Changes that may wait their turn. A drag sends many small ones.
 const QUEUE: usize = 256;
 /// How long stopping waits for a change that is being saved.
@@ -53,7 +57,6 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 
 const NOT_SAVED: &str = "Sovra could not save this change, so it was not made. Try again.";
 const COULD_NOT_OPEN: &str = "Your workflows could not be opened. Try again.";
-const GONE: &str = "That workflow is no longer here.";
 const BUSY: &str = "Too many changes are waiting. Wait a moment and try again.";
 const NOT_DELETED: &str = "Sovra could not delete this workflow. It is still saved.";
 const DESK_CLOSED: &str = "The part of Sovra that keeps workflows has shut down.";
@@ -276,6 +279,16 @@ impl WorkflowTitles {
     }
 }
 
+/// Whom the desk tells what becomes of the workflows.
+pub(crate) struct DeskTells {
+    /// The window.
+    pub(crate) events: Sender<Event>,
+    /// Whoever ends the runs of one that was turned off.
+    pub(crate) turned_off: Sender<(WorkflowId, PersonAt)>,
+    /// Skills, which gives each one that is on a shortcut.
+    pub(crate) shortcuts: ShortcutLink,
+}
+
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
@@ -287,10 +300,14 @@ impl WorkflowDesk {
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
         can_try: bool,
-        events: Sender<Event>,
-        turned_off: Sender<(WorkflowId, PersonAt)>,
+        tells: DeskTells,
         handle: &tokio::runtime::Handle,
     ) -> Self {
+        let DeskTells {
+            events,
+            turned_off,
+            shortcuts,
+        } = tells;
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let folders = Folders {
             files,
@@ -318,6 +335,8 @@ impl WorkflowDesk {
             quiet: false,
             folders: folders.clone(),
             can_try,
+            shortcuts,
+            read: BTreeMap::new(),
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -868,11 +887,25 @@ struct Worker {
     folders: Folders,
     /// Whether this Sovra can try a workflow at all.
     can_try: bool,
+    shortcuts: ShortcutLink,
+    /// What each version in use says of itself, for its shortcut.
+    read: BTreeMap<WorkflowId, shortcuts::Read>,
 }
 
 impl Worker {
     async fn run(mut self, inbox: Receiver<Message>) {
-        while let Ok(message) = inbox.recv().await {
+        loop {
+            let message = tokio::select! {
+                message = inbox.recv() => match message {
+                    Ok(message) => message,
+                    Err(_) => return,
+                },
+                () = self.shortcuts.others_taken() => {
+                    self.follow_catalogue();
+                    self.name_shortcuts().await;
+                    continue;
+                }
+            };
             self.follow_catalogue();
             match message {
                 Message::Command(command) => self.answer(command).await,
@@ -917,6 +950,8 @@ impl Worker {
                     let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
                 }
             }
+            // Whatever was turned on, off, renamed or deleted has its answer by now.
+            self.name_shortcuts().await;
         }
     }
 
@@ -1067,6 +1102,7 @@ impl Worker {
         }
         self.catalogue = now;
         self.shown_catalogue.put(&self.catalogue);
+        self.read.clear();
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
             entry.history.clear();
         }
@@ -2131,8 +2167,11 @@ mod tests {
                 artifacts.clone(),
                 None,
                 true,
-                sender,
-                turned_off,
+                DeskTells {
+                    events: sender,
+                    turned_off,
+                    shortcuts: ShortcutLink::pair().1,
+                },
                 &tokio::runtime::Handle::current(),
             );
             Self {
@@ -2880,6 +2919,8 @@ mod tests {
                 at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
             },
             can_try: true,
+            shortcuts: ShortcutLink::pair().1,
+            read: BTreeMap::new(),
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

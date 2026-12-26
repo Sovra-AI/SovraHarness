@@ -38,8 +38,11 @@ impl Fixture {
             artifacts,
             None,
             true,
-            sender,
-            turned_off,
+            crate::workflow_desk::DeskTells {
+                events: sender,
+                turned_off,
+                shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
+            },
             &tokio::runtime::Handle::current(),
         );
         let builders = ChatBuilders::new(desk.reader());

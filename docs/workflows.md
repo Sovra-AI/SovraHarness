@@ -195,7 +195,8 @@ is still going goes on.
 ### Run it
 
 **Run** is there once the workflow is on, and starts it. For a workflow with a
-set time the button says **Run now**. Its set times stay as they are.
+set time the button says **Run now**. Its set times stay as they are. From
+anywhere else, [run it by its name](#run-a-workflow-by-its-name).
 
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
@@ -647,6 +648,43 @@ first. These stay:
 Sovra keeps the last 1,000 runs of each workflow, tries included. When there
 are more, the ones that started first are deleted. A run that has not ended
 is never deleted this way, and neither is one that started today.
+
+## Run a workflow by its name
+
+Every workflow that is on is a skill, too. It has a shortcut made of its name:
+"Morning summary" runs with `/morning-summary`.
+
+- **On Skills** it stands under **Your workflows**, with what it does and
+  **Run**. **Run now** is the same for a workflow that has a set time.
+- **In chat**, type `/` and the first letters of its name. The menu marks it
+  **Workflow** and shows its name in quotes. Press Enter to take it, and Enter
+  again to run it. You can type the name as you wrote it, in any alphabet.
+- **From a paired phone**, send `/morning-summary` as a message.
+
+All three open the workflow and press **Run** there, with the same checks and
+the same questions. What came of it stands there too: the run, or a line that
+says why it did not start. What runs is the version in use. Changes that are not
+in use yet stay as they are. `/help morning-summary` opens the workflow and
+starts nothing.
+
+About the shortcut:
+
+- It uses the letters a to z, digits and hyphens. Accents are left out. A name
+  without such letters, for example in Arabic or Chinese, gets `/my-workflow`,
+  then `/my-workflow-2`. The menu still finds it by its real name.
+- A skill always wins. A workflow called "Schedules" runs with `/schedules-2`.
+  When you add a skill with a workflow's shortcut, the workflow gets another.
+- It stays the same while the name does. When you rename a workflow and put the
+  change into use, it gets a new shortcut. The old one then says what the
+  workflow is called now, and no other workflow gets it.
+- A workflow takes no words or files with it. `/morning-summary for Sam` says so
+  and starts nothing.
+- When the workflow is off or deleted, Sovra says that instead.
+
+Only a person starts a workflow this way. Sovra's helper cannot, and neither can
+a message from WhatsApp or Telegram, or a page or document that contains the
+shortcut. A task in [Schedules](schedules.md) cannot either: a workflow has a
+time of its own.
 
 ## Describe a task
 
