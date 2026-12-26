@@ -541,7 +541,8 @@ const fn minute_of(at: Timestamp) -> i64 {
     at.0.div_euclid(60_000)
 }
 
-fn time_on_the_clock(at: Timestamp, zone: &LocalZone) -> String {
+/// The time `at` on the clock of `zone`, as every sentence says it: "8:00".
+pub fn time_on_the_clock(at: Timestamp, zone: &LocalZone) -> String {
     let local = zone.local(at);
     clock(local.hour, local.minute)
 }

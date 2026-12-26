@@ -96,11 +96,11 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         assert_eq!(
             label(window, ("workflow-run-row", 0usize)),
             "Simulated. Ended because a step could not be done. Nothing was changed. 15 January \
-             2027 · 08:01. It took 3 seconds. Open this run"
+             2027 · 8:01. It took 3 seconds. Open this run"
         );
         assert_eq!(
             label(window, ("workflow-run-row", 1usize)),
-            "It ran to its end. Started by itself at 8:00. 15 January 2027 · 08:00. It took 3 \
+            "It ran to its end. Started by itself at 8:00. 15 January 2027 · 8:00. It took 3 \
              seconds. Open this run"
         );
         assert_eq!(label(window, "workflow-run-row-0-mark-0"), "Simulated");
@@ -111,7 +111,7 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         );
         assert_eq!(
             label(window, ("workflow-not-run", 0usize)),
-            "Worth knowing: 15 January 2027 · 08:00. Sovra was closed at that time."
+            "Worth knowing: 15 January 2027 · 8:00. Sovra was closed at that time."
         );
         assert_eq!(
             label(window, "workflow-not-run-kept"),
@@ -467,7 +467,7 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
         let last = |at: usize| label(window, ("workflows-row-last", at));
         assert_eq!(
             last(0),
-            "Last run 15 January 2027 · 08:00. It ran to its end."
+            "Last run 15 January 2027 · 8:00. It ran to its end."
         );
         assert_eq!(label(window, ("workflows-row-running", 1usize)), "Running");
         assert_eq!(
@@ -476,7 +476,7 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
         );
         assert_eq!(
             last(3),
-            "Last try 15 January 2027 · 08:00. It ran to its end."
+            "Last try 15 January 2027 · 8:00. It ran to its end."
         );
         assert!(!there(window, ("workflows-row-last", 4usize)));
         // The row says it all by one name.
@@ -686,7 +686,7 @@ fn a_run_that_started_late_says_when_it_was_due(cx: &mut TestAppContext) {
         assert_eq!(
             label(window, ("workflow-run-row", 1usize)),
             "It ran to its end. Started by itself at 8:02. It was due at 8:00. 15 January 2027 \
-             · 08:02. It took 3 seconds. Open this run"
+             · 8:02. It took 3 seconds. Open this run"
         );
     });
 }

@@ -2521,6 +2521,8 @@ fn the_start_reports_every_form_and_says_its_next_time(cx: &mut TestAppContext) 
     };
     let next = |written: &str| {
         let clock = written.split_once('T').unwrap().1;
+        // "9:00", as every other sentence says it.
+        let clock = clock.strip_prefix('0').unwrap_or(clock);
         format!(
             "The next time is {} at {clock}.",
             LocalZone::utc().day_words(at(written))
