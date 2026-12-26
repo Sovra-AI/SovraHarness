@@ -120,8 +120,12 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   but the writer disagrees (a rename earlier in the same batch), the writer extracts the kept
   bytes itself. A file that still fails is saved as Failed in this generation, so a completed
   walk never retires a present file. If a batch rolls back, its counters and notices do too.
-- **Only a walk that reached its end** (no unreadable entries, not cancelled, not stopped early)
-  may retire unseen files. Reader threads are joined explicitly; a reader crash is a normal,
+- **Only a walk that reached its end** (not cancelled, not stopped early) may retire unseen
+  files, and only outside the folders and entries it could not read. It retires at most 256
+  rows in one transaction. A disk inside the listed folder is remembered in `index_mounts`
+  when the walk goes on to it. If the walk later does not find a disk there, its files are
+  kept and the scan report says that the disk is not connected. Disks are told apart on Linux
+  only. Reader threads are joined explicitly; a reader crash is a normal,
   recoverable scan error.
 - **Cancellation** is checked by every stage and every 64 KiB block; finished results are kept.
 - **A decoder panic** on one damaged file is caught. That file is reported as not read

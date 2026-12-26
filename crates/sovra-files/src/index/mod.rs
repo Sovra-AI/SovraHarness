@@ -55,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 22;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -214,6 +214,7 @@ fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError>
             19 => include_str!("tidy_v19.sql"),
             20 => include_str!("tidy_v20.sql"),
             21 => include_str!("semantic_v21.sql"),
+            22 => include_str!("mounts_v22.sql"),
             _ => unreachable!("every version up to the current one has a step"),
         };
         tx.execute_batch(sql).map_err(|e| db_error(&e))?;

@@ -1,4 +1,5 @@
-//! Reconcile a cancellable walk with bounded per-file work; only a completed walk can retire missing paths.
+//! Reconcile a cancellable walk with bounded per-file work; only a walk that came to its
+//! end can retire missing paths, and only outside the folders it could not read.
 //!
 //! The scan is a three-stage pipeline joined by bounded channels:
 //!
@@ -32,6 +33,7 @@ use super::{db_error, digest, io_error, mounts, now, save_root, unwanted, writin
 
 mod activity;
 mod read;
+mod retire;
 use sovra_core::file_index::live::ScanPhase;
 mod stream_text;
 mod walk;
@@ -153,40 +155,11 @@ fn run_observed(
     };
     let walked = scan.walk(dir);
     scan.flush_notices()?;
-    let completion = walked?;
-    if observer.cancelled() || completion == Completion::Incomplete {
-        return Ok(completion);
+    match walked? {
+        // Failed files retain observed metadata but revoke readable text.
+        Some(walked) if !observer.cancelled() => scan.retire(walked.unread, &walked.disks),
+        _ => Ok(Completion::Incomplete),
     }
-    // Failed files retain observed metadata but revoke readable text. A traversal
-    // error returns before this point, preserving the unvisited subtree.
-    let _work = observer.working(0, ScanPhase::CheckingRemoved, None);
-    let tx = writing(scan.db)?;
-    let missing = {
-        let mut statement = tx
-            .prepare(
-                "SELECT id FROM index_files WHERE root_id=?1 AND generation<>?2 AND available=1",
-            )
-            .map_err(|e| db_error(&e))?;
-        statement
-            .query_map(params![scan.root.id, generation], |r| r.get::<_, String>(0))
-            .map_err(|e| db_error(&e))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| db_error(&e))?
-    };
-    for id in &missing {
-        if observer.cancelled() {
-            return Ok(Completion::Incomplete);
-        }
-        tx.execute_cached(
-            "UPDATE index_files SET available=0,observed=?2 WHERE id=?1",
-            params![id, i64::try_from(now()).expect("Unix seconds fit i64")],
-        )
-        .map_err(|e| db_error(&e))?;
-        super::history::observe(&tx, id, activity)?;
-    }
-    tx.commit().map_err(|e| db_error(&e))?;
-    scan.root.progress.removed = missing.len() as u64;
-    Ok(Completion::Complete)
 }
 
 /// An opened regular file found by the walker, waiting for a reader.
@@ -332,7 +305,8 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn walk(&mut self, dir: Dir) -> Result<Completion, IndexError> {
+    /// What the walk found out when it came to its end; `None` when it was stopped.
+    fn walk(&mut self, dir: Dir) -> Result<Option<walk::Walked>, IndexError> {
         let readers = readers();
         let budget = read::ByteBudget::new(
             IN_FLIGHT_BYTES.max(self.root.scan_options.documents.source_bytes()),
@@ -396,9 +370,9 @@ impl Scan<'_> {
             // Joined explicitly so a reader crash is an ordinary, recoverable scan error.
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
             written?;
-            let walk::Walked { unread, kernel } = walked?;
-            for folder in kernel {
-                unwanted::queue(self.db, &self.root.id, &folder)?;
+            let walked = walked?;
+            for folder in &walked.kernel {
+                unwanted::queue(self.db, &self.root.id, folder)?;
             }
             if !readers_ok {
                 return Err(IndexError(
@@ -408,27 +382,27 @@ impl Scan<'_> {
             }
             self.publish(&shared, None, true);
             if self.observer.cancelled() {
-                return Ok(Completion::Incomplete);
+                return Ok(None);
             }
-            // Only a walk that reached its end may retire unseen files.
-            if unread == 0 && shared.walk_done.load(Relaxed) {
-                Ok(Completion::Complete)
-            } else {
-                // A partial walk cannot prove a previously indexed path is gone.
-                // Keep the aggregate guidance out of the persisted failure rows:
-                // each affected location has already been counted and reported.
+            if !shared.walk_done.load(Relaxed) {
                 issue(
                     self.root,
-                    &if unread > 0 {
-                        format!(
-                            "Scan incomplete: {unread} folders or entries could not be read. Accessible files were updated. Older entries were kept because this scan cannot confirm which files are missing. Check the scan report, fix access, then refresh to retry."
-                        )
-                    } else {
-                        "Scan stopped before checking every folder. Files already read were saved and older entries were kept. Refresh to finish.".into()
-                    },
+                    "Scan stopped before checking every folder. Files already read were saved and older entries were kept. Refresh to finish.",
                 );
-                Ok(Completion::Incomplete)
+                return Ok(None);
             }
+            // Each affected location has already been counted and reported, so this
+            // guidance stays out of the saved failure rows.
+            let unread = walked.unread.len();
+            if unread > 0 {
+                issue(
+                    self.root,
+                    &format!(
+                        "Scan incomplete: {unread} folders or entries could not be read. What was read from them before is kept, because this scan cannot tell which of their files are missing. Everything else is up to date. Check the scan report, fix access, then refresh to retry."
+                    ),
+                );
+            }
+            Ok(Some(walked))
         })
     }
 

@@ -31,9 +31,18 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct Walked {
     /// Folders or entries that could not be read; any at all makes the scan incomplete.
-    pub unread: u64,
+    /// The empty path is the listed folder itself.
+    pub unread: Vec<String>,
     /// Kernel folders that were left out.
     pub kernel: Vec<String>,
+    /// Folders where the walk went on to another disk.
+    pub disks: Vec<String>,
+}
+
+/// A place inside the listed folder, written as saved paths are.
+fn place(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 const CLEARED: &str = " An earlier version did store files from here. They are deleted for good. If an online helper searched this folder, change the passwords and keys your programs use.";
@@ -71,8 +80,9 @@ pub(super) fn walk(
     let Ok(entries) = dir.entries().inspect_err(|e| {
         traversal(Path::new(""), e);
     }) else {
+        shared.walk_done.store(true, Relaxed);
         return Walked {
-            unread: 1,
+            unread: vec![String::new()],
             ..Walked::default()
         };
     };
@@ -92,7 +102,7 @@ pub(super) fn walk(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                walked.unread += 1;
+                walked.unread.push(place(relative));
                 if !traversal(relative, &error) {
                     return walked;
                 }
@@ -130,7 +140,7 @@ pub(super) fn walk(
         let metadata = match dir.symlink_metadata(name) {
             Ok(metadata) => metadata,
             Err(error) => {
-                walked.unread += 1;
+                walked.unread.push(place(&path));
                 if !traversal(&path, &error) {
                     return walked;
                 }
@@ -148,14 +158,15 @@ pub(super) fn walk(
             // Every component is opened relative to a held capability and rejects
             // symlinks, including a link swapped in during traversal.
             match enter(dir, name, *device, scope) {
-                Ok(Ok((entries, child, device))) => {
-                    stack.push((entries, child, path, device));
+                Ok(Ok((entries, child, here))) => {
+                    if here != *device {
+                        walked.disks.push(place(&path));
+                    }
+                    stack.push((entries, child, path, here));
                     true
                 }
                 Ok(Err(left_out)) => {
-                    let path = path
-                        .to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    let path = place(&path);
                     let mut reason = left_out.reason().to_owned();
                     if left_out == LeftOut::Kernel {
                         if scope.cleared.contains(&path) {
@@ -166,7 +177,7 @@ pub(super) fn walk(
                     notice(NoticeKind::Skipped, &path, &reason, Tally::Skipped)
                 }
                 Err(error) => {
-                    walked.unread += 1;
+                    walked.unread.push(place(&path));
                     traversal(&path, &error)
                 }
             }

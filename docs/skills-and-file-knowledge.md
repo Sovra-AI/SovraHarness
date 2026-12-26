@@ -231,8 +231,12 @@ changing the original files. Sovra says the folder is being removed until it
 leaves the list. The relationships Sovra read from the folder by itself are out of
 sight at once and deleted while it runs. Relationships you accepted keep their
 quotation in the index but are no longer shown, because their source is gone.
-Re-adding a folder does not restore old revoked access references. A cancelled or incomplete scan does not mark all unvisited files
-as deleted.
+Re-adding a folder does not restore old revoked access references.
+
+A file that is gone leaves the search at the next scan, and its history stays. This also
+works when some folders could not be read: what Sovra read from those before is kept, and
+everything else is brought up to date. A cancelled scan takes nothing out. On Linux, files of
+a disk that is not connected are kept until it is back, and the **Scan report** names the disk.
 
 On Linux, a folder can contain other drives and parts of the system. Sovra reads
 ordinary disks inside it, and leaves these out:
