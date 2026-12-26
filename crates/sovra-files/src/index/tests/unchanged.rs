@@ -227,6 +227,20 @@ fn the_last_total_is_shown_from_the_start_unless_the_settings_changed() {
     assert!(totals.iter().all(|(total, _)| *total <= 1), "{totals:?}");
 }
 
+/// Archives in archives, more than are read.
+fn layers() -> Vec<u8> {
+    let mut layers = b"The innermost text.".to_vec();
+    for name in ["text.txt", "4.zip", "3.zip", "2.zip", "1.zip"] {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, &layers).unwrap();
+        layers = archive.finish().unwrap().into_inner();
+    }
+    layers
+}
+
 /// A document that is over the reading limits is decoded up to them before it fails.
 /// Doing that in every scan would keep the computer busy.
 #[test]
@@ -243,17 +257,7 @@ fn contents_that_could_not_be_decoded_are_tried_again_once_a_day_or_when_they_ch
             .set_modified(SystemTime::now() - Duration::from_secs(3 * DAY))
             .unwrap();
     };
-    // Archives in archives, more than are read.
-    let mut layers = b"The innermost text.".to_vec();
-    for name in ["text.txt", "4.zip", "3.zip", "2.zip", "1.zip"] {
-        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        archive
-            .start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        std::io::Write::write_all(&mut archive, &layers).unwrap();
-        layers = archive.finish().unwrap().into_inner();
-    }
-    write(&layers);
+    write(&layers());
     let store = fixture.store();
     let root = store.add_root(&fixture.source()).unwrap();
     let db = store.connect().unwrap();
@@ -284,4 +288,45 @@ fn contents_that_could_not_be_decoded_are_tried_again_once_a_day_or_when_they_ch
     assert_eq!(scan(), (0, 1, true));
     assert_eq!(search(&store, "Repairedneedle").len(), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM index_undecoded"), 0);
+}
+
+#[test]
+fn an_index_from_version_17_learns_which_files_need_no_second_look() {
+    let fixture = Fixture::new();
+    settled(&fixture, "plan.txt", "Orchid plan, as it is today.");
+    std::fs::write(fixture.source().join("layers.zip"), layers()).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(fixture.source().join("layers.zip"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3_600))
+        .unwrap();
+    let db = older(&fixture, 17);
+    older_root(&db, "home", fixture.source().to_str().unwrap());
+    let folder = Dir::open_ambient_dir(fixture.source(), cap_std::ambient_authority()).unwrap();
+    db.execute(
+        "UPDATE index_roots SET identity=?1",
+        [scan::identity(&folder.dir_metadata().unwrap())],
+    )
+    .unwrap();
+    older_file(&db, "home", "plan.txt", "Tulip plan, as it was.", None);
+    drop(db);
+
+    let store = fixture.store();
+    let scan = || store.scan("home", &Observer::default()).unwrap().progress;
+    let first = scan();
+    assert_eq!((first.failed, first.handled), (1, 2));
+    let saved = rows(&store);
+    let second = scan();
+    assert_eq!((second.failed, second.reused, second.bytes_read), (1, 1, 0));
+    assert_eq!(rows(&store), saved);
+    assert_eq!(search(&store, "Orchid").len(), 1);
+
+    let db = store.connect().unwrap();
+    assert_eq!(count(&db, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(count(&db, "SELECT count(*) FROM index_undecoded"), 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM index_mounts"), 0);
+    // What the older version had read stays in the history.
+    let former = "SELECT count(*) FROM index_versions WHERE id='version:home:plan.txt'";
+    assert_eq!(count(&db, former), 1);
 }
