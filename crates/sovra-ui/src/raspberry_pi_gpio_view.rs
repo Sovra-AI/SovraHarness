@@ -5,6 +5,7 @@ use crate::{
     models_view::{ModelsView, caption},
 };
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -117,7 +118,8 @@ pub(crate) fn render_pin_maps<V: 'static>(
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
                         select(view, service.clone(), map_id, pin.physical, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
                 );
             }
             diagram = diagram.child(row);
@@ -148,7 +150,8 @@ pub(crate) fn render_pin_maps<V: 'static>(
             cx,
         )
         .small()
-        .on_click(move |_, _, cx| cx.open_url(board.gpio_source())),
+        .on_click(move |_, _, cx| cx.open_url(board.gpio_source()))
+        .map(design::in_sight),
     )
     .into_any_element()
 }
@@ -240,7 +243,8 @@ pub(crate) fn render_chat_card(
                     .list
                     .remeasure_items(0..shell.chat.list.item_count());
                 shell.refresh(cx);
-            })),
+            }))
+            .map(design::in_sight),
         );
     card = card.child(
         design::primary_button(("pi-chat-build", index), "Build a project", cx)
@@ -252,7 +256,8 @@ pub(crate) fn render_chat_card(
                     // What is already typed is what they want to build: it goes along.
                     shell.build_on_chat_pi(&service_id, board_id, window, cx);
                 }
-            })),
+            }))
+            .map(design::in_sight),
     );
     if open {
         card = card.child(render_pin_maps(

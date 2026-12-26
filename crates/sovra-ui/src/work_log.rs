@@ -8,6 +8,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
     shimmer::ShimmerText, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -99,7 +100,8 @@ pub(crate) fn render(
                     shell.chat.work_open.insert(index, !open);
                     shell.chat.remeasure_message(index);
                     shell.refresh_transcript(cx);
-                })),
+                }))
+                .map(design::in_sight),
         );
     }
     let mut card = v_flex()

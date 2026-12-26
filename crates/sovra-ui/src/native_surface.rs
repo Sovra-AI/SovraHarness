@@ -8,6 +8,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, chart::BarChart, chart::LineChart, h_flex,
     progress::Progress, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -188,6 +189,7 @@ fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.handle_llm_setup_action(&target, window, cx);
                     }))
+                    .map(design::in_sight)
                     .into_any_element();
             }
             // What is sent as the person's message is exactly what the button
@@ -207,6 +209,7 @@ fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_prompt_text(&prompt, window, cx);
             }))
+            .map(design::in_sight)
             .into_any_element()
         }
         UiComponent::Divider => div()
@@ -253,11 +256,10 @@ fn render_places(places: &[MapPlace], path: &str, cx: &mut Context<Shell>) -> An
                             cx,
                         )
                         .small()
-                        .on_click(cx.listener(
-                            move |shell, _, window, cx| {
-                                shell.send_prompt_text(&prompt, window, cx);
-                            },
-                        )),
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.send_prompt_text(&prompt, window, cx);
+                        }))
+                        .map(design::in_sight),
                     ),
             );
         }
@@ -270,7 +272,8 @@ fn render_places(places: &[MapPlace], path: &str, cx: &mut Context<Shell>) -> An
             )
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_prompt_text(&prompt, window, cx);
-            })),
+            }))
+            .map(design::in_sight),
         );
         if !area.is_empty() {
             row = row.child(

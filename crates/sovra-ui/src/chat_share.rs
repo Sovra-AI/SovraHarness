@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
@@ -128,7 +129,8 @@ impl ChatShare {
                 .px(t.space.compact)
                 .accessibility_label(format!("Share this with your group {}", only.name))
                 .tooltip("Everyone in the group gets it, and their Sovra can use it")
-                .on_click(send(only.group)),
+                .on_click(send(only.group))
+                .map(design::in_sight),
             ),
             groups => {
                 let choosing = self.choosing.as_deref() == Some(message);
@@ -147,7 +149,8 @@ impl ChatShare {
                                 Some(toggled.clone())
                             };
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 );
                 if choosing {
                     row.children(groups.iter().enumerate().map(|(place, group)| {
@@ -159,6 +162,7 @@ impl ChatShare {
                         .xsmall()
                         .accessibility_label(format!("Share this with {}", group.name))
                         .on_click(send(group.group))
+                        .map(design::in_sight)
                     }))
                 } else {
                     row

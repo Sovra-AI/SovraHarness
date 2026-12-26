@@ -116,7 +116,7 @@ after a restart, and a question to a person is lost when Sovra closes.
 
 ## Keyboard
 
-- **Tab does not bring what it reaches into view on every page.** Tab moves to every control, also to one that is scrolled out of sight. The Workflows page, its pane with the step editor, and the list behind the bell follow the Tab key. The other pages and panes that scroll still stay where they are, so the person cannot see what has the keyboard. Each needs the same helper ([Styling](styling.md)).
+- **Tab does not bring what it reaches into view on every page.** Tab moves to every control, also to one that is scrolled out of sight. The Workflows page, its pane with the step editor, the list behind the bell and the conversation follow the Tab key. In a conversation, Tab goes through the messages that are on screen, so older ones need scrolling first, and some cards in a reply, such as the one for a saved artifact, do not ask to be shown yet. The other pages and panes that scroll still stay where they are, so the person cannot see what has the keyboard. Each needs the same helper ([Styling](styling.md)).
 - **A second press can reach the next row.** In a list where a button removes its own row, the next row can take its place and its button. Questions and notifications have buttons of their own, so one press does one thing there. Lists on other pages have not been checked.
 
 ## Install and phones

@@ -97,6 +97,8 @@ enum Row {
 pub(crate) struct ChatPresentation {
     pub(crate) pi: crate::raspberry_pi_gpio_view::PiChatPresentation,
     pub(crate) list: ListState,
+    /// By the button that goes to the latest message.
+    covered: design::Covered,
     /// Keyed by position: a conversation only grows, and saved history can hold
     /// duplicate message ids from older builds.
     markdown: HashMap<usize, MarkdownMessage>,
@@ -300,6 +302,7 @@ impl ChatPresentation {
         list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh_transcript(cx)));
         Self {
             list,
+            covered: design::Covered::default(),
             markdown: HashMap::new(),
             rows: Vec::new(),
             thinking_open: HashMap::new(),
@@ -593,6 +596,7 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
                 .bottom(t.space.small)
                 .w_full()
                 .justify_center()
+                .child(chat.covered.probe(&chat.list))
                 .child(
                     design::button("chat-jump-latest", "Jump to latest", cx)
                         .icon(IconName::ChevronDown)
@@ -993,7 +997,13 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
     h_flex()
         .w_full()
         .justify_center()
+        .relative()
         .child(column(cx).pt(top).pb(bottom).child(row))
+        .child(design::row_follows_keyboard(
+            &chat.list,
+            index,
+            &chat.covered,
+        ))
 }
 
 fn render_user_message(
@@ -1052,7 +1062,8 @@ fn render_user_message(
                     if let Some(text) = message_words(&shell.state, &copy_id) {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
-                })),
+                }))
+                .map(design::in_sight),
         )
         .child(
             div()
@@ -1303,7 +1314,8 @@ fn render_thinking(
                         // The list is indexed by row, not by message.
                         shell.chat.remeasure_message(index);
                         shell.refresh_transcript(cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             ),
         );
     if open {
@@ -1458,7 +1470,8 @@ fn render_assistant_segment(
                     shell.chat.work_open.insert(index, !raw_open);
                     shell.chat.remeasure_message(index);
                     shell.refresh_transcript(cx);
-                })),
+                }))
+                .map(design::in_sight),
             ),
         );
     }
@@ -1499,7 +1512,8 @@ fn render_assistant_segment(
                             .icon(IconName::Copy)
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("save-code", "Save", cx)
@@ -1513,7 +1527,8 @@ fn render_assistant_segment(
                                         sovra_core::artifacts::ArtifactCommand::Save(save.clone()),
                                     ),
                                 );
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
             });
         let body = div()
@@ -1653,6 +1668,7 @@ fn render_assistant_segment(
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 }
                             }))
+                            .map(design::in_sight)
                     }))
                     .children(answering.then(|| {
                         design::button(
@@ -1689,6 +1705,7 @@ fn render_assistant_segment(
                                 ),
                             );
                         }))
+                        .map(design::in_sight)
                     }))
                     .children(
                         answering
@@ -1721,6 +1738,7 @@ fn render_assistant_segment(
                                 };
                                 shell.record_decision(draft, window, cx);
                             }))
+                            .map(design::in_sight)
                     })),
             );
         }

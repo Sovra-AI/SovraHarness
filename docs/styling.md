@@ -643,6 +643,9 @@ div()
   has a line of its own, and what it cannot show it asks of the area around it.
 - A GPUI `List` follows the keyboard by itself. Where it lies in an area that scrolls, wrap it in
   `design::list_beside_others`, or it forgets what the controls beside it asked for.
+- Where something lies over the lower edge of a GPUI `List`, or the list keeps to its end, as in a
+  conversation, `design::row_follows_keyboard` is the last child of each row instead. What lies
+  over the list tells it with `Covered::probe` how much it takes away. **Jump to latest** does.
 - `design::in_sight` is for a button, and `design::group_in_sight` for whatever holds another kind
   of control. A text box needs neither: GPUI lets it ask by itself.
 - `design::label_in_sight` keeps the words over a field in sight with it, where both fit.
