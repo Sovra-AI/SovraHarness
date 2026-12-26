@@ -1049,13 +1049,12 @@ The table records each piece as it stands. On `feat/workflows` a person can
 build a workflow by hand, or have Sovra's helper draft one in chat, then try
 it, turn it on, run it, answer its questions, stop it and read its history.
 One with a set time starts by itself once it is on. Phones know nothing of
-workflows there. The
-last full check of the branch, on 26 December, was the tests of the eight
-crates that workflows touch, on `c5bdc1e6`: 5,774 of 5,775 passed. The one
-that failed is a test of schedules that cannot pass in the ten minutes before
-midnight UTC. It was repaired, and only tests have changed since. The merged
-branch itself has not been looked at in a running app, and `cargo xtask ci`
-has not been run on it. Nothing of the engine is on `main`.
+workflows there. The last full check of the branch, on 26 December, was the
+tests of the eight crates that workflows touch, on `34ad211d`: 5,837 run, all
+passed. Since then only the interface, guides and changelog notes have
+changed, and the interface suite passed on `84d481d4`, 1,042 of 1,042. The
+merged branch itself has not been looked at in a running app, and
+`cargo xtask ci` has not been run on it. Nothing of the engine is on `main`.
 
 ## 14. What cannot be proven on this computer
 
