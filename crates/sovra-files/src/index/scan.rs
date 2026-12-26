@@ -1,4 +1,5 @@
-//! Reconcile a cancellable walk with bounded per-file work; only a completed walk can retire missing paths.
+//! Reconcile a cancellable walk with bounded per-file work; only a walk that came to its
+//! end can retire missing paths, and only outside the folders it could not read.
 //!
 //! The scan is a three-stage pipeline joined by bounded channels:
 //!
@@ -31,7 +32,9 @@ use sovra_core::file_index::{
 use super::{db_error, digest, io_error, mounts, now, save_root, unwanted, writing};
 
 mod activity;
+mod known;
 mod read;
+mod retire;
 use sovra_core::file_index::live::ScanPhase;
 mod stream_text;
 mod walk;
@@ -66,15 +69,23 @@ fn readers() -> usize {
         .clamp(1, 8)
 }
 
+/// What a scan starts with.
+pub(super) struct Start<'a> {
+    pub(super) activity: i64,
+    pub(super) report: &'a mut super::report::Report,
+    /// How many files the folder had when it was last walked to its end.
+    pub(super) expected: Option<u64>,
+}
+
 pub(super) fn run(
     db: &mut Connection,
     root: &mut IndexedRoot,
     storage: &Path,
     observer: &dyn ScanObserver,
-    activity: i64,
+    start: Start<'_>,
 ) -> Result<Completion, IndexError> {
     let live = activity::Live::new(observer, root, readers());
-    live.during(|| run_observed(db, root, storage, &live, activity))
+    live.during(|| run_observed(db, root, storage, &live, start))
 }
 
 fn run_observed(
@@ -82,8 +93,13 @@ fn run_observed(
     root: &mut IndexedRoot,
     storage: &Path,
     observer: &activity::Live<'_>,
-    activity: i64,
+    start: Start<'_>,
 ) -> Result<Completion, IndexError> {
+    let Start {
+        activity,
+        report,
+        expected: total,
+    } = start;
     // Keep the hot B-trees of the catalogue and both text indexes in the
     // single writer's cache. The limit is per connection and allocated on demand.
     db.pragma_update(None, "cache_size", -32_768_i64)
@@ -143,6 +159,9 @@ fn run_observed(
         .and_then(|p| p.strip_prefix(&root.path).ok().map(Path::to_owned));
     let mut scan = Scan {
         activity,
+        report,
+        expected: total,
+        seen: known::Seen::default(),
         db,
         root,
         observer,
@@ -153,40 +172,11 @@ fn run_observed(
     };
     let walked = scan.walk(dir);
     scan.flush_notices()?;
-    let completion = walked?;
-    if observer.cancelled() || completion == Completion::Incomplete {
-        return Ok(completion);
+    match walked? {
+        // Failed files retain observed metadata but revoke readable text.
+        Some(walked) if !observer.cancelled() => scan.retire(walked.unread, &walked.disks),
+        _ => Ok(Completion::Incomplete),
     }
-    // Failed files retain observed metadata but revoke readable text. A traversal
-    // error returns before this point, preserving the unvisited subtree.
-    let _work = observer.working(0, ScanPhase::CheckingRemoved, None);
-    let tx = writing(scan.db)?;
-    let missing = {
-        let mut statement = tx
-            .prepare(
-                "SELECT id FROM index_files WHERE root_id=?1 AND generation<>?2 AND available=1",
-            )
-            .map_err(|e| db_error(&e))?;
-        statement
-            .query_map(params![scan.root.id, generation], |r| r.get::<_, String>(0))
-            .map_err(|e| db_error(&e))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| db_error(&e))?
-    };
-    for id in &missing {
-        if observer.cancelled() {
-            return Ok(Completion::Incomplete);
-        }
-        tx.execute_cached(
-            "UPDATE index_files SET available=0,observed=?2 WHERE id=?1",
-            params![id, i64::try_from(now()).expect("Unix seconds fit i64")],
-        )
-        .map_err(|e| db_error(&e))?;
-        super::history::observe(&tx, id, activity)?;
-    }
-    tx.commit().map_err(|e| db_error(&e))?;
-    scan.root.progress.removed = missing.len() as u64;
-    Ok(Completion::Complete)
 }
 
 /// An opened regular file found by the walker, waiting for a reader.
@@ -221,17 +211,15 @@ pub(super) enum Outcome {
         note: String,
         notice: NoticeKind,
         tally: Tally,
+        /// The contents were read and could not be decoded.
+        undecoded: bool,
     },
+    /// Discovered files that are as they were when they were last read.
+    Unchanged(Vec<known::Unchanged>),
     /// A discovered file a reader finished.
     Read(Box<ReadFile>),
     /// A large file for the sequential streaming text reader.
     Stream(Job),
-}
-
-struct KnownVersion {
-    file_id: String,
-    version: String,
-    mime: String,
 }
 
 pub(super) struct ReadFile {
@@ -239,7 +227,6 @@ pub(super) struct ReadFile {
     path: String,
     metadata: Metadata,
     content_hash: String,
-    previous: Option<KnownVersion>,
     /// `None` when a matching saved version made extraction unnecessary.
     prepared: Option<crate::PreparedFile>,
     /// Source bytes, kept only when extraction was skipped (see [`Writer::read`]).
@@ -257,7 +244,8 @@ pub(super) struct Shared<'a> {
     discovered: AtomicU64,
     bytes_read: AtomicU64,
     walk_done: AtomicBool,
-    /// Files found by the listing-only count; an early total for the progress bar.
+    /// The last scan's total, or files found by the listing-only count: an early total
+    /// for the progress bar.
     counted: AtomicU64,
     count_done: AtomicBool,
     budget: Arc<read::ByteBudget>,
@@ -299,6 +287,9 @@ impl<'a> Shared<'a> {
 
 struct Scan<'a> {
     activity: i64,
+    report: &'a mut super::report::Report,
+    expected: Option<u64>,
+    seen: known::Seen,
     db: &'a mut Connection,
     root: &'a mut IndexedRoot,
     observer: &'a activity::Live<'a>,
@@ -327,12 +318,13 @@ impl Scan<'_> {
     }
 
     fn flush_notices(&mut self) -> Result<(), IndexError> {
-        super::report::append(self.db, &self.root.id, &self.notices)?;
+        self.report.append(self.db, &self.notices)?;
         self.notices.clear();
         Ok(())
     }
 
-    fn walk(&mut self, dir: Dir) -> Result<Completion, IndexError> {
+    /// What the walk found out when it came to its end; `None` when it was stopped.
+    fn walk(&mut self, dir: Dir) -> Result<Option<walk::Walked>, IndexError> {
         let readers = readers();
         let budget = read::ByteBudget::new(
             IN_FLIGHT_BYTES.max(self.root.scan_options.documents.source_bytes()),
@@ -365,15 +357,30 @@ impl Scan<'_> {
                 )
                 .map_err(|e| db_error(&e))?,
         };
-        let counter_dir = dir.try_clone().ok();
+        // Without a last total the files are counted ahead of the walk.
+        let counter_dir = if let Some(expected) = self.expected {
+            shared.counted.store(expected, Relaxed);
+            shared.count_done.store(true, Relaxed);
+            None
+        } else {
+            dir.try_clone().ok()
+        };
         std::thread::scope(|threads| {
             if let Some(counter_dir) = counter_dir {
                 let (scope, shared) = (&scope, &shared);
                 threads.spawn(move || walk::count(counter_dir, scope, shared));
             }
             let walker = {
-                let (scope, shared, out) = (&scope, &shared, out_tx.clone());
-                threads.spawn(move || walk::walk(dir, scope, shared, &job_tx, &out))
+                let (scope, context, shared, out) = (&scope, &context, &shared, out_tx.clone());
+                threads.spawn(move || {
+                    let known = context
+                        .has_previous_files
+                        .then(|| {
+                            known::Known::open(&context.database, &context.root_id, context.budget)
+                        })
+                        .flatten();
+                    walk::walk(dir, scope, known.as_ref(), shared, &job_tx, &out)
+                })
             };
             let workers: Vec<_> = (0..readers)
                 .map(|slot| {
@@ -396,9 +403,9 @@ impl Scan<'_> {
             // Joined explicitly so a reader crash is an ordinary, recoverable scan error.
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
             written?;
-            let walk::Walked { unread, kernel } = walked?;
-            for folder in kernel {
-                unwanted::queue(self.db, &self.root.id, &folder)?;
+            let walked = walked?;
+            for folder in &walked.kernel {
+                unwanted::queue(self.db, &self.root.id, folder)?;
             }
             if !readers_ok {
                 return Err(IndexError(
@@ -408,27 +415,27 @@ impl Scan<'_> {
             }
             self.publish(&shared, None, true);
             if self.observer.cancelled() {
-                return Ok(Completion::Incomplete);
+                return Ok(None);
             }
-            // Only a walk that reached its end may retire unseen files.
-            if unread == 0 && shared.walk_done.load(Relaxed) {
-                Ok(Completion::Complete)
-            } else {
-                // A partial walk cannot prove a previously indexed path is gone.
-                // Keep the aggregate guidance out of the persisted failure rows:
-                // each affected location has already been counted and reported.
+            if !shared.walk_done.load(Relaxed) {
                 issue(
                     self.root,
-                    &if unread > 0 {
-                        format!(
-                            "Scan incomplete: {unread} folders or entries could not be read. Accessible files were updated. Older entries were kept because this scan cannot confirm which files are missing. Check the scan report, fix access, then refresh to retry."
-                        )
-                    } else {
-                        "Scan stopped before checking every folder. Files already read were saved and older entries were kept. Refresh to finish.".into()
-                    },
+                    "Scan stopped before checking every folder. Files already read were saved and older entries were kept. Refresh to finish.",
                 );
-                Ok(Completion::Incomplete)
+                return Ok(None);
             }
+            // Each affected location has already been counted and reported, so this
+            // guidance stays out of the saved failure rows.
+            let unread = walked.unread.len();
+            if unread > 0 {
+                issue(
+                    self.root,
+                    &format!(
+                        "Scan incomplete: {unread} folders or entries could not be read. What was read from them before is kept, because this scan cannot tell which of their files are missing. Everything else is up to date. Check the scan report, fix access, then refresh to retry."
+                    ),
+                );
+            }
+            Ok(Some(walked))
         })
     }
 
@@ -456,10 +463,12 @@ impl Scan<'_> {
                     self.stream(job, shared)?;
                     false
                 }
+                Ok(Outcome::Unchanged(files)) => {
+                    self.unchanged(&files)?;
+                    false
+                }
                 Ok(outcome) => {
-                    if let Outcome::Read(read) = &outcome
-                        && read.previous.is_none()
-                    {
+                    if let Outcome::Read(read) = &outcome {
                         batch_bytes = batch_bytes.saturating_add(read.metadata.len());
                     }
                     batch.push(outcome);
@@ -534,6 +543,7 @@ impl Scan<'_> {
             notices,
             generation,
             activity,
+            seen,
             ..
         } = self;
         let writer = Writer {
@@ -551,14 +561,10 @@ impl Scan<'_> {
                     Outcome::Notice { path, .. } | Outcome::Metadata { path, .. } => path,
                     Outcome::Read(read) => &read.path,
                     Outcome::Stream(job) => &job.path,
+                    Outcome::Unchanged(_) => continue,
                 };
-                let phase = if matches!(&outcome, Outcome::Read(read) if read.previous.is_some()) {
-                    ScanPhase::Checking
-                } else {
-                    ScanPhase::Saving
-                };
-                let _work = self.observer.working(0, phase, Some(path));
-                writer.apply(&tx, root, notices, outcome)?;
+                let _work = self.observer.working(0, ScanPhase::Saving, Some(path));
+                writer.apply(&tx, root, notices, seen, outcome)?;
             }
             let _commit = self.observer.working(0, ScanPhase::Saving, None);
             tx.commit().map_err(|e| db_error(&e))
@@ -569,6 +575,29 @@ impl Scan<'_> {
             root.issues.truncate(issues);
             notices.truncate(pending);
             return Err(error);
+        }
+        if self.notices.len() >= 64 {
+            self.flush_notices()?;
+        }
+        Ok(())
+    }
+
+    /// Counts files that need nothing saved.
+    fn unchanged(&mut self, files: &[known::Unchanged]) -> Result<(), IndexError> {
+        let last = files.last().map(|file| file.path.as_str());
+        let _work = self.observer.working(0, ScanPhase::Checking, last);
+        for file in files {
+            self.seen.insert(file.row);
+            let (root, notices, note) = (&mut *self.root, &mut self.notices, file.note.as_deref());
+            if file.state == ExtractionState::Failed {
+                root.progress.failed += 1;
+                let note = note.unwrap_or_default();
+                note_of_file(root, notices, NoticeKind::Failed, &file.path, note);
+            } else {
+                root.progress.reused += 1;
+                extraction_notice(root, notices, &file.path, file.state, note);
+            }
+            settle(root, &file.path, file.media_type.as_deref());
         }
         if self.notices.len() >= 64 {
             self.flush_notices()?;
@@ -608,6 +637,7 @@ impl Scan<'_> {
                 &metadata,
                 ExtractionState::Failed,
                 &error.to_string(),
+                &mut self.seen,
             )?;
             tx.commit().map_err(|e| db_error(&e))?;
         }
@@ -638,7 +668,8 @@ impl Scan<'_> {
             );
             let writer = Writer::of(self);
             let tx = writing(self.db)?;
-            writer.metadata_only(&tx, path, before, ExtractionState::MetadataOnly, &note)?;
+            let state = ExtractionState::MetadataOnly;
+            writer.metadata_only(&tx, path, before, state, &note, &mut self.seen)?;
             tx.commit().map_err(|e| db_error(&e))?;
             self.root.progress.skipped += 1;
             self.notice(NoticeKind::Unreadable, path, &note)?;
@@ -670,7 +701,6 @@ impl Scan<'_> {
             path: path.to_owned(),
             metadata: before.clone(),
             content_hash: digest(&bytes),
-            previous: None,
             prepared: Some(prepare(path, name, &bytes, budget, Some(self.observer))?),
             bytes: None,
             _reservation: None,
@@ -725,6 +755,7 @@ impl<'a> Writer<'a> {
         tx: &Connection,
         root: &mut IndexedRoot,
         notices: &mut Vec<super::report::PendingNotice>,
+        seen: &mut known::Seen,
         outcome: Outcome,
     ) -> Result<(), IndexError> {
         match outcome {
@@ -744,10 +775,14 @@ impl<'a> Writer<'a> {
                 note: detail,
                 notice,
                 tally,
+                undecoded,
             } => {
                 count(root, tally);
                 note_of_file(root, notices, notice, &path, &detail);
-                self.metadata_only(tx, &path, &metadata, state, &detail)?;
+                let id = self.metadata_only(tx, &path, &metadata, state, &detail, seen)?;
+                if undecoded {
+                    known::remember_undecoded(tx, &id, root.scan_options.documents)?;
+                }
                 settle(root, &path, None);
             }
             Outcome::Read(read) => {
@@ -775,16 +810,20 @@ impl<'a> Writer<'a> {
                             &metadata,
                             ExtractionState::Failed,
                             &error.0,
+                            seen,
                         )?;
                         settle(root, &path, None);
                     }
                 }
             }
-            Outcome::Stream(_) => unreachable!("streams are handled outside batches"),
+            Outcome::Stream(_) | Outcome::Unchanged(_) => {
+                unreachable!("streams and unchanged files are handled outside batches")
+            }
         }
         Ok(())
     }
 
+    /// Returns the file's id.
     fn metadata_only(
         &self,
         tx: &Connection,
@@ -792,7 +831,8 @@ impl<'a> Writer<'a> {
         metadata: &Metadata,
         state: ExtractionState,
         note: &str,
-    ) -> Result<(), IndexError> {
+        seen: &mut known::Seen,
+    ) -> Result<String, IndexError> {
         let physical = identity(metadata);
         let shortened = crate::notes::shortened(note);
         let note = shortened.as_deref().unwrap_or(note);
@@ -804,50 +844,20 @@ impl<'a> Writer<'a> {
             path,
             &physical,
         )?;
-        CatalogFile {
+        let file = CatalogFile {
             id: &id,
             path,
             identity: &physical,
             metadata,
+        };
+        // Such a file is looked at in every scan. Usually it is as it was.
+        if let Some(row) = file.saved_as(tx, state, note)? {
+            seen.insert(row);
+            return Ok(id);
         }
-        .save(tx, &self.root_id, self.generation, None, state, Some(note))?;
-        super::history::observe(tx, &id, self.activity)
-    }
-
-    /// A rename in this batch can move a row after the reader checked it.
-    /// Confirm the exact identity and version under the writer's transaction.
-    fn confirm_version(
-        &self,
-        tx: &Connection,
-        previous: &KnownVersion,
-        path: &str,
-        physical: &str,
-    ) -> Result<Option<(ExtractionState, Option<String>)>, IndexError> {
-        let mut update = tx.prepare_cached(
-            "UPDATE index_files SET generation=?1, observed=?2
-             WHERE id=?3 AND root_id=?4 AND path=?5 AND identity=?6 AND current_version=?7 AND available=1
-             RETURNING extraction,coalesce(detail,(SELECT note FROM index_versions WHERE id=current_version))"
-        ).map_err(|e| db_error(&e))?;
-        update
-            .query_row(
-                params![
-                    self.generation,
-                    i64::try_from(now()).expect("Unix time fits i64"),
-                    previous.file_id,
-                    self.root_id,
-                    path,
-                    physical,
-                    previous.version
-                ],
-                |row| {
-                    Ok((
-                        super::catalogue::extraction_state(&row.get::<_, String>(0)?)?,
-                        row.get(1)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| db_error(&e))
+        file.save(tx, &self.root_id, self.generation, None, state, Some(note))?;
+        super::history::observe(tx, &id, self.activity)?;
+        Ok(id)
     }
 
     /// Save a read file; returns its media type for classification. The writer's view
@@ -865,21 +875,12 @@ impl<'a> Writer<'a> {
             path,
             metadata: before,
             content_hash,
-            previous,
             prepared,
             bytes,
             _reservation,
         } = read;
         let budget = root.scan_options.documents;
         let physical = identity(&before);
-        if let Some(previous) = previous
-            && let Some((state, detail)) = self.confirm_version(tx, &previous, &path, &physical)?
-        {
-            super::history::observe(tx, &previous.file_id, self.activity)?;
-            extraction_notice(root, notices, &path, state, detail.as_deref());
-            root.progress.reused += 1;
-            return Ok(Some(previous.mime));
-        }
         let file_id = file_id(
             tx,
             &self.root_id,
@@ -1188,7 +1189,55 @@ struct CatalogFile<'a> {
     metadata: &'a Metadata,
 }
 
+/// Whole seconds, as saved.
+fn seconds(time: std::io::Result<cap_std::time::SystemTime>) -> Option<i64> {
+    time.ok()
+        .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
+}
+
+fn state_key(state: ExtractionState) -> &'static str {
+    match state {
+        ExtractionState::Text => "text",
+        ExtractionState::PartialText => "partial_text",
+        ExtractionState::MetadataOnly => "metadata_only",
+        ExtractionState::Failed => "failed",
+    }
+}
+
 impl CatalogFile<'_> {
+    /// The row of this file when it already says exactly this, without a version.
+    fn saved_as(
+        &self,
+        db: &Connection,
+        state: ExtractionState,
+        note: &str,
+    ) -> Result<Option<i64>, IndexError> {
+        db.prepare_cached(
+            "SELECT rowid FROM index_files WHERE id=?1 AND path=?2 AND identity=?3 AND available=1
+             AND current_version IS NULL AND byte_size IS ?4 AND modified IS ?5 AND created IS ?6
+             AND extraction=?7 AND detail=?8",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_row(
+                    params![
+                        self.id,
+                        self.path,
+                        self.identity,
+                        i64::try_from(self.metadata.len()).ok(),
+                        seconds(self.metadata.modified()),
+                        seconds(self.metadata.created()),
+                        state_key(state),
+                        note,
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()
+        })
+        .map_err(|e| db_error(&e))
+    }
+
     /// Insert the complete catalogue row before storing a new version. Both
     /// the initial entry and an update maintain the secondary indexes once.
     /// A file with a version has that version's note; `note` is for one without.
@@ -1203,17 +1252,6 @@ impl CatalogFile<'_> {
     ) -> Result<(), IndexError> {
         let (name, directory, extension) = super::catalogue::path_parts(self.path);
         let metadata = self.metadata;
-        let timestamp = |time: std::io::Result<cap_std::time::SystemTime>| {
-            time.ok()
-                .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|duration| i64::try_from(duration.as_secs()).ok())
-        };
-        let state = match state {
-            ExtractionState::Text => "text",
-            ExtractionState::PartialText => "partial_text",
-            ExtractionState::MetadataOnly => "metadata_only",
-            ExtractionState::Failed => "failed",
-        };
         db.execute_cached(
             "INSERT INTO index_files(
                 id,root_id,path,identity,current_version,generation,available,filename,directory,
@@ -1237,13 +1275,16 @@ impl CatalogFile<'_> {
                 extension,
                 i64::try_from(metadata.len()).ok(),
                 i64::try_from(now()).expect("Unix time fits i64"),
-                timestamp(metadata.modified()),
-                timestamp(metadata.created()),
-                state,
+                seconds(metadata.modified()),
+                seconds(metadata.created()),
+                state_key(state),
                 note,
             ],
         )
         .map_err(|e| db_error(&e))?;
+        // Whatever was tried with its former contents says nothing about these.
+        db.execute_cached("DELETE FROM index_undecoded WHERE file_id=?1", [self.id])
+            .map_err(|e| db_error(&e))?;
         Ok(())
     }
 }

@@ -1,6 +1,7 @@
-//! Stage 1: a single capability-safe walk that only *finds* work. It opens each regular
-//! file (no symlink following) and hands the handle to the readers, so the expensive part
-//! — reading, hashing, extracting — runs in parallel while the walk keeps counting.
+//! Stage 1: a single capability-safe walk that only *finds* work. A file whose listing
+//! agrees with what is saved goes straight to the writer. The walk opens each other
+//! regular file (no symlink following) and hands the handle to the readers, so the
+//! expensive part — reading, hashing, extracting — runs in parallel while the walk goes on.
 //!
 //! One walker is deliberate: directory iteration is cheap next to extraction, an explicit
 //! stack keeps only the current branch's handles open, and every path stays relative to a
@@ -11,11 +12,15 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::SyncSender;
 
 use cap_fs_ext::{DirExt as _, FollowSymlinks, OpenOptionsFollowExt as _, OpenOptionsSyncExt as _};
-use cap_std::fs::{Dir, OpenOptions, ReadDir};
+use cap_std::fs::{Dir, Metadata, OpenOptions, ReadDir};
 use sovra_core::file_index::{ExtractionState, NoticeKind, ScanOptions};
 
 use super::super::mounts::{Device, LeftOut, Mounts};
+use super::known::{self, Known, Unchanged};
 use super::{Job, Outcome, Shared, Tally};
+
+/// Unchanged files told to the writer at once.
+const UNCHANGED: usize = 64;
 
 /// What belongs to one listed folder, shared by the walk and the count so both agree.
 pub(super) struct Scope {
@@ -31,17 +36,27 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct Walked {
     /// Folders or entries that could not be read; any at all makes the scan incomplete.
-    pub unread: u64,
+    /// The empty path is the listed folder itself.
+    pub unread: Vec<String>,
     /// Kernel folders that were left out.
     pub kernel: Vec<String>,
+    /// Folders where the walk went on to another disk.
+    pub disks: Vec<String>,
+}
+
+/// A place inside the listed folder, written as saved paths are.
+fn place(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 const CLEARED: &str = " An earlier version did store files from here. They are deleted for good. If an online helper searched this folder, change the passwords and keys your programs use.";
 
-/// Walk `dir`, sending files to `jobs` and walk-level notices to `out`.
+/// Walk `dir`, sending changed files to `jobs`, and the rest and walk-level notices to `out`.
 pub(super) fn walk(
     dir: Dir,
     scope: &Scope,
+    known: Option<&Known<'_>>,
     shared: &Shared<'_>,
     jobs: &SyncSender<Job>,
     out: &SyncSender<Outcome>,
@@ -71,8 +86,9 @@ pub(super) fn walk(
     let Ok(entries) = dir.entries().inspect_err(|e| {
         traversal(Path::new(""), e);
     }) else {
+        shared.walk_done.store(true, Relaxed);
         return Walked {
-            unread: 1,
+            unread: vec![String::new()],
             ..Walked::default()
         };
     };
@@ -80,6 +96,7 @@ pub(super) fn walk(
     // capability; only the current branch has open handles.
     let mut stack = vec![(entries, dir, PathBuf::new(), scope.mounts.listed())];
     let mut walked = Walked::default();
+    let mut unchanged = Vec::with_capacity(UNCHANGED);
     while let Some((entries, dir, relative, device)) = stack.last_mut() {
         if shared.stopped() {
             return walked;
@@ -92,7 +109,7 @@ pub(super) fn walk(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                walked.unread += 1;
+                walked.unread.push(place(relative));
                 if !traversal(relative, &error) {
                     return walked;
                 }
@@ -130,7 +147,7 @@ pub(super) fn walk(
         let metadata = match dir.symlink_metadata(name) {
             Ok(metadata) => metadata,
             Err(error) => {
-                walked.unread += 1;
+                walked.unread.push(place(&path));
                 if !traversal(&path, &error) {
                     return walked;
                 }
@@ -148,14 +165,15 @@ pub(super) fn walk(
             // Every component is opened relative to a held capability and rejects
             // symlinks, including a link swapped in during traversal.
             match enter(dir, name, *device, scope) {
-                Ok(Ok((entries, child, device))) => {
-                    stack.push((entries, child, path, device));
+                Ok(Ok((entries, child, here))) => {
+                    if here != *device {
+                        walked.disks.push(place(&path));
+                    }
+                    stack.push((entries, child, path, here));
                     true
                 }
                 Ok(Err(left_out)) => {
-                    let path = path
-                        .to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    let path = place(&path);
                     let mut reason = left_out.reason().to_owned();
                     if left_out == LeftOut::Kernel {
                         if scope.cleared.contains(&path) {
@@ -166,7 +184,7 @@ pub(super) fn walk(
                     notice(NoticeKind::Skipped, &path, &reason, Tally::Skipped)
                 }
                 Err(error) => {
-                    walked.unread += 1;
+                    walked.unread.push(place(&path));
                     traversal(&path, &error)
                 }
             }
@@ -176,40 +194,16 @@ pub(super) fn walk(
             };
             let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
             shared.discovered.fetch_add(1, Relaxed);
-            let mut open = OpenOptions::new();
-            open.read(true).follow(FollowSymlinks::No).nonblock(true);
-            let job = dir
-                .open_with(name, &open)
-                .and_then(|file| file.metadata().map(|before| (file, before)));
-            match job {
-                Ok((file, before)) if before.is_file() => jobs
-                    .send(Job {
-                        file,
-                        name: name.to_owned(),
-                        path: relative,
-                        metadata: before,
-                    })
-                    .is_ok(),
-                Ok(_) => out
-                    .send(Outcome::Metadata {
-                        path: relative,
-                        metadata,
-                        state: ExtractionState::Failed,
-                        note: "Only regular files can be indexed.".into(),
-                        notice: NoticeKind::Failed,
-                        tally: Tally::Failed,
-                    })
-                    .is_ok(),
-                Err(error) => out
-                    .send(Outcome::Metadata {
-                        path: relative,
-                        metadata,
-                        state: ExtractionState::Failed,
-                        note: error.to_string(),
-                        notice: NoticeKind::Failed,
-                        tally: Tally::Failed,
-                    })
-                    .is_ok(),
+            match find(dir, name, relative, &metadata, known) {
+                Found::Unchanged(file) => {
+                    unchanged.push(file);
+                    unchanged.len() < UNCHANGED
+                        || out
+                            .send(Outcome::Unchanged(std::mem::take(&mut unchanged)))
+                            .is_ok()
+                }
+                Found::Read(job) => jobs.send(job).is_ok(),
+                Found::Refused(outcome) => out.send(outcome).is_ok(),
             }
         } else {
             notice(
@@ -223,8 +217,64 @@ pub(super) fn walk(
             return walked;
         }
     }
-    shared.walk_done.store(true, Relaxed);
+    if out.send(Outcome::Unchanged(unchanged)).is_ok() {
+        shared.walk_done.store(true, Relaxed);
+    }
     walked
+}
+
+enum Found {
+    Unchanged(Unchanged),
+    Read(Job),
+    Refused(Outcome),
+}
+
+/// What is to be done about a regular file.
+fn find(
+    dir: &Dir,
+    name: &str,
+    path: String,
+    listed: &Metadata,
+    known: Option<&Known<'_>>,
+) -> Found {
+    let compared = known::surely_readable(listed);
+    if compared && let Some(file) = known.and_then(|known| known.unchanged(&path, listed)) {
+        return Found::Unchanged(file);
+    }
+    let mut open = OpenOptions::new();
+    open.read(true).follow(FollowSymlinks::No).nonblock(true);
+    let refused = |path, note| {
+        Found::Refused(Outcome::Metadata {
+            path,
+            metadata: listed.clone(),
+            state: ExtractionState::Failed,
+            note,
+            notice: NoticeKind::Failed,
+            tally: Tally::Failed,
+            undecoded: false,
+        })
+    };
+    match dir
+        .open_with(name, &open)
+        .and_then(|file| file.metadata().map(|before| (file, before)))
+    {
+        Ok((file, before)) if before.is_file() => {
+            // Not everywhere does the listing tell all that the open file does.
+            if !(compared && known::same(listed, &before))
+                && let Some(file) = known.and_then(|known| known.unchanged(&path, &before))
+            {
+                return Found::Unchanged(file);
+            }
+            Found::Read(Job {
+                file,
+                name: name.to_owned(),
+                path,
+                metadata: before,
+            })
+        }
+        Ok(_) => refused(path, "Only regular files can be indexed.".into()),
+        Err(error) => refused(path, error.to_string()),
+    }
 }
 
 /// Why an entry is left out because of its name or place.

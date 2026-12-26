@@ -1,5 +1,5 @@
 //! Append-only observation lineage; historical reads require a still-granted root.
-//! Missing paths mean absence from a completed eligible walk, not proven deletion.
+//! A missing path was absent when a walk listed its folder. That is not proven deletion.
 
 use super::{db_error, digest, now};
 use crate::index::BatchWrites as _;
