@@ -594,7 +594,9 @@ you haven't opened, choose **New project → Choose a folder…**. Open **Sessio
 or type `/coding-sessions` in Code. Leave your helper running in its original terminal.
 
 Sovra checks about every five seconds for local sessions in your projects,
-including corresponding folders in linked Git worktrees. When you open
+including corresponding folders in linked Git worktrees. It reads a saved session
+again only when its file has changed. A worktree made in a terminal can take up to
+half a minute to appear; the button **Find terminal agents again** looks at once. When you open
 a checkout as a project it takes priority. The overview reads available
 session information locally. Opening a row leaves the original program
 and conversation alone. **Git** links open helpers to their worktrees.

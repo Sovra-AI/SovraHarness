@@ -13,7 +13,8 @@ use {
     sovra_core::code::GitWorktree,
     std::{
         collections::{BTreeMap, BTreeSet},
-        time::Duration,
+        sync::{Mutex, PoisonError},
+        time::{Duration, Instant},
     },
 };
 
@@ -33,6 +34,8 @@ pub(super) async fn scan(
     _claude_dir: Option<&Path>,
     _home: PathBuf,
     _variables: Arc<ConfigVariables>,
+    _trees: &Trees,
+    _fresh: bool,
 ) -> Vec<Agent> {
     Vec::new()
 }
@@ -43,6 +46,8 @@ pub(super) async fn scan(
     claude_dir: Option<&Path>,
     home: PathBuf,
     variables: Arc<ConfigVariables>,
+    known: &Trees,
+    fresh: bool,
 ) -> Vec<Agent> {
     if projects.is_empty() {
         return Vec::new();
@@ -77,7 +82,7 @@ pub(super) async fn scan(
     };
     // Resolve repositories from known projects, never from provider-supplied
     // history paths. Include subfolders at the same location in linked trees.
-    let scopes = scopes(&projects).await;
+    let scopes = scopes(&projects, known, fresh).await;
     let mut live = agents
         .into_iter()
         .filter_map(|a| scopes.attach(a))
@@ -96,6 +101,35 @@ pub(super) async fn scan(
     })
     .await
     .unwrap_or(fallback)
+}
+
+/// Each project's worktrees as Git last listed them. A scan runs every few seconds;
+/// starting Git for every project each time cost far more than the rest of it, and
+/// worktrees come and go a few times a day. Anything the person does asks again.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[derive(Clone, Default)]
+pub(super) struct Trees(Arc<Mutex<BTreeMap<PathBuf, (Instant, Vec<GitWorktree>)>>>);
+
+/// No terminal tools are looked for here, so there are no lists to keep.
+#[cfg(not(any(target_os = "linux", target_os = "macos", test)))]
+#[derive(Clone, Default)]
+pub(super) struct Trees;
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+impl Trees {
+    const KEEP: Duration = Duration::from_secs(30);
+
+    fn get(&self, folder: &Path) -> Option<Vec<GitWorktree>> {
+        let lists = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (listed, trees) = lists.get(folder)?;
+        (listed.elapsed() < Self::KEEP).then(|| trees.clone())
+    }
+
+    fn put(&self, folder: PathBuf, trees: Vec<GitWorktree>) {
+        let mut lists = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lists.retain(|_, (listed, _)| listed.elapsed() < Self::KEEP);
+        lists.insert(folder, (Instant::now(), trees));
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -187,14 +221,21 @@ fn finish(mut agents: Vec<Agent>) -> Vec<Agent> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-async fn scopes(projects: &[(PathBuf, String)]) -> Scopes {
+async fn scopes(projects: &[(PathBuf, String)], known: &Trees, fresh: bool) -> Scopes {
     use super::super::git;
     use futures::{StreamExt as _, stream};
     let mut result = Scopes::default();
     for (folder, name) in projects {
         result.include(folder, name, &[]);
     }
-    let mut queries = stream::iter(projects.to_vec())
+    let mut wanted = Vec::new();
+    for (folder, name) in projects {
+        match known.get(folder).filter(|_| !fresh) {
+            Some(trees) => result.include(folder, name, &trees),
+            None => wanted.push((folder.clone(), name.clone())),
+        }
+    }
+    let mut queries = stream::iter(wanted)
         .map(|(folder, name)| async move {
             let trees = match git::git_env(
                 &folder,
@@ -225,6 +266,7 @@ async fn scopes(projects: &[(PathBuf, String)]) -> Scopes {
         tokio::time::timeout_at(deadline, queries.next()).await
     {
         result.include(&folder, &name, &trees);
+        known.put(folder, trees);
     }
     result
 }
@@ -490,11 +532,15 @@ mod linux {
 
     fn read_agent(pid: u32, config: Option<&Path>) -> Option<Agent> {
         let base = path(pid);
+        let tool = || {
+            fs::read_link(base.join("exe"))
+                .ok()
+                .filter(|exe| runtime(exe) || native(exe).is_some())
+        };
+        // Nearly every process is no tool at all, and one look says so.
+        tool()?;
         let identity = stat(pid)?;
-        let exe = fs::read_link(base.join("exe")).ok()?;
-        if !runtime(&exe) && native(&exe).is_none() {
-            return None;
-        }
+        let exe = tool()?;
         let terminal = fs::read_link(base.join("fd/0")).ok()?;
         if !valid_terminal(&terminal) {
             return None;

@@ -112,7 +112,11 @@ pub struct SurrealStore {
 impl SurrealStore {
     /// Connects, selects the namespace/database and applies the idempotent schema.
     pub async fn open(config: StoreConfig) -> Result<Self, MemoryError> {
-        let db = surrealdb::engine::any::connect(config.address())
+        // The database marks itself alive with a write that waits for the disk, every
+        // three seconds by default, for as long as Sovra is open. It counts as gone
+        // after thirty, so this still leaves room for two that come late.
+        let settings = surrealdb::opt::Config::new().node_membership_refresh_interval(HEARTBEAT);
+        let db = surrealdb::engine::any::connect((config.address(), settings))
             .await
             .map_err(|e| unavailable(&e))?;
         db.use_ns(&config.namespace)
@@ -1491,6 +1495,9 @@ fn backend(error: &surrealdb::Error) -> MemoryError {
 
 /// How often the schema write is retried when another process commits at the same time.
 const SCHEMA_RETRIES: u32 = 3;
+
+/// How often the open database marks itself alive.
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A commit that lost to another writer; the same statements pass when run again.
 fn is_write_conflict(error: &MemoryError) -> bool {

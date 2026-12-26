@@ -56,6 +56,8 @@ pub(super) struct Monitor {
     variables: Arc<ConfigVariables>,
     conversations: conversation::State,
     scan: Option<JoinHandle<()>>,
+    /// Worktree lists shared by one scan after another.
+    trees: discovery::Trees,
     again: bool,
     news: Sender<News>,
     current: Snapshot,
@@ -89,6 +91,7 @@ impl Monitor {
                 claude,
                 conversations: conversation::State::default(),
                 scan: None,
+                trees: discovery::Trees::default(),
                 again: false,
                 news,
                 current: Snapshot::default(),
@@ -232,6 +235,7 @@ impl Actor {
         let variables = monitor.variables.clone();
         let projects = monitor.folders.clone();
         let claude = monitor.claude.clone();
+        let trees = monitor.trees.clone();
         let news = monitor.news.clone();
         #[cfg(target_os = "linux")]
         let config = monitor.hooks.as_ref().map(|h| h.config.clone());
@@ -239,7 +243,7 @@ impl Actor {
             let agents = if projects.is_empty() {
                 Vec::new()
             } else {
-                discovery::scan(&projects, claude.as_deref(), home, variables).await
+                discovery::scan(&projects, claude.as_deref(), home, variables, &trees, again).await
             };
             #[cfg(target_os = "linux")]
             let setup = if let Some(config) = config {

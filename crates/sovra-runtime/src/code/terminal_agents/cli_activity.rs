@@ -2,9 +2,11 @@
 //! A stale or missing record cannot create an approval channel. Only structured
 //! names and a vocabulary of tool categories reach the desktop.
 mod hierarchy;
+mod remembered;
 mod turns;
 use super::google_open::{database, matches_project as in_project};
 use nix::unistd::Uid;
+use remembered::Remembered;
 use rusqlite::Connection;
 use serde::Deserialize;
 use sovra_core::code::{
@@ -17,6 +19,7 @@ use std::{
     io::{Read as _, Seek as _, SeekFrom},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -83,7 +86,10 @@ fn file(path: &Path) -> Option<File> {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
-    let f = file(path)?;
+    file(path).and_then(|f| parse_json(f, limit))
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(f: File, limit: u64) -> Option<T> {
     if f.metadata().ok()?.len() > limit {
         return None;
     }
@@ -163,11 +169,17 @@ struct ClaudeRecord {
 }
 
 fn claude_record(path: &Path, projects: &[String]) -> Option<Agent> {
+    static READ: LazyLock<Remembered<Agent>> = LazyLock::new(Remembered::default);
     let id = path.file_stem()?.to_str()?;
     if !identifier(id) {
         return None;
     }
-    let mut f = file(path)?;
+    // Which projects are open is no part of what the file says.
+    READ.get(path, |f| claude_session(f, id))
+        .filter(|row| in_project(&row.folder, projects))
+}
+
+fn claude_session(mut f: File, id: &str) -> Option<Agent> {
     let mut head = Vec::new();
     f.by_ref().take(32768).read_to_end(&mut head).ok()?;
     let tail = recent_lines(&mut f, 8192)?;
@@ -205,11 +217,7 @@ fn claude_record(path: &Path, projects: &[String]) -> Option<Agent> {
             _ => {}
         }
     }
-    let mut row = session(
-        Provider::Claude,
-        id,
-        folder.filter(|d| in_project(d, projects))?,
-    );
+    let mut row = session(Provider::Claude, id, folder?);
     row.title = title.or(generated);
     row.branch = branch;
     row.summary = action.map(|a| format!("Recent activity · {a}"));
@@ -289,7 +297,7 @@ struct ActiveGrok {
     cwd: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GrokSummary {
     info: GrokInfo,
     head_branch: Option<String>,
@@ -299,7 +307,7 @@ struct GrokSummary {
     parent_session_id: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GrokInfo {
     id: String,
     cwd: String,
@@ -355,6 +363,7 @@ fn grok_status(path: &Path, row: &mut Agent) {
 }
 
 fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agent>) {
+    static SUMMARIES: LazyLock<Remembered<GrokSummary>> = LazyLock::new(Remembered::default);
     let root = base.join("sessions");
     if !owned(&root, true) {
         return;
@@ -400,7 +409,7 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
             if !owned(&path, true) {
                 continue;
             }
-            let Some(summary): Option<GrokSummary> = read_json(&path.join("summary.json"), 32768)
+            let Some(summary) = SUMMARIES.get(&path.join("summary.json"), |f| parse_json(f, 32768))
             else {
                 continue;
             };

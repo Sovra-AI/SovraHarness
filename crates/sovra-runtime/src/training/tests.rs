@@ -27,6 +27,8 @@ struct Engine {
     fail_at: u32,
     failed: Arc<AtomicU32>,
     created: Arc<AtomicU64>,
+    /// How often this computer was looked over.
+    probed: Arc<AtomicU32>,
 }
 
 impl Engine {
@@ -36,6 +38,7 @@ impl Engine {
             fail_at: 0,
             failed: Arc::new(AtomicU32::new(0)),
             created: Arc::new(AtomicU64::new(0)),
+            probed: Arc::new(AtomicU32::new(0)),
         }
     }
 }
@@ -78,6 +81,7 @@ fn hardware() -> HardwareInfo {
 
 impl TrainingEngine for Engine {
     fn hardware(&self) -> HardwareInfo {
+        self.probed.fetch_add(1, Ordering::SeqCst);
         hardware()
     }
 
@@ -488,10 +492,28 @@ async fn invalid_new_run_keeps_the_completed_run_complete() {
 }
 
 #[tokio::test]
+async fn the_graphics_card_is_left_alone_until_the_page_is_opened() {
+    let fixture = tempfile::tempdir().unwrap();
+    let engine = Engine::new(2);
+    let probed = engine.probed.clone();
+    let client = client_with(&fixture.path().join("training"), engine);
+    let started = state(&client, |s| s.phase == TrainingPhase::Ready).await;
+    assert_eq!(started.hardware, None);
+    // Long enough for several looks around while nothing trains.
+    tokio::time::sleep(TICK * 4).await;
+    assert_eq!(probed.load(Ordering::SeqCst), 0);
+    send(&client, TrainingCommand::Load);
+    state(&client, |s| s.hardware.is_some()).await;
+    assert_eq!(probed.load(Ordering::SeqCst), 1);
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn a_finished_run_lands_in_the_library_and_can_be_tried_and_continued() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("training");
     let first = client(root.as_path());
+    send(&first, TrainingCommand::Load);
     let ready = state(&first, |s| s.hardware.is_some()).await;
     assert_eq!(ready.hardware.as_ref().unwrap().cpu, "Test processor");
     start(&first, plan(60));
@@ -655,6 +677,7 @@ async fn a_text_file_is_read_bounded_and_refused_in_plain_words() {
     std::fs::write(&tiny, "too small").unwrap();
 
     let client = client(root.as_path());
+    send(&client, TrainingCommand::Load);
     state(&client, |s| s.hardware.is_some()).await;
     for (path, expected) in [
         (
