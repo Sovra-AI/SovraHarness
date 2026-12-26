@@ -520,7 +520,8 @@ fn render_header(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let total = shell.skills.skills().len();
+    // The same number as **All skills** says before anything is searched for.
+    let total = shell.skills.skills().len() + shell.workflows_on_skills("").len();
     let tip = format!(
         "{total} skills ready to use. In chat, type / to pick one, or /help to come back here."
     );

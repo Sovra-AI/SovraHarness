@@ -664,6 +664,34 @@ fn the_group_and_the_menu_fit_every_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The page says one number of skills, also with workflows on it.
+#[gpui_kit::test]
+fn skills_counts_the_workflows_in_both_places(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);
+    let counts = |cx: &mut TestAppContext| {
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let number = |text: String| -> Option<usize> {
+                text.split(|c: char| !c.is_ascii_digit())
+                    .find(|digits| !digits.is_empty())?
+                    .parse()
+                    .ok()
+            };
+            (
+                number(label(window, "skills-tip")).expect("the tip says how many"),
+                number(label(window, "skill-filter-all")).expect("so does All skills"),
+            )
+        })
+    };
+    show_skills(&desk, cx);
+    let (ready, all) = counts(cx);
+    assert_eq!(ready, all);
+    let two = [("wf-1", "Water the plants"), ("wf-2", "Morning summary")]
+        .map(|(id, title)| shortcut(&model(id, title), id));
+    tell(&desk.events, cx, two.to_vec());
+    assert_eq!(counts(cx), (ready + 2, all + 2));
+}
+
 /// Two workflows are told apart by their titles. So where a line of the menu has no room
 /// for both, the title is there in full and the shortcut goes below it.
 #[gpui_kit::test]
