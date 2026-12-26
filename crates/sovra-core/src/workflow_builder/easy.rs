@@ -460,6 +460,8 @@ impl Work<'_> {
     /// was begun again.
     fn written_again(&self, items: &[Json]) -> Option<Vec<Json>> {
         let there = easy_steps(&self.now, self.on.catalogue);
+        let renamed = under_their_own_names(items, &there);
+        let items = renamed.as_deref().unwrap_or(items);
         let mut left: Vec<&Json> = there.iter().collect();
         let mut found = false;
         let from_the_start = items
@@ -869,6 +871,73 @@ impl Work<'_> {
             .iter()
             .find(|(id, _)| id == step)
             .map(|(_, at)| at.clone())
+    }
+}
+
+/// `items` with the names the steps of `there` have. A small AI that is to write every
+/// step again gives them names of its own, and a step under another name would be one
+/// more. `None` when they do not begin as the workflow does, are fewer than its steps, or
+/// are one alone: then a step like one that is there may be meant once more, and the
+/// person is asked ([`steps_twice`](super::steps_twice)).
+fn under_their_own_names(items: &[Json], there: &[Json]) -> Option<Vec<Json>> {
+    let is_named = |item: &Json, steps: &[Json]| {
+        let id = item.get("id");
+        id.is_some() && steps.iter().any(|step| step.get("id") == id)
+    };
+    // The same but for a name that no step there has.
+    let own_name = |item: &Json, step: &Json| {
+        let mut nameless = opened(item);
+        let new = nameless.as_object_mut()?.remove("id")?;
+        let own = step.get("id")?.as_str()?;
+        (!is_named(item, there) && !is_named(step, items) && is_a_copy(&nameless, step))
+            .then(|| Some((new.as_str()?.to_owned(), own.to_owned())))?
+    };
+    if items.len() < there.len().max(2) || own_name(items.first()?, there.first()?).is_none() {
+        return None;
+    }
+    let mut left: Vec<&Json> = there.iter().collect();
+    let mut names: Vec<(String, String)> = Vec::new();
+    for item in items {
+        let found = left
+            .iter()
+            .enumerate()
+            .find_map(|(at, step)| Some((at, own_name(&with_names(item, &names), step)?)));
+        if let Some((at, name)) = found {
+            left.remove(at);
+            names.push(name);
+        }
+    }
+    Some(items.iter().map(|item| with_names(item, &names)).collect())
+}
+
+/// `written` with each step that has the first name of a pair called by the second,
+/// where it is named and where what it gives is used.
+fn with_names(written: &Json, names: &[(String, String)]) -> Json {
+    match written {
+        Json::Object(parts) => Json::Object(
+            parts
+                .iter()
+                .map(|(part, value)| {
+                    let own = value.as_str().filter(|_| part == "id").and_then(|id| {
+                        let (_, own) = names.iter().find(|(new, _)| new == id)?;
+                        Some(json!(own))
+                    });
+                    let value = own.unwrap_or_else(|| with_names(value, names));
+                    (part.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => items.iter().map(|item| with_names(item, names)).collect(),
+        Json::String(text) => {
+            let mut text = text.clone();
+            for (new, own) in names {
+                for brace in ["{", "{ "] {
+                    text = text.replace(&format!("{brace}{new}."), &format!("{{{own}."));
+                }
+            }
+            Json::String(text)
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) => written.clone(),
     }
 }
 

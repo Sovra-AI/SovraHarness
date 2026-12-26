@@ -1608,7 +1608,7 @@ fn a_finding_put_right_in_another_part_has_a_button_that_opens_it(cx: &mut TestA
     // time a run may take is in another part.
     let long = Step::Wait(WaitStep {
         id: step("long"),
-        wait: WaitFor::Duration { ms: 7_200_000 },
+        wait: WaitFor::Duration { ms: 172_800_000 },
     });
     let stage = Stage::tall(cx, &sample::built(vec![long]), of("long"));
     stage.with(cx, |window, cx| {
@@ -1916,7 +1916,16 @@ fn a_wrong_time_goes_when_the_workflow_starts_another_way(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_wrong_length_of_time_goes_when_the_wait_is_until_a_date(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Dark);
-    let stage = Stage::tall(cx, &sample::family(), of("pause"));
+    // Nothing before it that cannot be put back: a wait until a date may not
+    // follow such a step.
+    let waits = sample::built(vec![
+        sample::say("before", "Starting"),
+        Step::Wait(WaitStep {
+            id: step("pause"),
+            wait: WaitFor::Duration { ms: 600_000 },
+        }),
+    ]);
+    let stage = Stage::tall(cx, &waits, of("pause"));
     let (length, until) = (
         "workflow-step-wait-kind-for",
         "workflow-step-wait-kind-until",
@@ -1955,16 +1964,16 @@ fn a_wrong_value_goes_when_the_input_is_given_another_way(cx: &mut TestAppContex
 fn a_wrong_value_goes_when_the_if_checks_something_else(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Dark);
     let stage = Stage::tall(cx, &sample::pipeline(), of("check"));
-    let (more, empty) = ("workflow-step-compare-more", "workflow-step-compare-empty");
+    // It looks at a number, and only a number can be compared with that.
+    let (more, one_of) = ("workflow-step-compare-more", "workflow-step-compare-one-of");
     let compared = ("workflow-step-compare-value", "a few");
-    goes_with_its_box(&stage, cx, compared, empty, &[more]);
+    goes_with_its_box(&stage, cx, compared, one_of, &[more]);
 
-    let one_of = "workflow-step-compare-one-of";
     let add = "workflow-step-one-of-add";
     chooses(&stage, cx, one_of);
     chooses(&stage, cx, add);
     let first = ("workflow-step-one-of-0", "a few");
-    goes_with_its_box(&stage, cx, first, empty, &[one_of, add]);
+    goes_with_its_box(&stage, cx, first, more, &[one_of, add]);
     // The value that is taken out takes its wrong words along, and the one
     // that moves into its place is not said to be wrong.
     chooses(&stage, cx, add);

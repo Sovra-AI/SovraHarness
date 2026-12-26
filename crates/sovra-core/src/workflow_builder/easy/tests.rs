@@ -1911,6 +1911,50 @@ fn steps_that_are_written_again_are_the_workflow_as_it_is_to_be() {
     assert_eq!(made.steps, was.steps);
 }
 
+/// Seen with a small AI: asked for one step more, it wrote the whole workflow again with
+/// names of its own, and every step was in it twice.
+#[test]
+fn steps_that_are_written_again_under_other_names_are_still_those_steps() {
+    let was = counts();
+    let mine = json!({ "do": "files.list", "id": "list_mine", "folder": "/home/sam/Invoices" });
+    let paid = json!({ "do": "files.list", "id": "list_paid", "folder": "/home/sam/Paid" });
+    let both = json!({ "do": "notify.show", "id": "both", "title": "Both",
+        "text": "{list_mine.count} and { list_mine.count} and {list_paid.count}" });
+    let made = rewritten(&was, &json!({ "steps": [mine, paid, both] }));
+    assert_eq!(ids(&made), ["list", "list_paid", "both"]);
+    assert_eq!(made.steps[0], was.steps[0]);
+    let Step::Do(both) = &made.steps[2] else {
+        panic!("a notification");
+    };
+    assert_eq!(
+        json!(both.inputs["text"])
+            .to_string()
+            .matches("\"list\"")
+            .count(),
+        2,
+        "what it gives is used under its own name: {both:?}"
+    );
+
+    // Everything as it was but for the names, and one more.
+    let tell = json!({ "do": "notify.show", "id": "say_it", "title": "Invoices",
+        "text": "{list_mine.count}" });
+    let made = rewritten(&was, &json!({ "steps": [mine, paid, tell] }));
+    assert_eq!(ids(&made), ["list", "list_paid", "tell"]);
+    assert_eq!(made.steps[2], was.steps[1]);
+
+    // So they are from a helper that was not told to write all of them.
+    let made = changed(&was, &json!({ "steps": [mine, tell, paid] }));
+    assert_eq!(ids(&made), ["list", "tell", "list_paid"]);
+    let refused = read_on(&was, &json!({ "steps": [mine, paid] })).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("\"list\" once more, which is in the workflow already"),
+        "{refused:?}"
+    );
+    // One step alone says nothing about the others.
+    let made = rewritten(&was, &json!({ "steps": [mine] }));
+    assert_eq!(ids(&made), ["list", "tell", "list_mine"]);
+}
+
 /// "What is left out is taken out" is said where a change is asked for, and it
 /// holds for a call about the steps. A call for something else that copies half of them is
 /// asked what it means.

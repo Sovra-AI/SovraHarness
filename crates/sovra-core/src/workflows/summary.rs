@@ -1181,8 +1181,9 @@ mod tests {
                     expires_after_ms: 3_600_000,
                 },
             })];
+            // The first line says when it starts.
             sentences(&definition, &catalogue(), &LocalZone::utc())
-                .remove(0)
+                .remove(1)
                 .text
         };
         assert_eq!(

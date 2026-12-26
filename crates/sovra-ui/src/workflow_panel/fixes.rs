@@ -335,6 +335,7 @@ mod tests {
 
     fn workflow(steps: Vec<Step>) -> (Definition, Report) {
         let mut definition = Definition::draft(WorkflowId::from("w"), "Mine");
+        definition.limits.run_time_ms = 3_600_000;
         definition.steps = steps;
         let report = check(&definition, &builtin_actions());
         (definition, report)

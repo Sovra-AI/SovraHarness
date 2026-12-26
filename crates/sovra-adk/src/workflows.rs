@@ -476,10 +476,20 @@ fn to_compare(compare: &ComparePlan) -> String {
     words
 }
 
+/// After a call that wrote every step again and left some out.
+const TOOK_OUT: &str = "The change is made. The steps under quoted.taken_out were not in \
+     \"steps\", so they are gone. If the person did not ask to take them out, put them back now \
+     with one more call of workflow_edit that has every step in \"steps\". Then tell";
+
 /// What comes after a change that was made. The workflow is done when nothing
 /// in it is wrong, and then the person is told and the reply ends: a model that
 /// is not told so changes it once more.
-fn applied_next(view: &WorkflowView, newly: bool, compare: Option<&ComparePlan>) -> String {
+fn applied_next(
+    view: &WorkflowView,
+    newly: bool,
+    compare: Option<&ComparePlan>,
+    took_out: bool,
+) -> String {
     if view.report.needs_mending() {
         return "The change is made. Something in the workflow still has to be put right: see \
                 what is under quoted.findings, and do that with one more call."
@@ -490,10 +500,11 @@ fn applied_next(view: &WorkflowView, newly: bool, compare: Option<&ComparePlan>)
         .findings
         .iter()
         .any(|finding| finding.kind == FindingKind::Blank);
-    let mut next = compare.map_or_else(
-        || "The change is made. Tell".to_owned(),
-        |compare| format!("{} When everything is there, tell", to_compare(compare)),
-    );
+    let mut next = match compare {
+        Some(compare) => format!("{} When everything is there, tell", to_compare(compare)),
+        None if took_out => TOOK_OUT.to_owned(),
+        None => "The change is made. Tell".to_owned(),
+    };
     next.push_str(" the person in one or two short sentences what the workflow does now");
     if newly {
         next.push_str(", with what it is newly let do as newly_lets_it says it");
@@ -538,12 +549,18 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             view,
             widened,
             compare,
+            taken_out,
         } => {
             let newly: Vec<&str> = widened
                 .iter()
                 .map(|widening| widening.words.as_str())
                 .collect();
-            let next = applied_next(&view, !newly.is_empty(), compare.as_ref());
+            let next = applied_next(
+                &view,
+                !newly.is_empty(),
+                compare.as_ref(),
+                !taken_out.is_empty(),
+            );
             let mut told = with_reading(
                 "applied",
                 reading(&view, None, ask),
@@ -551,6 +568,9 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             );
             if let Some(compare) = compare {
                 told["quoted"]["plan"] = json!(compare.lines);
+            }
+            if !taken_out.is_empty() {
+                told["quoted"]["taken_out"] = json!(taken_out);
             }
             told
         }

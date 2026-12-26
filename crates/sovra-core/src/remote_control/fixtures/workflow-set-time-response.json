@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "40e8563a2bdd053b",
+  "view": "970ec5ea6ddcc2e5",
   "workflow": {
     "can_do": {
       "asks": [
@@ -22,12 +22,12 @@
     "description": {
       "quoted": "Files each invoice once it is paid"
     },
-    "hash": "5fc2c8851b79195b8b28713b3ac01b782ed75a9b35f9f3f0eda72195eb95bc89",
+    "hash": "f25108cfe0a62b802e2716527bfdb8d2874527a5c881969d4dda492ea07689d6",
     "helper_built": false,
     "id": "art-1765350000000-4",
     "in_use": {
       "at_ms": 1765350000000,
-      "hash": "5fc2c8851b79195b8b28713b3ac01b782ed75a9b35f9f3f0eda72195eb95bc89",
+      "hash": "f25108cfe0a62b802e2716527bfdb8d2874527a5c881969d4dda492ea07689d6",
       "lines": null,
       "not_read": null,
       "words": "You turned it on, from \"Sam's phone\"."

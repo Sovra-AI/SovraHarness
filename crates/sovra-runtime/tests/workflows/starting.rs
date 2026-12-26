@@ -264,6 +264,7 @@ async fn a_restart_gives_a_run_that_had_not_begun_its_turn_when_nothing_else_is_
 async fn a_run_that_waits_its_turn_past_its_own_time_ends_without_starting() {
     let mut definition = workflow("line", vec![tell("tell")]);
     definition.limits.overlap = Overlap::Queue;
+    definition.limits.run_time_ms = 60 * 60_000;
     let rig = Rig::with(definition);
     // The first run's step fails every try, so it waits for a person, for
     // as long as that takes.

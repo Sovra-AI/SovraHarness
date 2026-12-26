@@ -48,12 +48,14 @@ use sovra_core::workflow_builder::{
     ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
     MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
     PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
-    easy_step_schema, edits_asked, guide, is_only_words, place_faults,
+    easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
-use sovra_core::workflows::{ActionCatalogue, WorkflowId, pickable_actions};
-use sovra_core::{ConversationContext, Event};
+use sovra_core::workflows::{
+    ActionCatalogue, Edit, StepId, WorkflowId, apply_edits, pickable_actions, sentences,
+};
+use sovra_core::{ConversationContext, Event, LocalZone};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -90,6 +92,8 @@ struct Shared {
     count: AtomicU64,
     /// Where each chat stands on the way to a new workflow.
     plans: Mutex<BTreeMap<String, Planning>>,
+    /// The chats whose helper was sent to ask whether a step is to be there twice.
+    twice: Mutex<BTreeMap<String, AskTwice>>,
     /// Drafts that are being made. They end by themselves, and
     /// [`ChatBuilders::stop`] waits for them.
     making: Mutex<JoinSet<()>>,
@@ -100,7 +104,24 @@ struct Shared {
     handle: Handle,
 }
 
+/// Steps the helper wanted to add although the workflow has them. It may once
+/// the person has written again: the reply to their very next message, and no
+/// later one.
+struct AskTwice {
+    workflow: WorkflowId,
+    /// The steps that are there and would be there twice.
+    steps: Vec<StepId>,
+    /// The turn it was sent to ask in.
+    asked_in: u64,
+    /// The turn after that.
+    answered_in: Option<u64>,
+}
+
 impl Shared {
+    fn twice(&self) -> MutexGuard<'_, BTreeMap<String, AskTwice>> {
+        self.twice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn making(&self) -> MutexGuard<'_, JoinSet<()>> {
         self.making.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -300,6 +321,7 @@ impl ChatBuilders {
                 events,
                 count: AtomicU64::new(0),
                 plans: Mutex::new(BTreeMap::new()),
+                twice: Mutex::new(BTreeMap::new()),
                 making: Mutex::new(JoinSet::new()),
                 telling: tokio::sync::Mutex::new(()),
                 handle: handle.clone(),
@@ -615,6 +637,7 @@ impl WorkflowTurn {
         if self.builder.turn.goes_on {
             self.builder.worked_on(true).await;
         }
+        self.builder.heard_from_the_person();
         writing
     }
 
@@ -896,11 +919,12 @@ impl ChatPort {
         let desk = &self.shared.desk;
         // The list of actions the desk will decide this change with.
         let catalogue = desk.catalogue();
+        let zone = crate::local_zone().unwrap_or_else(LocalZone::utc);
         let on = On {
             workflow: &view.definition,
             catalogue: &catalogue,
             now: crate::now(),
-            zone: &crate::local_zone().unwrap_or_else(sovra_core::LocalZone::utc),
+            zone: &zone,
             // As the words of this turn say it (`TurnFacts::words`).
             steps_are_all: self.turn.about_it
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
@@ -912,7 +936,10 @@ impl ChatPort {
         if let Err(refused) = place_faults(&view.definition, &edits, &catalogue) {
             return BuilderAnswer::Refused(refused);
         }
-        let workflow = view.id;
+        if let Some(refused) = self.is_there_already(&view, &edits, &catalogue, &zone) {
+            return BuilderAnswer::Refused(refused);
+        }
+        let workflow = view.id.clone();
         let answer = desk
             .ask(HelperRequest::ApplyEdits {
                 id: workflow.clone(),
@@ -933,10 +960,94 @@ impl ChatPort {
             }
         }
         let mut told = self.shared.in_words(answer);
-        if let BuilderAnswer::Applied { view, compare, .. } = &mut told {
-            *compare = self.to_compare(view, &catalogue);
+        if let BuilderAnswer::Applied {
+            view: now,
+            compare,
+            taken_out,
+            ..
+        } = &mut told
+        {
+            *compare = self.to_compare(now, &catalogue);
+            if on.steps_are_all {
+                *taken_out = sentences(&view.definition, &catalogue, on.zone)
+                    .into_iter()
+                    .filter(|line| {
+                        let step = line.step.as_ref();
+                        step.is_some_and(|step| now.definition.find(step).is_none())
+                    })
+                    .map(|line| line.to_string())
+                    .collect();
+            }
         }
         told
+    }
+
+    /// A reply to a message of the person begins, so what the helper was to ask them
+    /// before can have been asked.
+    fn heard_from_the_person(&self) {
+        let now = self.turn.number;
+        let mut twice = self.shared.twice();
+        let Some(asked) = twice.get_mut(&self.session) else {
+            return;
+        };
+        match asked.answered_in {
+            None if asked.asked_in < now => asked.answered_in = Some(now),
+            Some(before) if before < now => {
+                twice.remove(&self.session);
+            }
+            None | Some(_) => {}
+        }
+    }
+
+    /// Why a change is not made that puts a step into the workflow once more, unless
+    /// the person has written since the helper was sent to ask them about it.
+    fn is_there_already(
+        &self,
+        view: &WorkflowView,
+        edits: &[Edit],
+        catalogue: &ActionCatalogue,
+        zone: &LocalZone,
+    ) -> Option<Refused> {
+        let working = &view.definition;
+        // What the desk refuses it refuses in its own words.
+        let applied = apply_edits(working, edits, catalogue).ok()?;
+        let found = steps_twice(working, &applied.definition);
+        if found.is_empty() {
+            return None;
+        }
+        let steps: Vec<StepId> = found.iter().map(|twice| twice.like.clone()).collect();
+        let mut asked = self.shared.twice();
+        let may = asked.get(&self.session).is_some_and(|asked| {
+            asked.workflow == view.id
+                && asked.answered_in == Some(self.turn.number)
+                && steps.iter().all(|step| asked.steps.contains(step))
+        });
+        if may {
+            return None;
+        }
+        // As many chats as there are plans kept, the oldest goes.
+        if asked.len() >= MAX_PLANS_KEPT
+            && !asked.contains_key(&self.session)
+            && let Some(oldest) = asked
+                .iter()
+                .min_by_key(|(_, asked)| asked.asked_in)
+                .map(|(session, _)| session.clone())
+        {
+            asked.remove(&oldest);
+        }
+        asked.insert(
+            self.session.clone(),
+            AskTwice {
+                workflow: view.id.clone(),
+                steps,
+                asked_in: self.turn.number,
+                answered_in: None,
+            },
+        );
+        Some(Refused::for_twice(
+            &found,
+            &sentences(working, catalogue, zone),
+        ))
     }
 
     /// The plan this turn builds, when the workflow may not do all of it yet and the

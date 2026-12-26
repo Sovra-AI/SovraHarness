@@ -2676,7 +2676,8 @@ mod tests {
             "two boxes with one name",
             definition,
             FindingKind::Question,
-            "Step 1 has two boxes with the same name (\"amount\").",
+            "Step 1 has two boxes with the same name (\"amount\"). Change the words beside one of \
+             them, and Sovra names it again.",
         );
 
         let mut definition = asked_first("notify.show");

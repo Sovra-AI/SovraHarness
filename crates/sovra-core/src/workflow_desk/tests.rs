@@ -1,7 +1,7 @@
 use super::*;
 use crate::workflows::{
-    ActionName, DoStep, EndedEarly, FindingKind, Input, Limits, Place, SequenceRef, Slot, Step,
-    TrialResult, TryEnd, Value, WhyEarly, WideningKind, builtin_actions,
+    ActionName, DoStep, EndedEarly, FindingKind, Input, Limits, Place, SequenceRef, Severity, Slot,
+    Step, TrialResult, TryEnd, Value, WaitFor, WaitStep, WhyEarly, WideningKind, builtin_actions,
 };
 
 // ---------------------------------------------------------------------------
@@ -92,6 +92,40 @@ pub(super) fn view_of(
         &catalogue,
         &zone,
     )
+}
+
+/// Whether a date is over changes with the day, so the check of the workflow
+/// alone cannot say it: the view does, for a window and for a phone.
+#[test]
+fn a_view_says_that_a_date_the_workflow_waits_for_is_over() {
+    let mut definition = says_hello();
+    let waits = |at| {
+        Step::Wait(WaitStep {
+            id: StepId::from("pause"),
+            wait: WaitFor::Until {
+                at: Timestamp(at),
+                at_most_ms: 60_000,
+            },
+        })
+    };
+    let findings = |definition: &Definition| {
+        let versions = [kept(definition, 1)];
+        view_of(definition, &DeskRecord::default(), &versions)
+            .report
+            .findings
+    };
+    // `view_of` looks at the second thousandth of 1970.
+    definition.steps.insert(0, waits(30_000));
+    assert_eq!(findings(&definition), []);
+    definition.steps[0] = waits(1);
+    let found = findings(&definition);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert!(
+        found[0]
+            .message
+            .ends_with("That is over, so a run does not wait there at all.")
+    );
 }
 
 // ---------------------------------------------------------------------------

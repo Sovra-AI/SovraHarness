@@ -28,7 +28,7 @@
       "kind": "decision"
     },
     "asks": null,
-    "content": "4cdc71e601ebc472d7d7d0acce4c8d35a3c7e932448b753911a301a73e922148",
+    "content": "5ec8d7de09c451ee75f82ba58377a0bd1083deaa61ef90d3e07af91aa528699c",
     "expires_at_ms": null,
     "name": {
       "quoted": "File my invoices"
@@ -44,5 +44,5 @@
     "workflow": "art-1765350000000-4",
     "you_may_answer": true
   },
-  "view": "9a2eedbb7132d5ea"
+  "view": "2dd40370c1cae2f8"
 }

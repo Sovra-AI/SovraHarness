@@ -963,6 +963,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             view: seen.clone(),
             widened: Vec::new(),
             compare: None,
+            taken_out: Vec::new(),
         }
     );
     assert_eq!(

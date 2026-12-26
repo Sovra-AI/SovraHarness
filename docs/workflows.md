@@ -643,6 +643,10 @@ Sovra says "This workflow changed while you were reading. Look again." If you
 change the workflow so that a waiting change no longer fits, the change is
 taken away and the pane says why.
 
+Whether a workflow has been on or not, the helper may not add a step that is
+in it already with the same words and settings. It has to ask you in the chat
+first whether you want that done twice.
+
 The helper's other changes are made at once and are shown under **Changes not
 in use yet**. These are new words in a question or a message, another file in
 the same folder, a **Do** step taken out, one more step of a kind the workflow

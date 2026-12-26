@@ -1311,14 +1311,14 @@ mod tests {
         }
     }
 
-    /// Regression: only inputs had labels, so what an action gives back was
-    /// called by the name it is saved with: "the made from step 1".
     #[test]
     fn a_file_that_can_be_chosen_is_a_name_and_the_folder_beside_it() {
+        let mut chosen = Vec::new();
         for action in BuiltinAction::ALL {
             let Some((file, folder)) = action.file_and_folder() else {
                 continue;
             };
+            chosen.push(action);
             let spec = action.spec();
             assert_eq!(
                 spec.inputs[file].rule,
@@ -1327,6 +1327,14 @@ mod tests {
             );
             assert!(spec.inputs[folder].place.is_some(), "{action:?}");
         }
+        assert_eq!(
+            chosen,
+            [
+                BuiltinAction::FilesReadText,
+                BuiltinAction::FilesCopy,
+                BuiltinAction::FilesMove,
+            ]
+        );
     }
 
     #[test]
@@ -1362,6 +1370,8 @@ mod tests {
         );
     }
 
+    /// Regression: only inputs had labels, so what an action gives back was
+    /// called by the name it is saved with: "the made from step 1".
     #[test]
     fn everything_an_action_gives_back_has_a_name_that_reads_well() {
         let mut read = Vec::new();

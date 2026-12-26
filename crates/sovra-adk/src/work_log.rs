@@ -52,7 +52,9 @@ pub(crate) fn harden(builder: LlmAgentBuilder, max_steps: u32) -> LlmAgentBuilde
                     Ok(None)
                 } else {
                     tracing::warn!(tool, "refused a repeated identical tool call");
-                    Err(adk_core::AdkError::tool(REPEATED_CALL_MESSAGE))
+                    // As the answer to the call, so that the model reads it: of an
+                    // error it is told only that a callback failed.
+                    Ok(Some(Content::new("tool").with_text(REPEATED_CALL_MESSAGE)))
                 }
             })
         }))

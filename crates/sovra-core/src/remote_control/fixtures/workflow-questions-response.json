@@ -208,7 +208,7 @@
         "kind": "decision"
       },
       "asks": null,
-      "content": "9f35852c4aa74173485cf0eeba86de44de62dce2f1cfd96bc84e336d4b748a72",
+      "content": "7b6864c8cea781380925ec6cb37fd45727f038adbf024ef1032dd3392cab1d59",
       "expires_at_ms": null,
       "name": {
         "quoted": "File my invoices"
@@ -225,5 +225,5 @@
       "you_may_answer": true
     }
   ],
-  "view": "5cfca51c6232bbae"
+  "view": "7fef91303818f679"
 }

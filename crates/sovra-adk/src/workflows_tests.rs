@@ -196,6 +196,7 @@ impl WorkflowBuilder for FakeBuilder {
                         view: seen(&[say("hello", "Hello")]),
                         widened: Vec::new(),
                         compare: None,
+                        taken_out: Vec::new(),
                     })
             }
         }
@@ -675,6 +676,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             words: "Step 1 can now say something in this workflow's chat.".into(),
         }],
         compare: None,
+        taken_out: Vec::new(),
     });
     let widened = call(
         &builder,
@@ -704,6 +706,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             steps: 1,
             unused: vec![StepId::from("read")],
         }),
+        taken_out: Vec::new(),
     });
     let short = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
     assert_eq!(
@@ -719,6 +722,24 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     ] {
         assert!(next.contains(said), "{said}: {next}");
     }
+
+    // A step that is gone because it was left out: content of a workflow like the rest,
+    // and the way back when nobody asked for that.
+    builder.answer_edits_with(BuilderAnswer::Applied {
+        view: seen(&[say("hello", "Hello")]),
+        widened: Vec::new(),
+        compare: None,
+        taken_out: vec!["2. Wait 5 minutes.".into()],
+    });
+    let fewer = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
+    assert_eq!(fewer["quoted"]["taken_out"], json!(["2. Wait 5 minutes."]));
+    let next = fewer["next"].as_str().unwrap();
+    assert!(
+        next.contains("put them back now with one more call")
+            && next.contains("Then tell the person"),
+        "{next}"
+    );
+    assert!(widened["quoted"].get("taken_out").is_none());
 
     builder.answer_edits_with(BuilderAnswer::WaitingForPerson { view: seen(&[]) });
     let waiting = call(

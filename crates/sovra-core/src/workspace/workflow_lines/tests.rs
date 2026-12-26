@@ -289,6 +289,8 @@ fn it_is_said_where_the_name_was_sent_and_nowhere_else() {
         on_screen(&state),
         [
             "you: Good morning",
+            "sovra: Note: You stopped this before an answer came. Your message is kept. Ask again \
+             if you still need it.",
             "workflow: Started \"Morning summary\". Running."
         ]
     );

@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "93a1fa8b69d1f403",
+  "view": "e946a4cd1428adfe",
   "workflow": {
     "can_do": {
       "asks": [
@@ -22,7 +22,7 @@
     "description": {
       "quoted": "Files each invoice once it is paid"
     },
-    "hash": "21e4247b7398de30d26d668be353273b99ee28cdef1eebca4f80690fac827601",
+    "hash": "2bd0a12c3afcc5d64747b57cef473ddc83217990bba5557495d9329756df38b2",
     "helper_built": false,
     "id": "art-1765350000000-4",
     "in_use": null,

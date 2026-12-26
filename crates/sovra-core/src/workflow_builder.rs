@@ -49,6 +49,7 @@ mod parse;
 mod plan;
 mod reading;
 mod talk;
+mod twice;
 mod watching;
 
 #[cfg(test)]
@@ -71,6 +72,7 @@ pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, is_only_words,
     note_without_a_plan, only_asks, still_planning,
 };
+pub use twice::{Twice, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
     QUIET_AFTER_SECONDS, ToChoose, Watched, chat_now, first_look, to_choose, watching,
@@ -186,6 +188,9 @@ pub enum BuilderAnswer {
         widened: Vec<Widening>,
         /// The plan it was built from, when the workflow may not do all of it yet.
         compare: Option<ComparePlan>,
+        /// The steps that are gone, as sentences, when the helper wrote every step
+        /// again: one it forgot is taken out like one it meant to.
+        taken_out: Vec<String>,
     },
     /// The change lets the workflow do more, so it was not made. It has been
     /// put in front of the person to accept or decline.
@@ -218,6 +223,7 @@ impl BuilderAnswer {
                 view,
                 widened,
                 compare: None,
+                taken_out: Vec::new(),
             },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),

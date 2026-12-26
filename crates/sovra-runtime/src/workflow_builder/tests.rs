@@ -679,7 +679,6 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
             .for_turn(chat, &skills, false, "add a step", Some(&context))
             .unwrap()
     };
-    let step = json!({ "do": "chat.say", "text": "{list.count}" });
     let own = workflow_chat_id(&view.id);
     for (chat, beside, has_guide) in [
         ("chat-9", Some(&view.id), true),
@@ -700,6 +699,8 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
         assert_eq!(named.len(), 1, "{chat}");
         assert_eq!(named[0].id, view.id);
         assert_eq!(named[0].is.as_ref().unwrap().steps[0]["id"], "list");
+        // Another one from each chat: the same once more would be asked about.
+        let step = json!({ "do": "chat.say", "text": format!("{{list.count}}, says {chat}") });
         // Before the list its number is not known.
         let too_early = change(None, &json!({ "steps": step, "before": "list" }));
         let answer = turn.port().ask(too_early).await;
@@ -751,6 +752,20 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
             "{answer:?}"
         );
     }
+    // Every step written again takes out what is not among them, and the helper is told,
+    // because it may only have forgotten it.
+    let two = json!({ "steps": [{ "id": "wait" }, { "do": "chat.say", "text": "Hello" }] });
+    let one = json!({ "steps": [{ "id": "wait" }, { "wait": "2 minutes" }] });
+    for (steps, gone) in [
+        (two, vec![]),
+        (one, vec!["2. Do: say \"Hello\" in this workflow's chat."]),
+    ] {
+        let answer = marked.port().ask(change(None, &steps)).await;
+        let BuilderAnswer::Applied { taken_out, .. } = answer else {
+            panic!("a change: {answer:?}");
+        };
+        assert_eq!(taken_out, gone);
+    }
     let answer = marked.port().ask(call(Some(&view.id))).await;
     let BuilderAnswer::Refused(refused) = answer else {
         panic!("the person does not see that one: {answer:?}");
@@ -760,6 +775,75 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
         "{refused:?}"
     );
     assert_eq!(fixture.open(&view.id).await.hash, before);
+    fixture.desk.stop().await;
+}
+
+/// A small AI adds a step that is there already. Nobody asked for a second one, so it has
+/// to ask, and then the person's next message lets it through, once.
+#[tokio::test]
+async fn a_step_that_is_there_is_added_again_only_after_the_person_was_asked() {
+    let fixture = Fixture::new();
+    let (port, view) = made(&fixture).await;
+    let first = add(0, list(text(&folder("Invoices"))));
+    port.ask(edit(&view, &[first])).await;
+    let context = ConversationContext::default().beside_workflow(Some(&view.id));
+    let skills = SkillCatalog::default();
+    let turn = |words: &str| {
+        fixture
+            .builders
+            .for_turn(CHAT, &skills, false, words, Some(&context))
+            .unwrap()
+    };
+    let again = json!({
+        "steps": [{ "do": "files.list", "id": "more", "folder": folder("Invoices") }],
+        "after": "list",
+    });
+    let steps = async || fixture.open(&view.id).await.definition.steps.len();
+    let is_asked = |answer: BuilderAnswer| {
+        let BuilderAnswer::Refused(refused) = answer else {
+            panic!("it is there already: {answer:?}");
+        };
+        assert!(refused.reasons[0].contains("is there already, once more"));
+        assert_eq!(refused.steps, [StepId::from("list")]);
+    };
+
+    let asks = turn("list them");
+    asks.writing().await.ended(true);
+    // Trying again in the same reply is no answer of the person's.
+    for _ in 0..2 {
+        is_asked(asks.port().ask(change(None, &again)).await);
+    }
+    // Another message about something else, and then the same once more.
+    turn("thank you").writing().await.ended(true);
+    let later = turn("list them");
+    later.writing().await.ended(true);
+    is_asked(later.port().ask(change(None, &again)).await);
+    assert_eq!(steps().await, 1);
+
+    let yes = turn("yes, twice");
+    yes.writing().await.ended(true);
+    let answer = yes.port().ask(change(None, &again)).await;
+    assert!(
+        matches!(answer, BuilderAnswer::Applied { .. }),
+        "{answer:?}"
+    );
+    assert_eq!(steps().await, 2);
+
+    // The person themselves is asked nothing.
+    let third = act(
+        "third",
+        "files.list",
+        &[("folder", text(&folder("Invoices")))],
+    );
+    let by_hand = fixture
+        .person(DeskCommand::ApplyEdits {
+            id: view.id.clone(),
+            edits: vec![add(0, third)],
+            by: Proposer::Person,
+            from: PersonAt::ThisComputer,
+        })
+        .await;
+    assert!(matches!(by_hand, DeskEvent::Changed { .. }), "{by_hand:?}");
     fixture.desk.stop().await;
 }
 

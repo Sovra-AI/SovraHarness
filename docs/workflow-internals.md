@@ -2588,7 +2588,18 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   (`Given::ToChangeOne`), with that workflow in front of the helper. One of up to about
   ten steps is written again as it is to be, because a small AI copies what it sees and
   changes it on the way. Of a longer one only the changes are asked for, and one that is
-  too long to send is read first.
+  too long to send is read first. Steps that come back under new names, in a list that
+  begins as the workflow does and is no shorter, are taken for the steps they are copies
+  of. A step that is missing from such a list is taken out, and the answer says which
+  (`quoted.taken_out`), so that one the helper only forgot is put back.
+- **Nothing is there twice unless the person was asked** (`workflow_builder/twice.rs`,
+  `steps_twice`). A change of the helper's that adds a step with the same action, words
+  and settings as one that is there and stays is refused, and the helper is sent to ask.
+  What a step is called does not count. The same step is taken in the reply to the
+  person's very next message, and in no later one (`ChatPort::is_there_already`). Which
+  message that is, Sovra counts itself: the helper cannot say that it has asked. A
+  **Wait** and a **Stop** are left out, because they do nothing by themselves. A step
+  that the person adds by hand is never asked about.
 - **Which turns.** `TurnFacts::only_workflows`: the message is there to plan a
   workflow (`plans`), it is the one **Build it** or **Carry on** sends
   (`build_now`), or it was written with the mark on that says which workflow it is about
