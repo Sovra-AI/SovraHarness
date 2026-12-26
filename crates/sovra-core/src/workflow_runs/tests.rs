@@ -1351,6 +1351,7 @@ fn a_reason_a_workflow_stays_off_is_one_kind_of_no_for_a_phone() {
     let to_fix = StaysOff::ToFix {
         finding: crate::workflows::FindingKind::Blank,
         step: None,
+        input: None,
     };
     for (reason, kind) in [
         (StaysOff::Changed, WhyNot::Changed),

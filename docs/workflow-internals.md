@@ -2135,8 +2135,8 @@ A try of any other hash says nothing about it.
 - **What a screen reads.** `WorkflowView::tried`, and
   `WorkflowView::turn_on_blockers`: each reason has its sentence (`text`) and
   a kind (`StaysOff`), so a screen can offer the way to put it right without
-  reading the sentence. A finding names what was found and the step it is
-  about.
+  reading the sentence. A finding names what was found, and the step and the
+  input it is about when it is about one.
 - **What comes next is one word, from the kinds.** `NextStep` is `Finish`
   ("Not ready yet"), `Try` ("Ready to try") or `TurnOn` ("Ready to turn on"),
   in `WorkflowView::next` and in each row of the list (`WorkflowRow::next`).

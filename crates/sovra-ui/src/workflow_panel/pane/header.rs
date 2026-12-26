@@ -433,7 +433,7 @@ impl WorkflowPane {
         }
         let next = running::next(view);
         match &reason.kind {
-            StaysOff::ToFix { finding, step } => {
+            StaysOff::ToFix { finding, step, .. } => {
                 let found = view.report.errors().find(|one| {
                     one.kind == *finding && one.step == *step && one.message == reason.text
                 })?;

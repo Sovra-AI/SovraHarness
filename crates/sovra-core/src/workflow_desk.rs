@@ -540,10 +540,13 @@ pub enum StaysOff {
     /// The workflow is not what the person was looking at any more.
     Changed,
     /// The checker found something to fill in or fix: which kind of thing,
-    /// and the step it is about when it is about one.
+    /// the step it is about when it is about one, and the input of that step,
+    /// by the name it is saved under
+    /// ([`Finding::input`](crate::workflows::Finding::input)).
     ToFix {
         finding: FindingKind,
         step: Option<StepId>,
+        input: Option<String>,
     },
     /// There are more things to fix than are spelled out.
     MoreToFix,
@@ -707,6 +710,7 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
         let kind = StaysOff::ToFix {
             finding: finding.kind,
             step: finding.step.clone(),
+            input: finding.input.clone(),
         };
         TurnOnReason::new(kind, finding.message.as_str())
     }));
