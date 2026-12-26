@@ -12,11 +12,14 @@ use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{TestAppContext, px};
 use sovra_core::development::UiRequest;
+use sovra_core::pool::PoolCard;
 use sovra_core::skills::{SkillEvent, Standing, WorkflowSkill, builtin_skills};
 use sovra_core::workflow_desk::{DeskCommand, PersonAt};
 use sovra_core::workflow_runs::{StartAnswer, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{DefinitionHash, Edit, RunId};
-use sovra_core::{Command, Event, NavTab};
+use sovra_core::{
+    AgUiWidget, ClarifyChip, Command, Event, MapPlace, NavTab, UiComponent, WorkspaceState,
+};
 
 const BOX: &str = "chat-composer-input";
 const PAGE: &str = "sovra-skills-view";
@@ -547,6 +550,105 @@ fn the_named_workflow_starts_while_words_wait_in_another(cx: &mut TestAppContext
     typed(&desk, cx, "/morning-summary");
     key(&desk, cx, "enter");
     assert_eq!(everything(&desk), runs(&workflow, 1, HERE));
+}
+
+/// What an AI may draw in a chat with words that a press sends on, each with the control
+/// that sends them. The words are the name of a workflow, and one of them does not show it.
+fn drawn_with(name: &str) -> Vec<(gpui_kit::ElementId, AgUiWidget)> {
+    let surface = |component| AgUiWidget::Components {
+        surface_id: "drawn".into(),
+        version: 1,
+        components: vec![component],
+    };
+    let places = || UiComponent::Places {
+        places: vec![MapPlace {
+            name: name.into(),
+            area: String::new(),
+            description: String::new(),
+            latitude_micro: Some(7_884_400),
+            longitude_micro: Some(98_391_800),
+        }],
+    };
+    vec![
+        (
+            "surface-action-0-0".into(),
+            surface(UiComponent::Button {
+                label: name.into(),
+                action_id: "continue".into(),
+                disabled: false,
+            }),
+        ),
+        ("place-open-0-0-0".into(), surface(places())),
+        ("place-pin-0-0-0".into(), surface(places())),
+        (
+            ("agui-chip", 0usize).into(),
+            AgUiWidget::ClarifyChips {
+                question: "Shall I go on?".into(),
+                chips: vec![ClarifyChip {
+                    label: "Yes, go on".into(),
+                    prompt: name.into(),
+                }],
+            },
+        ),
+        (
+            ("pool-action", 0usize).into(),
+            AgUiWidget::Pool(PoolCard::Setup {
+                steps: Vec::new(),
+                action: name.into(),
+            }),
+        ),
+    ]
+}
+
+/// A person presses it, but an AI wrote it. So the words go where every message of a
+/// chat goes, and the runtime refuses a workflow's name there
+/// (`a_schedule_and_a_prompt_do_not_start_a_workflow`).
+#[gpui_kit::test]
+fn what_an_ai_draws_in_a_chat_does_not_start_a_workflow(cx: &mut TestAppContext) {
+    let mine = model("wf-1", "Morning summary");
+    let workflow = shortcut(&mine, "morning-summary");
+    let name = "/morning-summary";
+
+    // Typed by the person, the very same words run it.
+    let typing = desk(cx, (1280., 1800., 100), ThemeMode::Light);
+    tell(&typing.events, cx, vec![workflow.clone()]);
+    typed(&typing, cx, name);
+    key(&typing, cx, "enter");
+    assert_eq!(everything(&typing), runs(&workflow, 1, HERE));
+    typing.with(cx, |window, _| window.remove_window());
+
+    for (control, widget) in drawn_with(name) {
+        let desk = desk(cx, (1280., 1800., 100), ThemeMode::Light);
+        tell(&desk.events, cx, vec![workflow.clone()]);
+        desk.events
+            .send_blocking(Event::AgUiSurface {
+                session_id: WorkspaceState::new(0).session_id,
+                widget,
+            })
+            .unwrap();
+        settle(cx);
+        while desk.commands.try_recv().is_ok() {}
+        desk.with(cx, |window, cx| window.click(control.clone(), cx));
+        let sent: Vec<_> = std::iter::from_fn(|| desk.commands.try_recv().ok()).collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|one| matches!(one, Command::Workflow(_) | Command::WorkflowDesk(_))),
+            "{control:?}: {sent:?}"
+        );
+        let prompts: Vec<_> = sent
+            .iter()
+            .filter_map(|one| match one {
+                Command::RunPrompt { prompt, .. } => Some(prompt.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(prompts, [name], "{control:?}");
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-pane"), "{control:?}");
+            window.remove_window();
+        });
+    }
 }
 
 #[gpui_kit::test]
