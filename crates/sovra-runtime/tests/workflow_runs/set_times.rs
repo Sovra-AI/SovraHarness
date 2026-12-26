@@ -706,6 +706,10 @@ fn a_time_that_cannot_be_written_down_starts_once_it_can() {
     });
     let by_hand = screen.build_unsaved();
     assert!(!by_hand, "nothing can be written down");
+    // The second try to write it down comes after all that the first led to.
+    wait_for("two tries to write it down", || {
+        saved.refused(TIMETABLE_RECORD) >= 2
+    });
     assert_eq!(ran(&computer, &on.id), []);
     saved.break_writes(false);
     wait_for_runs(&computer, &on.id, &[last]);
