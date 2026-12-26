@@ -1041,14 +1041,15 @@ by its meaning. The run on `c66bd93d` had the model and does.
 | The plan card | `feat/workflows-phone-wire` | Written: a plan with **Build it**, which only a person can press. Its tests pass; its live check with a model has not been done |
 | The run screens | `feat/workflows`, `feat/workflows-run-screens` | Merged: **Try it**, **Turn on**, **Run** and **Stop**, the live picture, **Runs**, questions in the pane, the chat and the bell, and what to do when a step goes wrong. That branch was looked at twice in a running build, the second time by keyboard, in the smallest window, with double text and in both themes. A few later fixes are on the branch, and a stop that was damaged on disk has still to be seen on screen |
 | Messages for the phones | `feat/workflows-phone-wire` | Built and tested below the screen. The form of the messages is settled, with examples that the code itself makes. The branch is still to be merged with the run screens; that may change sentences |
-| Starting at a set time | `feat/workflows-set-time` | Finished: a workflow that is on starts at its time, a missed start is made up for once, and Sovra stays open for it when the window is closed. Core and runtime: 3,841 tests passed. Never looked at in a running app, and never tried on a computer that really slept. It is being merged |
+| Starting at a set time | `feat/workflows` | Merged: a workflow that is on starts at its time, a missed start is made up for once, and Sovra stays open for it when the window is closed. Core and runtime: 3,841 tests passed. Never looked at in a running app, and never tried on a computer that really slept |
 | A skill for each workflow | `feat/workflows-as-skills` | In progress: a workflow that is on has a name for `/` and a place on Skills; the press of **Run** from there is still to come |
 | The phone apps | `feat/workflows` in each phone repository | Draft pull requests [Android #48](https://github.com/Sovra-AI/SovraAndroid/pull/48) and [iPhone #37](https://github.com/Sovra-AI/SovraiOSNative/pull/37). Android was tested on an emulator at three sizes against a test computer, never against a real desktop. The iPhone app cannot be built or run on this computer: only what compiles on Linux was tested. Both are being brought to the settled form of the messages |
 
 The table records each piece as it stands. On `feat/workflows` a person can
 build a workflow by hand, or have Sovra's helper draft one in chat, then try
 it, turn it on, run it, answer its questions, stop it and read its history.
-It does not start by itself yet, and phones know nothing of it there. The
+One with a set time starts by itself once it is on. Phones know nothing of
+workflows there. The
 last full check of the branch, on 26 December, was the tests of the eight
 crates that workflows touch, on `c5bdc1e6`: 5,774 of 5,775 passed. The one
 that failed is a test of schedules that cannot pass in the ten minutes before

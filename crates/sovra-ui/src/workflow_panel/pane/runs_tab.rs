@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use sovra_core::LocalZone;
 use sovra_core::workflow_runs::{NotRunRow, RunRow, STARTING_UP, WorkflowCommand, WorkflowRuns};
-use sovra_core::workflows::{RunCursor, StartedBy};
+use sovra_core::workflows::RunCursor;
 
 use super::running::Shown;
 use super::{Reveal, WorkflowPane};
@@ -40,14 +40,7 @@ fn marks(row: &RunRow) -> Vec<&'static str> {
 
 /// Who or what started a run, when, and how long it took.
 fn about(row: &RunRow, zone: &LocalZone) -> String {
-    let mut said: Vec<String> = row.started_by.iter().map(StartedBy::words).collect();
-    if let Some(started) = row.started_at {
-        said.push(format!("{}.", words::when_words(zone, started)));
-        if let Some(ended) = row.ended_at {
-            said.push(format!("It took {}.", words::took_words(started, ended)));
-        }
-    }
-    said.join(" ")
+    words::run_words(row.started_by.as_ref(), row.started_at, row.ended_at, zone)
 }
 
 fn older_words(older: u64, all_kept: bool) -> String {
@@ -278,11 +271,13 @@ impl WorkflowPane {
         let mut lines = vec![
             parts::heading("workflow-not-run-title", "Starts that did not happen", cx)
                 .into_any_element(),
-            // They are not kept on the disk, unlike the runs above them. A list
-            // that is empty after a restart would say that all went well.
+            // A press is not kept on the disk, unlike a set time and the runs
+            // above. A list without it after a restart would say that all went
+            // well.
             parts::words(
                 "workflow-not-run-kept",
-                "Sovra keeps this list until it is closed.",
+                "A set time stays in this list. A start you pressed is listed until Sovra is \
+                 closed.",
                 Role::Note,
                 TextRole::Caption,
                 Tone::Quiet,
@@ -328,8 +323,7 @@ mod tests {
         assert_eq!(marks(&row), [""; 0]);
         assert_eq!(
             about(&row, &LocalZone::utc()),
-            "It started by itself at its time. 1 January 1970 · 00:00. It took 1 minute and 5 \
-             seconds."
+            "Started by itself at 0:00. 1 January 1970 · 00:00. It took 1 minute and 5 seconds."
         );
         (row.trial, row.in_progress, row.needs_you) = (true, true, true);
         assert_eq!(marks(&row), ["Simulated", "Needs you"]);

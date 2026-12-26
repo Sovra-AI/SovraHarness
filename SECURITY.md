@@ -107,9 +107,11 @@ permissions already given. Steps that need permission still wait for the person,
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
 Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
-open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is
+open, until it is turned off or Sovra quits. So does a workflow that is on with a set time
+still to come, and it starts then with no window open. **Settings → When you close Sovra** shows what is
 running. **Quit Sovra** there lists what will stop, and what goes on by itself when Sovra is
-opened again: phone access that was on, and the workflows that were running. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+opened again: phone access that was on, the workflows that were running, and those that
+start at a set time. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
 When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
 record per agent under `code/unfinished/` keeps its request, its steps and its waiting
@@ -343,7 +345,13 @@ under the group write lock. Group document rules apply after sending.
 A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
 each time. You can build one, try it, turn it on and run it. It is turned on only after
 it has been tried once, exactly as it is, and the try worked. A run starts when a person
-presses **Run**. Nothing starts one at a set time in this version.
+presses **Run**, or at the time that is set in the workflow.
+
+**A workflow that is on and has a set time starts by itself**, while Sovra is open and
+whether or not you are there. What starts is the version you turned on, at most once for
+each time, and never for a time before you turned it on. If times were missed while
+Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
+A start is refused while everything is stopped, and turning the workflow off ends it.
 
 **A try changes nothing.** It reads the files the steps name, asks its questions, and
 shows what every other step would do. A question asked in a try is marked as part of

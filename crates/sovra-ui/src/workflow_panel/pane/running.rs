@@ -37,7 +37,6 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::questions::Place;
-use crate::workflow_panel::words;
 use crate::workflow_panel::{EditorSubject, StepEditor};
 
 /// Said when something typed cannot be saved, so what is on screen is not yet
@@ -770,6 +769,7 @@ impl WorkflowPane {
             | WorkflowEvent::StartAnswered { .. }
             | WorkflowEvent::Run { .. }
             | WorkflowEvent::Latest { .. }
+            | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
             | WorkflowEvent::Questions { .. }
@@ -980,8 +980,7 @@ impl WorkflowPane {
         let run_waits = view.on && view.changes_not_in_use;
         // While only a stop is in the way, lifting it is what comes next.
         let stopped = self.everything_stopped(matches!(next(view), Next::Try | Next::Run), cx);
-        let set_time = view.on && !by_hand(view);
-        if refused.is_none() && !run_waits && !set_time && stopped.is_none() {
+        if refused.is_none() && !run_waits && stopped.is_none() {
             return None;
         }
         // Each reason the switch cannot be pressed is listed under it already.
@@ -1039,16 +1038,6 @@ impl WorkflowPane {
                             )
                         }),
                 )
-                .children(set_time.then(|| {
-                    parts::words(
-                        "workflow-run-not-by-itself",
-                        words::NOT_BY_ITSELF,
-                        Role::Note,
-                        TextRole::Caption,
-                        Tone::Quiet,
-                        cx,
-                    )
-                }))
                 .children(run_waits.then(|| {
                     parts::words(
                         "workflow-run-why",

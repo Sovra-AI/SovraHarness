@@ -47,6 +47,7 @@ const WORKING: Residency = Residency {
     replies: 0,
     workflows: 0,
     workflow_questions: 0,
+    set_times: 0,
     training: false,
     phone_access: false,
 };
@@ -397,6 +398,25 @@ fn leaving_says_what_stops_and_what_goes_on_later(cx: &mut TestAppContext) {
     assert_eq!(
         line("leaving-goes-on", cx).as_deref(),
         Some("1 workflow that needs you")
+    );
+    click("leaving-cancel", cx);
+
+    // One with a set time holds Sovra open, and quitting loses none of it.
+    life.runs(
+        Residency {
+            set_times: 2,
+            ..Residency::default()
+        },
+        cx,
+    );
+    press_close(cx);
+    assert_eq!(label("leaving-heading", cx), "Keep Sovra running?");
+    assert!(!shows("leaving-stops-title", cx));
+    assert_eq!(
+        line("leaving-goes-on", cx).as_deref(),
+        Some(
+            "2 workflows start at a set time. A start that is missed meanwhile is made up for once."
+        )
     );
 }
 
@@ -755,6 +775,7 @@ fn the_questions_fit_every_window_and_work_by_keyboard(cx: &mut TestAppContext) 
         replies: 1,
         workflows: 2,
         workflow_questions: 1,
+        set_times: 2,
         training: true,
         phone_access: true,
     };
@@ -798,7 +819,7 @@ fn the_questions_fit_every_window_and_work_by_keyboard(cx: &mut TestAppContext) 
                 // keys only.
                 let lines: Vec<(&'static str, usize)> = (0..7)
                     .map(|line| ("leaving-stops", line))
-                    .chain((0..3).map(|line| ("leaving-goes-on", line)))
+                    .chain((0..4).map(|line| ("leaving-goes-on", line)))
                     .collect();
                 tab_to("leaving-body", cx);
                 let mut read = std::collections::BTreeSet::new();

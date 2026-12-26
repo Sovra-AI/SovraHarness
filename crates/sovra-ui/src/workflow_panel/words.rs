@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
 use sovra_core::workflow_runs::LatestRun;
-use sovra_core::workflows::{Sentence, StepId, in_quotes};
+use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes};
 use sovra_core::{LocalZone, Timestamp};
 
 /// Said wherever a workflow can be deleted, before the last press.
@@ -144,11 +144,6 @@ fn is_hidden(characters: &[char], at: usize) -> bool {
     }
 }
 
-// Temporary (plan wave 3): goes, with every place that shows it, once a
-// workflow is started at its time.
-pub(crate) const NOT_BY_ITSELF: &str =
-    "This version does not start it at that time yet. Press Run now when you want it to run.";
-
 /// "3 things", "1 thing".
 fn things(count: usize) -> String {
     if count == 1 {
@@ -227,6 +222,28 @@ pub(crate) fn last_run_words(latest: &LatestRun, zone: &LocalZone) -> Option<Str
         .started_at
         .map_or_else(String::new, |at| format!(" {}", when_words(zone, at)));
     Some(format!("{what}{when}. {}", last.status))
+}
+
+/// Who or what started a run, when, and how long it took: "You started it.
+/// Today · 14:05. It took 3 seconds."
+pub(crate) fn run_words(
+    started_by: Option<&StartedBy>,
+    started_at: Option<Timestamp>,
+    ended_at: Option<Timestamp>,
+    zone: &LocalZone,
+) -> String {
+    let mut said: Vec<String> = Vec::new();
+    said.extend(started_by.map(|by| match started_at {
+        Some(started) => by.words_at(started, zone),
+        None => by.words(),
+    }));
+    if let Some(started) = started_at {
+        said.push(format!("{}.", when_words(zone, started)));
+        if let Some(ended) = ended_at {
+            said.push(format!("It took {}.", took_words(started, ended)));
+        }
+    }
+    said.join(" ")
 }
 
 /// Everything a list row says, as one sentence for a screen reader and a phone.

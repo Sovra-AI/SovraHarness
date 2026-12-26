@@ -435,7 +435,7 @@
     },
     {
       "target": "4e01065cd479fe28",
-      "label": "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time does not start by itself yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.",
+      "label": "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.",
       "role": "Note",
       "visible": true,
       "bounds": {
@@ -999,5 +999,5 @@
   ],
   "code_session": null,
   "revision": "67ab5938bea6d5ca",
-  "view": "2acc948a8bcd8904"
+  "view": "4d351bcbcc8398b7"
 }

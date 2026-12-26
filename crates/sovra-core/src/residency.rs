@@ -54,6 +54,11 @@ pub struct Residency {
     pub workflows: usize,
     /// Workflow runs waiting for the person's answer.
     pub workflow_questions: usize,
+    /// Workflows that are on and start by themselves at a time that is still to
+    /// come. None does while everything is stopped. Unlike a schedule, a
+    /// workflow is turned on by a person who then expects it at its time with
+    /// the window closed.
+    pub set_times: usize,
     pub training: bool,
     /// The person left phone access on, whether or not a phone can get in right now.
     pub phone_access: bool,
@@ -103,6 +108,11 @@ impl Residency {
             self.workflow_questions,
             "workflow needs you",
             "workflows need you",
+        );
+        counted(
+            self.set_times,
+            "workflow starts at a set time",
+            "workflows start at a set time",
         );
         if self.training {
             parts.push("training is running".to_owned());
@@ -158,7 +168,8 @@ impl Residency {
     /// Everything that rests while Sovra is closed and goes on by itself when it
     /// is opened again, one line each. A workflow run is kept step by step, so
     /// quitting does not end it: until then it does nothing, and a question's
-    /// time keeps running. Phone access that was left on is remembered.
+    /// time keeps running. A workflow with a set time starts once for the times
+    /// it missed. Phone access that was left on is remembered.
     pub fn will_go_on(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let mut counted = |count, one, many| lines.extend(how_many(count, one, many));
@@ -171,6 +182,11 @@ impl Residency {
             self.workflow_questions,
             "workflow that needs you",
             "workflows that need you",
+        );
+        counted(
+            self.set_times,
+            "workflow starts at a set time. A start that is missed meanwhile is made up for once.",
+            "workflows start at a set time. A start that is missed meanwhile is made up for once.",
         );
         if self.phone_access {
             lines.push("Phone access".to_owned());
@@ -268,6 +284,10 @@ pub struct Tracker {
     /// Workflow runs in progress, and how many of them wait for the person.
     workflow_runs: usize,
     workflow_questions: usize,
+    /// Workflows with a start at a set time that is still to come, and whether
+    /// a person has stopped every workflow, so that none of them starts.
+    set_times: usize,
+    everything_stopped: bool,
     training: bool,
     phone_access: bool,
     last: Residency,
@@ -288,6 +308,10 @@ impl Tracker {
             Event::Workflow(WorkflowEvent::Standing(standing)) => {
                 self.workflow_runs = standing.in_progress;
                 self.workflow_questions = standing.needs_you;
+                self.everything_stopped = standing.everything_stopped.is_some();
+            }
+            Event::Workflow(WorkflowEvent::SetTimes { rows }) => {
+                self.set_times = rows.values().filter(|row| row.next.is_to_come()).count();
             }
             Event::RemoteControl(event) => {
                 if let RemoteEvent::State(state) = event.as_ref() {
@@ -376,6 +400,11 @@ impl Tracker {
             // A run that waits for the person is counted once, as a question.
             workflows: self.workflow_runs.saturating_sub(self.workflow_questions),
             workflow_questions: self.workflow_questions.min(self.workflow_runs),
+            set_times: if self.everything_stopped {
+                0
+            } else {
+                self.set_times
+            },
             training: self.training,
             phone_access: self.phone_access,
         };

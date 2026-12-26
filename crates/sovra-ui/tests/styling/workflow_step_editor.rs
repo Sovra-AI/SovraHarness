@@ -2520,8 +2520,7 @@ fn the_start_reports_every_form_and_says_its_next_time(cx: &mut TestAppContext) 
     let next = |written: &str| {
         let clock = written.split_once('T').unwrap().1;
         format!(
-            "The next time is {} at {clock}. This version does not start it at that time yet. \
-             Press Run now when you want it to run.",
+            "The next time is {} at {clock}.",
             LocalZone::utc().day_words(at(written))
         )
     };
