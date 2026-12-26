@@ -209,6 +209,8 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let mut status = if self.is_being_tried(cx) && running::next(view) == Next::Try {
             "Being tried now".to_owned()
+        } else if self.is_being_built() && !view.on {
+            "Sovra's helper is building this now".to_owned()
         } else {
             words::status_line(view)
         };
@@ -389,6 +391,10 @@ impl WorkflowPane {
     /// beside it, with the way to put it right. A tooltip alone would hide them
     /// from a keyboard and a phone.
     fn blockers(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+        // What is missing while the helper is still building it is on its way.
+        if self.is_being_built() {
+            return None;
+        }
         // A try that is going is what one of the reasons asks for.
         let trying = self.is_being_tried(cx);
         let reasons: Vec<(usize, &TurnOnReason)> = view

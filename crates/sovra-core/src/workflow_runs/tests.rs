@@ -767,11 +767,14 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
         ..definition(When::ByHand)
     };
     let report = check(&ready, &builtin_actions());
-    assert_eq!(may_try_now(ready.hash(), ready.hash(), &report), Ok(()));
+    assert_eq!(
+        may_try_now(ready.hash(), ready.hash(), &report, &[]),
+        Ok(())
+    );
 
     // What the person is looking at is not the workflow as it is now.
     let other = definition(at_a_time()).hash();
-    let changed = may_try_now(ready.hash(), other, &report).unwrap_err();
+    let changed = may_try_now(ready.hash(), other, &report, &[]).unwrap_err();
     assert_eq!(
         changed.reason,
         "This workflow has changed since you last looked at it. Look at it again, then try it."
@@ -788,7 +791,7 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
         .map(|finding| finding.message.clone())
         .collect();
     assert!(!errors.is_empty(), "a workflow with no steps is not ready");
-    let not_ready = may_try_now(empty.hash(), empty.hash(), &report).unwrap_err();
+    let not_ready = may_try_now(empty.hash(), empty.hash(), &report, &[]).unwrap_err();
     assert_eq!(
         not_ready.reason,
         "This workflow is not ready to be tried. Fix what is listed here first."
@@ -831,7 +834,7 @@ fn what_is_listed_to_fix_is_bounded() {
     let report = check(&broken, &builtin_actions());
     let errors = report.errors().count();
     assert!(errors > MAX_TO_FIX_SHOWN, "{errors}");
-    let not_ready = may_try_now(broken.hash(), broken.hash(), &report).unwrap_err();
+    let not_ready = may_try_now(broken.hash(), broken.hash(), &report, &[]).unwrap_err();
     assert_eq!(not_ready.to_fix.len(), MAX_TO_FIX_SHOWN + 1);
     let left = errors - MAX_TO_FIX_SHOWN;
     assert_eq!(

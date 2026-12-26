@@ -174,6 +174,13 @@ and asks the questions, and it changes nothing and sends nothing. What you
 typed and had not saved is saved first, so what is tried is what you see. If
 something stops the try, a line under the buttons says why and what to fix.
 
+A try really looks into the folders. When Sovra's helper chose one of them,
+Sovra asks before the first try. It names each folder in full. **Try it** lets
+the try read there. **Not now** tries nothing. To use another folder, choose it
+in its step. You are asked again only when the helper enters another folder. A
+folder that you picked or typed in a step yourself is not asked about. What a
+try reads is not sent to the AI and is not written into a chat.
+
 **Simulated** stands in a bar over the pane for as long as you look at the
 try. The bar does not scroll away, and **Stop** is in it. The picture and the
 steps show how far the try has come. A step that would change something is
@@ -735,7 +742,17 @@ page you pasted, so words alone never start it. One press builds one workflow.
 
 Afterwards the card says what became of the plan:
 
-- **Built.** **Open the workflow** opens it in its own chat.
+- **Being built.** The helper is still at it. **Open the workflow** is there as
+  soon as there is a workflow to open.
+- **Built.** The helper is done. The card names the workflow, and says how many
+  steps it has and whether it is on. Sovra reads that from the workflow, and not
+  from what the helper wrote. Sovra does not check whether the workflow matches
+  the plan. Read its steps before you turn it on.
+- **Stopped before it was finished.** The AI's service failed, you pressed Stop,
+  or Sovra was closed. The card says how many steps there are so far. **Carry
+  on** sends the helper on with the same workflow. After Sovra was closed, or
+  once there is a newer plan, open the workflow and ask in its own chat for what
+  is missing.
 - **Not made yet.** You pressed **Build it**, and the reply ended before the
   workflow was made. **Carry on** sends the helper on again.
 - **Replaced.** A newer plan in the same chat took its place.
@@ -743,8 +760,8 @@ Afterwards the card says what became of the plan:
   been built after it closes. **Ask for it again** puts the question in the
   message box.
 
-A plan is written by an AI. The card shows its words exactly as they are, with
-no formatting. A character that does not show is written as "[hidden
+A plan is written by an AI. The card shows its words as plain text. Marks that an
+AI writes to make words bold or to start a list are left out. A character that does not show is written as "[hidden
 character]", and the card says so.
 
 ### The draft
@@ -753,7 +770,8 @@ When there is room beside the chat, the draft opens there as soon as it is made,
 and you watch it fill in. You stay in the same chat and on the same page. In a
 smaller window, where it would cover the chat, press **Open the workflow** on
 the card instead. If you are in another chat with a workflow open, that one
-stays.
+stays. While the helper is at it, the pane says "Sovra's helper is building this
+now", and does not ask you to put right what is still missing.
 
 In the chat where it was built, and in the workflow's own chat, the helper knows
 which workflow you mean: "make it 300 instead of 500" changes that one. Changing

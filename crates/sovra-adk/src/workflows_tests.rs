@@ -136,7 +136,7 @@ impl WorkflowBuilder for FakeBuilder {
                 let mut planning = self.planning.lock().unwrap();
                 match planning.take() {
                     Ok((id, approved)) => {
-                        planning.made(&id, WorkflowId::from("art-1-0"));
+                        planning.made(&id, WorkflowId::from("art-1-0"), 1, true);
                         BuilderAnswer::Created {
                             view: seen(&[]),
                             from: Some(Box::new(approved)),

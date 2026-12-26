@@ -18,7 +18,8 @@ use sovra_core::chat_history::ChatThread;
 use sovra_core::models::InterfaceScale;
 use sovra_core::skills::{SkillEvent, builtin_skills};
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, Plan, PlanCard, PlanCommand, PlanEvent, PlanId, PlanStanding,
+    AssumptionAnswer, BUILD_IT, BuildReply, Plan, PlanCard, PlanCommand, PlanEvent, PlanId,
+    PlanStanding,
 };
 use sovra_core::workflow_chat::workflow_chat_id;
 use sovra_core::workflow_desk::{
@@ -33,6 +34,7 @@ use sovra_ui::{Shell, design};
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
 const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
 const CHAT: &str = "chat-scroll-area";
+const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
 /// Text that would like to be more than text.
 const HOSTILE: &str =
     "**Bold** [a link](https://example.com) <b>tag</b> `code` right\u{202E}left \u{200B}end";
@@ -213,8 +215,15 @@ fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     for _ in 0..80 {
         window.render_frame(cx);
-        let one = window.find(id.clone()).bounds();
         let chat = window.find(CHAT).bounds();
+        if !there(window, id.clone()) {
+            // The chat draws only the messages near what is in sight, and
+            // follows a reply that is being written to its end.
+            let up = point(px(0.), chat.size.height * 0.5);
+            window.scroll(CHAT, ScrollDelta::Pixels(up), cx);
+            continue;
+        }
+        let one = window.find(id.clone()).bounds();
         let tall = one.size.height > chat.size.height;
         if one.top() >= chat.top() - px(1.) && (tall || one.bottom() <= chat.bottom() + px(1.)) {
             return;
@@ -270,8 +279,9 @@ fn the_card_fits_shows_hostile_text_plainly_and_is_answered_by_keyboard(cx: &mut
                     "What I assumed",
                     "{where_}"
                 );
-                // As it was written, with a mark for each character that hides.
-                let shown = "**Bold** [a link](https://example.com) <b>tag</b> `code` \
+                // As it was written, with a mark for each character that hides
+                // and without the marks that would make words bold in a chat.
+                let shown = "Bold [a link](https://example.com) <b>tag</b> code \
                              right[hidden character]left [hidden character]end";
                 assert_eq!(
                     label(window, part("line", 0)),
@@ -495,10 +505,7 @@ fn a_press_sends_the_helper_on_and_the_card_says_what_became_of_it(cx: &mut Test
     );
     desk.with(cx, |window, _| {
         no_answers(window, "approved");
-        assert_eq!(
-            label(window, whole("workflow-plan-standing")),
-            "You pressed Build it. Sovra's helper is building it."
-        );
+        assert_eq!(label(window, whole("workflow-plan-standing")), BUILDING);
         assert_eq!(label(window, part("assumption", 0)), "As left");
     });
 
@@ -793,6 +800,7 @@ impl Desk {
                 plan: PlanId::new(plan),
                 standing: PlanStanding::Built {
                     workflow: WorkflowId::from(workflow),
+                    reply: BuildReply::Going,
                 },
                 assumptions: None,
             }),
@@ -832,7 +840,7 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
         assert!(window.find("workflow-pane").visible());
         assert!(window.find(whole("workflow-plan")).visible());
         assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
-        assert!(label(window, whole("workflow-plan-standing")).contains("the workflow was made"));
+        assert_eq!(label(window, whole("workflow-plan-standing")), BUILDING);
     });
     // The card opens the workflow like any other: in its own chat.
     desk.click(cx, whole("workflow-plan-open"));
@@ -900,5 +908,192 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
     assert_eq!(small.opened(), [one]);
     small.with(cx, |window, _| {
         assert!(window.find("workflow-pane").visible());
+    });
+}
+
+/// The workflow called "Count my invoices" as the list has it.
+fn listed(on: bool, steps: Option<usize>) -> Event {
+    Event::WorkflowDesk(DeskEvent::Listed {
+        workflows: vec![WorkflowRow {
+            on,
+            steps,
+            ..WorkflowRow::of(&draft("w1"))
+        }],
+    })
+}
+
+fn made(reply: BuildReply) -> PlanStanding {
+    PlanStanding::Built {
+        workflow: WorkflowId::from("w1"),
+        reply,
+    }
+}
+
+/// While the helper is at it the card says only that. Then it says what is
+/// there, as the workflow has it, and that nobody compared it with the plan.
+#[gpui_kit::test]
+fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext) {
+    for (size, mode) in SIZES
+        .into_iter()
+        .flat_map(|size| MODES.map(|mode| (size, mode)))
+    {
+        let where_ = format!("{size:?} {mode:?}");
+        let desk = desk(cx, size, mode);
+        desk.shows(cx, "a", &LINES, &ASSUMED);
+        desk.stands(cx, "a", PlanStanding::Approved);
+        let here = desk.session(cx);
+        desk.helper_builds(cx, &here, "a", "w1");
+        let says = |cx: &mut TestAppContext, on: bool, steps: Option<usize>| {
+            desk.tell(cx, listed(on, steps));
+            desk.with(cx, |window, cx| {
+                reveal(window, whole("workflow-plan-standing"), cx);
+                let card = window.find(whole("workflow-plan")).bounds();
+                let words = window.find(whole("workflow-plan-standing")).bounds();
+                assert!(
+                    words.left() >= card.left() && words.right() <= card.right(),
+                    "{where_}: {words:?} in {card:?}"
+                );
+                label(window, whole("workflow-plan-standing"))
+            })
+        };
+        // Its steps come one by one: no news for the card yet.
+        assert_eq!(says(cx, false, Some(0)), BUILDING, "{where_}");
+        assert_eq!(says(cx, false, Some(2)), BUILDING, "{where_}");
+        desk.with(cx, |window, _| {
+            assert!(!there(window, whole("workflow-plan-carry-on")), "{where_}");
+            assert!(there(window, whole("workflow-plan-open")), "{where_}");
+        });
+
+        desk.stands(cx, "a", made(BuildReply::Ended));
+        assert_eq!(
+            says(cx, false, Some(2)),
+            "Sovra's helper made \"Count my invoices\". It has 2 steps, and it is off. Sovra does \
+             not check whether it matches the plan, so read its steps before you turn it on.",
+            "{where_}"
+        );
+        desk.with(cx, |window, _| {
+            assert!(!there(window, whole("workflow-plan-carry-on")), "{where_}");
+        });
+        assert_eq!(
+            says(cx, true, Some(1)),
+            "Sovra's helper made \"Count my invoices\". It has 1 step, and it is on. Sovra does \
+             not check whether it matches the plan.",
+            "{where_}"
+        );
+        // It ended and left nothing in it: the helper can go on with it.
+        assert!(says(cx, false, Some(0)).contains("It has no steps yet, and it is off."));
+        desk.with(cx, |window, _| {
+            assert!(there(window, whole("workflow-plan-carry-on")), "{where_}");
+        });
+        // Deleted since: there is nothing to open and nothing to go on with.
+        desk.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Listed {
+                workflows: Vec::new(),
+            }),
+        );
+        desk.with(cx, |window, _| {
+            assert_eq!(
+                label(window, whole("workflow-plan-standing")),
+                "You pressed Build it, and Sovra's helper made a workflow. It is no longer here.",
+                "{where_}"
+            );
+            for button in ["workflow-plan-carry-on", "workflow-plan-open"] {
+                assert!(!there(window, whole(button)), "{where_}: {button}");
+            }
+        });
+        desk.with(cx, |window, _| window.remove_window());
+    }
+}
+
+/// Cut off by an error, by Stop or by closing Sovra: the card says so, and
+/// asks the helper on where the helper still can.
+#[gpui_kit::test]
+fn a_build_that_broke_off_says_so_and_can_be_gone_on_with(cx: &mut TestAppContext) {
+    const SHORT: &str = "Sovra's helper stopped before \"Count my invoices\" was finished. It has \
+                         1 step so far, and it is off. Sovra does not check whether it matches the \
+                         plan, so read its steps before you turn it on.";
+    let desk = desk(cx, (640., 420., 200), ThemeMode::Dark);
+    desk.shows(cx, "a", &LINES, &ASSUMED);
+    desk.stands(cx, "a", PlanStanding::Approved);
+    let here = desk.session(cx);
+    desk.helper_builds(cx, &here, "a", "w1");
+    desk.tell(cx, listed(false, Some(1)));
+    desk.stands(cx, "a", made(BuildReply::BrokeOff));
+    desk.tell(
+        cx,
+        Event::AgentCompleted {
+            session_id: here.clone(),
+        },
+    );
+    let _ = desk.sent();
+    desk.with(cx, |window, cx| {
+        reveal(window, whole("workflow-plan-standing"), cx);
+        assert_eq!(label(window, whole("workflow-plan-standing")), SHORT);
+        assert!(there(window, whole("workflow-plan-open")));
+    });
+    desk.click(cx, whole("workflow-plan-carry-on"));
+    let sent = desk.sent();
+    assert!(
+        sent.iter().any(
+            |command| matches!(command, Command::RunPrompt { prompt, .. } if prompt == BUILD_IT)
+        ),
+        "{sent:?}"
+    );
+    desk.stands(cx, "a", made(BuildReply::Going));
+    desk.with(cx, |window, cx| {
+        reveal(window, whole("workflow-plan-standing"), cx);
+        assert_eq!(label(window, whole("workflow-plan-standing")), BUILDING);
+        assert!(!there(window, whole("workflow-plan-carry-on")));
+    });
+
+    // Saved while it was being built, and read back after a restart. The list
+    // is asked for once, for what the card says of the workflow.
+    let desk = self::desk(cx, (1280., 820., 100), ThemeMode::Light);
+    desk.tell(
+        cx,
+        Event::Ready {
+            version: "1.0.0".to_owned(),
+        },
+    );
+    let mut card = card("a", &LINES, &ASSUMED);
+    card.standing = made(BuildReply::Going);
+    let mut thread = ChatThread::new("chat-old".to_owned(), Timestamp(1));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "m1",
+        "The plan is on the card.",
+        "Earlier",
+        vec![AgUiWidget::WorkflowPlan(card)],
+    ));
+    desk.tell(
+        cx,
+        Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        },
+    );
+    let lists = |sent: Vec<Command>| {
+        sent.into_iter()
+            .filter(|command| matches!(command, Command::WorkflowDesk(DeskCommand::List)))
+            .count()
+    };
+    let shell = desk.shell.clone();
+    assert_eq!(lists(desk.sent()), 0, "no card, no question");
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("chat-old", cx)));
+    desk.with(cx, |_, _| ());
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, whole("workflow-plan-standing")),
+            "You pressed Build it, and Sovra's helper stopped before the workflow was finished. \
+             Sovra does not check whether it matches the plan, so read its steps before you turn \
+             it on."
+        );
+    });
+    assert_eq!(lists(desk.sent()), 1, "asked once");
+    desk.tell(cx, listed(false, Some(1)));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, whole("workflow-plan-standing")), SHORT);
+        // The plan itself is gone from Sovra's memory, so nobody can go on.
+        assert!(!there(window, whole("workflow-plan-carry-on")));
+        assert!(there(window, whole("workflow-plan-open")));
     });
 }

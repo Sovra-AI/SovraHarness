@@ -112,10 +112,11 @@ impl WorkflowPane {
             self.selected = None;
         }
         let selected = self.selected.clone();
+        let report = self.to_put_right(&view.report);
         self.list.update(cx, |list, cx| {
             list.set_editable(true, cx);
             list.set_run(None, cx);
-            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
+            list.set_workflow(&view.definition, &view.sentences, &report, &scene, cx);
             list.set_selected(selected.clone(), cx);
         });
         self.canvas.update(cx, |canvas, cx| {

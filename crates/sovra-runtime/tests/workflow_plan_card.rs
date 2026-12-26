@@ -9,12 +9,21 @@
     reason = "integration tests fail loudly by design"
 )]
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
 use serde_json::{Value, json};
 use sovra_core::chat_history::ChatThread;
 use sovra_core::workflow_builder::{
     AssumptionAnswer, BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
+use sovra_core::workflow_runs::{RunRefusal, STARTING_UP, WhyNot, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::{
+    ActionCall, ActionName, ActionOutcome, ActionRunner, Definition, Value as Data,
+    builtin_actions, in_quotes,
+};
 use sovra_core::{
     AgUiWidget, ChatMessage, Command, ConversationContext, Event, Timestamp, WorkspaceState,
 };
@@ -44,6 +53,51 @@ impl Window {
     /// Folds events, sending what the window sends back, until the reply that
     /// is being written ends.
     async fn until_the_reply_ends(&mut self, chat: &Chat) {
+        let ended = self
+            .until(chat, |event| {
+                matches!(
+                    event,
+                    Event::AgentCompleted { .. } | Event::AgentError { .. }
+                )
+            })
+            .await;
+        if let Event::AgentError { message, .. } = ended {
+            panic!("the turn failed: {message}");
+        }
+    }
+
+    /// The same, until the card says that the helper is done with its workflow
+    /// and the reply is over, however that came about. The two are told apart,
+    /// in either order.
+    async fn until_the_building_ends(&mut self, chat: &Chat) {
+        while self.state.is_generating
+            || matches!(self.faces().last(), Some(PlanFace::Building { .. }))
+        {
+            self.folds_one(chat).await;
+        }
+    }
+
+    /// The same, until the card says that the helper is building a workflow
+    /// that is there.
+    async fn until_it_is_being_built(&mut self, chat: &Chat) {
+        while !matches!(
+            self.faces().last(),
+            Some(PlanFace::Building { workflow: Some(_) })
+        ) {
+            self.folds_one(chat).await;
+        }
+    }
+
+    async fn until(&mut self, chat: &Chat, wanted: impl Fn(&Event) -> bool) -> Event {
+        loop {
+            let event = self.folds_one(chat).await;
+            if wanted(&event) {
+                return event;
+            }
+        }
+    }
+
+    async fn folds_one(&mut self, chat: &Chat) -> Event {
         loop {
             let event = chat.event(|_| true).await;
             // The list of AIs went by before this window was there, so it
@@ -52,7 +106,7 @@ impl Window {
                 continue;
             }
             if let Event::WorkflowPlan(told) = &event
-                && let PlanStanding::Built { workflow } = &told.standing
+                && let PlanStanding::Built { workflow, .. } = &told.standing
             {
                 assert!(
                     self.state.workflow_desk.row(workflow).is_some(),
@@ -62,11 +116,7 @@ impl Window {
             if let Some(command) = self.state.apply_event(&event) {
                 chat.client.send(command).unwrap();
             }
-            match event {
-                Event::AgentCompleted { .. } => return,
-                Event::AgentError { message, .. } => panic!("the turn failed: {message}"),
-                _ => {}
-            }
+            return event;
         }
     }
 
@@ -82,6 +132,11 @@ impl Window {
 
     /// The person presses **Build it**, and nothing else.
     async fn builds(&mut self, chat: &Chat, answers: Vec<AssumptionAnswer>, script: Vec<Says>) {
+        self.presses_build(chat, answers, script);
+        self.until_the_reply_ends(chat).await;
+    }
+
+    fn presses_build(&self, chat: &Chat, answers: Vec<AssumptionAnswer>, script: Vec<Says>) {
         *chat.script.lock().unwrap() = script.into();
         let card = self.cards().pop().expect("a card is in the chat");
         chat.client
@@ -91,7 +146,6 @@ impl Window {
                 assumptions: answers,
             }))
             .unwrap();
-        self.until_the_reply_ends(chat).await;
     }
 
     fn cards(&self) -> Vec<PlanCard> {
@@ -234,12 +288,15 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     assert!(made.contains("approved_plan") && made.contains("changed_by_the_person"));
 
     // The draft is there with its steps, off, and the card says which it is.
+    window.until_the_building_ends(&chat).await;
     let rows = chat.workflows().await;
     assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].steps, Some(2));
     assert_eq!(
         window.faces(),
         [PlanFace::Built {
-            workflow: rows[0].id.clone()
+            workflow: rows[0].id.clone(),
+            known: true,
         }]
     );
     let card = window.cards().pop().unwrap();
@@ -386,6 +443,102 @@ async fn a_model_that_wants_to_build_without_the_press_never_does() {
     chat.stop().await;
 }
 
+/// The AI's service fails in the middle of building, the person stops the next
+/// reply, and the one after that finishes the same workflow.
+#[tokio::test]
+async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow() {
+    let chat = Chat::start().await;
+    let mut window = Window::new(7);
+    window
+        .says(&chat, WORDS, vec![plan(), Says::Words("On the card.")])
+        .await;
+    window.presses_build(
+        &chat,
+        vec![AssumptionAnswer::AsItWas; 2],
+        vec![
+            create("Count my invoices"),
+            edits(json!([{"add_step": {"at": top(0), "step": say_step("one", "Counting")}}])),
+            Says::Fails,
+        ],
+    );
+    // While it is at work the card says so, workflow or not.
+    window.until_it_is_being_built(&chat).await;
+    assert!(matches!(
+        window.faces()[..],
+        [PlanFace::Building { workflow: Some(_) }]
+    ));
+    window.until_the_building_ends(&chat).await;
+    let rows = chat.workflows().await;
+    assert_eq!((rows.len(), rows[0].steps), (1, Some(1)));
+    let stopped = PlanFace::StoppedShort {
+        workflow: rows[0].id.clone(),
+        known: true,
+    };
+    assert_eq!(window.faces(), std::slice::from_ref(&stopped));
+    assert!(stopped.can_carry_on(rows[0].steps));
+
+    // Carry on, and Stop before the AI has answered.
+    let before = chat.requests().len();
+    *chat.script.lock().unwrap() = vec![Says::Words("Never read.")].into();
+    let session = window.session();
+    let prompt = window.state.submit_prompt(BUILD_IT).expect("it is sent");
+    chat.client
+        .send(window.state.prompt_command(&prompt))
+        .unwrap();
+    window.until_it_is_being_built(&chat).await;
+    chat.client
+        .send(Command::InterruptSession {
+            session_id: session,
+        })
+        .unwrap();
+    window.state.interrupt_generation();
+    window.until_the_building_ends(&chat).await;
+    // Stop and the end of so short a reply may cross.
+    assert!(matches!(
+        window.faces()[..],
+        [PlanFace::StoppedShort { .. } | PlanFace::Built { .. }]
+    ));
+
+    // Carry on once more. What its tools answered went with the reply that
+    // failed, so the helper has the plan and the workflow's id only from what
+    // it is told now. It adds what is left.
+    window
+        .says(
+            &chat,
+            BUILD_IT,
+            vec![
+                Says::Call(
+                    "workflow_edit",
+                    json!({
+                        "workflow": rows[0].id.as_str(),
+                        "edits": [{"add_step": {"at": top(1), "step": say_step("two", "Done")}}]
+                    }),
+                ),
+                Says::Words("It is finished."),
+            ],
+        )
+        .await;
+    window.until_the_building_ends(&chat).await;
+    let told = chat.requests()[before..]
+        .iter()
+        .map(read_by_the_model)
+        .next_back()
+        .unwrap();
+    assert!(told.contains("go on building the workflow below"), "{told}");
+    assert!(told.contains(rows[0].id.as_str()) && told.contains("Count the files in it"));
+    let after = chat.workflows().await;
+    assert_eq!((after.len(), after[0].steps), (1, Some(2)));
+    assert_eq!(after[0].id, rows[0].id);
+    assert_eq!(
+        window.faces(),
+        [PlanFace::Built {
+            workflow: rows[0].id.clone(),
+            known: true,
+        }]
+    );
+    chat.stop().await;
+}
+
 #[tokio::test]
 async fn a_plan_from_before_a_restart_says_so_and_a_press_on_it_builds_nothing() {
     let chat = Chat::start().await;
@@ -447,6 +600,204 @@ async fn a_plan_from_before_a_restart_says_so_and_a_press_on_it_builds_nothing()
     assert_eq!(window.faces(), [PlanFace::Forgotten, PlanFace::Waiting]);
     assert_eq!(chat.workflows().await, Vec::new());
     chat.stop().await;
+}
+
+/// What a real look at the disk would bring back, and nothing else holds.
+const FOUND: &str = "Invoice 4711 is not paid";
+
+/// Hands that find one text in every file and write down what they were asked.
+#[derive(Default)]
+struct Finds {
+    asked: Mutex<Vec<(String, bool)>>,
+}
+
+impl Finds {
+    /// What was carried out, and whether for a try, since last asked.
+    fn did(&self) -> Vec<(String, bool)> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+}
+
+#[async_trait::async_trait]
+impl ActionRunner for Finds {
+    fn actions(&self) -> Vec<ActionName> {
+        builtin_actions().names().cloned().collect()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        let action = call.action.as_str().to_owned();
+        self.asked.lock().unwrap().push((action, call.trial));
+        ActionOutcome::Happened {
+            result: if call.action.as_str() == "files.read_text" {
+                Data::record([
+                    ("text", Data::text(FOUND)),
+                    ("shortened", Data::YesNo(false)),
+                ])
+            } else {
+                Data::record([])
+            },
+        }
+    }
+
+    async fn already_happened(&self, _: &ActionCall) -> ActionOutcome {
+        ActionOutcome::CannotTell {
+            reason: "This place cannot be asked.".to_owned(),
+        }
+    }
+}
+
+/// The helper builds a workflow that reads a file and says what is in it, in a
+/// folder it chose. Nobody was asked about that folder, so a try is refused
+/// until the person says yes. What the try then reads is shown to the person
+/// and to nobody else: no line is written into a chat, and the AI is told
+/// nothing of it, not even when it asks.
+#[tokio::test]
+async fn a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_the_ai() {
+    let hands = Arc::new(Finds::default());
+    let chat = Chat::start_with_hands(Arc::clone(&hands) as Arc<dyn ActionRunner>).await;
+    let mut window = Window::new(7);
+    window
+        .says(&chat, WORDS, vec![plan(), Says::Words("On the card.")])
+        .await;
+    let read = json!({"do": {"id": "read", "action": "files.read_text", "inputs": {
+        "file": {"value": {"text": "letter.txt"}},
+        "folder": {"value": {"text": folder("Private")}}
+    }}});
+    let say = json!({"do": {"id": "say", "action": "chat.say", "inputs": {
+        "text": {"from": {"step": "read", "field": ["text"]}}
+    }}});
+    window
+        .builds(
+            &chat,
+            vec![AssumptionAnswer::AsItWas; 2],
+            vec![
+                create("Read my letter"),
+                edits(json!([
+                    {"add_step": {"at": top(0), "step": read}},
+                    {"add_step": {"at": top(1), "step": say}}
+                ])),
+                Says::Words("It is a draft."),
+            ],
+        )
+        .await;
+    window.until_the_building_ends(&chat).await;
+    let id = chat.workflows().await[0].id.clone();
+    let view = chat.open(&id).await;
+    assert_eq!(view.definition.steps.len(), 2);
+    assert_eq!(view.ask_before_try, [folder("Private")]);
+
+    // Sent all the same, whatever sends it: nothing is read.
+    let refused = tries(&chat, &view).await.expect_err("nobody said yes");
+    assert_eq!(refused.kind, WhyNot::Confirm);
+    assert!(refused.reason.contains("Sovra's helper chose a folder"));
+    assert!(refused.reason.contains(&in_quotes(&folder("Private"))));
+    // A yes to another workflow than the one that is there now is none.
+    let stale = DeskCommand::LetTryRead {
+        id: id.clone(),
+        seen: Definition::draft(id.clone(), "Before").hash(),
+    };
+    let answer = chat.desk(stale).await;
+    assert!(matches!(answer, DeskEvent::Refused { .. }), "{answer:?}");
+    tries(&chat, &view)
+        .await
+        .expect_err("still nobody said yes");
+    assert_eq!(hands.did(), []);
+
+    // The person says yes, and tries it.
+    let yes = DeskCommand::LetTryRead {
+        id: id.clone(),
+        seen: view.hash,
+    };
+    let DeskEvent::TryAllowed { view } = chat.desk(yes).await else {
+        panic!("the yes is taken");
+    };
+    assert_eq!(view.ask_before_try, Vec::<String>::new());
+    let tried = tries(&chat, &view).await.expect("it is tried");
+    assert!(tried.tried.is_some_and(|tried| tried.worked));
+    assert_eq!(
+        hands.did(),
+        [("files.read_text".to_owned(), true)],
+        "the line is only shown"
+    );
+
+    // Whatever the helper asks afterwards, in the chat it was built in and in
+    // the workflow's own, it hears nothing of the try or of what it read.
+    let ask = || {
+        vec![
+            Says::Call("workflow_list", json!({})),
+            Says::Call("workflow_read", json!({"workflow": id.as_str()})),
+            Says::Words("I do not know."),
+        ]
+    };
+    let words = "I have just tried it. What was in the letter?";
+    window.says(&chat, words, ask()).await;
+    let own = workflow_chat_id(&id);
+    chat.person_says(&own, words, ask()).await;
+    let sent = || -> Vec<String> {
+        chat.requests()
+            .iter()
+            .map(|request| request.body.to_string())
+            .collect()
+    };
+    assert!(sent().iter().any(|sent| sent.contains("letter.txt")));
+    assert!(!sent().iter().any(|sent| sent.contains(FOUND)));
+    let written = |window: &Window| {
+        window
+            .state
+            .threads
+            .iter()
+            .flat_map(|thread| &thread.messages)
+            .any(|line| line.text.contains(FOUND))
+    };
+    assert!(!written(&window));
+
+    // The same search finds a line that a real run wrote.
+    let line = workflow_chat_line(&id, "line-1", FOUND, Timestamp(1));
+    chat.client
+        .send(Command::RunPrompt {
+            context: Some(ConversationContext::before_current_turn(&[
+                line,
+                ChatMessage::user("u1", "And now?", ""),
+            ])),
+            session_id: "with-a-line".into(),
+            prompt: "And now?".into(),
+        })
+        .unwrap();
+    chat.event(|event| matches!(event, Event::AgentCompleted { .. }))
+        .await;
+    assert!(sent().iter().any(|sent| sent.contains(FOUND)));
+    chat.stop().await;
+}
+
+/// The person presses **Try it** on a screen that does not ask first.
+async fn tries(chat: &Chat, view: &WorkflowView) -> Result<Box<WorkflowView>, Box<RunRefusal>> {
+    static PRESS: AtomicU64 = AtomicU64::new(0);
+    loop {
+        chat.client
+            .send(Command::Workflow(WorkflowCommand::TryNow {
+                workflow: view.id.clone(),
+                seen: view.hash,
+                press: format!("press-{}", PRESS.fetch_add(1, Ordering::SeqCst)),
+                by: PersonAt::ThisComputer,
+            }))
+            .unwrap();
+        let heard = chat
+            .event(|event| {
+                matches!(
+                    event,
+                    Event::WorkflowDesk(DeskEvent::Tried { .. })
+                        | Event::Workflow(WorkflowEvent::Refused(_))
+                )
+            })
+            .await;
+        match heard {
+            Event::WorkflowDesk(DeskEvent::Tried { view }) => return Ok(view),
+            // What runs workflows comes up behind the runtime.
+            Event::Workflow(WorkflowEvent::Refused(refusal)) if refusal.reason == STARTING_UP => {}
+            Event::Workflow(WorkflowEvent::Refused(refusal)) => return Err(Box::new(refusal)),
+            _ => unreachable!(),
+        }
+    }
 }
 
 #[tokio::test]

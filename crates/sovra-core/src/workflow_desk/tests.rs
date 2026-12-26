@@ -8,7 +8,7 @@ use crate::workflows::{
 // Building workflows and edits
 // ---------------------------------------------------------------------------
 
-fn id() -> WorkflowId {
+pub(super) fn id() -> WorkflowId {
     WorkflowId::from("art-1-0")
 }
 
@@ -36,7 +36,7 @@ fn notify(name: &str) -> Step {
     )
 }
 
-fn add(index: usize, step: Step) -> Edit {
+pub(super) fn add(index: usize, step: Step) -> Edit {
     Edit::AddStep {
         at: Slot::new(SequenceRef::Top, index),
         step,
@@ -58,14 +58,14 @@ fn says_hello() -> Definition {
         .definition
 }
 
-fn kept(definition: &Definition, at: i64) -> ArtifactVersion {
+pub(super) fn kept(definition: &Definition, at: i64) -> ArtifactVersion {
     ArtifactVersion {
         content: saved_text(definition).expect("a workflow can be written"),
         saved_at: Timestamp(at),
     }
 }
 
-fn view_of(
+pub(super) fn view_of(
     definition: &Definition,
     record: &DeskRecord,
     versions: &[ArtifactVersion],
@@ -413,6 +413,10 @@ fn every_command() -> Vec<DeskCommand> {
             id: id.clone(),
             by: PersonAt::ThisComputer,
         },
+        DeskCommand::LetTryRead {
+            id: id.clone(),
+            seen: says_hello().hash(),
+        },
         DeskCommand::Delete {
             id,
             by: PersonAt::ThisComputer,
@@ -424,7 +428,7 @@ fn every_command() -> Vec<DeskCommand> {
     ]
 }
 
-fn every_helper_request() -> Vec<HelperRequest> {
+pub(super) fn every_helper_request() -> Vec<HelperRequest> {
     vec![
         HelperRequest::List,
         HelperRequest::Open { id: id() },
@@ -470,6 +474,7 @@ fn nothing_the_helper_may_ask_turns_a_workflow_on_or_decides_for_the_person() {
             | DeskCommand::Undo { .. }
             | DeskCommand::Redo { .. }
             | DeskCommand::KeepVersion { .. }
+            | DeskCommand::LetTryRead { .. }
             | DeskCommand::RestoreVersion { .. }
             | DeskCommand::TurnOn { .. }
             | DeskCommand::TurnOff { .. }
@@ -490,7 +495,8 @@ fn everything_that_decides_or_puts_into_use_is_the_persons_alone() {
     assert_eq!(
         persons,
         [
-            false, false, true, true, true, true, true, true, true, true, true, true, true, true
+            false, false, true, true, true, true, true, true, true, true, true, true, true, true,
+            true
         ]
     );
 }
@@ -1230,7 +1236,7 @@ fn one_fault_in_many_fields_hides_no_other_kind_of_fault() {
 fn one_fault_in_many_fields_hides_no_other_from_a_try() {
     let working = one_fault_many_times();
     let report = check(&working, &builtin_actions());
-    let not_tried = crate::workflow_runs::may_try_now(working.hash(), working.hash(), &report)
+    let not_tried = crate::workflow_runs::may_try_now(working.hash(), working.hash(), &report, &[])
         .expect_err("it is not ready");
     let missing = "Step 2 is missing its";
     assert!(
@@ -1664,6 +1670,7 @@ fn row(id: &str, title: &str, created: i64) -> WorkflowRow {
         title: title.to_owned(),
         shown_as: String::new(),
         on: false,
+        steps: Some(2),
         changes_not_in_use: false,
         proposal_waiting: false,
         next: None,

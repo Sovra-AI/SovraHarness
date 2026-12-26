@@ -21,3 +21,11 @@
 - **Enter pressed twice on a plan's button sends no half-written message.** With
   words waiting in the message box, press Tab to go on writing after **Build
   it**, **Change the plan**, **Not now** or **Carry on**.
+- **The card says what was really built.** While Sovra's helper is at work it says
+  that, and the workflow beside the chat does not call missing steps a mistake.
+  Then the card names the workflow, says how many steps it has and whether it is
+  on, and says that Sovra does not check whether it matches the plan. If the
+  helper was cut off, the card says so, and **Carry on** goes on with the same
+  workflow.
+- **A try asks before it looks into a folder Sovra's helper chose.** It names each
+  folder in full, once. A folder you chose yourself is not asked about.

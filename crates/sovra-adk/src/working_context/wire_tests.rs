@@ -38,7 +38,7 @@ async fn body_sent(kind: ProviderKind, earlier: &[ChatMessage], prompt: &str) ->
     let (events, _received) = async_channel::unbounded();
     tokio::select! {
         body = first_body(&listener) => body,
-        () = harness.run_prompt("chat", prompt, &events) => {
+        _ = harness.run_prompt("chat", prompt, &events) => {
             panic!("{kind:?}: the turn ended and the service was never asked")
         }
     }

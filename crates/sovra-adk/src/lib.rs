@@ -1098,7 +1098,9 @@ impl AdkHarness {
     }
 
     /// Runs a user prompt in `session_id` and streams resulting [`Event`]s to `events`.
-    pub async fn run_prompt(&self, session_id: &str, prompt: &str, events: &Sender<Event>) {
+    /// Returns whether the reply came to its end: `false` after an error, which
+    /// `events` was told, and when nobody listens any more.
+    pub async fn run_prompt(&self, session_id: &str, prompt: &str, events: &Sender<Event>) -> bool {
         if let Err(err) = self.ensure_session(session_id).await {
             let _ = events
                 .send(Event::AgentError {
@@ -1106,14 +1108,14 @@ impl AdkHarness {
                     message: self.safe_error(&err),
                 })
                 .await;
-            return;
+            return false;
         }
         self.stream_content(
             session_id,
             || Content::new("user").with_text(prompt),
             events,
         )
-        .await;
+        .await
     }
 
     async fn ensure_session(&self, session_id: &str) -> Result<(), Error> {
@@ -1145,7 +1147,7 @@ impl AdkHarness {
         session_id: &str,
         build: impl FnOnce() -> Content + Send,
         events: &Sender<Event>,
-    ) {
+    ) -> bool {
         let _turn = match self
             .references
             .as_ref()
@@ -1160,7 +1162,7 @@ impl AdkHarness {
                         message: message.into(),
                     })
                     .await;
-                return;
+                return false;
             }
         };
         let content = build();
@@ -1180,7 +1182,7 @@ impl AdkHarness {
                         message,
                     })
                     .await;
-                return;
+                return false;
             }
         };
 
@@ -1200,7 +1202,7 @@ impl AdkHarness {
             match item {
                 Ok(adk_event) => {
                     if work.observe(&adk_event) && !work.send(session_id, events).await {
-                        return;
+                        return false;
                     }
                     if has_tool_step(&adk_event) {
                         closing.tool_step();
@@ -1223,7 +1225,7 @@ impl AdkHarness {
                         )
                         .await
                     {
-                        return;
+                        return false;
                     }
                 }
                 // ADK 3 reports a whitespace-only final turn as an error. A turn that
@@ -1256,7 +1258,7 @@ impl AdkHarness {
                             message,
                         })
                         .await;
-                    return;
+                    return false;
                 }
             }
         }
@@ -1271,7 +1273,7 @@ impl AdkHarness {
                 )
                 .await
         {
-            return;
+            return false;
         }
         if !work.is_empty() {
             work.finish(true);
@@ -1330,6 +1332,7 @@ impl AdkHarness {
                 session_id: session_id.to_owned(),
             })
             .await;
+        true
     }
 
     /// Asks the model once for the closing words a silent turn left out (what it did,

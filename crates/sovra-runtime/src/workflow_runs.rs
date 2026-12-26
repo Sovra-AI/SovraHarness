@@ -2266,7 +2266,7 @@ async fn try_now(
             return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, NOT_OPENED));
         }
     };
-    if let Err(not_yet) = may_try_now(view.hash, seen, &view.report) {
+    if let Err(not_yet) = may_try_now(view.hash, seen, &view.report, &view.ask_before_try) {
         return WorkflowEvent::Refused(command.refused_until(not_yet));
     }
     let _one = parts.one_try_at_a_time.lock().await;

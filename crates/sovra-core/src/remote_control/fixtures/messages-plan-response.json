@@ -96,7 +96,7 @@
       "author": "AA",
       "from": "sovra",
       "id": "plan-built",
-      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it, and the workflow was made. It is off. Open it to see its steps.",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you turn it on.",
       "timestamp": "10:01",
       "workflow_plans": {
         "plans": [
@@ -121,7 +121,7 @@
             "plan": "plan-built",
             "standing": {
               "kind": "built",
-              "words": "You pressed Build it, and the workflow was made. It is off. Open it to see its steps."
+              "words": "You pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you turn it on."
             },
             "workflow": "b"
           }

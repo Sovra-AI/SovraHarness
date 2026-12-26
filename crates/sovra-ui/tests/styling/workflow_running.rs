@@ -9,9 +9,10 @@
 )]
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
+use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanId, PlanStanding};
 use sovra_core::workflow_desk::{
     Asked, DeskCommand, DeskEvent, DeskRefusal, NextStep, PersonAt, Proposer, StaysOff, Tried,
 };
@@ -642,7 +643,7 @@ fn a_try_that_is_refused_says_why_and_what_to_fix_once(cx: &mut TestAppContext) 
     let command = try_now(&model, hash, 1);
     assert_eq!(asked(&desk), std::slice::from_ref(&command));
     let report = check(&model.definition, &builtin_actions());
-    let why = may_try_now(hash, hash, &report).unwrap_err();
+    let why = may_try_now(hash, hash, &report, &[]).unwrap_err();
     assert_eq!(why.to_fix.len(), 2, "one for each blank");
     hear(
         &desk,
@@ -1807,5 +1808,264 @@ fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut Tes
             desk.with(cx, |window, _| window.remove_window());
             cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The question before the first try, and a workflow that is being built
+// ---------------------------------------------------------------------------
+
+/// Sovra's helper filled in the folders, and nobody was asked about them.
+fn built_by_the_helper(edits: &[Edit]) -> Model {
+    let mut model = never_tried(edits);
+    model
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
+    model
+}
+
+fn looks_in(at: usize, name: &str, folder: &str) -> Edit {
+    add(
+        at,
+        act(name, BuiltinAction::FilesList, &[("folder", text(folder))]),
+    )
+}
+
+/// The person's yes, as the desk writes it down.
+fn allowed(model: &mut Model) -> DeskEvent {
+    let definition = model.definition.clone();
+    assert!(model.record.let_try_read(&definition, &builtin_actions()));
+    DeskEvent::TryAllowed { view: model.view() }
+}
+
+#[gpui_kit::test]
+fn a_try_asks_once_before_it_reads_what_the_helper_chose(cx: &mut TestAppContext) {
+    const LONG: &str = "/home/sam/Documents/Everything I was ever sent/2026/December/Invoices \
+                        still to be paid/From the garage/And its copies";
+    for (size, mode) in SIZES
+        .into_iter()
+        .chain([WIDE])
+        .flat_map(|size| MODES.map(|mode| (size, mode)))
+    {
+        let where_ = format!("{size:?} {mode:?}");
+        let desk = desk(cx, size, mode);
+        let mut model =
+            built_by_the_helper(&[looks_in(0, "look", "/etc"), looks_in(1, "too", LONG)]);
+        open(&desk, cx, &model);
+        desk.with(cx, |window, cx| press(window, "workflow-try", cx));
+        assert_eq!(everything(&desk), [], "asked first at {where_}");
+        desk.with(cx, |window, cx| {
+            let sheet = window.find("workflow-try-sheet");
+            assert_eq!(
+                sheet.label(),
+                Some("May a try read these folders?"),
+                "{where_}"
+            );
+            // Each one in full, whatever its length.
+            assert_eq!(label(window, ("workflow-try-folder", 0usize)), "/etc");
+            assert_eq!(label(window, ("workflow-try-folder", 1usize)), LONG);
+            assert!(label(window, "workflow-try-does").contains("changes nothing"));
+            check_fits(window, &["workflow-try-yes", "workflow-try-no"], &where_);
+            press(window, "workflow-try-no", cx);
+        });
+        assert_eq!(everything(&desk), [], "Not now does nothing at {where_}");
+        desk.with(cx, |window, cx| {
+            assert!(!there(window, "workflow-try-sheet"), "{where_}");
+            assert!(!disabled(window, "workflow-try"), "{where_}");
+            press(window, "workflow-try", cx);
+        });
+        desk.with(cx, |window, cx| press(window, "workflow-try-yes", cx));
+        let seen = model.definition.hash();
+        assert_eq!(
+            everything(&desk),
+            [Command::WorkflowDesk(DeskCommand::LetTryRead {
+                id: model.id(),
+                seen,
+            })],
+            "the yes goes first, and the try waits for it at {where_}"
+        );
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-try-sheet"), "{where_}");
+            assert!(disabled(window, "workflow-try"), "{where_}");
+        });
+        desk.tell(cx, allowed(&mut model));
+        let sent = asked(&desk);
+        assert!(
+            matches!(&sent[..], [WorkflowCommand::TryNow { seen: tried, .. }] if *tried == seen),
+            "{where_}: {sent:?}"
+        );
+        desk.with(cx, |window, _| window.remove_window());
+    }
+
+    // The helper enters one more: only that one is asked about.
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = built_by_the_helper(&[looks_in(0, "look", "/etc")]);
+    allowed(&mut model);
+    model.edit(&[looks_in(1, "too", "/home/sam/Letters")]);
+    model
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
+    open(&desk, cx, &model);
+    click(&desk, cx, "workflow-try");
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            window.find("workflow-try-sheet").label(),
+            Some("May a try read this folder?")
+        );
+        assert_eq!(
+            label(window, ("workflow-try-folder", 0usize)),
+            "/home/sam/Letters"
+        );
+        assert!(!there(window, ("workflow-try-folder", 1usize)));
+    });
+}
+
+#[gpui_kit::test]
+fn a_yes_to_folders_counts_only_for_what_was_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = built_by_the_helper(&[looks_in(0, "look", "/etc")]);
+    open(&desk, cx, &model);
+    click(&desk, cx, "workflow-try");
+    // The helper changes the workflow behind the question.
+    let change = model.edit(&[looks_in(1, "too", "/home/sam/Letters")]);
+    model
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
+    desk.tell(cx, change);
+    desk.with(cx, |window, cx| press(window, "workflow-try-yes", cx));
+    assert_eq!(everything(&desk), [], "it is read again first");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-try-sheet"));
+        assert!(!disabled(window, "workflow-try"));
+    });
+
+    // The desk found it changed: no try is sent, and it says why.
+    click(&desk, cx, "workflow-try");
+    desk.with(cx, |window, cx| press(window, "workflow-try-yes", cx));
+    assert_eq!(everything(&desk).len(), 1);
+    desk.tell(
+        cx,
+        DeskEvent::Refused {
+            id: Some(model.id()),
+            request_id: None,
+            refusal: DeskRefusal::plain(
+                Asked::LetTryRead,
+                Proposer::Person,
+                "The workflow changed while you were reading. Try it again.",
+            ),
+        },
+    );
+    assert_eq!(everything(&desk), []);
+    desk.with(cx, |window, _| {
+        assert!(!disabled(window, "workflow-try"));
+        assert!(label(window, "workflow-refused").contains("changed while you were reading"));
+    });
+    // A yes that arrives later is not taken for a press.
+    desk.tell(cx, allowed(&mut model));
+    assert_eq!(everything(&desk), []);
+}
+
+#[gpui_kit::test]
+fn a_folder_the_person_chose_is_not_asked_about(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = built_by_the_helper(&[looks_in(0, "look", INBOX)]);
+    let before = sovra_core::workflows::Definition::draft(model.id(), "");
+    let after = model.definition.clone();
+    model
+        .record
+        .note_folders_chosen(&before, &after, &builtin_actions());
+    open(&desk, cx, &model);
+    click(&desk, cx, "workflow-try");
+    assert_eq!(asked(&desk), [try_now(&model, model.definition.hash(), 1)]);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-try-sheet"));
+    });
+}
+
+/// Nothing is agreed to by a press that began before the question was there.
+#[gpui_kit::test]
+fn a_double_click_or_enter_held_on_try_it_agrees_to_nothing(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let model = built_by_the_helper(&[looks_in(0, "look", "/etc")]);
+    open(&desk, cx, &model);
+    desk.with(cx, |window, cx| {
+        window.click("workflow-try", cx);
+        frames(window, cx);
+        // Wherever its button is, the second half of the click is no yes.
+        second_press(window, "workflow-try-yes", cx);
+    });
+    assert_eq!(everything(&desk), []);
+    desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-try-sheet"));
+        hold_enter(window, cx);
+    });
+    assert_eq!(everything(&desk), [], "the keyboard is on the sheet itself");
+    // By keyboard the yes is one Tab after another away, like any button.
+    for _ in 0..8 {
+        let there = desk.with(cx, |window, cx| {
+            window.press("tab", cx);
+            frames(window, cx);
+            window.find("workflow-try-yes").focused() == Some(true)
+        });
+        if there {
+            desk.with(cx, |window, cx| window.press("enter", cx));
+            assert_eq!(everything(&desk).len(), 1);
+            return;
+        }
+    }
+    panic!("Tab reaches Try it on the sheet");
+}
+
+/// Nobody has to put right what the helper is still doing. When its reply is
+/// over, what is missing is said again.
+#[gpui_kit::test]
+fn a_workflow_without_steps_is_no_fault_while_it_is_being_built(cx: &mut TestAppContext) {
+    const NO_STEPS: &str = "no steps yet";
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let model = built_by_the_helper(&[]);
+    let stands = |cx: &mut TestAppContext, reply: BuildReply| {
+        let standing = PlanStanding::Built {
+            workflow: model.id(),
+            reply,
+        };
+        desk.events
+            .send_blocking(Event::WorkflowPlan(PlanEvent {
+                session_id: "elsewhere".to_owned(),
+                plan: PlanId::new("a"),
+                standing,
+                assumptions: None,
+            }))
+            .unwrap();
+        settle(cx);
+        desk.with(cx, |_, _| ());
+        while desk.commands.try_recv().is_ok() {}
+    };
+    let faults = |cx: &mut TestAppContext| {
+        desk.with(cx, |window, _| {
+            window
+                .elements()
+                .iter()
+                .filter_map(|element| element.label())
+                .filter(|label| label.contains(NO_STEPS))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+    };
+    open(&desk, cx, &model);
+    let before = faults(cx);
+    assert!(!before.is_empty(), "a person's own empty workflow says so");
+    stands(cx, BuildReply::Going);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-status"),
+            "Sovra's helper is building this now"
+        );
+    });
+    assert_eq!(faults(cx), [""; 0], "it is being built");
+    for ended in [BuildReply::BrokeOff, BuildReply::Ended] {
+        stands(cx, BuildReply::Going);
+        assert_eq!(faults(cx), [""; 0]);
+        stands(cx, ended);
+        assert_eq!(faults(cx), before, "{ended:?}");
     }
 }

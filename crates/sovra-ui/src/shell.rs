@@ -4308,6 +4308,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
+        self.list_for_plan_cards(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();

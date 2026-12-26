@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::time_zone::LocalZone;
-use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
+use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding, waits_for_a_yes};
 use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
@@ -394,11 +394,16 @@ pub struct NotTried {
 /// It is tried whether it is on or off. It is refused when what the person
 /// is looking at (`seen`) is not the workflow as it is now (`working`), and
 /// when the checker's `report` on it has errors: a workflow that is not
-/// ready cannot be tried, and the refusal lists what to fix.
+/// ready cannot be tried, and the refusal lists what to fix. It is refused as
+/// well while `ask_first` names a folder ([`WorkflowView::ask_before_try`]):
+/// the person has not said yes to what this try would read.
+///
+/// [`WorkflowView::ask_before_try`]: crate::workflow_desk::WorkflowView::ask_before_try
 pub fn may_try_now(
     working: DefinitionHash,
     seen: DefinitionHash,
     report: &Report,
+    ask_first: &[String],
 ) -> Result<(), NotTried> {
     if seen != working {
         return Err(NotTried {
@@ -411,7 +416,14 @@ pub fn may_try_now(
     }
     let errors = report.errors().count();
     if errors == 0 {
-        return Ok(());
+        return match waits_for_a_yes(ask_first) {
+            None => Ok(()),
+            Some(reason) => Err(NotTried {
+                kind: WhyNot::Confirm,
+                reason,
+                to_fix: Vec::new(),
+            }),
+        };
     }
     let mut to_fix: Vec<String> = that_fit(report.errors(), MAX_TO_FIX_SHOWN)
         .into_iter()

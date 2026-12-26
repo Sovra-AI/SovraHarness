@@ -405,7 +405,9 @@ refused before it is carried out. What a workflow holds can still leave in other
 **Only a person can have a workflow made, or turn one on.** Sovra's helper shows a plan
 first, and can make the workflow only after you press **Build it** on the card with that
 plan. One press makes one workflow. Words in a chat are not that press, because they can
-come from an email or a page you pasted. What the helper makes is a draft that is off. The
+come from an email or a page you pasted. What the helper makes is a draft that is off.
+Sovra does not check whether its steps match the plan, and the card says so when the helper
+is done, with the number of steps read from the workflow itself. The
 helper can suggest changes. It has no way to turn a workflow on, accept its own suggestion,
 delete or restore a workflow, start or stop a run, or answer a question. Before it changes
 something you made or changed yourself, Sovra keeps your workflow as a version, which you
@@ -418,6 +420,14 @@ something and comes to run before a question it used to follow does count as doi
 The pane says that there are changes and shows the steps of the version in use beside the
 steps as they are now, with a word on each line that differs. A difference that no line
 puts into words is not marked. Read the lines before you press **Use this version**.
+
+**A try asks before it reads a folder the helper chose.** Trying a workflow changes
+nothing, but it does look into the folders the workflow names. Before a workflow has been
+on, Sovra's helper can enter a folder in it without asking. So before the first try Sovra
+names each folder the helper chose, in full, and reads none of them until you press **Try
+it** there. You are asked again only when the helper enters another folder. A folder you
+picked or typed in a step yourself is not asked about. The phone apps cannot give this yes
+by message. What a try reads is not sent to the AI and is not written into a chat.
 
 **Only a person starts one by its name.** A workflow that is on runs when you send its
 shortcut, such as `/morning-summary`, in Sovra or from a paired phone. In an answer of the

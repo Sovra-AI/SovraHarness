@@ -30,6 +30,7 @@ use super::{
     MIN_PLAN_LINES, QUOTED_NOTICE, Refused,
 };
 use crate::shown_words::visible;
+use crate::workflow_desk::WorkflowRow;
 use crate::workflows::{WorkflowId, in_quotes};
 
 /// The longest a person may make one assumption. Longer than the helper may
@@ -122,13 +123,77 @@ fn on_one_line(entry: &str) -> String {
     entry.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Each entry on one line, with the empty ones dropped.
+/// Each entry on one line and without the marks models write for a chat, with
+/// the empty ones dropped.
 fn one_line_each(entries: &[String]) -> Vec<String> {
-    entries
-        .iter()
-        .map(|entry| on_one_line(entry))
-        .filter(|entry| !entry.is_empty())
-        .collect()
+    let mut kept = Vec::new();
+    for entry in entries {
+        let entry = without_marks(&on_one_line(entry), kept.len() + 1);
+        if !entry.is_empty() {
+            kept.push(entry);
+        }
+    }
+    kept
+}
+
+/// `line` without the marks that would make it bold, code, a heading or an
+/// entry of a list in a chat. A plan is shown as plain text, where they would
+/// only be in the way, and it is numbered by the card. `number` is the place
+/// of this line, so only a number that says the same is taken away.
+///
+/// Everything else stays as it was written: "*.pdf" is a kind of file, and
+/// the place a link names stays in sight.
+fn without_marks(line: &str, number: usize) -> String {
+    let mut line = line.trim();
+    let numbered = [format!("{number}. "), format!("{number}) ")];
+    let list_marks = ["- ", "* ", "+ ", "• "]
+        .into_iter()
+        .chain(numbered.iter().map(String::as_str));
+    for mark in list_marks {
+        if let Some(rest) = line.strip_prefix(mark) {
+            line = rest.trim_start();
+            break;
+        }
+    }
+    let heading = line.trim_start_matches('#');
+    if heading.len() < line.len() && heading.starts_with(' ') {
+        line = heading.trim_start();
+    }
+    // A mark that is all there is of an entry.
+    if line.chars().all(|letter| "-*+•#`".contains(letter)) {
+        return String::new();
+    }
+    without_pairs(&without_pairs(line, "**"), "`")
+}
+
+/// `text` without the pairs of `mark` that hold words between them. A pair
+/// has to hug the words, as it does where it means something: "2 ** 3" and
+/// "/a/**/b" keep theirs.
+fn without_pairs(text: &str, mark: &str) -> String {
+    let hugs = |inside: &str| {
+        let bounds = |letter: Option<char>| {
+            letter.is_some_and(|letter| !letter.is_whitespace() && !"*`".contains(letter))
+        };
+        let path = |letter: Option<char>| mark == "**" && letter == Some('/');
+        let (first, last) = (inside.chars().next(), inside.chars().next_back());
+        bounds(first) && bounds(last) && !path(first) && !path(last)
+    };
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(mark) {
+        let after = &rest[start + mark.len()..];
+        let Some(end) = after.find(mark) else { break };
+        kept.push_str(&rest[..start]);
+        if hugs(&after[..end]) {
+            kept.push_str(&after[..end]);
+            rest = &after[end + mark.len()..];
+        } else {
+            kept.push_str(mark);
+            rest = after;
+        }
+    }
+    kept.push_str(rest);
+    kept
 }
 
 /// Text a model wrote, cut when it is longer than a plan allows. A card read
@@ -276,13 +341,56 @@ pub enum PlanStanding {
     /// The person pressed **Build it**. Its workflow is not made yet.
     Approved,
     /// Its workflow was made. The approval is used up.
-    Built { workflow: WorkflowId },
+    Built {
+        workflow: WorkflowId,
+        /// How far the reply that builds it has come.
+        #[serde(default)]
+        reply: BuildReply,
+    },
     /// The person pressed **Not now**.
     Declined,
     /// A newer plan in the same chat took its place.
     Replaced,
     /// The runtime does not hold it: too many newer plans, or never this run.
     Forgotten,
+}
+
+impl PlanStanding {
+    /// The same, once the helper has turned to another plan: a workflow that
+    /// was being built is no longer.
+    #[must_use]
+    pub fn done_with(self) -> Self {
+        match self {
+            Self::Built {
+                workflow,
+                reply: BuildReply::Going,
+            } => Self::Built {
+                workflow,
+                reply: BuildReply::Ended,
+            },
+            other @ (Self::Waiting
+            | Self::Approved
+            | Self::Built { .. }
+            | Self::Declined
+            | Self::Replaced
+            | Self::Forgotten) => other,
+        }
+    }
+}
+
+/// How far the reply has come that builds a plan's workflow. A workflow is
+/// made first and filled in step by step, so that it is there does not say
+/// that the helper is done with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildReply {
+    /// The helper is at work.
+    Going,
+    /// The reply came to its end by itself.
+    #[default]
+    Ended,
+    /// The reply broke off: an error, or the person stopped it.
+    BrokeOff,
 }
 
 // ---------------------------------------------------------------------------
@@ -296,8 +404,29 @@ enum At {
     /// The desk has been asked to make its workflow. Nothing else may take
     /// this approval meanwhile.
     Making(ApprovedPlan),
-    Built(WorkflowId),
+    Built(Made),
     Declined,
+}
+
+/// The workflow a plan led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Made {
+    workflow: WorkflowId,
+    /// Kept for a reply that broke off: whoever carries on has to be told
+    /// what the person approved.
+    approved: ApprovedPlan,
+    reply: BuildReply,
+    /// The turn whose reply builds it, by the number the runtime gave it.
+    turn: u64,
+}
+
+impl Made {
+    fn standing(&self) -> PlanStanding {
+        PlanStanding::Built {
+            workflow: self.workflow.clone(),
+            reply: self.reply,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,19 +460,26 @@ pub struct Planning {
 impl Planning {
     /// The helper noted a plan. It takes the place of an older one, so the
     /// person always answers the plan they saw last. Gives back the older
-    /// plan when it could still have been answered or built: its card has to
-    /// say that it no longer can.
-    pub fn noted(&mut self, id: PlanId, plan: Plan, noted: u64) -> Option<PlanId> {
+    /// plan with where it stands now, when its card says something that is
+    /// over: that it can still be answered or built, or that the helper is
+    /// building it.
+    pub fn noted(&mut self, id: PlanId, plan: Plan, noted: u64) -> Option<(PlanId, PlanStanding)> {
         let older = self.latest.replace(Latest {
             id,
             plan,
             noted,
             at: At::Waiting,
         })?;
-        match older.at {
-            At::Waiting | At::Approved(_) => Some(older.id),
-            At::Making(_) | At::Built(_) | At::Declined => None,
-        }
+        let now = match older.at {
+            At::Waiting | At::Approved(_) => PlanStanding::Replaced,
+            // It has turned to something else, so it is done with this one.
+            At::Built(made) if made.reply == BuildReply::Going => PlanStanding::Built {
+                workflow: made.workflow,
+                reply: BuildReply::Ended,
+            },
+            At::Making(_) | At::Built(_) | At::Declined => return None,
+        };
+        Some((older.id, now))
     }
 
     /// The person pressed **Build it** on plan `id`. Gives back the plan as
@@ -385,9 +521,7 @@ impl Planning {
             Some(latest) => match &latest.at {
                 At::Waiting => PlanStanding::Waiting,
                 At::Approved(_) | At::Making(_) => PlanStanding::Approved,
-                At::Built(workflow) => PlanStanding::Built {
-                    workflow: workflow.clone(),
-                },
+                At::Built(made) => made.standing(),
                 At::Declined => PlanStanding::Declined,
             },
         }
@@ -439,11 +573,95 @@ impl Planning {
         }
     }
 
-    /// The workflow plan `id` was approved for was made. The next one needs a
-    /// plan of its own.
-    pub fn made(&mut self, id: &PlanId, workflow: WorkflowId) {
-        if let Some(latest) = self.latest.as_mut().filter(|latest| latest.id == *id) {
-            latest.at = At::Built(workflow);
+    /// The workflow plan `id` was approved for was made, in turn `turn`. The
+    /// next one needs a plan of its own. `going` says whether that turn's
+    /// reply is still being written: it can be stopped while the workflow is
+    /// being made. Gives back where the plan then stands, also when a newer
+    /// plan has taken its place meanwhile: its workflow is there all the same.
+    pub fn made(
+        &mut self,
+        id: &PlanId,
+        workflow: WorkflowId,
+        turn: u64,
+        going: bool,
+    ) -> PlanStanding {
+        if let Some(latest) = self.latest.as_mut().filter(|latest| latest.id == *id)
+            && let At::Making(approved) | At::Approved(approved) = &latest.at
+        {
+            latest.at = At::Built(Made {
+                workflow,
+                approved: approved.clone(),
+                reply: if going {
+                    BuildReply::Going
+                } else {
+                    BuildReply::BrokeOff
+                },
+                turn,
+            });
+            return self.standing(id);
+        }
+        PlanStanding::Built {
+            workflow,
+            reply: BuildReply::Ended,
+        }
+    }
+
+    /// The reply of turn `turn` is over: it came to its end when `well`, and
+    /// broke off otherwise. Gives back where the plan then stands, when that
+    /// reply was building its workflow.
+    pub fn turn_over(&mut self, turn: u64, well: bool) -> Option<(PlanId, PlanStanding)> {
+        let latest = self.latest.as_mut()?;
+        let At::Built(made) = &mut latest.at else {
+            return None;
+        };
+        if made.turn != turn || made.reply != BuildReply::Going {
+            return None;
+        }
+        made.reply = if well {
+            BuildReply::Ended
+        } else {
+            BuildReply::BrokeOff
+        };
+        Some((latest.id.clone(), made.standing()))
+    }
+
+    /// Turn `turn` goes on building the workflow of this chat's plan. The
+    /// person `asked` for that with **Carry on**, or the helper changes a
+    /// workflow whose building broke off. Gives back where the plan then
+    /// stands, when that is news.
+    pub fn worked_on(&mut self, turn: u64, asked: bool) -> Option<(PlanId, PlanStanding)> {
+        let latest = self.latest.as_mut()?;
+        let At::Built(made) = &mut latest.at else {
+            return None;
+        };
+        let goes_on = match made.reply {
+            BuildReply::Going => false,
+            BuildReply::Ended => asked,
+            BuildReply::BrokeOff => true,
+        };
+        if !goes_on {
+            return None;
+        }
+        made.reply = BuildReply::Going;
+        made.turn = turn;
+        Some((latest.id.clone(), made.standing()))
+    }
+
+    /// The workflow that was made from this chat's plan.
+    pub fn workflow(&self) -> Option<&WorkflowId> {
+        match &self.latest.as_ref()?.at {
+            At::Built(made) => Some(&made.workflow),
+            At::Waiting | At::Approved(_) | At::Making(_) | At::Declined => None,
+        }
+    }
+
+    /// The approved plan a press on **Build it** or **Carry on** is about:
+    /// one whose workflow is not made yet, or is not finished.
+    pub fn to_build(&self) -> Option<&ApprovedPlan> {
+        match &self.latest.as_ref()?.at {
+            At::Approved(approved) => Some(approved),
+            At::Built(made) => Some(&made.approved),
+            At::Waiting | At::Making(_) | At::Declined => None,
         }
     }
 
@@ -481,16 +699,37 @@ impl Planning {
             At::Waiting => PlanFact::Waiting(latest.plan.clone()),
             At::Approved(approved) => PlanFact::Approved(approved.clone()),
             At::Making(_) => return None,
-            At::Built(workflow) => PlanFact::Built(workflow.clone()),
+            At::Built(made) => PlanFact::Built {
+                workflow: made.workflow.clone(),
+                approved: made.approved.clone(),
+                reply: made.reply,
+            },
             At::Declined => PlanFact::Declined(latest.plan.clone()),
         })
     }
 
-    /// When the latest plan was noted, for forgetting the oldest, and the plan
-    /// itself when its card can still be pressed or waits to be built.
-    pub fn latest(&self) -> Option<(u64, Option<&PlanId>)> {
+    /// Where the latest plan stands once this chat's plans are forgotten, when
+    /// its card or the workflow beside it says something that is over then.
+    pub fn forgotten(&self) -> Option<(PlanId, PlanStanding)> {
         let latest = self.latest.as_ref()?;
-        Some((latest.noted, self.open().then_some(&latest.id)))
+        let now = match &latest.at {
+            At::Waiting | At::Approved(_) | At::Making(_) => PlanStanding::Forgotten,
+            At::Built(made) if made.reply == BuildReply::Going => made.standing().done_with(),
+            At::Built(_) | At::Declined => return None,
+        };
+        Some((latest.id.clone(), now))
+    }
+
+    /// The latest plan and where it stands. Of an older one only its saved
+    /// card says what became of it.
+    pub fn latest(&self) -> Option<(&PlanId, PlanStanding)> {
+        let latest = self.latest.as_ref()?;
+        Some((&latest.id, self.standing(&latest.id)))
+    }
+
+    /// When the latest plan was noted, for forgetting the oldest.
+    pub fn noted_at(&self) -> Option<u64> {
+        self.latest.as_ref().map(|latest| latest.noted)
     }
 }
 
@@ -563,8 +802,19 @@ impl PlanCard {
                 "Press Build it on this plan in Sovra on your computer. Nothing is built until \
                  you do."
             }
-            PlanStanding::Approved => PlanFace::Building.said(),
-            PlanStanding::Built { .. } => PLAN_BUILT,
+            PlanStanding::Approved
+            | PlanStanding::Built {
+                reply: BuildReply::Going,
+                ..
+            } => BUILDING,
+            PlanStanding::Built {
+                reply: BuildReply::Ended,
+                ..
+            } => MADE,
+            PlanStanding::Built {
+                reply: BuildReply::BrokeOff,
+                ..
+            } => STOPPED_SHORT,
             PlanStanding::Declined => PlanFace::Declined.said(),
             PlanStanding::Replaced => PlanFace::Replaced.said(),
             PlanStanding::Forgotten => PlanFace::Forgotten.said(),
@@ -574,8 +824,16 @@ impl PlanCard {
     }
 }
 
-const PLAN_BUILT: &str =
-    "You pressed Build it, and the workflow was made. It is off. Open it to see its steps.";
+const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
+/// Said where the workflow itself is not at hand. It claims nothing of it.
+const MADE: &str = "You pressed Build it, and Sovra's helper made a workflow. Sovra does not \
+                    check whether it matches the plan, so read its steps before you turn it on.";
+const STOPPED_SHORT: &str = "You pressed Build it, and Sovra's helper stopped before the workflow \
+                             was finished. Sovra does not check whether it matches the plan, so \
+                             read its steps before you turn it on.";
+/// Sovra knows what the workflow does. Whether that is what the plan said is
+/// for the person to see, so it is always said.
+const NOT_COMPARED: &str = "Sovra does not check whether it matches the plan";
 
 /// What a card says under its plan, and so what it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -583,13 +841,25 @@ pub enum PlanFace {
     /// **Build it**, **Change the plan** and **Not now**, and each assumption
     /// can be changed.
     Waiting,
-    /// Approved, and the helper is at work or about to be.
-    Building,
+    /// Approved, and the helper is at work or about to be. The workflow can
+    /// be opened as soon as it is there.
+    Building {
+        workflow: Option<WorkflowId>,
+    },
     /// Approved, and nothing is running: the helper can be asked to carry on.
     NotMadeYet,
-    /// Its workflow can be opened.
+    /// The helper is done with it. Its workflow can be opened.
     Built {
         workflow: WorkflowId,
+        /// Whether this run of Sovra still has the plan and no newer one took
+        /// its place, so the helper can be asked to carry on.
+        known: bool,
+    },
+    /// The reply that was building it broke off, or Sovra was closed.
+    StoppedShort {
+        workflow: WorkflowId,
+        /// As for [`Self::Built`].
+        known: bool,
     },
     Declined,
     Replaced,
@@ -602,17 +872,18 @@ pub enum PlanFace {
 }
 
 impl PlanFace {
-    /// What the card says, in Sovra's own words. Nothing a model wrote is
-    /// ever in them.
+    /// What the card says when the workflow itself is not at hand, in Sovra's
+    /// own words. Nothing a model wrote is ever in them.
     pub const fn said(&self) -> &'static str {
         match self {
             Self::Waiting => {
                 "Nothing is built until you press Build it. What it makes is a draft, and it \
                  stays off until you turn it on."
             }
-            Self::Building => "You pressed Build it. Sovra's helper is building it.",
+            Self::Building { .. } => BUILDING,
             Self::NotMadeYet => "You pressed Build it, but the workflow has not been made yet.",
-            Self::Built { .. } => PLAN_BUILT,
+            Self::Built { .. } => MADE,
+            Self::StoppedShort { .. } => STOPPED_SHORT,
             Self::Declined => "You pressed Not now. Ask for it whenever you want it.",
             Self::Replaced => "A newer plan has taken this one's place.",
             Self::FromBefore => "This plan is from before Sovra was closed. Ask for it again.",
@@ -624,14 +895,88 @@ impl PlanFace {
         }
     }
 
+    /// What the card says, with what is there of the workflow: its name, how
+    /// many steps it has and whether it is on, read from the workflow and
+    /// never from what the helper wrote about it. `row` is the workflow in
+    /// the list, when the list has it.
+    pub fn said_of(&self, row: Option<&WorkflowRow>) -> String {
+        let Some(row) = row else {
+            return self.said().to_owned();
+        };
+        let name = in_quotes(&row.shown_as);
+        let (opening, so_far) = match self {
+            Self::Built { .. } => (format!("Sovra's helper made {name}."), ""),
+            Self::StoppedShort { .. } => (
+                format!("Sovra's helper stopped before {name} was finished."),
+                " so far",
+            ),
+            Self::Waiting
+            | Self::Building { .. }
+            | Self::NotMadeYet
+            | Self::Declined
+            | Self::Replaced
+            | Self::FromBefore
+            | Self::StoppedBefore
+            | Self::Forgotten => return self.said().to_owned(),
+        };
+        let has = match row.steps {
+            None => String::new(),
+            Some(0) => "has no steps yet, and it ".to_owned(),
+            Some(1) => format!("has 1 step{so_far}, and it "),
+            Some(more) => format!("has {more} steps{so_far}, and it "),
+        };
+        if row.on {
+            format!("{opening} It {has}is on. {NOT_COMPARED}.")
+        } else {
+            format!(
+                "{opening} It {has}is off. {NOT_COMPARED}, so read its steps before you turn it \
+                 on."
+            )
+        }
+    }
+
+    /// Whether the helper can be asked to carry on: nothing is made yet, it
+    /// broke off, or it ended without a single step. `steps` is how many the
+    /// workflow has, when that is known.
+    pub fn can_carry_on(&self, steps: Option<usize>) -> bool {
+        match self {
+            Self::NotMadeYet => true,
+            Self::StoppedShort { known, .. } => *known,
+            Self::Built { known, .. } => *known && steps == Some(0),
+            Self::Waiting
+            | Self::Building { .. }
+            | Self::Declined
+            | Self::Replaced
+            | Self::FromBefore
+            | Self::StoppedBefore
+            | Self::Forgotten => false,
+        }
+    }
+
+    /// The workflow the card can open.
+    pub const fn workflow(&self) -> Option<&WorkflowId> {
+        match self {
+            Self::Building { workflow } => workflow.as_ref(),
+            Self::Built { workflow, .. } | Self::StoppedShort { workflow, .. } => Some(workflow),
+            Self::Waiting
+            | Self::NotMadeYet
+            | Self::Declined
+            | Self::Replaced
+            | Self::FromBefore
+            | Self::StoppedBefore
+            | Self::Forgotten => None,
+        }
+    }
+
     /// Whether the card offers to ask the helper for the plan again.
     pub const fn can_ask_again(&self) -> bool {
         match self {
             Self::FromBefore | Self::StoppedBefore | Self::Forgotten => true,
             Self::Waiting
-            | Self::Building
+            | Self::Building { .. }
             | Self::NotMadeYet
             | Self::Built { .. }
+            | Self::StoppedShort { .. }
             | Self::Declined
             | Self::Replaced => false,
         }
@@ -692,6 +1037,18 @@ impl PlansState {
             .map(|known| &known.standing)
     }
 
+    /// Whether `plan` is the last one of its chat. A plan is heard of when it
+    /// is made, so the last one heard of is the last one made.
+    fn is_the_last(&self, plan: &PlanId) -> bool {
+        let Some(at) = self.known.iter().position(|known| known.plan == *plan) else {
+            return false;
+        };
+        let session = &self.known[at].session;
+        !self.known[at + 1..]
+            .iter()
+            .any(|known| known.session == *session)
+    }
+
     /// Whether a plan in this chat waits for the person or for its workflow.
     pub fn open_in(&self, session: &str) -> bool {
         self.known.iter().any(|known| {
@@ -711,11 +1068,23 @@ impl PlansState {
             PlanStanding::Waiting if live.is_none() => PlanFace::FromBefore,
             PlanStanding::Approved if live.is_none() => PlanFace::StoppedBefore,
             PlanStanding::Waiting => PlanFace::Waiting,
-            PlanStanding::Approved if working => PlanFace::Building,
+            PlanStanding::Approved if working => PlanFace::Building { workflow: None },
             PlanStanding::Approved => PlanFace::NotMadeYet,
-            PlanStanding::Built { workflow } => PlanFace::Built {
-                workflow: workflow.clone(),
-            },
+            PlanStanding::Built { workflow, reply } => {
+                let (workflow, live) = (workflow.clone(), live.is_some());
+                // The helper goes on only with the last plan it made.
+                let known = live && self.is_the_last(&card.plan);
+                match reply {
+                    BuildReply::Going if live => PlanFace::Building {
+                        workflow: Some(workflow),
+                    },
+                    // Saved while it was being built: Sovra was closed.
+                    BuildReply::Going | BuildReply::BrokeOff => {
+                        PlanFace::StoppedShort { workflow, known }
+                    }
+                    BuildReply::Ended => PlanFace::Built { workflow, known },
+                }
+            }
             PlanStanding::Declined => PlanFace::Declined,
             PlanStanding::Replaced => PlanFace::Replaced,
             PlanStanding::Forgotten => PlanFace::Forgotten,
@@ -732,7 +1101,11 @@ impl PlansState {
 pub enum PlanFact {
     Waiting(Plan),
     Approved(ApprovedPlan),
-    Built(WorkflowId),
+    Built {
+        workflow: WorkflowId,
+        approved: ApprovedPlan,
+        reply: BuildReply,
+    },
     Declined(Plan),
 }
 
@@ -771,7 +1144,32 @@ impl TurnFacts {
     pub fn words(&self) -> Option<String> {
         let mut said: Vec<String> = Vec::new();
         match &self.plan {
-            None | Some(PlanFact::Built(_)) => {}
+            None => {}
+            Some(PlanFact::Built {
+                workflow,
+                approved,
+                reply,
+            }) => {
+                let words = if self.build_now {
+                    "The person asks you to go on building the workflow below. You made it from \
+                     the plan below, which they approved with Build it, and it is not finished. \
+                     Read it with workflow_read, then add what is missing with workflow_edit, in \
+                     this reply. Do not call workflow_create and do not plan again."
+                } else if *reply == BuildReply::BrokeOff {
+                    "The workflow below, which you made from the plan below, is not finished: \
+                     your reply broke off. Answer the message the person wrote now. Go on \
+                     building it only if that message asks for it, with workflow_read and \
+                     workflow_edit."
+                } else {
+                    ""
+                };
+                if !words.is_empty() {
+                    said.push(format!(
+                        "{words}\n{}",
+                        json!({ "workflow": workflow, "quoted": { "approved_plan": approved } })
+                    ));
+                }
+            }
             Some(PlanFact::Waiting(plan)) => said.push(format!(
                 "A plan of yours is on a card in this chat, waiting for the person. They have \
                  not approved it. Only the Build it button on the card does that: nothing they \

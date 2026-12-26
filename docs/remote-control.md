@@ -1413,7 +1413,7 @@ request, a `press`, and one `request`:
 
 | `act` | Fields | What it does |
 | --- | --- | --- |
-| `try` | `id`, `seen` | **Try it.** Goes through the workflow as it is, on or off. Nothing is changed or sent |
+| `try` | `id`, `seen` | **Try it.** Goes through the workflow as it is, on or off. Nothing is changed or sent. When Sovra's helper chose a folder it reads and nobody has said yes to that, `try.can` is false and `reason` says to try it on the computer first; a `try` that is sent anyway is refused with `confirm`, and has no `confirmed` |
 | `run` | `id`, `seen`, `confirmed` | **Run** |
 | `stop_run` | `run` | Stops one run or try |
 | `turn_on` | `id`, `seen`, `confirmed` | **Turn on**, as it is |
@@ -1581,8 +1581,8 @@ with a plan. In the [`messages`](#record-reads-data) read, that message has a fi
 | `standing.kind` | Meaning |
 | --- | --- |
 | `waiting` | It waits for the person |
-| `approved` | **Build it** was pressed, and the workflow is not made yet. Read the chat every 2 seconds while it is written |
-| `built` | Its workflow was made. `workflow` is its `id`: offer **Open the workflow** |
+| `approved` | **Build it** was pressed, and the workflow is not made yet or the helper is still building it. Read the chat every 2 seconds while it is written |
+| `built` | The helper's reply is over, and `words` say whether it was finished. `workflow` is its `id`: offer **Open the workflow** |
 | `declined` | **Not now** was pressed |
 | `replaced` | A newer plan in this chat took its place |
 | `forgotten` | It is from before Sovra was closed, or Sovra no longer keeps it |
@@ -1649,8 +1649,9 @@ there:
 | It is still `approved` and nothing is being written in the chat | **Carry on** | `Build it` |
 | It is `forgotten` | **Ask for it again** | `Show me the plan for this again.` |
 
-What is built is a draft, and it is off. Once `standing.kind` is `built`, the helper goes
-on filling in its steps: read `workflow` every 2 seconds while the chat is being written.
+What is built is a draft, and it is off. While `standing.kind` is `approved` the helper
+fills in its steps, and the workflow is already in `workflows`. Sovra does not check
+whether the steps match the plan. `words` say so: show them.
 
 ### Where something was done
 
@@ -1804,14 +1805,13 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 ### The plan for a workflow
 
 Sovra's helper answers a described task with a plan on a card in the chat. A
-phone is not sent the card. A chat's messages carry the plan as words after the
-reply: `Here is the plan:` with its numbered lines, `What I assumed:`, and then
+chat's messages carry the plan as words after the reply: `Here is the plan:` with its numbered lines, `What I assumed:`, and then
 where it stands. While it waits that is `Press Build it on this plan in Sovra on
 your computer. Nothing is built until you do.` Typing yes on a phone does not
 build it: the helper answers that the button does.
 
-No computer answers a plan from a phone yet. The agreed form is under
-[The plan on a phone](#the-plan-on-a-phone). These are the names the desktop
+Beside the words the messages have the plan as data, which a phone can draw as a
+card and answer: [The plan on a phone](#the-plan-on-a-phone). These are the names the desktop
 reports, with `<n>` counting the assumptions from 1. The command and
 event behind them are in
 [Workflow internals](workflow-internals.md#the-card).
@@ -1824,8 +1824,8 @@ event behind them are in
 | Change an assumption | `Button`, `TextInput` | `Change assumption <n>` puts the box `Assumption <n>` in its place, with `Save assumption <n>` and `Leave assumption <n> as it was` |
 | Take one out | `Button` | `Take out assumption <n>`, then `Put back assumption <n>` |
 | The answers | `Button` | `Build it`, `Change the plan`, `Not now`, only while the plan can be answered |
-| Where it stands | `Note`, `Status` | `Nothing is built until you press Build it. …` while it waits, then what became of it, such as `A newer plan has taken this one's place.` or `This plan is from before Sovra was closed. Ask for it again.` |
-| The next step afterwards | `Button` | `Open the workflow` once it is made, `Carry on building this workflow` when the reply ended first, `Ask for it again` for a plan that is no longer kept |
+| Where it stands | `Note`, `Status` | `Nothing is built until you press Build it. …` while it waits, then what became of it, such as `Sovra's helper made "<name>". It has <n> steps, and it is off. Sovra does not check whether it matches the plan, so read its steps before you turn it on.`, `A newer plan has taken this one's place.` or `This plan is from before Sovra was closed. Ask for it again.` |
+| The next step afterwards | `Button` | `Open the workflow` once it is made, `Carry on building this workflow` when the reply ended first or broke off, `Ask for it again` for a plan that is no longer kept |
 | Hidden characters | `Note` | `This plan has hidden characters, …`, only when it has |
 | What could not be kept | `Alert` | The reason, such as `That is too long. Keep it under 500 letters.` |
 
@@ -1842,7 +1842,7 @@ a workflow yet; this is what the desktop reports.
 | The pane, scrolled as one | `ScrollView` | `Workflow` |
 | Its name | `Button` | `<name>. Press to rename this workflow`. Pressing it puts a `TextInput` named `Name of this workflow` in its place, with `Save the new name` |
 | Full size and close | `Button` | `Make the workflow fill the window` or `Make the workflow smaller and show the chat beside it`, only where the pane sits beside the chat; `Close this workflow` there, and `Back to chat` where it covers the chat |
-| Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to try`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
+| Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to try`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Sovra's helper is building this now`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
 | What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
 | On and off | `Switch` | `This workflow is off. Turn it on`, `This workflow is off. It cannot be turned on yet` (disabled), `This workflow is on. Turn it off`; `checked` while on |
 | Why it cannot be turned on | `Group`, `Note`, `Button` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>`, with buttons to where it is put right, such as `Open step 2` or `Open its limits` |
@@ -1854,6 +1854,7 @@ a workflow yet; this is what the desktop reports.
 | A question | `Group`, `Heading`, `Blockquote`, `Note`, `Button` | `“<name>” asks you`, `“<name>” needs you` or `Trying “<name>”`. `In the workflow's words: <question>` is not Sovra's; the notes under it are. `Yes` and `No`, or one button for each choice and `None of these: stop`, or a form with `Send this as your answer` and `Do not answer: stop`, or what a step that did not work offers. A try has `See what happens if nobody answers`. In the workflow's chat it stands over the message box, with `Show the run`. What has to be read is the `Group` named `What you are asked`. Until its start and its end have both been in sight on the computer, every answer that lets the run go on is `disabled` and the note under the buttons is `Read to the end first`, or `Read it from the start first` when only the end was: scroll `Workflow`, or `Questions from this workflow` in the chat. `No` and what only stops the run are never `disabled` for this |
 | Everything is stopped | `Note`, `Button` | `Worth knowing: <who stopped them>`, `Let workflows run again` |
 | Sovra's helper built parts of it | `Note`, `Group`, `Button` | `Worth knowing: Sovra's helper built parts of this. Read what it can do before you turn it on.`, until the first turn-on. Pressing the switch then opens the sheet `Read what this can do before you turn it on`, with `Turn it on` and `Not now` |
+| Sovra's helper chose folders a try reads | `Group`, `List`, `ListItem`, `Note`, `Button` | Pressing `Try it` opens the sheet `May a try read this folder?` or `May a try read these folders?`. `What a try would read` lists each folder in full, and a note says that a try reads there and changes nothing. `Try it, and let it read this folder` or `Try it, and let it read these folders`, and `Not now` |
 | Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
 | The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |
 | More | `Button`, `Group` | `More things you can do with this workflow`, then a group `More` with `Keep this version` and `Delete this workflow` |

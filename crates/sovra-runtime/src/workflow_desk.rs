@@ -712,6 +712,7 @@ fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
         | DeskCommand::RestoreVersion { id, .. }
         | DeskCommand::TurnOn { id, .. }
         | DeskCommand::TurnOff { id, .. }
+        | DeskCommand::LetTryRead { id, .. }
         | DeskCommand::Delete { id, .. } => (Some(id.clone()), None),
     }
 }
@@ -1147,6 +1148,7 @@ impl Worker {
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
             DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
             DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
+            DeskCommand::LetTryRead { id, seen } => self.let_try_read(&id, seen).await,
             DeskCommand::Delete { id, by } => self.delete(&id, Some(by)).await,
             // The handle answers this beside the queue. One that came
             // through the queue all the same is answered the same way.
@@ -1638,6 +1640,14 @@ impl Worker {
         match decide(&working, &edits, by, used, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::Refused(refusal)),
             Decision::Apply(applied) => {
+                // Only here: an undo, a version brought back and a suggestion
+                // that is accepted choose no folder.
+                if by == Proposer::Person {
+                    let mut record = self.entry(id)?.record.clone();
+                    if record.note_folders_chosen(&working, &applied.definition, &self.catalogue) {
+                        self.write_record(id, record).await?;
+                    }
+                }
                 let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
                     .commit(id, &artifact, *applied, (by, from), Some(edits), None)
@@ -1960,6 +1970,23 @@ impl Worker {
         Ok(())
     }
 
+    /// The person says that a try may read the folders Sovra's helper chose,
+    /// in the workflow as they saw it.
+    async fn let_try_read(&mut self, id: &WorkflowId, seen: DefinitionHash) -> Result<(), Stop> {
+        let (artifact, working) = self.working(id).await?;
+        if working.hash() != seen {
+            return Err(Stop::refused(Asked::LetTryRead, CHANGED_WHILE_READING));
+        }
+        let mut record = self.entry(id)?.record.clone();
+        if record.let_try_read(&working, &self.catalogue) {
+            self.write_record(id, record).await?;
+            tracing::info!(workflow = %id, "a try may read what the helper chose");
+        }
+        let seen = self.view(&artifact, &working)?;
+        self.emit(DeskEvent::TryAllowed { view: seen }).await;
+        Ok(())
+    }
+
     /// Turning off needs only the record, so it works for a workflow whose
     /// saved file cannot be read.
     async fn turn_off(&mut self, id: &WorkflowId, by: PersonAt) -> Result<(), Stop> {
@@ -2108,6 +2135,7 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
         title: artifact.title.clone(),
         shown_as: artifact.title.clone(),
         on: record.on,
+        steps: None,
         changes_not_in_use: false,
         proposal_waiting: !record.proposals.is_empty(),
         next: None,

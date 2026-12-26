@@ -1985,6 +1985,7 @@ workflow, so both live here:
 | `on` | Whether the workflow is on. Off until a person turns it on. |
 | `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
+| `folders_known` | The folders the person chose for this workflow, or let a try read, so that the [question before the first try](#the-question-before-the-first-try) is not asked twice. At most 1,000. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
 | `deleted` | Where and when it was deleted. The record stays behind a deleted workflow, and the history of its runs is removed because it says so. The place is missing for one deleted from the Artifacts page. It means nothing on a workflow that is still there. |
@@ -2055,6 +2056,8 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
   since its last kept version or in a version kept before. A screen then
   says that the helper built parts of it. The note of the version the
   helper's changes end up in names the helper as well.
+- **A try waits for a yes to the folders the helper chose**
+  ([The question before the first try](#the-question-before-the-first-try)).
 
 - **A suggestion** is shown with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it.
@@ -2281,8 +2284,9 @@ sentences, the "What this can do" card, the suggestions, what widened since
 it was turned on, whether undo and redo are possible, the newest 50 versions
 and how many older ones there are, why it cannot be turned on, the last try
 of it as it is now (`tried`), and whether the helper built parts of a
-workflow that was never turned on (`helper_built`). The picture is not in it: a screen calls `layout` on the
-working copy.
+workflow that was never turned on (`helper_built`), and the folders the person
+has to say yes to before it is tried (`ask_before_try`). The picture is not in
+it: a screen calls `layout` on the working copy.
 
 ### What is not done
 
@@ -2527,7 +2531,7 @@ memory):
 | Waiting for the person | Refused: the person has not pressed **Build it** |
 | Approved | One draft |
 | Being made | Refused. The approval was taken before the desk was asked, so two calls at once make one workflow |
-| Built | Refused: the approval is used |
+| Built, whether the helper is still adding steps, is done or broke off | Refused: the approval is used |
 | Declined with **Not now** | Refused |
 | Replaced by a newer plan | As the newer plan stands |
 
@@ -2554,15 +2558,27 @@ memory):
   card offers **Carry on**. A later message about something else is told that the
   plan is not built yet, and is not taken for a second press
   (`TurnFacts::build_now`).
+- **The reply that builds a workflow is followed to its end** (`BuildReply`).
+  `Going` while it is written, `Ended` when it came to its end, and `BrokeOff`
+  when the AI's service failed, the person pressed Stop, or the reply went away
+  without a word. Whoever writes the reply holds `Writing`, which counts as
+  broken off when it is dropped without being ended. A saved card that still says
+  `Going` when Sovra starts was cut off by closing it.
+- **Carry on goes on with the same workflow.** After a reply that broke off, or
+  one that ended without a single step, **Carry on** sends the same message. The
+  helper is told which workflow it made, and the approved plan again, because the
+  results of its tools are gone from a conversation that failed. It is told not to
+  plan or make another one, and a second `workflow_create` is refused in any
+  case. The offer goes when a newer plan is shown and when Sovra is closed.
 
 **What this guarantees.** Nothing a model says, calls or was told makes a
 workflow without a press on that plan's card. One press makes at most one
 workflow.
 
 **What it does not.** It does not show that the person read the plan. It does
-not check that the steps the helper then adds are what the plan said: the person
-sees every step in the pane, and turns the workflow on themselves after reading
-what it can do. Code that can already send this program's commands could send
+not check that the steps the helper then adds are what the plan said, and the
+card says so each time: the person sees every step in the pane, and turns the
+workflow on themselves after reading what it can do. Code that can already send this program's commands could send
 this one.
 
 **Typed words are not an approval.** "Yes, build it" goes to the helper, which
@@ -2589,12 +2605,24 @@ plan.
 | Widget | `WorkflowPlan(PlanCard { plan, lines, assumptions, standing })`, saved with the chat as `"kind": "workflow_plan"` |
 | Command | `Command::WorkflowPlan(PlanCommand)`: `Build { session_id, plan, assumptions }` with one `AssumptionAnswer` for each assumption in order, or `NotNow { session_id, plan }` |
 | Answer | `Event::WorkflowPlan(PlanEvent { session_id, plan, standing, assumptions })`. Every press is answered with where the plan then stands, also one that came too late |
-| Standing | `Waiting`, `Approved`, `Built { workflow }`, `Declined`, `Replaced`, `Forgotten` |
+| Standing | `Waiting`, `Approved`, `Built { workflow, reply }`, `Declined`, `Replaced`, `Forgotten`. `Built` is told when the workflow is made, and again when the reply has ended, broken off or gone on |
 
 - **`PlansState` is what a window knows of this run's plans.** It is not saved.
   `PlansState::face` puts it together with the saved card: a card that says
   `Waiting` and is not known is from before a restart, so it says so and has no
   answer buttons.
+- **What the card says of the workflow is read from the workflow.**
+  `PlanFace::said_of` takes the name, the number of steps and whether it is on
+  from its row in the list (`WorkflowRow`), never from the helper's reply. After a
+  restart the window asks for the list once when a chat with such a card is open.
+- **While the reply is still building** (`BuildReply::Going`), the pane says
+  "Sovra's helper is building this now" and leaves out that the workflow has no
+  steps, which is the checker's finding `NoSteps`. The desk's own answer to turning
+  it on or trying it does not change.
+- **A plan is plain text.** `without_marks` takes out the pairs of `**` and of
+  `` ` `` that models write around words, and a mark for a heading or a list at the
+  start of a line, because nothing on the card turns them into a format. All else
+  stays as it was written.
 - **The window hears that a plan waits before it is sent the card**, and hears of
   a new workflow before it hears which plan it is from.
 - **The text is a model's.** `within_bounds` cuts what is too long, and
@@ -3699,7 +3727,9 @@ stopped at once. Whoever pressed **Run** or **Try it** is told "Stopped." and no
 that it started or was skipped. The kind is `changed`, `stopped` when everything was
 stopped, and `off` when the workflow was turned off. A start waits until the
 driver has taken up the stops that were pressed before it, so none of those takes
-away the new run.
+away the new run. While the store is slow to start a run, a stop waits for the
+store's answer and is then taken up. Nothing new is done meanwhile, because every
+step is written down first.
 
 **Every refusal has a kind beside its sentence** (`WhyNot`), for a screen or a
 phone to act on. A person reads the sentence.
@@ -3730,6 +3760,39 @@ given to."). What a database said is never shown: a store that could not be
 read or written is `Failed`, with "Sovra could not read or save this run just
 now. Try again."
 
+### The question before the first try
+
+A try really lists and reads the folders a workflow names. Before a workflow has
+been on, the helper can enter a folder without anyone being asked. So the first
+try waits for the person's yes to each folder the helper chose
+([`first_try.rs`](../crates/sovra-core/src/workflow_desk/first_try.rs)).
+
+- **What is asked.** `DeskRecord::folders_to_ask` gives every folder that an
+  action of the class **Reads** on this computer names, unless the person chose
+  it or said yes to it. It is empty when `helper_built` is false, so a workflow
+  that has been on is not asked about: the person read what it can do then.
+- **A folder is the person's own** when their edit put it there: picked in the
+  folder window or typed in the step editor. Undo, redo and an older version do
+  not make a folder theirs, because the helper may have entered what comes back
+  with them.
+- **The yes** is `DeskCommand::LetTryRead { id, seen }`. Only a screen sends it.
+  The helper's requests and a phone's messages have no form for it. It counts for
+  the version that was on screen (`seen`) and is refused when the workflow has
+  changed. It is written down in `folders_known` before `DeskEvent::TryAllowed`
+  is announced.
+- **No try goes around it.** `may_try_now` refuses with the kind `confirm` while
+  `ask_before_try` names a folder. The service asks it for every try, whoever
+  asks: the window, a phone, or code inside Sovra.
+- **The window** shows the sheet `Sheet::TryReads`, sends the yes, and sends the
+  press of **Try it** once it has heard `TryAllowed`. A yes that is refused or
+  not saved tries nothing.
+
+What a try reads goes into its journal and onto the screen. A step that writes
+into a chat is shown as **Would do**, and no action a workflow has asks an AI. A
+test runs a real try after a yes and looks through every chat line and every request
+to the AI for what was read
+(`a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_the_ai`).
+
 ### Trying a workflow from the app
 
 **Try it** starts a trial run
@@ -3741,8 +3804,9 @@ off, one that was never on and one that is on are all tried the same way.
 - **The service reads the working copy from the desk**, quietly
   (`DeskReader::read`), at the moment of the press. `may_try_now` refuses the
   press unless `seen`, the hash on screen, is the working copy's hash, and
-  the checker's report on it has no errors. Then the driver's `start_trial`
-  is handed that copy.
+  the checker's report on it has no errors, and unless the person has said yes
+  to [the folders the helper chose](#the-question-before-the-first-try). Then the
+  driver's `start_trial` is handed that copy.
 - **Tries have a bound of their own**, because they count toward none of the
   workflow's limits: at most three of one workflow going at once
   (`MAX_TRIES_AT_ONCE`) and a hundred started in one day (`MAX_TRIES_A_DAY`),
@@ -3793,6 +3857,7 @@ off, one that was never on and one that is on are all tried the same way.
 | The press cannot be told from another | Refused: "Sovra could not tell this press of Try it from another. Press Try it again." |
 | What is on screen is not the workflow as it is now | Refused: "This workflow has changed since you last looked at it. Look at it again, then try it." |
 | The checker has something to fix | Refused: "This workflow is not ready to be tried. Fix what is listed here first.", with `RunRefusal::to_fix` holding the checker's sentences, five at most and then a count |
+| The helper chose folders it reads, and the person has not said yes to them | Refused, with the kind `confirm`: `Sovra's helper chose a folder this reads: "/etc". Try it on your computer first.` For more than one: `Sovra's helper chose 2 folders this reads, "/etc" among them. Try it on your computer first.` A folder over 120 characters is left out of the sentence |
 | Three tries of it are still going | Refused: "3 tries of this workflow are still going. Finish or stop one of them first." |
 | It was tried a hundred times today | Refused: "This workflow has been tried 100 times today, and that is the most in one day. Try it again tomorrow." |
 | Everything is stopped | Refused, in the driver's words: "Every workflow is stopped until you let them run again, so Sovra did not try this one." |

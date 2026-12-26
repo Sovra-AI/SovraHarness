@@ -975,6 +975,62 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
     let list = phone.ask(DataQuery::Workflows { view: None }).await;
     assert_eq!(list["workflows"].as_array().map(Vec::len), Some(1));
 
+    // The helper chose a folder that a try would read. The phone says why it
+    // cannot be tried yet, and a try sent all the same is refused.
+    let folder = crate::workflow_chat_tools::folder("Private");
+    let id = made[0]["workflow"].as_str().unwrap().to_owned();
+    computer
+        .chat
+        .person_says(
+            CHAT,
+            "Say how many letters I have.",
+            vec![
+                Says::Call(
+                    "workflow_edit",
+                    json!({"workflow": &id, "edits": [{"add_step": {
+                        "at": {"sequence": "top", "index": 0},
+                        "step": {"do": {"id": "list", "action": "files.list", "inputs": {
+                            "folder": {"value": {"text": &folder}}
+                        }}}
+                    }}]}),
+                ),
+                Says::Words("It looks there now."),
+            ],
+        )
+        .await;
+    let query = DataQuery::Workflow {
+        id: id.clone(),
+        view: None,
+    };
+    let page = phone.ask(query.clone()).await;
+    let shown = &page["workflow"];
+    assert_eq!(shown["try"]["can"], false);
+    let why = format!(
+        "Sovra's helper chose a folder this reads: {}. Try it on your computer first.",
+        sovra_core::workflows::in_quotes(&folder)
+    );
+    assert_eq!(shown["try"]["reason"], why);
+    let seen: DefinitionHash = serde_json::from_value(shown["hash"].clone()).unwrap();
+    let try_it = || WorkflowOperation::Try {
+        id: WorkflowId::from(id.as_str()),
+        seen,
+    };
+    let refused = phone.does(4, try_it()).await;
+    assert_eq!(
+        (&refused["outcome"], &refused["kind"], &refused["reason"]),
+        (&json!("refused"), &json!("confirm"), &json!(why))
+    );
+    // The person says yes on the computer.
+    let yes = computer
+        .desk(DeskCommand::LetTryRead {
+            id: WorkflowId::from(id.as_str()),
+            seen,
+        })
+        .await;
+    assert!(matches!(yes, DeskEvent::TryAllowed { .. }), "{yes:?}");
+    assert_eq!(phone.ask(query).await["workflow"]["try"]["can"], true);
+    assert_eq!(phone.does(5, try_it()).await["outcome"], "done");
+
     // It has been answered: neither answer is taken any more.
     let decline = WorkflowOperation::DeclinePlan {
         chat: CHAT.into(),

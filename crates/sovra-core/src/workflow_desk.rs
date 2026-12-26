@@ -11,6 +11,8 @@
 //! - what is kept beside the saved workflow: whether it is on, which version
 //!   is in use, who changed it and what waits for an answer ([`DeskRecord`]);
 //! - when a workflow may be turned on ([`turn_on_blockers`]);
+//! - which folders a person says yes to before the first try of a workflow
+//!   that Sovra's helper built parts of ([`DeskRecord::folders_to_ask`]);
 //! - what a screen reads, folded from events ([`DeskState`], [`WorkflowView`]).
 //!
 //! Two rules hold everywhere here. A workflow changes only through a list of
@@ -19,6 +21,8 @@
 //! helper may ask, and turning on is not in it.
 //!
 //! Pure: every function is given the time and the time zone it needs.
+
+mod first_try;
 
 use std::collections::BTreeMap;
 
@@ -34,6 +38,8 @@ use crate::workflows::{
     TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check, sentences,
     that_fit, try_end, widenings,
 };
+
+pub use first_try::{MAX_FOLDERS_KNOWN, waits_for_a_yes};
 
 /// The kind the desk's own record is saved under, beside company records.
 pub const DESK_RECORD: &str = "workflow_desk";
@@ -190,6 +196,15 @@ pub enum DeskCommand {
         id: WorkflowId,
         by: PersonAt,
     },
+    /// The person says yes: a try may read the folders Sovra's helper chose in
+    /// this workflow ([`WorkflowView::ask_before_try`]). Answered with
+    /// [`DeskEvent::TryAllowed`]. It starts nothing.
+    LetTryRead {
+        id: WorkflowId,
+        /// The workflow the person was looking at. It is refused when it has
+        /// changed since: a yes is for the folders that were named.
+        seen: DefinitionHash,
+    },
     /// Move the workflow out of sight. It must be off.
     Delete {
         id: WorkflowId,
@@ -225,6 +240,7 @@ impl DeskCommand {
             | Self::RestoreVersion { .. }
             | Self::TurnOn { .. }
             | Self::TurnOff { .. }
+            | Self::LetTryRead { .. }
             | Self::Delete { .. }
             // It looks at the person's disk, where they pointed.
             | Self::ResolveFolder { .. } => true,
@@ -320,6 +336,7 @@ pub enum Asked {
     KeepVersion,
     RestoreVersion,
     TurnOn,
+    LetTryRead,
     Delete,
 }
 
@@ -929,6 +946,11 @@ pub struct DeskRecord {
     /// workflow another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried: Option<Tried>,
+    /// The folders the person chose in this workflow themselves, and those
+    /// the helper chose that they said a try may read. At most
+    /// [`MAX_FOLDERS_KNOWN`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders_known: Vec<String>,
     /// What it is called under `/`, now and before.
     #[serde(default, skip_serializing_if = "crate::skills::Shortcuts::is_empty")]
     pub shortcuts: crate::skills::Shortcuts,
@@ -1250,6 +1272,11 @@ pub struct WorkflowView {
     /// says so before the first turn-on: "Sovra's helper built parts of this.
     /// Read what it can do before you turn it on."
     pub helper_built: bool,
+    /// The folders Sovra's helper chose that a try would really read, each in
+    /// full. While there are any, a screen asks the person about them before
+    /// it sends **Try it** ([`DeskCommand::LetTryRead`]), and a try sent all
+    /// the same is refused.
+    pub ask_before_try: Vec<String>,
     /// The try that counts of the workflow exactly as it is now: when it
     /// ended, whether it worked, and the first problem when it did not. A try
     /// that worked stays here when a later one did not; how each try went is
@@ -1369,6 +1396,7 @@ pub fn view_where(
         turn_on_blockers,
         next: None,
         helper_built: record.helper_built(),
+        ask_before_try: record.folders_to_ask(definition, catalogue),
         tried,
     };
     seen.next = NextStep::of(&seen);
@@ -1394,6 +1422,9 @@ pub struct WorkflowRow {
     /// one ("Morning summary (2)"), the older workflow coming first.
     pub shown_as: String,
     pub on: bool,
+    /// How many steps it has as it is now, in every list. `None` while its
+    /// saved file has not been read, and for one that cannot be.
+    pub steps: Option<usize>,
     /// On, and changed since it was turned on.
     pub changes_not_in_use: bool,
     /// A suggestion of the helper's waits for an answer.
@@ -1415,6 +1446,7 @@ impl WorkflowRow {
             title: view.definition.title.clone(),
             shown_as: view.definition.title.clone(),
             on: view.on,
+            steps: Some(view.definition.outline().len()),
             changes_not_in_use: view.changes_not_in_use,
             proposal_waiting: !view.proposals.is_empty(),
             next: view.next,
@@ -1536,6 +1568,10 @@ pub enum DeskEvent {
     /// nothing here: one of a workflow that has changed since, or one that
     /// did not work after another had.
     Tried {
+        view: Box<WorkflowView>,
+    },
+    /// The answer to [`DeskCommand::LetTryRead`]: it may be tried now.
+    TryAllowed {
         view: Box<WorkflowView>,
     },
     Deleted {
@@ -1662,7 +1698,8 @@ impl DeskState {
             DeskEvent::Changed { view, .. }
             | DeskEvent::ProposalSettled { view, .. }
             | DeskEvent::TurnedOn { view }
-            | DeskEvent::TurnedOff { view } => {
+            | DeskEvent::TurnedOff { view }
+            | DeskEvent::TryAllowed { view } => {
                 self.put(view);
                 self.follow(view);
                 self.made(&view.id);
@@ -1824,6 +1861,7 @@ impl HelperAnswer {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Tried { .. }
+            | DeskEvent::TryAllowed { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. } => Self::Failed {
                 kind: DeskFailure::NotDone,

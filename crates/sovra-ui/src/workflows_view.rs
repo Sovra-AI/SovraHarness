@@ -24,11 +24,11 @@ use gpui_kit::{
 };
 use sovra_core::models::SetupStage;
 use sovra_core::skills::{SkillAction, SkillKind};
-use sovra_core::workflow_builder::{PlanEvent, PlanStanding};
+use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{RunId, WorkflowId};
-use sovra_core::{Command, NavTab, WorkspaceState};
+use sovra_core::{AgUiWidget, Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -60,6 +60,13 @@ const NO_AI_PHONE: &str = "Nothing was sent, because Sovra has no AI to answer i
 const NEW_CHAT: &str =
     "Started a new chat for this, because a workflow is planned in a chat without files.";
 
+/// Whether the list was asked for, for what a plan's card in a chat says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListForCards {
+    NotAsked,
+    Asked,
+}
+
 /// What the Workflows page keeps between frames.
 pub(crate) struct WorkflowsPage {
     /// The box for a new workflow's name, shown in place when it is asked for.
@@ -72,6 +79,7 @@ pub(crate) struct WorkflowsPage {
     create_problem: Option<String>,
     /// Why the list could not be read.
     list_problem: Option<String>,
+    for_cards: ListForCards,
     /// Something that happened to a workflow, said once at the top of the list.
     notice: Option<String>,
     /// **Stop everything** or **Let workflows run again** was pressed here
@@ -105,6 +113,7 @@ impl WorkflowsPage {
             next_request: 0,
             create_problem: None,
             list_problem: None,
+            for_cards: ListForCards::NotAsked,
             notice: None,
             asked_of_all: false,
             resumed: false,
@@ -122,6 +131,7 @@ impl WorkflowsPage {
         self.creating = None;
         self.create_problem = None;
         self.list_problem = None;
+        self.for_cards = ListForCards::NotAsked;
         self.notice = None;
         self.asked_of_all = false;
         self.resumed = false;
@@ -285,8 +295,17 @@ impl Shell {
     /// plan's card.
     pub(crate) fn workflow_plan_event(&mut self, event: &PlanEvent, cx: &mut Context<Self>) {
         self.plan_heard(&event.plan, &event.standing);
-        if let PlanStanding::Built { workflow } = &event.standing {
-            self.show_draft(&event.session_id, workflow, cx);
+        if let PlanStanding::Built { workflow, reply } = &event.standing {
+            // It opens as the helper starts to fill it in, and not again when
+            // that is over: the person may have closed it meanwhile.
+            let going = *reply == BuildReply::Going;
+            if going {
+                self.show_draft(&event.session_id, workflow, cx);
+            }
+            let desk = &self.state.workflow_desk;
+            self.workflow_pane.update(cx, |pane, cx| {
+                pane.building_heard(workflow, going, desk, cx);
+            });
         }
     }
 
@@ -317,6 +336,33 @@ impl Shell {
         self.workflow_pane
             .update(cx, |pane, cx| pane.show(id, beside, sent, desk, &zone, cx));
         cx.notify();
+    }
+
+    /// A plan's card says how many steps the workflow made from it has, and
+    /// whether it is on. After Sovra was closed only the list knows that, so
+    /// the list is asked for once when a chat with such a card is open. Looked
+    /// at on each render, so that no way of opening a chat can forget it.
+    pub(crate) fn list_for_plan_cards(&mut self, cx: &mut Context<Self>) {
+        let started = !self.state.updates.current.is_empty();
+        if self.state.workflow_desk.loaded
+            || self.workflows.for_cards == ListForCards::Asked
+            || !started
+        {
+            return;
+        }
+        let made = |widget: &AgUiWidget| {
+            matches!(widget, AgUiWidget::WorkflowPlan(card)
+                if matches!(card.standing, PlanStanding::Built { .. }))
+        };
+        if self
+            .state
+            .messages
+            .iter()
+            .any(|message| message.widgets.iter().any(made))
+            && send(DeskCommand::List, cx)
+        {
+            self.workflows.for_cards = ListForCards::Asked;
+        }
     }
 
     /// Asks for the list of workflows. The page shows what it has meanwhile.
@@ -486,6 +532,7 @@ impl Shell {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Tried { .. }
+            | DeskEvent::TryAllowed { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => {}

@@ -24,14 +24,14 @@ use gpui_kit::{
     TestSupportExt as _, div,
 };
 use sovra_core::Command;
-use sovra_core::workflow_desk::{NextStep, PersonAt, StaysOff, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, NextStep, PersonAt, StaysOff, WorkflowView};
 use sovra_core::workflow_runs::{
     EverythingStopped, RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot,
     WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, When, WorkflowId};
 
-use super::{Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
+use super::{FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
@@ -522,8 +522,48 @@ impl WorkflowPane {
         self.send_press_for(now, cx);
     }
 
+    /// The person says yes to the folders **Try it** named, in the workflow
+    /// they read them in. The try goes once the desk has written the yes down.
+    pub(super) fn let_try_read(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
+        let Some(view) = self.open_view(cx) else {
+            return;
+        };
+        if view.hash != read {
+            self.look_again(cx);
+            return;
+        }
+        let id = view.id.clone();
+        self.problem = None;
+        self.close_sheet(cx);
+        if self.send(DeskCommand::LetTryRead { id, seen: read }, cx) {
+            let name = self.running.name_a_press(Start::Try);
+            let by = self.person_at(cx);
+            self.running.refused = None;
+            self.running.goes = Goes::ToWhatStarts;
+            self.running.press = Some(Press {
+                start: Start::Try,
+                name,
+                by,
+                read: Some(read),
+                sent: false,
+            });
+        }
+    }
+
     /// Sends the press that stands here, for the version `now`.
     fn send_press_for(&mut self, now: DefinitionHash, cx: &mut Context<Self>) {
+        // A try would read what the helper chose: the person is asked first.
+        if self.first_try == FirstTry::AsksFirst
+            && self
+                .running
+                .press
+                .as_ref()
+                .is_some_and(|press| press.start == Start::Try)
+        {
+            self.running.press = None;
+            self.open_sheet(Sheet::TryReads { read: now }, cx);
+            return;
+        }
         let (Some(workflow), Some(press)) = (self.wanted.clone(), &mut self.running.press) else {
             return;
         };
@@ -900,7 +940,12 @@ impl WorkflowPane {
 
     /// **Try it**, **Turn on** and **Run**, for the row that holds the switch.
     pub(super) fn run_buttons(&self, view: &WorkflowView, cx: &Context<Self>) -> Vec<AnyElement> {
-        let next = stands_out(next(view), self.all_stopped(cx).is_some());
+        // Nothing is asked of the person while the helper still builds it.
+        let next = if self.is_being_built() {
+            Next::Nothing
+        } else {
+            stands_out(next(view), self.all_stopped(cx).is_some())
+        };
         let read = view.hash;
         let pressed = self.running.press.as_ref().map(|press| press.start);
         // While a run is looked at that is still going, the bar over the pane

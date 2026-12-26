@@ -17,6 +17,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
@@ -545,18 +546,22 @@ fn standing(
     let t = design::tokens(cx);
     let icon = match face {
         PlanFace::Waiting => IconName::Info,
-        PlanFace::Building => IconName::LoaderCircle,
+        PlanFace::Building { .. } => IconName::LoaderCircle,
         PlanFace::Built { .. } => IconName::Check,
         PlanFace::NotMadeYet
+        | PlanFace::StoppedShort { .. }
         | PlanFace::FromBefore
         | PlanFace::StoppedBefore
         | PlanFace::Forgotten => IconName::TriangleAlert,
         PlanFace::Declined | PlanFace::Replaced => IconName::Circle,
     };
     let said = if gone(face, state) {
-        "You pressed Build it, and the workflow was made. It is no longer here."
+        "You pressed Build it, and Sovra's helper made a workflow. It is no longer here.".to_owned()
     } else {
-        face.said()
+        face.said_of(
+            face.workflow()
+                .and_then(|made| state.workflow_desk.row(made)),
+        )
     };
     h_flex()
         .w_full()
@@ -586,7 +591,8 @@ fn standing(
 /// Whether the workflow this plan made is known to have been deleted since.
 fn gone(face: &PlanFace, state: &WorkspaceState) -> bool {
     let desk = &state.workflow_desk;
-    matches!(face, PlanFace::Built { workflow } if desk.loaded && desk.row(workflow).is_none())
+    face.workflow()
+        .is_some_and(|made| desk.loaded && desk.row(made).is_none())
 }
 
 /// What the card offers: the three answers, or the next step after one.
@@ -600,14 +606,14 @@ fn actions(
 ) -> Option<AnyElement> {
     let t = design::tokens(cx);
     let row = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-    let row = match face {
-        PlanFace::Waiting => {
-            if edits.is_some_and(|edits| edits.pressed) {
-                return None;
-            }
-            let (build, change, not_now) = (Rc::clone(card), Rc::clone(card), Rc::clone(card));
-            let first = card.assumptions.len() * PER_ASSUMPTION;
-            row.child(control(
+    if *face == PlanFace::Waiting {
+        if edits.is_some_and(|edits| edits.pressed) {
+            return None;
+        }
+        let (build, change, not_now) = (Rc::clone(card), Rc::clone(card), Rc::clone(card));
+        let first = card.assumptions.len() * PER_ASSUMPTION;
+        let row = row
+            .child(control(
                 edits,
                 first,
                 design::primary_button(("workflow-plan-build", place.widget), "Build it", cx)
@@ -639,23 +645,36 @@ fn actions(
                         };
                         shell.answer_plan(&not_now, command, place, window, cx);
                     })),
-            ))
-        }
+            ));
+        return Some(row.into_any_element());
+    }
+    let made = face.workflow().filter(|_| !gone(face, state));
+    let steps = made
+        .and_then(|made| state.workflow_desk.row(made))
+        .and_then(|row| row.steps);
+    // What was made can be gone on with only while it is there.
+    let carry_on = face.can_carry_on(steps) && (made.is_some() || face.workflow().is_none());
+    let again = face.can_ask_again();
+    if !carry_on && made.is_none() && !again {
+        return None;
+    }
+    let row = row
         // The approval stands, so all the helper needs is to be sent on.
-        PlanFace::NotMadeYet => row.child(
-            design::primary_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
-                .accessibility_label("Carry on building this workflow")
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    // The plan is Sovra's own helper's to build.
-                    shell
-                        .state
-                        .set_room(sovra_core::teams::TeamRoom::ordinary());
-                    shell.send_prompt_text(BUILD_IT, window, cx);
-                    shell.return_to_message_box(window, cx);
-                })),
-        ),
-        PlanFace::Built { workflow } if !gone(face, state) => {
-            let workflow = workflow.clone();
+        .when(carry_on, |row| {
+            row.child(
+                design::primary_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
+                    .accessibility_label("Carry on building this workflow")
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        // The plan is Sovra's own helper's to build.
+                        shell
+                            .state
+                            .set_room(sovra_core::teams::TeamRoom::ordinary());
+                        shell.send_prompt_text(BUILD_IT, window, cx);
+                        shell.return_to_message_box(window, cx);
+                    })),
+            )
+        })
+        .when_some(made.cloned(), |row, workflow| {
             row.child(
                 design::button(
                     ("workflow-plan-open", place.widget),
@@ -666,25 +685,19 @@ fn actions(
                     shell.open_workflow(workflow.clone(), cx);
                 })),
             )
-        }
-        face if face.can_ask_again() => row.child(
-            design::button(
-                ("workflow-plan-again", place.widget),
-                "Ask for it again",
-                cx,
+        })
+        .when(again, |row| {
+            row.child(
+                design::button(
+                    ("workflow-plan-again", place.widget),
+                    "Ask for it again",
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.ask_for_plan_again(window, cx);
+                })),
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.ask_for_plan_again(window, cx);
-            })),
-        ),
-        PlanFace::Building
-        | PlanFace::Built { .. }
-        | PlanFace::Declined
-        | PlanFace::Replaced
-        | PlanFace::FromBefore
-        | PlanFace::StoppedBefore
-        | PlanFace::Forgotten => return None,
-    };
+        });
     Some(row.into_any_element())
 }
 

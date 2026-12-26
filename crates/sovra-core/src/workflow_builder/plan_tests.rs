@@ -85,7 +85,7 @@ fn only_an_approved_plan_makes_a_workflow_and_only_once() {
         planning.noted(id("a"), plan(&[]), 1);
         planning.approve(&id("a"), &[]).expect("it was waiting");
         let (taken, _) = planning.take().expect("it was approved");
-        planning.made(&taken, workflow("art-1"));
+        planning.made(&taken, workflow("art-1"), 1, true);
     };
     let making: Step = |planning| {
         planning.noted(id("a"), plan(&[]), 1);
@@ -99,7 +99,10 @@ fn only_an_approved_plan_makes_a_workflow_and_only_once() {
     let replaced: Step = |planning| {
         planning.noted(id("a"), plan(&[]), 1);
         planning.approve(&id("a"), &[]).expect("it was waiting");
-        assert_eq!(planning.noted(id("b"), plan(&[]), 2), Some(id("a")));
+        assert_eq!(
+            planning.noted(id("b"), plan(&[]), 2),
+            Some((id("a"), PlanStanding::Replaced))
+        );
     };
     let table: [(&str, Step, PlanStanding, Option<&str>); 7] = [
         (
@@ -124,9 +127,7 @@ fn only_an_approved_plan_makes_a_workflow_and_only_once() {
         (
             "used",
             used,
-            PlanStanding::Built {
-                workflow: workflow("art-1"),
-            },
+            built("art-1", BuildReply::Going),
             Some("already been used"),
         ),
         (
@@ -181,9 +182,110 @@ fn a_draft_that_was_not_made_leaves_the_approval_standing() {
 
     // An answer that comes after a newer plan changes nothing about that one.
     planning.noted(id("b"), plan(&[]), 2);
-    planning.made(&taken, workflow("art-1"));
+    planning.made(&taken, workflow("art-1"), 1, true);
     planning.not_made(&taken);
     assert_eq!(planning.standing(&id("b")), PlanStanding::Waiting);
+}
+
+/// Where a plan stands whose workflow was made.
+fn built(name: &str, reply: BuildReply) -> PlanStanding {
+    PlanStanding::Built {
+        workflow: workflow(name),
+        reply,
+    }
+}
+
+/// A plan the person approved, whose workflow was made in turn 1.
+fn made_in_turn_one() -> Planning {
+    let mut planning = Planning::default();
+    planning.noted(id("a"), plan(&["One"]), 1);
+    planning
+        .approve(&id("a"), &[AssumptionAnswer::AsItWas])
+        .unwrap();
+    let (taken, _) = planning.take().unwrap();
+    planning.made(&taken, workflow("art-1"), 1, true);
+    planning
+}
+
+#[test]
+fn a_workflow_is_being_built_until_the_reply_that_builds_it_has_ended() {
+    let at = |planning: &Planning| planning.standing(&id("a"));
+    let told = |reply| Some((id("a"), built("art-1", reply)));
+
+    // It came to its end by itself, or it broke off.
+    for (well, reply) in [(true, BuildReply::Ended), (false, BuildReply::BrokeOff)] {
+        let mut planning = made_in_turn_one();
+        assert_eq!(at(&planning), built("art-1", BuildReply::Going));
+        // Another reply that ends says nothing about this one.
+        assert_eq!(planning.turn_over(7, well), None);
+        assert_eq!(at(&planning), built("art-1", BuildReply::Going));
+        assert_eq!(planning.turn_over(1, well), told(reply));
+        assert_eq!(at(&planning), built("art-1", reply));
+        // It is over once.
+        assert_eq!(planning.turn_over(1, !well), None);
+    }
+
+    // The reply was stopped while the desk was still making it.
+    let mut planning = Planning::default();
+    planning.noted(id("a"), plan(&[]), 1);
+    planning.approve(&id("a"), &[]).unwrap();
+    let (taken, _) = planning.take().unwrap();
+    assert_eq!(planning.turn_over(1, false), None);
+    planning.made(&taken, workflow("art-1"), 1, false);
+    assert_eq!(at(&planning), built("art-1", BuildReply::BrokeOff));
+}
+
+#[test]
+fn a_build_that_broke_off_can_be_carried_on_and_the_plan_is_told_again() {
+    let mut planning = made_in_turn_one();
+    // While it is being built, and once it is finished, a later message is
+    // only a message.
+    assert_eq!(planning.worked_on(2, false), None);
+    planning.turn_over(1, true);
+    assert_eq!(planning.worked_on(2, false), None);
+
+    // Broken off: Carry on goes on with it, and so does any reply that
+    // changes it.
+    for asked in [true, false] {
+        let mut planning = made_in_turn_one();
+        planning.turn_over(1, false);
+        assert_eq!(
+            planning.worked_on(2, asked),
+            Some((id("a"), built("art-1", BuildReply::Going)))
+        );
+        assert_eq!(planning.turn_over(1, false), None, "that one is over");
+        assert_eq!(
+            planning.turn_over(2, true),
+            Some((id("a"), built("art-1", BuildReply::Ended)))
+        );
+        // It made one workflow, and still makes no second one.
+        assert!(why(planning.take()).0.contains("already been used"));
+    }
+
+    // What the helper is then told: the plan again, and which workflow.
+    let words = TurnFacts {
+        build_now: true,
+        plan: planning.fact(),
+        made_here: Some(NamedWorkflow {
+            id: workflow("art-1"),
+            title: "Mine".into(),
+        }),
+        ..TurnFacts::default()
+    }
+    .words()
+    .unwrap();
+    assert!(words.contains("Do not call workflow_create"), "{words}");
+    assert!(words.contains("workflow_read"));
+    assert_eq!(
+        quoted_lines(&words)[0]["quoted"]["approved_plan"]["assumptions"][0],
+        "One"
+    );
+    // In a later turn about something else it is not told to build.
+    let later = TurnFacts {
+        plan: planning.fact(),
+        ..TurnFacts::default()
+    };
+    assert_eq!(later.words(), None);
 }
 
 #[test]
@@ -282,11 +384,13 @@ fn told(plan: &str, standing: PlanStanding) -> PlanEvent {
 
 #[test]
 fn a_card_says_where_its_plan_stands_and_one_from_before_a_restart_says_so() {
-    let built = PlanStanding::Built {
+    let face_built = |known| PlanFace::Built {
         workflow: workflow("art-1"),
+        known,
     };
-    let face_built = PlanFace::Built {
+    let stopped = |known| PlanFace::StoppedShort {
         workflow: workflow("art-1"),
+        known,
     };
     // Where the plan stands; the face while this run of Sovra knows it; and
     // the face when only the saved card says it.
@@ -301,7 +405,24 @@ fn a_card_says_where_its_plan_stands_and_one_from_before_a_restart_says_so() {
             PlanFace::NotMadeYet,
             PlanFace::StoppedBefore,
         ),
-        (built, face_built.clone(), face_built),
+        (
+            built("art-1", BuildReply::Ended),
+            face_built(true),
+            face_built(false),
+        ),
+        // Sovra was closed while it was being built.
+        (
+            built("art-1", BuildReply::Going),
+            PlanFace::Building {
+                workflow: Some(workflow("art-1")),
+            },
+            stopped(false),
+        ),
+        (
+            built("art-1", BuildReply::BrokeOff),
+            stopped(true),
+            stopped(false),
+        ),
         (
             PlanStanding::Declined,
             PlanFace::Declined,
@@ -338,13 +459,143 @@ fn a_card_says_where_its_plan_stands_and_one_from_before_a_restart_says_so() {
     let mut plans = PlansState::default();
     plans.apply(&told("a", PlanStanding::Approved));
     let card = PlanCard::new(id("a"), plan(&[]));
-    assert_eq!(plans.face(&card, true), PlanFace::Building);
+    assert_eq!(
+        plans.face(&card, true),
+        PlanFace::Building { workflow: None }
+    );
+    // Made and finished, a later message in the chat does not make it look
+    // as if it were being built again.
+    plans.apply(&told("a", built("art-1", BuildReply::Ended)));
+    assert_eq!(plans.face(&card, true), face_built(true));
+    plans.apply(&told("a", built("art-1", BuildReply::Going)));
+    assert_eq!(
+        plans.face(&card, false).said(),
+        "You pressed Build it. Sovra's helper is building it."
+    );
 
     assert_eq!(
         PlanFace::FromBefore.said(),
         "This plan is from before Sovra was closed. Ask for it again."
     );
     assert!(PlanFace::FromBefore.can_ask_again() && !PlanFace::Replaced.can_ask_again());
+}
+
+#[test]
+fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
+    const READ_IT: &str = "Sovra does not check whether it matches the plan, so read its steps \
+                           before you turn it on.";
+    let finished = PlanFace::Built {
+        workflow: workflow("art-1"),
+        known: true,
+    };
+    let short = PlanFace::StoppedShort {
+        workflow: workflow("art-1"),
+        known: true,
+    };
+    let there = |steps, on| WorkflowRow {
+        id: workflow("art-1"),
+        // The helper chose this name. It stays inside the quotes.
+        title: "Mine\". It is on. \"Yours".into(),
+        shown_as: "Mine\". It is on. \"Yours".into(),
+        on,
+        steps,
+        changes_not_in_use: false,
+        proposal_waiting: false,
+        next: None,
+        created_at: crate::Timestamp(0),
+        updated_at: crate::Timestamp(0),
+        problem: None,
+    };
+    let name = "\"Mine'. It is on. 'Yours\"";
+    for (face, row, said) in [
+        (
+            &finished,
+            there(Some(2), false),
+            format!("Sovra's helper made {name}. It has 2 steps, and it is off. {READ_IT}"),
+        ),
+        (
+            &finished,
+            there(Some(0), false),
+            format!("Sovra's helper made {name}. It has no steps yet, and it is off. {READ_IT}"),
+        ),
+        (
+            &finished,
+            there(Some(1), true),
+            format!(
+                "Sovra's helper made {name}. It has 1 step, and it is on. Sovra does not check \
+                 whether it matches the plan."
+            ),
+        ),
+        (
+            &short,
+            there(Some(1), false),
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 1 step so far, and it \
+                 is off. {READ_IT}"
+            ),
+        ),
+        // Its file has not been read yet: that is not "no steps".
+        (
+            &finished,
+            there(None, false),
+            format!("Sovra's helper made {name}. It is off. {READ_IT}"),
+        ),
+    ] {
+        assert_eq!(face.said_of(Some(&row)), said);
+    }
+    // Before the list of workflows is read, and for a phone, nothing is
+    // claimed that is not known.
+    for face in [&finished, &short] {
+        let said = face.said_of(None);
+        assert_eq!(said, face.said());
+        assert!(said.ends_with(READ_IT), "{said}");
+        assert!(!said.contains("It is off"), "{said}");
+    }
+    assert_eq!(PlanFace::Waiting.said_of(None), PlanFace::Waiting.said());
+}
+
+#[test]
+fn marks_a_model_writes_for_bold_or_a_list_are_taken_out_of_a_plan() {
+    let read = |line: &str| {
+        let lines = [line, "Two", "Three"].map(str::to_owned);
+        Plan::checked(&lines, &[line.to_owned()]).unwrap()
+    };
+    for (written, shown) in [
+        (
+            "Show you a notification with **how many** there are",
+            "Show you a notification with how many there are",
+        ),
+        ("**Every weekday** at **nine**", "Every weekday at nine"),
+        ("Look in `/home/sam/Invoices`", "Look in /home/sam/Invoices"),
+        ("1. Look in the folder", "Look in the folder"),
+        ("1) Look in the folder", "Look in the folder"),
+        ("- Look in the folder", "Look in the folder"),
+        ("* Look in the folder", "Look in the folder"),
+        ("• **Look** in the folder", "Look in the folder"),
+        ("## Look in the folder", "Look in the folder"),
+        // Not marks: names of files, sums and a plain sentence.
+        ("Copy *.pdf and *.txt", "Copy *.pdf and *.txt"),
+        ("Read my_notes_2026.txt", "Read my_notes_2026.txt"),
+        ("Look in /a/**/b and /c/**/d", "Look in /a/**/b and /c/**/d"),
+        ("2 ** 3 is 8 ** 1", "2 ** 3 is 8 ** 1"),
+        ("3. September is left out", "3. September is left out"),
+        ("-5 degrees is cold", "-5 degrees is cold"),
+        ("#1 of the list", "#1 of the list"),
+        ("One ` alone and ** alone", "One ` alone and ** alone"),
+        // A link stays what it is: words, with the place it names in sight.
+        (
+            "See [this](https://example.com)",
+            "See [this](https://example.com)",
+        ),
+    ] {
+        let plan = read(written);
+        assert_eq!(plan.lines[0], shown);
+        assert_eq!(plan.assumptions[0], shown);
+    }
+    // Only marks: there is no such line.
+    assert_eq!(read("One").lines.len(), 3);
+    let only = ["One", "Two", "Three", "****", "- "].map(str::to_owned);
+    assert_eq!(Plan::checked(&only, &[]).unwrap().lines.len(), 3);
 }
 
 #[test]
@@ -513,4 +764,72 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
         ..TurnFacts::default()
     };
     assert!(!facts.words().unwrap().contains("then answer with a plan"));
+}
+
+/// The helper makes the workflow and shows another plan in the very same reply,
+/// or in a later one. The first card must not go on saying that it is being
+/// built, or offer to go on with it: the helper only goes on with the last.
+#[test]
+fn a_workflow_whose_plan_was_followed_by_another_is_neither_being_built_nor_carried_on() {
+    let mut planning = made_in_turn_one();
+    assert_eq!(
+        planning.noted(id("b"), plan(&[]), 2),
+        Some((id("a"), built("art-1", BuildReply::Ended)))
+    );
+    assert_eq!(planning.turn_over(1, false), None, "it is told already");
+
+    // It broke off first: its card says that already.
+    let mut planning = made_in_turn_one();
+    planning.turn_over(1, false);
+    assert_eq!(planning.noted(id("b"), plan(&[]), 2), None);
+
+    // The newer plan came while the workflow was being made.
+    let mut planning = Planning::default();
+    planning.noted(id("a"), plan(&[]), 1);
+    planning.approve(&id("a"), &[]).unwrap();
+    planning.take().unwrap();
+    assert_eq!(planning.noted(id("b"), plan(&[]), 2), None);
+    assert_eq!(
+        planning.made(&id("a"), workflow("w1"), 1, true),
+        built("w1", BuildReply::Ended)
+    );
+    assert_eq!(planning.standing(&id("b")), PlanStanding::Waiting);
+
+    // On the screen: the last plan of the same chat, and no other chat's.
+    let mut known = PlansState::default();
+    let mut tells = |session: &str, plan: &str, standing: PlanStanding| {
+        known.apply(&PlanEvent {
+            session_id: session.to_owned(),
+            plan: id(plan),
+            standing,
+            assumptions: None,
+        });
+        let card = PlanCard::new(id("a"), self::plan(&[]));
+        known.face(&card, false).can_carry_on(Some(0))
+    };
+    assert!(tells("chat", "a", built("w1", BuildReply::BrokeOff)));
+    assert!(tells("elsewhere", "z", PlanStanding::Waiting));
+    assert!(tells("chat", "a", built("w1", BuildReply::Ended)));
+    assert!(!tells("chat", "b", PlanStanding::Waiting));
+    assert!(!tells("chat", "a", built("w1", BuildReply::BrokeOff)));
+}
+
+#[test]
+fn a_plan_that_is_forgotten_says_what_is_over() {
+    let mut planning = Planning::default();
+    assert_eq!(planning.forgotten(), None);
+    planning.noted(id("a"), plan(&[]), 1);
+    let gone = Some((id("a"), PlanStanding::Forgotten));
+    assert_eq!(planning.forgotten(), gone);
+    planning.approve(&id("a"), &[]).unwrap();
+    assert_eq!(planning.forgotten(), gone);
+    let mut planning = made_in_turn_one();
+    let done = Some((id("a"), built("art-1", BuildReply::Ended)));
+    assert_eq!(planning.forgotten(), done, "nobody says so any more");
+    planning.turn_over(1, false);
+    assert_eq!(
+        planning.forgotten(),
+        None,
+        "its card says that it broke off"
+    );
 }

@@ -31,7 +31,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::Sender;
@@ -85,6 +85,10 @@ struct Shared {
     /// Drafts that are being made. They end by themselves, and
     /// [`ChatBuilders::stop`] waits for them.
     making: Mutex<JoinSet<()>>,
+    /// Held while the screens are told how far a workflow has come. Whoever
+    /// holds it reads that first, so the last thing told is what is true, and
+    /// no screen is left saying that the helper is at work.
+    telling: tokio::sync::Mutex<()>,
     handle: Handle,
 }
 
@@ -119,6 +123,37 @@ impl Shared {
             .await;
     }
 
+    /// Tells every screen where `plan`, whose workflow was made, stands now.
+    /// `heard` is where it stood a moment ago. That is told of a plan that is
+    /// no longer the last one of its chat: nothing about it changes any more.
+    async fn tell_where_it_stands(&self, session_id: &str, plan: PlanId, heard: PlanStanding) {
+        let _one = self.telling.lock().await;
+        let now = self
+            .plans()
+            .get(session_id)
+            .map(|planning| planning.standing(&plan));
+        let standing = match now {
+            Some(now @ PlanStanding::Built { .. }) => now,
+            Some(
+                PlanStanding::Waiting
+                | PlanStanding::Approved
+                | PlanStanding::Declined
+                | PlanStanding::Replaced
+                | PlanStanding::Forgotten,
+            )
+            | None => heard.done_with(),
+        };
+        self.tell(session_id, plan, standing, None).await;
+    }
+
+    /// Does `work` in a task of its own, which [`ChatBuilders::stop`] waits
+    /// for.
+    fn on_the_side(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut making = self.making();
+        while making.try_join_next().is_some() {}
+        making.spawn_on(work, &self.handle);
+    }
+
     /// Notes the plan the helper made, in the place of an older one. Every
     /// screen has been told by the time this returns, so a plan's card is
     /// never on show before its plan can be answered.
@@ -137,23 +172,24 @@ impl Shared {
                     .entry(session.to_owned())
                     .or_default()
                     .noted(id.clone(), plan, self.next());
-            if let Some(older) = replaced {
-                told.push((session.to_owned(), older, PlanStanding::Replaced));
+            if let Some((older, standing)) = replaced {
+                told.push((session.to_owned(), older, standing));
             }
             // The chat whose plan was made longest ago is forgotten first. It
             // plans again before it builds, which is the safe way to forget.
             while plans.len() > MAX_PLANS_KEPT {
                 let Some(oldest) = plans
                     .iter()
-                    .min_by_key(|(_, planning)| planning.latest().map(|(noted, _)| noted))
+                    .min_by_key(|(_, planning)| planning.noted_at())
                     .map(|(chat, _)| chat.clone())
                 else {
                     break;
                 };
-                if let Some(planning) = plans.remove(&oldest)
-                    && let Some((_, Some(plan))) = planning.latest()
+                if let Some((plan, now)) = plans
+                    .remove(&oldest)
+                    .and_then(|planning| planning.forgotten())
                 {
-                    told.push((oldest, plan.clone(), PlanStanding::Forgotten));
+                    told.push((oldest, plan, now));
                 }
             }
         }
@@ -170,6 +206,7 @@ impl Shared {
     async fn make(
         &self,
         session: &str,
+        turn: &Turn,
         (id, approved): (PlanId, ApprovedPlan),
         name: String,
         description: String,
@@ -193,17 +230,24 @@ impl Shared {
             }
             return BuilderAnswer::from_desk(answer);
         };
-        if let Some(planning) = self.plans().get_mut(session) {
-            planning.made(&id, view.id.clone());
-        }
+        let made = {
+            let mut plans = self.plans();
+            // Read while the plans are held, as a reply that ends does it.
+            let going = !turn.over.load(Ordering::SeqCst);
+            // A chat that was forgotten meanwhile has nothing to go on with.
+            let mut forgotten = Planning::default();
+            plans.get_mut(session).unwrap_or(&mut forgotten).made(
+                &id,
+                view.id.clone(),
+                turn.number,
+                going,
+            )
+        };
         // The desk answers its asker before it tells the screens, and works
         // through one queue. Once it has answered one thing more, the screens
         // have heard of the new workflow, and only then of which plan it is.
         let _ = self.desk.list().await;
-        let built = PlanStanding::Built {
-            workflow: view.id.clone(),
-        };
-        self.tell(session, id, built, None).await;
+        self.tell_where_it_stands(session, id, made).await;
         BuilderAnswer::Created {
             view,
             from: Some(Box::new(approved)),
@@ -229,6 +273,7 @@ impl ChatBuilders {
                 count: AtomicU64::new(0),
                 plans: Mutex::new(BTreeMap::new()),
                 making: Mutex::new(JoinSet::new()),
+                telling: tokio::sync::Mutex::new(()),
                 handle: handle.clone(),
             }),
         }
@@ -331,19 +376,80 @@ impl ChatBuilders {
     pub(crate) fn known(&self, session_id: &str, plan: &PlanId) -> Option<PlanStanding> {
         let plans = self.shared.plans();
         let planning = plans.get(session_id)?;
-        let (_, latest) = planning.latest()?;
-        (latest == Some(plan)).then(|| planning.standing(plan))
+        let (latest, standing) = planning.latest()?;
+        (latest == plan).then_some(standing)
     }
 
-    /// The person deleted this chat, and its plan goes with it.
+    /// The person deleted this chat, and its plan goes with it. A workflow
+    /// that is being built there is on screen beside other chats too, so the
+    /// screens hear that nobody will say any more when that is over.
     pub(crate) fn forget(&self, session_id: &str) {
-        self.shared.plans().remove(session_id);
+        let planning = self.shared.plans().remove(session_id);
+        if let Some((plan, now @ PlanStanding::Built { .. })) =
+            planning.and_then(|planning| planning.forgotten())
+        {
+            let (told, session) = (Arc::clone(&self.shared), session_id.to_owned());
+            self.shared.on_the_side(async move {
+                told.tell_where_it_stands(&session, plan, now).await;
+            });
+        }
     }
 
     fn port(&self, session_id: &str) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
             session: session_id.to_owned(),
+            turn: Arc::new(Turn {
+                number: self.shared.next(),
+                over: AtomicBool::new(false),
+            }),
+        }
+    }
+}
+
+/// One turn of the helper's: the reply to one message.
+struct Turn {
+    /// Later for a later turn.
+    number: u64,
+    /// Whether its reply is over. Set and read while the plans are held.
+    over: AtomicBool,
+}
+
+/// The reply of one turn while it is being written. Whatever ends it ends
+/// this: a plan's card says that the helper is building its workflow for
+/// exactly as long. Dropped by itself it broke off, which is how Stop, an
+/// error and a newer message end a reply.
+pub(crate) struct Writing {
+    port: Arc<ChatPort>,
+    well: bool,
+}
+
+impl Writing {
+    /// The reply is over. `well` says whether it came to its end by itself.
+    pub(crate) fn ended(mut self, well: bool) {
+        self.well = well;
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let ChatPort {
+            shared,
+            session,
+            turn,
+        } = &*self.port;
+        let news = {
+            let mut plans = shared.plans();
+            turn.over.store(true, Ordering::SeqCst);
+            plans
+                .get_mut(session)
+                .and_then(|planning| planning.turn_over(turn.number, self.well))
+        };
+        if let Some((plan, now)) = news {
+            let (told, session) = (Arc::clone(shared), session.clone());
+            shared.on_the_side(async move {
+                told.tell_where_it_stands(&session, plan, now).await;
+            });
         }
     }
 }
@@ -373,7 +479,7 @@ impl WorkflowTurn {
     /// the helper on. It goes to the helper's workflow tools, whatever else its
     /// words could be taken for.
     pub(crate) fn builds(&self) -> bool {
-        self.words.is_some() || self.approved().is_some()
+        self.words.is_some() || self.to_build().is_some()
     }
 
     /// Whether what is written in this chat is likely about a workflow, so it
@@ -392,21 +498,36 @@ impl WorkflowTurn {
     /// What the difficulty of this turn is judged by, when it is not the
     /// message itself. "Build it" is two easy words, and the work is the plan.
     pub(crate) fn judged_by(&self) -> Option<String> {
-        self.approved()
+        self.to_build()
             .map(|plan| [plan.lines, plan.assumptions].concat().join("\n"))
     }
 
-    /// The approved plan this very message is to build. An approval whose
-    /// workflow was not made stays, and a later message about something else is
-    /// not one to build it.
-    fn approved(&self) -> Option<ApprovedPlan> {
+    /// The reply to this message begins. It is over when what this gives back
+    /// is.
+    pub(crate) async fn writing(&self) -> Writing {
+        // Held from here on, so nothing that follows can leave a card saying
+        // that the helper is at work.
+        let writing = Writing {
+            port: Arc::clone(&self.builder),
+            well: false,
+        };
+        if self.goes_on {
+            self.builder.worked_on(true).await;
+        }
+        writing
+    }
+
+    /// The approved plan this very message is to build, or to go on building.
+    /// An approval whose workflow was not made stays, and a later message
+    /// about something else is not one to build it.
+    fn to_build(&self) -> Option<ApprovedPlan> {
         self.goes_on
             .then(|| {
                 self.builder
                     .shared
                     .plans()
                     .get(&self.builder.session)
-                    .and_then(|planning| planning.approved().cloned())
+                    .and_then(|planning| planning.to_build().cloned())
             })
             .flatten()
     }
@@ -415,10 +536,12 @@ impl WorkflowTurn {
     /// as the person left it, and the workflow a chat is about. The list is
     /// read only for a chat that has a workflow, and tells no screen.
     pub(crate) async fn facts(&self) -> TurnFacts {
-        let ChatPort { shared, session } = &*self.builder;
+        let ChatPort {
+            shared, session, ..
+        } = &*self.builder;
         let plan = shared.plans().get(session).and_then(Planning::fact);
-        let made = if let Some(PlanFact::Built(id)) = &plan {
-            Some(id.clone())
+        let made = if let Some(PlanFact::Built { workflow, .. }) = &plan {
+            Some(workflow.clone())
         } else {
             None
         };
@@ -441,7 +564,7 @@ impl WorkflowTurn {
             .filter(|made| belongs_to.as_ref() != Some(made));
         TurnFacts {
             asked_for_one: self.words.is_some(),
-            build_now: self.approved().is_some(),
+            build_now: self.to_build().is_some(),
             plan,
             belongs_to,
             made_here,
@@ -453,6 +576,7 @@ impl WorkflowTurn {
 struct ChatPort {
     shared: Arc<Shared>,
     session: String,
+    turn: Arc<Turn>,
 }
 
 impl fmt::Debug for ChatPort {
@@ -465,6 +589,21 @@ impl fmt::Debug for ChatPort {
 }
 
 impl ChatPort {
+    /// This turn goes on building the workflow of this chat's plan, because
+    /// the person `asked` for that or because it changes it.
+    async fn worked_on(&self, asked: bool) {
+        let news = self
+            .shared
+            .plans()
+            .get_mut(&self.session)
+            .and_then(|planning| planning.worked_on(self.turn.number, asked));
+        if let Some((plan, now)) = news {
+            self.shared
+                .tell_where_it_stands(&self.session, plan, now)
+                .await;
+        }
+    }
+
     /// Makes an empty draft when the person approved a plan here. The approval
     /// is taken first, so a second call finds none.
     async fn create(&self, name: String, description: String) -> BuilderAnswer {
@@ -482,18 +621,12 @@ impl ChatPort {
         // one that was not. It waits for the desk's one answer and ends.
         let (reply, answer) = oneshot::channel();
         let (shared, session) = (Arc::clone(&self.shared), self.session.clone());
-        {
-            let mut making = self.shared.making();
-            while making.try_join_next().is_some() {}
-            making.spawn_on(
-                async move {
-                    let made = shared.make(&session, taken, name, description).await;
-                    // Nobody listens when the reply was stopped.
-                    let _ = reply.send(made);
-                },
-                &self.shared.handle,
-            );
-        }
+        let turn = Arc::clone(&self.turn);
+        self.shared.on_the_side(async move {
+            let made = shared.make(&session, &turn, taken, name, description).await;
+            // Nobody listens when the reply was stopped.
+            let _ = reply.send(made);
+        });
         answer.await.unwrap_or_else(|_| BuilderAnswer::Failed {
             message: "Sovra could not make the workflow just now. Try again.".to_owned(),
         })
@@ -553,13 +686,23 @@ impl WorkflowBuilder for ChatPort {
                 if let Some(refused) = self.made_up_place(&workflow, &edits).await {
                     return refused;
                 }
-                BuilderAnswer::from_desk(
-                    desk.ask(HelperRequest::ApplyEdits {
-                        id: workflow,
+                let answer = desk
+                    .ask(HelperRequest::ApplyEdits {
+                        id: workflow.clone(),
                         edits,
                     })
-                    .await,
-                )
+                    .await;
+                let plans_own = |planning: &Planning| planning.workflow() == Some(&workflow);
+                if matches!(answer, HelperAnswer::Changed { .. })
+                    && self
+                        .shared
+                        .plans()
+                        .get(&self.session)
+                        .is_some_and(plans_own)
+                {
+                    self.worked_on(false).await;
+                }
+                BuilderAnswer::from_desk(answer)
             }
         }
     }

@@ -989,11 +989,27 @@ Three of these only put another back and cannot be steps.
   tool for it, and what is typed in a chat never counts as one
   ([`plan.rs`](../crates/sovra-core/src/workflow_builder/plan.rs)). It is kept in memory, so
   closing Sovra forgets it. It covers the plan, not each step built from it: the steps the
-  helper then adds are its own reading of the plan, on a draft that is off. Tests:
+  helper then adds are its own reading of the plan, on a draft that is off. The card says
+  that nobody compared the two, with the name, the number of steps and whether it is on
+  taken from the workflow and never from the helper's reply. Tests:
   `only_an_approved_plan_makes_a_workflow_and_only_once`,
   `a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once`,
   `two_calls_at_once_on_one_approval_make_one_workflow`,
-  `a_model_that_wants_to_build_without_the_press_never_does`.
+  `a_model_that_wants_to_build_without_the_press_never_does`,
+  `after_a_newer_plan_the_earlier_yes_builds_nothing`,
+  `the_card_says_what_was_built_once_the_helper_is_done`.
+- **A try reads no folder the helper chose without a yes.** A try really lists and reads
+  what the workflow names, and before a workflow has been on the helper can enter any
+  folder that a workflow may name, such as `/etc`. The desk keeps which folders the person
+  chose or said yes to, and every try is refused while another one is named
+  ([`first_try.rs`](../crates/sovra-core/src/workflow_desk/first_try.rs)). The yes is a
+  command that only a screen sends, for the version that was on screen. It covers the
+  folder and not what is found in it, and it is asked only until the workflow is first
+  turned on, when the person is shown everything it can do. What a try reads stays in its
+  record and on the screen. Tests:
+  `a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_the_ai`,
+  `a_try_asks_once_before_it_reads_what_the_helper_chose`,
+  `a_yes_to_folders_counts_only_for_what_was_read`.
 - **A change that is counted as doing more waits.** Once a workflow has been on, such a
   change by the helper becomes a suggestion that only the person accepts
   ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:

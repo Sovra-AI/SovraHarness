@@ -2271,6 +2271,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let runtime = handle.clone();
     let task = handle.spawn(async move {
         let _interactive = interactive;
+        // A plan's card says that the helper is building its workflow for as
+        // long as this is held, whichever way this reply ends.
+        let writing = match &workflows {
+            Some(turn) => Some(turn.writing().await),
+            None => None,
+        };
         // The message as it was typed decides its difficulty, or the plan when
         // the message only says to build it. A tier that has no AI ready
         // leaves the message with the chat model.
@@ -2531,10 +2537,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             }
             return;
         }
-        if let Some(timeout) = timeout {
+        let ended = if let Some(timeout) = timeout {
             let (relay, relayed) = quiet_deadline::relay();
             let run = adk.run_prompt(&session_id, &prompt, &relay);
-            if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
+            if let Ok(ended) = Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await {
+                ended
+            } else {
                 adk.interrupt(&session_id);
                 let _ = events
                     .send(Event::AgentError {
@@ -2542,9 +2550,13 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                         message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
                     })
                     .await;
+                false
             }
         } else {
-            adk.run_prompt(&session_id, &prompt, &events).await;
+            adk.run_prompt(&session_id, &prompt, &events).await
+        };
+        if let Some(writing) = writing {
+            writing.ended(ended);
         }
     });
     ActiveRun {

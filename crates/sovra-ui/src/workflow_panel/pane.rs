@@ -24,7 +24,7 @@ mod runs_tab;
 mod sheets;
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
@@ -41,8 +41,8 @@ use sovra_core::workflow_desk::{
     Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits,
-    builtin_actions, layout, sentences,
+    ActionCatalogue, Definition, DefinitionHash, Edit, FindingKind, Place, Report, StepId,
+    WorkflowId, apply_edits, builtin_actions, layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
@@ -94,6 +94,11 @@ enum Sheet {
     HelperBuilt {
         read: DefinitionHash,
     },
+    /// Sovra's helper chose folders that a try would really read, and nobody
+    /// was asked about them: name each, and ask once before the first try.
+    TryReads {
+        read: DefinitionHash,
+    },
 }
 
 impl Sheet {
@@ -101,8 +106,18 @@ impl Sheet {
     const fn asks_to_turn_on(&self) -> bool {
         match self {
             Self::UseVersion { .. } | Self::HelperBuilt { .. } => true,
-            Self::None | Self::CanDo | Self::Versions { .. } | Self::Delete { .. } => false,
+            Self::None
+            | Self::CanDo
+            | Self::Versions { .. }
+            | Self::Delete { .. }
+            | Self::TryReads { .. } => false,
         }
+    }
+
+    /// Whether a yes on this sheet counts only for the version it was read
+    /// with.
+    const fn is_about_what_was_read(&self) -> bool {
+        self.asks_to_turn_on() || matches!(self, Self::TryReads { .. })
     }
 }
 
@@ -158,6 +173,15 @@ struct InFlight {
     from_editor: bool,
     /// The step it adds, when it adds one from the editor's list.
     adds: Option<StepId>,
+}
+
+/// What a press of **Try it** does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstTry {
+    /// It tries the workflow.
+    AsPressed,
+    /// Sovra's helper chose folders a try would read: it asks about them.
+    AsksFirst,
 }
 
 /// What the pane has just heard about the workflow it shows.
@@ -269,6 +293,9 @@ pub(crate) struct WorkflowPane {
     /// The folders being looked for on the disk, until the desk answers: at
     /// most one for each input of each step.
     looking: Vec<FolderLookup>,
+    first_try: FirstTry,
+    /// The workflows Sovra's helper is building right now.
+    building: BTreeSet<WorkflowId>,
     /// How many folders this pane has asked the desk to look for.
     lookups: u64,
     /// Whether the computer's folder window is open.
@@ -349,6 +376,8 @@ impl WorkflowPane {
             refused: Refused::UnderTheTab,
             part_gone: None,
             unfinished: HashMap::new(),
+            first_try: FirstTry::AsPressed,
+            building: BTreeSet::new(),
             looking: Vec::new(),
             lookups: 0,
             picking: false,
@@ -602,6 +631,12 @@ impl WorkflowPane {
                 // is said where the try is shown.
                 self.follow(desk, News::Same, cx);
             }
+            DeskEvent::TryAllowed { view } if about(&view.id) => {
+                self.problem = None;
+                self.follow(desk, News::Same, cx);
+                // The press that waited for this yes to be written down.
+                self.send_press(view.hash, cx);
+            }
             DeskEvent::TurnedOn { view } if about(&view.id) => {
                 self.problem = None;
                 self.running.forget_refusal();
@@ -624,7 +659,7 @@ impl WorkflowPane {
                     self.sheet = Sheet::None;
                 }
                 let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
-                if edit {
+                if edit || refusal.asked == Asked::LetTryRead {
                     self.running.not_saved();
                 }
                 let answered = if edit {
@@ -704,6 +739,7 @@ impl WorkflowPane {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Tried { .. }
+            | DeskEvent::TryAllowed { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::Failed { .. } => return Seen::Nothing,
         }
@@ -732,6 +768,11 @@ impl WorkflowPane {
         };
         self.title.clone_from(&view.definition.title);
         self.shown = Some(view.hash);
+        self.first_try = if view.ask_before_try.is_empty() {
+            FirstTry::AsPressed
+        } else {
+            FirstTry::AsksFirst
+        };
         let scene = layout(&view.definition, &self.catalogue, &self.zone);
         let there = |step: &StepId| view.definition.find(step).is_some();
         match &self.sheet {
@@ -740,12 +781,17 @@ impl WorkflowPane {
             } if !view.versions.iter().any(|row| row.version == *version) => {
                 self.sheet = Sheet::Versions { restore: None };
             }
+            // Answered, or the folder went away again: nothing is left to ask.
+            Sheet::TryReads { .. } if view.ask_before_try.is_empty() => {
+                self.sheet = Sheet::None;
+            }
             Sheet::None
             | Sheet::CanDo
             | Sheet::Versions { .. }
             | Sheet::Delete { .. }
             | Sheet::UseVersion { .. }
-            | Sheet::HelperBuilt { .. } => {}
+            | Sheet::HelperBuilt { .. }
+            | Sheet::TryReads { .. } => {}
         }
         let places = scene
             .drop_targets
@@ -820,6 +866,46 @@ impl WorkflowPane {
         let shell = self.shell.upgrade()?;
         let view = shell.read(cx).workspace().workflow_desk.open.as_deref()?;
         (Some(&view.id) == self.wanted.as_ref()).then_some(view)
+    }
+
+    /// Whether Sovra's helper is still writing the reply that builds this
+    /// workflow. What is missing from it is not yet something to put right.
+    fn is_being_built(&self) -> bool {
+        self.wanted
+            .as_ref()
+            .is_some_and(|workflow| self.building.contains(workflow))
+    }
+
+    /// What there is to put right in the workflow. That it has no steps is no
+    /// fault while the helper is adding them.
+    fn to_put_right(&self, report: &Report) -> Report {
+        let mut report = report.clone();
+        if self.is_being_built() {
+            report
+                .findings
+                .retain(|finding| finding.kind != FindingKind::NoSteps);
+        }
+        report
+    }
+
+    /// Whether the helper is at it, as the plan `workflow` was made from says
+    /// now. The open workflow is drawn again when that is news.
+    pub(crate) fn building_heard(
+        &mut self,
+        workflow: &WorkflowId,
+        going: bool,
+        desk: &DeskState,
+        cx: &mut Context<Self>,
+    ) {
+        let news = if going {
+            self.building.insert(workflow.clone())
+        } else {
+            self.building.remove(workflow)
+        };
+        if news && self.wanted.as_ref() == Some(workflow) && self.stage == Stage::Open {
+            self.follow(desk, News::Same, cx);
+            cx.notify();
+        }
     }
 
     /// The last thing the person was refused about this pane's workflow. What
@@ -908,8 +994,9 @@ impl WorkflowPane {
         if let Some((applied, lines, scene)) =
             ahead.filter(|_| self.drawn == run_view::Drawn::Working)
         {
+            let report = self.to_put_right(&applied.report);
             self.list.update(cx, |list, cx| {
-                list.set_workflow(&applied.definition, &lines, &applied.report, &scene, cx);
+                list.set_workflow(&applied.definition, &lines, &report, &scene, cx);
             });
             self.canvas
                 .update(cx, |canvas, cx| canvas.set_scene(scene, cx));
@@ -1094,7 +1181,7 @@ impl WorkflowPane {
     /// Nothing is done. What they were reading is put away, or drawn again as
     /// it is now, and a line says to look again.
     fn look_again(&mut self, cx: &mut Context<Self>) {
-        if self.sheet.asks_to_turn_on() {
+        if self.sheet.is_about_what_was_read() {
             self.close_sheet(cx);
         }
         // The bands are read anew from here on.

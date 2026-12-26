@@ -70,6 +70,8 @@ impl CredentialStore for NoKeys {
 pub(crate) enum Says {
     Call(&'static str, Value),
     Words(&'static str),
+    /// The service refuses to answer, and the reply ends there.
+    Fails,
 }
 
 pub(crate) struct Chat {
@@ -126,6 +128,26 @@ impl Chat {
         tools: bool,
         remote_control: Option<sovra_runtime::RemoteConfig>,
     ) -> Self {
+        // A workflow is tried before it is turned on, so the person in these
+        // tests has something to try one with.
+        let workflows = crate::workflow_desk::something_to_try_with();
+        Self::start_on(tools, remote_control, workflows).await
+    }
+
+    /// [`Self::start`], with the test's own hands for the workflows' actions.
+    pub(crate) async fn start_with_hands(
+        hands: Arc<dyn sovra_core::workflows::ActionRunner>,
+    ) -> Self {
+        let mut workflows = crate::workflow_desk::something_to_try_with();
+        workflows.actions = sovra_runtime::WorkflowActions::Runner(hands);
+        Self::start_on(true, None, workflows).await
+    }
+
+    async fn start_on(
+        tools: bool,
+        remote_control: Option<sovra_runtime::RemoteConfig>,
+        workflows: sovra_runtime::WorkflowServices,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let scripted = Arc::clone(&script);
@@ -155,6 +177,14 @@ impl Chat {
                 }
                 Some(Says::Words(words)) => {
                     (json!({"role": "assistant", "content": words}), "stop")
+                }
+                Some(Says::Fails) => {
+                    return Reply {
+                        status: 400,
+                        content_type: "application/json",
+                        tail: None,
+                        body: json!({"error": {"message": "refused"}}).to_string(),
+                    };
                 }
                 None => (json!({"role": "assistant", "content": "Done."}), "stop"),
             };
@@ -202,9 +232,7 @@ impl Chat {
                     repository,
                     providers: vec![Arc::new(CompatibleProvider)],
                 }),
-                // A workflow is tried before it is turned on, so the person
-                // in these tests has something to try one with.
-                workflows: Some(crate::workflow_desk::something_to_try_with()),
+                workflows: Some(workflows),
                 remote_control,
                 ..sovra_runtime::RuntimeServices::default()
             },
@@ -389,7 +417,7 @@ impl Chat {
 
     /// The person presses **Try it**, and the desk notes that the try worked.
     /// A workflow is turned on only after one.
-    async fn try_it(&self, view: &WorkflowView) -> Box<WorkflowView> {
+    pub(crate) async fn try_it(&self, view: &WorkflowView) -> Box<WorkflowView> {
         use sovra_core::workflow_runs::{RunAsked, STARTING_UP, WorkflowCommand, WorkflowEvent};
         loop {
             self.client
@@ -421,7 +449,7 @@ impl Chat {
     }
 
     /// The person does something on the Workflows page.
-    async fn desk(&self, command: DeskCommand) -> DeskEvent {
+    pub(crate) async fn desk(&self, command: DeskCommand) -> DeskEvent {
         self.client.send(Command::WorkflowDesk(command)).unwrap();
         match self
             .event(|event| matches!(event, Event::WorkflowDesk(_)))

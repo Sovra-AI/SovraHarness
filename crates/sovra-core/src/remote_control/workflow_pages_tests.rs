@@ -329,6 +329,7 @@ fn row(name: &str, title: &str) -> WorkflowRow {
         title: title.into(),
         shown_as: title.into(),
         on: false,
+        steps: Some(2),
         changes_not_in_use: false,
         proposal_waiting: false,
         next: None,
@@ -714,8 +715,22 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         crate::workflow_desk::Proposer::Helper,
         &PersonAt::ThisComputer,
     );
+    // It chose the folder that a try would read. The person says yes to that
+    // on the computer, and until then no phone can try it.
+    let page = shown(&seen(&definition, &record));
+    assert_eq!(
+        page["workflow"]["try"],
+        json!({
+            "can": false,
+            "reason": "Sovra's helper chose a folder this reads: \"/home/sam/Invoices\". Try it \
+                       on your computer first.",
+            "to_fix": [],
+        })
+    );
+    assert!(record.let_try_read(&definition, &builtin_actions()));
     let page = shown(&seen(&definition, &record));
     let ready = &page["workflow"];
+    assert_eq!(ready["try"]["can"], true);
     assert_eq!(
         ready["turn_on"],
         json!({"can": true, "reasons": [], "ask": ASK_HELPER_BUILT})
@@ -2297,13 +2312,16 @@ fn a_plan_is_sent_as_a_card_with_where_it_stands_now() {
             ..PlanCard::new(PlanId::new(name), plan)
         }
     };
-    let built = PlanStanding::Built { workflow: id("b") };
+    let made = |reply| PlanStanding::Built {
+        workflow: id("b"),
+        reply,
+    };
     let mut thread = ChatThread::new("chat-1", AT);
     thread.messages = vec![ChatMessage::user("m1", "File my invoices", "10:00")];
     for (name, saved) in [
         ("plan-waiting", PlanStanding::Waiting),
         ("plan-approved", PlanStanding::Waiting),
-        ("plan-built", built),
+        ("plan-built", made(BuildReply::Ended)),
         ("plan-declined", PlanStanding::Declined),
         ("plan-replaced", PlanStanding::Replaced),
         ("plan-before", PlanStanding::Waiting),
@@ -2370,6 +2388,60 @@ fn a_plan_is_sent_as_a_card_with_where_it_stands_now() {
             .is_some_and(|text| text.contains("Here is the plan:"))
     );
     is_the_example("messages-plan-response.json", &page);
+}
+
+/// The phone goes on reading while the helper writes, and is offered the
+/// workflow once that is over, however it ended. No kind and no field is new.
+#[test]
+fn a_plan_on_a_phone_is_built_only_when_the_reply_has_ended() {
+    let lines: Vec<String> = ["Read it", "Ask you", "File it"].map(str::to_owned).into();
+    let made = |reply| PlanStanding::Built {
+        workflow: id("b"),
+        reply,
+    };
+    let read = |saved: PlanStanding, known: Option<PlanStanding>| {
+        let mut reply = ChatMessage::user("m1", "", "10:01");
+        reply.role = MessageRole::Assistant;
+        reply.widgets = vec![AgUiWidget::WorkflowPlan(PlanCard {
+            standing: saved,
+            ..PlanCard::new(PlanId::new("plan-1"), Plan::checked(&lines, &[]).unwrap())
+        })];
+        let mut thread = ChatThread::new("chat-1", AT);
+        thread.messages = vec![reply];
+        let mut page = super::super::data::messages(&thread, None, None, &[]);
+        add_plans(&mut page, &thread, |_| known.clone());
+        let row = &page["messages"][0];
+        let plan = &row["workflow_plans"]["plans"][0];
+        // Written out for a phone that draws no cards, it says the same.
+        let words = plan["standing"]["words"].as_str().unwrap().to_owned();
+        assert!(row["text"].as_str().unwrap().ends_with(&words), "{row}");
+        assert_eq!(plan["can_answer"], false);
+        (
+            plan["standing"]["kind"].clone(),
+            plan["workflow"].clone(),
+            words,
+        )
+    };
+    let (kind, workflow, words) = read(made(BuildReply::Going), Some(made(BuildReply::Going)));
+    assert_eq!((kind, workflow), (json!("approved"), Json::Null));
+    assert_eq!(
+        words,
+        "You pressed Build it. Sovra's helper is building it."
+    );
+
+    let (kind, workflow, words) = read(made(BuildReply::Ended), Some(made(BuildReply::Ended)));
+    assert_eq!((kind, workflow), (json!("built"), json!("b")));
+    assert!(words.contains("Sovra does not check whether it matches the plan"));
+
+    // It broke off, and Sovra was closed while it was being built.
+    for (saved, known) in [
+        (made(BuildReply::BrokeOff), Some(made(BuildReply::BrokeOff))),
+        (made(BuildReply::Going), None),
+    ] {
+        let (kind, workflow, words) = read(saved, known);
+        assert_eq!((kind, workflow), (json!("built"), json!("b")));
+        assert!(words.contains("stopped before the workflow was finished"));
+    }
 }
 
 /// A message can hold plan after plan. Each took the place of the one before,

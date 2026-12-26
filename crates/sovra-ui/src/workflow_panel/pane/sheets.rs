@@ -10,8 +10,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Sizable as _, button::ButtonVariants, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
 use sovra_core::workflows::{
@@ -43,12 +44,9 @@ impl WorkflowPane {
     pub(super) fn sheet(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         match &self.sheet {
             Sheet::None => div().into_any_element(),
-            Sheet::CanDo => self.frame(
-                "workflow-card",
-                "What this can do",
-                Self::card(view, cx),
-                cx,
-            ),
+            Sheet::CanDo => {
+                self.frame("workflow-card", "What this can do", self.card(view, cx), cx)
+            }
             Sheet::Versions { restore } => self.frame(
                 "workflow-versions-sheet",
                 "Versions",
@@ -67,13 +65,23 @@ impl WorkflowPane {
                     Some(Err(_)) => "Read what this can do before you use it",
                     Some(Ok(_)) | None => "This version can do more than the one in use",
                 },
-                Self::use_version(view, *read, cx),
+                self.use_version(view, *read, cx),
                 cx,
             ),
             Sheet::HelperBuilt { read } => self.frame(
                 "workflow-first-sheet",
                 "Read what this can do before you turn it on",
-                Self::helper_built(view, *read, cx),
+                self.helper_built(view, *read, cx),
+                cx,
+            ),
+            Sheet::TryReads { read } => self.frame(
+                "workflow-try-sheet",
+                if view.ask_before_try.len() == 1 {
+                    "May a try read this folder?"
+                } else {
+                    "May a try read these folders?"
+                },
+                Self::try_reads(view, *read, cx),
                 cx,
             ),
         }
@@ -132,7 +140,8 @@ impl WorkflowPane {
     /// What the workflow reads, changes and sends, and when it asks, in the
     /// card's own words; then what stops it being turned on, and what is
     /// worth knowing. None of the sentences is written here.
-    fn card(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+    fn card(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+        let being_built = self.is_being_built();
         let t = design::tokens(cx);
         let mut card = v_flex().w_full().min_w_0().gap(t.space.small);
         // The four headings are written here and nowhere else, and each entry
@@ -184,11 +193,19 @@ impl WorkflowPane {
             "Before it can be turned on",
             cx,
         ));
-        let mut errors = view.report.errors().peekable();
+        let mut errors = view
+            .report
+            .errors()
+            .filter(|finding| !(being_built && finding.kind == FindingKind::NoSteps))
+            .peekable();
         if errors.peek().is_none() {
             card = card.child(parts::words(
                 "workflow-card-no-errors",
-                "Nothing in the workflow stops it being turned on.",
+                if being_built {
+                    "Sovra's helper is still building it."
+                } else {
+                    "Nothing in the workflow stops it being turned on."
+                },
                 Role::Note,
                 TextRole::Body,
                 Tone::Plain,
@@ -545,7 +562,12 @@ impl WorkflowPane {
 
     /// What this version can do that the one in use cannot, shown before it
     /// is put into use, and asked once.
-    fn use_version(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
+    fn use_version(
+        &self,
+        view: &WorkflowView,
+        read: DefinitionHash,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         // What the version in use can do is not known, so there is no list of
         // what is more: the person reads all of it.
@@ -569,7 +591,7 @@ impl WorkflowPane {
                         Tone::Plain,
                         cx,
                     ))
-                    .child(Self::card(view, cx))
+                    .child(self.card(view, cx))
             }))
             .children(view.widened_since_on.iter().enumerate().map(|(at, more)| {
                 parts::signed(
@@ -604,7 +626,12 @@ impl WorkflowPane {
     /// Sovra's helper built parts of this workflow and it has never been on.
     /// Nobody was asked about those changes one by one, so everything the
     /// workflow can do is shown before the first turn-on, and asked once.
-    fn helper_built(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
+    fn helper_built(
+        &self,
+        view: &WorkflowView,
+        read: DefinitionHash,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         v_flex()
             .w_full()
@@ -617,7 +644,7 @@ impl WorkflowPane {
                 Tone::Plain,
                 cx,
             ))
-            .child(Self::card(view, cx))
+            .child(self.card(view, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -633,6 +660,86 @@ impl WorkflowPane {
                     )
                     .child(
                         design::button("workflow-first-no", "Not now", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+                            .map(design::in_sight),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Before the first try: the folders Sovra's helper chose, each in full,
+    /// what a try does there, and one yes for all of them.
+    fn try_reads(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let one = view.ask_before_try.len() == 1;
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(parts::said(
+                "workflow-try-why",
+                if one {
+                    "Sovra's helper chose this folder. You have not been asked about it yet."
+                } else {
+                    "Sovra's helper chose these folders. You have not been asked about them yet."
+                },
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .id("workflow-try-folders")
+                    .test_support()
+                    .role(Role::List)
+                    .aria_label("What a try would read")
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .pl(t.space.medium)
+                    .children(view.ask_before_try.iter().enumerate().map(|(at, folder)| {
+                        parts::words(
+                            ("workflow-try-folder", at),
+                            parts::shown(folder.clone()),
+                            Role::ListItem,
+                            TextRole::Body,
+                            Tone::Plain,
+                            cx,
+                        )
+                    })),
+            )
+            .child(parts::said(
+                "workflow-try-does",
+                "A try reads there to show you what each step would do. It changes nothing and \
+                 sends nothing. For another folder, press Not now and choose it in its step.",
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("workflow-try-yes", "Try it", cx)
+                            .accessibility_label(if one {
+                                "Try it, and let it read this folder"
+                            } else {
+                                "Try it, and let it read these folders"
+                            })
+                            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                                // The second half of a double click on the
+                                // button that asked has read nothing.
+                                if event.click_count() == 1 {
+                                    pane.let_try_read(read, cx);
+                                }
+                            }))
+                            .map(design::in_sight),
+                    )
+                    .child(
+                        design::button("workflow-try-no", "Not now", cx)
                             .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
                             .map(design::in_sight),
                     ),

@@ -24,7 +24,7 @@ use crate::agui::AgUiWidget;
 use crate::chat_history::ChatThread;
 use crate::group::ContentHash;
 use crate::shown_words::visible;
-use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
+use crate::workflow_builder::{BuildReply, PlanCard, PlanFace, PlanId, PlanStanding};
 use crate::workflow_desk::{
     InUse, InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView,
 };
@@ -481,8 +481,10 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
         (Ok(()), Some(why)) => refused(why, &[]),
         (Ok(()), None) => allowed(),
     };
-    let tried = may(may_try_now(view.hash, view.hash, &view.report)
-        .map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix)));
+    let tried = may(
+        may_try_now(view.hash, view.hash, &view.report, &view.ask_before_try)
+            .map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix)),
+    );
     // Only the version in use is run. Its definition is read only when it is
     // the one on screen, so the one on screen can stand for it.
     let standing = WorkflowStanding {
@@ -1047,6 +1049,14 @@ pub const fn stopped_words(what: &StopWhat) -> &'static str {
 fn stands_now(card: &PlanCard, known: impl Fn(&PlanId) -> Option<PlanStanding>) -> PlanStanding {
     known(&card.plan).unwrap_or_else(|| match &card.standing {
         PlanStanding::Waiting | PlanStanding::Approved => PlanStanding::Forgotten,
+        // Saved while its workflow was being built: that is over.
+        PlanStanding::Built {
+            workflow,
+            reply: BuildReply::Going,
+        } => PlanStanding::Built {
+            workflow: workflow.clone(),
+            reply: BuildReply::BrokeOff,
+        },
         settled @ (PlanStanding::Built { .. }
         | PlanStanding::Declined
         | PlanStanding::Replaced
@@ -1069,14 +1079,20 @@ pub fn plans<'a>(
             let (kind, words, workflow) = match &standing {
                 PlanStanding::Waiting => ("waiting", PlanFace::Waiting.said(), None),
                 PlanStanding::Approved => ("approved", PLAN_APPROVED, None),
-                PlanStanding::Built { workflow } => (
-                    "built",
-                    PlanFace::Built {
-                        workflow: workflow.clone(),
-                    }
-                    .said(),
-                    Some(workflow),
-                ),
+                // The phone goes on reading the chat while the helper writes.
+                PlanStanding::Built {
+                    reply: BuildReply::Going,
+                    ..
+                } => ("approved", BEING_BUILT, None),
+                PlanStanding::Built { workflow, reply } => {
+                    let (workflow, known) = (workflow.clone(), true);
+                    let face = if *reply == BuildReply::Ended {
+                        PlanFace::Built { workflow, known }
+                    } else {
+                        PlanFace::StoppedShort { workflow, known }
+                    };
+                    ("built", face.said(), face.workflow().cloned())
+                }
                 PlanStanding::Declined => ("declined", PlanFace::Declined.said(), None),
                 PlanStanding::Replaced => ("replaced", PlanFace::Replaced.said(), None),
                 PlanStanding::Forgotten => ("forgotten", PlanFace::Forgotten.said(), None),
@@ -1141,6 +1157,8 @@ pub fn add_plans(
     }
 }
 
+/// Said of a plan whose workflow is being built.
+const BEING_BUILT: &str = PlanFace::Building { workflow: None }.said();
 /// Said of a plan that was approved and whose workflow is not made: the phone
 /// is not told whether the helper is still at it.
 pub const PLAN_APPROVED: &str = "You pressed Build it. The workflow has not been made yet.";

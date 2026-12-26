@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use sovra_core::Event;
-use sovra_core::workflow_builder::Plan;
+use sovra_core::workflow_builder::{BuildReply, Plan};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, MAX_PROPOSALS, PersonAt, Proposer, WorkflowView,
 };
@@ -349,8 +349,10 @@ async fn a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once(
     assert!(!view.on && view.in_use.is_none() && view.helper_built);
     assert!(view.definition.steps.is_empty(), "an empty draft");
     assert_eq!(from.expect("the plan it is from").lines.len(), 3);
+    // The reply that makes it is still being written.
     let built = PlanStanding::Built {
         workflow: view.id.clone(),
+        reply: BuildReply::Going,
     };
     assert_eq!(fixture.plans_told(), [(second.clone(), built.clone())]);
 
@@ -363,6 +365,262 @@ async fn a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once(
         panic!("listed");
     };
     assert_eq!(workflows.len(), 1);
+    fixture.desk.stop().await;
+}
+
+/// The person approved one plan, and the helper shows another in place of
+/// building it. The earlier yes is not a yes to the new one.
+#[tokio::test]
+async fn after_a_newer_plan_the_earlier_yes_builds_nothing() {
+    let fixture = Fixture::new();
+    let first = fixture.planned(CHAT).await;
+    assert_eq!(
+        fixture.press_build(CHAT, &first).await,
+        PlanStanding::Approved
+    );
+    // In the very reply that was to build the first one.
+    let port = fixture.person_writes();
+    let BuilderAnswer::PlanNoted { plan: second } = port.ask(plan()).await else {
+        panic!("noted");
+    };
+    assert_eq!(
+        fixture.plans_told(),
+        [
+            (first.clone(), PlanStanding::Replaced),
+            (second.clone(), PlanStanding::Waiting)
+        ]
+    );
+    for port in [&port, &fixture.person_writes()] {
+        assert!(refused(port).await.contains("has not pressed Build it"));
+    }
+    // Pressed again, the first one stays replaced and allows nothing either.
+    assert_eq!(
+        fixture.press_build(CHAT, &first).await,
+        PlanStanding::Replaced
+    );
+    assert!(refused(&port).await.contains("has not pressed Build it"));
+    let BuilderAnswer::Listed { workflows } = port.ask(BuilderRequest::List).await else {
+        panic!("listed");
+    };
+    assert!(workflows.is_empty(), "{workflows:?}");
+    fixture.desk.stop().await;
+}
+
+/// A turn on the message `prompt` in the chat, as the runtime begins one.
+fn turn(fixture: &Fixture, prompt: &str) -> WorkflowTurn {
+    fixture
+        .builders
+        .for_turn(CHAT, &SkillCatalog::default(), false, prompt)
+        .expect("the person's own chat has the tools")
+}
+
+/// Where the screens are told next that a plan stands.
+async fn told_next(fixture: &Fixture) -> PlanStanding {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::WorkflowPlan(told) = fixture.events.recv().await.unwrap() {
+                return told.standing;
+            }
+        }
+    })
+    .await
+    .expect("the screens are told where the plan stands")
+}
+
+#[tokio::test]
+async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_it() {
+    let fixture = Fixture::new();
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+
+    // The reply that builds it breaks off after the first step.
+    let first = turn(&fixture, BUILD_IT);
+    let writing = first.writing().await;
+    let BuilderAnswer::Created { view, .. } = first.port().ask(create("Count")).await else {
+        panic!("made");
+    };
+    let built = |reply| PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply,
+    };
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
+    drop(writing);
+    assert_eq!(told_next(&fixture).await, built(BuildReply::BrokeOff));
+
+    // A reply about something else leaves it as it is.
+    let other = turn(&fixture, "What is the weather?");
+    assert!(!other.facts().await.build_now);
+    other.writing().await.ended(true);
+    assert_eq!(fixture.plans_told(), []);
+
+    // Carry on: the helper is told the plan and the workflow, and makes no
+    // second one.
+    let carried = turn(&fixture, BUILD_IT);
+    assert!(carried.builds());
+    assert!(carried.judged_by().is_some());
+    let writing = carried.writing().await;
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
+    let facts = carried.facts().await;
+    assert!(facts.build_now);
+    let words = facts.words().unwrap();
+    assert!(
+        words.contains("go on building the workflow below"),
+        "{words}"
+    );
+    assert!(words.contains(view.id.as_str()));
+    assert!(refused(&carried.port()).await.contains("already been used"));
+    writing.ended(true);
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Ended));
+
+    // Finished: a later change to it is only a change.
+    let later = turn(&fixture, "Add a step");
+    let writing = later.writing().await;
+    let changed = later.port().ask(edit(&view, vec![add(0, tell())])).await;
+    assert!(
+        matches!(changed, BuilderAnswer::Applied { .. }),
+        "{changed:?}"
+    );
+    writing.ended(false);
+    assert_eq!(fixture.plans_told(), []);
+    fixture.desk.stop().await;
+}
+
+/// The helper makes the workflow and shows another plan in the same reply, one
+/// after the other or both at once. The first card is not left saying that the
+/// helper is building it.
+#[tokio::test]
+async fn a_newer_plan_in_the_same_reply_ends_the_building_of_the_first() {
+    for at_once in [false, true] {
+        let fixture = Fixture::new();
+        let first = fixture.planned(CHAT).await;
+        fixture.press_build(CHAT, &first).await;
+        let builds = turn(&fixture, BUILD_IT);
+        let writing = builds.writing().await;
+        let port = builds.port();
+        let made = if at_once {
+            let (made, _) = tokio::join!(port.ask(create("Count")), port.ask(plan()));
+            made
+        } else {
+            let made = port.ask(create("Count")).await;
+            port.ask(plan()).await;
+            made
+        };
+        let BuilderAnswer::Created { view, .. } = made else {
+            panic!("made: {made:?}");
+        };
+        writing.ended(true);
+        fixture.builders.stop().await;
+        let told = fixture.plans_told();
+        let last = told.iter().rfind(|(plan, _)| *plan == first);
+        assert_eq!(
+            last,
+            Some(&(
+                first.clone(),
+                PlanStanding::Built {
+                    workflow: view.id,
+                    reply: BuildReply::Ended,
+                }
+            )),
+            "{told:?}"
+        );
+        fixture.desk.stop().await;
+    }
+}
+
+/// A paired phone is told what the runtime knows, before what the saved card
+/// says: a card that was saved while its workflow was being built reads as cut
+/// off once nobody knows better.
+#[tokio::test]
+async fn where_the_latest_plan_stands_is_known_while_it_is_built_and_after() {
+    let fixture = Fixture::new();
+    let first = fixture.planned(CHAT).await;
+    let known = |plan: &PlanId| fixture.builders.known(CHAT, plan);
+    assert_eq!(known(&first), Some(PlanStanding::Waiting));
+    fixture.press_build(CHAT, &first).await;
+    let builds = turn(&fixture, BUILD_IT);
+    let writing = builds.writing().await;
+    let BuilderAnswer::Created { view, .. } = builds.port().ask(create("Count")).await else {
+        panic!("a press makes it");
+    };
+    let built = |reply| {
+        let workflow = view.id.clone();
+        Some(PlanStanding::Built { workflow, reply })
+    };
+    assert_eq!(known(&first), built(BuildReply::Going));
+    writing.ended(true);
+    assert_eq!(known(&first), built(BuildReply::Ended));
+    // Of an older plan its own card says what became of it.
+    fixture.planned(CHAT).await;
+    assert_eq!(known(&first), None);
+    fixture.desk.stop().await;
+}
+
+/// The chat is deleted while the helper builds in it. The workflow may be on
+/// screen elsewhere, and must not say for ever that it is being built.
+#[tokio::test]
+async fn deleting_the_chat_ends_what_is_said_of_the_building() {
+    let fixture = Fixture::new();
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let builds = turn(&fixture, BUILD_IT);
+    let writing = builds.writing().await;
+    let BuilderAnswer::Created { view, .. } = builds.port().ask(create("Count")).await else {
+        panic!("a press makes it");
+    };
+    let _ = fixture.plans_told();
+    fixture.builders.forget(CHAT);
+    writing.ended(false);
+    fixture.builders.stop().await;
+    assert_eq!(
+        fixture.plans_told(),
+        [(
+            plan,
+            PlanStanding::Built {
+                workflow: view.id,
+                reply: BuildReply::Ended,
+            }
+        )]
+    );
+    fixture.desk.stop().await;
+}
+
+/// The person writes "go on" in words of their own after a reply broke off.
+/// What the helper then adds makes the plan's card say that it is at work, and
+/// that it is done.
+#[tokio::test]
+async fn a_change_in_a_later_reply_takes_a_broken_off_build_up_again() {
+    let fixture = Fixture::new();
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let first = turn(&fixture, BUILD_IT);
+    let writing = first.writing().await;
+    let BuilderAnswer::Created { view, .. } = first.port().ask(create("Count")).await else {
+        panic!("made");
+    };
+    drop(writing);
+    assert!(matches!(
+        fixture.plans_told().last(),
+        Some((_, PlanStanding::Built { .. }))
+    ));
+    let typed = turn(&fixture, "Please go on with the steps");
+    assert!(
+        typed
+            .facts()
+            .await
+            .words()
+            .unwrap()
+            .contains("your reply broke off")
+    );
+    let writing = typed.writing().await;
+    while fixture.events.try_recv().is_ok() {}
+    typed.port().ask(edit(&view, vec![add(0, tell())])).await;
+    let built = |reply| PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply,
+    };
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
+    writing.ended(true);
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Ended));
     fixture.desk.stop().await;
 }
 
@@ -390,9 +648,11 @@ async fn stop_while_the_workflow_is_being_made_leaves_the_approval_settled() {
     let fixture = Fixture::new();
     let plan = fixture.planned(CHAT).await;
     fixture.press_build(CHAT, &plan).await;
-    let port = fixture.person_writes();
+    let stopped = turn(&fixture, BUILD_IT);
+    let port = stopped.port();
     // Asked, and dropped before the answer, as Stop drops a reply.
     {
+        let _writing = stopped.writing().await;
         let asking = port.ask(create("Count my invoices"));
         tokio::pin!(asking);
         let _ = futures::poll!(asking.as_mut());
@@ -406,7 +666,17 @@ async fn stop_while_the_workflow_is_being_made_leaves_the_approval_settled() {
     })
     .await
     .expect("the screens are told what became of it");
-    assert!(matches!(settled, PlanStanding::Built { .. }), "{settled:?}");
+    // Made, and the reply that was to fill it in is over.
+    assert!(
+        matches!(
+            settled,
+            PlanStanding::Built {
+                reply: BuildReply::BrokeOff,
+                ..
+            }
+        ),
+        "{settled:?}"
+    );
     assert!(refused(&port).await.contains("already been used"));
     fixture.desk.stop().await;
 }
