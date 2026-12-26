@@ -218,31 +218,37 @@ async fn a_start_that_was_already_with_the_driver_is_stopped_at_once() {
 /// that it was stopped, and from where.
 #[tokio::test]
 async fn a_stop_also_stops_the_run_that_a_set_time_was_starting() {
-    let store = Arc::<InMemory>::default();
-    let sovra = Sovra::ready_with(Arc::clone(&store)).await;
-    let on = sovra
-        .asking_from(When::AtATime {
-            cadence: StartTime::Daily { hour: 8, minute: 0 },
-        })
-        .await;
-    let reader = sovra.runs.reader();
-    let standing = sovra.desk.reader().standing(&on.id).await;
-    let since = standing.unwrap().set_time().unwrap().since;
-    for (after, stop) in [
-        (1, stop_workflow(&on, on_the_phone())),
-        (2, WorkflowCommand::StopEverything { by: on_the_phone() }),
-    ] {
-        // Nothing is left to be told: telling waits for the driver, and the
-        // driver waits for the store.
-        tokio::time::sleep(GATHER * 2).await;
+    for everything in [false, true] {
+        // Each has a Sovra of its own. A moment after a run ended the service asks the
+        // driver what there is to tell, and a driver that stands at the shut store
+        // would keep it from taking up the stop.
+        let store = Arc::<InMemory>::default();
+        let sovra = Sovra::ready_with(Arc::clone(&store)).await;
+        let on = sovra
+            .asking_from(When::AtATime {
+                cadence: StartTime::Daily { hour: 8, minute: 0 },
+            })
+            .await;
+        let stop = if everything {
+            WorkflowCommand::StopEverything { by: on_the_phone() }
+        } else {
+            stop_workflow(&on, on_the_phone())
+        };
+        let reader = sovra.runs.reader();
+        let standing = sovra.desk.reader().standing(&on.id).await;
+        let since = standing.unwrap().set_time().unwrap().since;
         store.starts.shut();
-        let due_at = Timestamp(since.0 + after * 60_000);
+        let due_at = Timestamp(since.0 + 60_000);
         let (went, ()) = tokio::join!(sovra.due(&on.id, since, due_at), async {
             store.starts.holds_somebody().await;
             sovra.runs.send(stop);
-            while !sovra.runs.messages.is_empty() {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !sovra.runs.messages.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("the service takes up the stop while the store is slow");
             store.starts.open();
         });
         assert_eq!(went, DueWent::Went(TurnWent::Started));
