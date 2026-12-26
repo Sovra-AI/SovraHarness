@@ -13,10 +13,12 @@ use sovra_core::Timestamp;
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
-    EverythingStopped, LatestRun, NotRunRow, RunRow, RunsStanding, StopWhat, TryAnswer, WhyNot,
-    WorkflowCommand, WorkflowEvent, WorkflowRuns,
+    EverythingStopped, LatestRun, NotRunRow, RunRow, RunsStanding, SetTimeRow, StopWhat, TryAnswer,
+    WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns,
 };
-use sovra_core::workflows::{ActedFrom, PhoneName, RunCursor, RunId, StartedBy, Who};
+use sovra_core::workflows::{
+    ActedFrom, NextStart, NotStarted, PhoneName, RunCursor, RunId, StartedBy, Who, WhyNotStarted,
+};
 use sovra_ui::design;
 
 use super::workflow_building::{
@@ -98,8 +100,8 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         );
         assert_eq!(
             label(window, ("workflow-run-row", 1usize)),
-            "It ran to its end. It started by itself at its time. 15 January 2027 · 08:00. It \
-             took 3 seconds. Open this run"
+            "It ran to its end. Started by itself at 8:00. 15 January 2027 · 08:00. It took 3 \
+             seconds. Open this run"
         );
         assert_eq!(label(window, "workflow-run-row-0-mark-0"), "Simulated");
         assert_eq!(label(window, "workflow-runs-older"), "and 240 older runs");
@@ -113,7 +115,7 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         );
         assert_eq!(
             label(window, "workflow-not-run-kept"),
-            "Sovra keeps this list until it is closed."
+            "A set time stays in this list. A start you pressed is listed until Sovra is closed."
         );
     });
 
@@ -572,6 +574,165 @@ fn stopping_everything_is_offered_once_something_could_run(cx: &mut TestAppConte
     desk.with(cx, |window, _| {
         assert!(there(window, "workflows-stop-everything"));
     });
+}
+
+/// Wednesday 18 May 2033 at 8:00: the year is said while it is another one.
+const LATER: i64 = 2_000_016_000_000;
+
+fn set_time(model: &Model, next: NextStart, not_started: Option<NotStarted>) -> WorkflowEvent {
+    WorkflowEvent::SetTimes {
+        rows: [(model.id(), SetTimeRow { next, not_started })].into(),
+    }
+}
+
+fn skipped() -> NotStarted {
+    NotStarted {
+        due_at: Timestamp(LATER - 86_400_000),
+        why: WhyNotStarted::StillGoing,
+    }
+}
+
+#[gpui_kit::test]
+fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) {
+    const NEXT: &str = "Next: Wednesday 18 May 2033 at 8:00.";
+    const SKIPPED: &str = "Did not start on Tuesday 17 May 2033 at 8:00. The run before it was \
+                           still going, so this one was skipped.";
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = morning();
+    let at = NextStart::At(Timestamp(LATER));
+    desk.list(cx, vec![model.row()]);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, ("workflows-row-next", 0usize)));
+    });
+    hear(&desk, cx, set_time(&model, at, Some(skipped())));
+    let next_in_row = |window: &Window| label(window, ("workflows-row-next", 0usize));
+    desk.with(cx, |window, _| {
+        assert_eq!(next_in_row(window), NEXT);
+        assert_eq!(
+            label(window, ("workflows-row-not-started", 0usize)),
+            SKIPPED
+        );
+        // The row says both by its one name.
+        let name = label(window, ("workflows-row", 0usize));
+        assert!(name.contains(NEXT) && name.contains(SKIPPED), "{name}");
+    });
+
+    // Held back for a moment, it says so and names no time that has passed.
+    let now = cx.update(|cx| desk.shell.read(cx).workspace().now());
+    let due = NextStart::Due(now);
+    hear(&desk, cx, set_time(&model, due, None));
+    desk.with(cx, |window, _| {
+        let said = next_in_row(window);
+        assert!(
+            said.starts_with("Due at ") && said.ends_with(". Starts in a moment."),
+            "{said}"
+        );
+        assert!(!there(window, ("workflows-row-not-started", 0usize)));
+    });
+
+    // Nothing starts while everything is stopped, so no time is named.
+    hear(&desk, cx, standing(Some(stopped())));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, ("workflows-row-next", 0usize)));
+    });
+    hear(&desk, cx, standing(None));
+
+    // The line under the name of an open workflow says it too.
+    desk.with(cx, |window, cx| {
+        window.click(("workflows-row", 0usize), cx);
+    });
+    desk.tell(cx, model.opened());
+    let status = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.with(cx, |window, _| label(window, "workflow-status"))
+    };
+    let said = status(&desk, cx);
+    assert!(
+        said.starts_with("On. Due at ") && said.ends_with(". Starts in a moment."),
+        "{said}"
+    );
+    hear(&desk, cx, set_time(&model, at, None));
+    assert_eq!(status(&desk, cx), format!("On. {NEXT}"));
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    assert_eq!(
+        status(&desk, cx),
+        format!("On. Changes not in use yet. {NEXT}")
+    );
+    hear(&desk, cx, standing(Some(stopped())));
+    assert_eq!(status(&desk, cx), "On. Changes not in use yet");
+}
+
+#[gpui_kit::test]
+fn a_run_that_started_late_says_when_it_was_due_and_why(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let model = morning();
+    desk.open(cx, &model);
+    click(&desk, cx, "workflow-tab-runs");
+    let late = RunRow {
+        started_by: Some(StartedBy::AtATime {
+            due_at: Timestamp(DAY),
+        }),
+        ..ended("r1", DAY + 12 * 3_600_000)
+    };
+    hear(&desk, cx, list(&model, vec![late], 0, Vec::new()));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-run-row", 0usize)),
+            "It ran to its end. Started by itself at 20:00. It was due at 8:00, when Sovra was \
+             closed or the computer was asleep. 15 January 2027 · 20:00. It took 3 seconds. \
+             Open this run"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn when_a_workflow_starts_next_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let mut model = morning();
+            desk.list(cx, vec![model.row()]);
+            let next = NextStart::At(Timestamp(LATER));
+            hear(&desk, cx, set_time(&model, next, Some(skipped())));
+            let lines = ["workflows-row-next", "workflows-row-not-started"];
+            for line in lines {
+                desk.with(cx, |window, cx| {
+                    reveal(window, "sovra-workflows-view", (line, 0usize), cx);
+                    let part = window.find((line, 0usize)).bounds();
+                    let row = window.find(("workflows-row", 0usize)).bounds();
+                    assert!(
+                        part.size.width > px(0.)
+                            && part.left() >= row.left()
+                            && part.right() <= row.right() + px(1.)
+                            && part.bottom() <= row.bottom() + px(1.),
+                        "{line} leaves its row at {where_}: {part:?} in {row:?}"
+                    );
+                });
+            }
+            desk.with(cx, |window, cx| {
+                let row = ("workflows-row", 0usize);
+                reveal(window, "sovra-workflows-view", row, cx);
+                window.click(row, cx);
+            });
+            desk.tell(cx, model.opened());
+            // Its longest form.
+            desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+            desk.with(cx, |window, cx| {
+                reveal(window, "workflow-pane", "workflow-status", cx);
+                check_fits(
+                    window,
+                    &["workflow-name", "workflow-status", "workflow-actions"],
+                    &where_,
+                );
+                assert!(
+                    label(window, "workflow-status").contains(" Next: "),
+                    "{where_}"
+                );
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
 }
 
 /// Where a part of the page is.

@@ -78,6 +78,7 @@ mod team_view;
 mod terminal_card;
 mod terminal_settings;
 mod training_view;
+mod unsent;
 mod widgets;
 mod window_bound;
 mod window_host;

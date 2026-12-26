@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
 use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
@@ -1389,6 +1389,205 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     no.top() >= card.top() - px(1.) && no.bottom() <= card.bottom() + px(1.),
                     "{where_}: {no:?} in {card:?}"
                 );
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+/// The question a workflow waits on, and the one about a message that was typed and not
+/// sent, can stand over the same message box. Each keeps its own keys.
+#[gpui_kit::test]
+fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppContext) {
+    const MINE: &str = "Dear Sam, about Friday";
+    const BOX: &str = "chat-composer-input";
+    /// What a screen reader calls it.
+    const NAMED: &str = "Message Sovra";
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let model = morning();
+            desk.list(cx, vec![model.row()]);
+            chat_alone(&desk, cx, &model);
+            let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            let mut waits = stands(&model, row("r1", 1));
+            if let WorkflowEvent::Latest { rows, .. } = &mut waits {
+                rows[0].needs_you = true;
+            }
+            hear(&desk, cx, waits);
+            desk.events.send_blocking(bell(&asks)).unwrap();
+            desk.with(cx, |_, _| ());
+            desk.with(cx, |window, cx| {
+                window.click(BOX, cx);
+                window.input(MINE, cx);
+            });
+            // An example on Skills wants to put its own words into the box.
+            let shell = desk.shell.clone();
+            let offer = |cx: &mut TestAppContext| {
+                cx.update(|cx| {
+                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+                });
+                desk.with(cx, |window, cx| {
+                    reveal(window, "sovra-skills-view", "skill-search", cx);
+                    window.click("skill-search", cx);
+                    window.press("ctrl-a", cx);
+                    window.input("table", cx);
+                });
+                desk.with(cx, |window, cx| {
+                    let example = ("skill-try-example", 0_usize);
+                    reveal(window, "sovra-skills-view", example, cx);
+                    window.click(example, cx);
+                });
+            };
+            offer(cx);
+            // Twice the text in the smallest window has no room for both.
+            let one_by_one = size.2 == 200;
+            desk.with(cx, |window, _| {
+                assert_eq!(
+                    there(window, "chat-workflow-questions"),
+                    !one_by_one,
+                    "{where_}"
+                );
+                let mut above = if one_by_one {
+                    px(0.)
+                } else {
+                    window.find("chat-workflow-questions").bounds().bottom()
+                };
+                let question = window.find("composer-unsent").bounds();
+                let input = window.find(BOX).bounds();
+                for (part, at) in [("question", question), ("box", input)] {
+                    assert!(
+                        at.top() >= above - px(1.) && at.bottom() <= px(size.1) + px(1.),
+                        "{where_}: {part} {at:?} under {above:?}"
+                    );
+                    above = at.bottom();
+                }
+                // Whether the card is there or waits, the bell says that something does.
+                let counted = window.find("notifications-bell");
+                assert_eq!(counted.label(), Some("Notifications, 1 new"), "{where_}");
+                assert!(counted.visible(), "{where_}");
+                let at = counted.bounds();
+                assert!(
+                    at.left() >= px(0.) && at.right() <= px(size.0) && at.bottom() <= px(size.1),
+                    "{where_}: {at:?}"
+                );
+            });
+            // So does the workflow in its list.
+            let shell = desk.shell.clone();
+            let show = |cx: &mut TestAppContext, tab: NavTab| {
+                cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(tab, cx)));
+                desk.with(cx, |_, _| ());
+            };
+            show(cx, NavTab::Workflows);
+            desk.with(cx, |window, _| {
+                assert_eq!(
+                    label(window, ("workflows-row-running", 0_usize)),
+                    "Needs you",
+                    "{where_}"
+                );
+            });
+            show(cx, NavTab::Chat);
+            // Escape is for the message here, and leaves the card alone.
+            desk.with(cx, |window, cx| {
+                window.click(BOX, cx);
+                window.press("escape", cx);
+            });
+            desk.with(cx, |window, cx| {
+                assert!(!there(window, ("composer-unsent", 0_usize)), "{where_}");
+                assert!(there(window, ("workflow-question", 0_usize)), "{where_}");
+                assert_eq!(window.find_by_label(NAMED).value(), Some(MINE), "{where_}");
+                // The card is read and answered all the same.
+                reveal(window, "chat-workflow-questions", part(0, "no"), cx);
+            });
+            // Enter on Keep my message gives the keyboard to the box, and a second Enter
+            // held too long presses nothing of the card's.
+            offer(cx);
+            desk.with(cx, |window, cx| {
+                for _ in 0..80 {
+                    if window.find(("composer-unsent", 1_usize)).focused() == Some(true) {
+                        break;
+                    }
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                }
+                assert_eq!(
+                    window.find(("composer-unsent", 1_usize)).focused(),
+                    Some(true),
+                    "{where_}"
+                );
+                window.press("enter", cx);
+            });
+            desk.with(cx, |window, _| {
+                assert!(!there(window, ("composer-unsent", 0_usize)), "{where_}");
+                assert_eq!(
+                    window.find_by_label(NAMED).focused(),
+                    Some(true),
+                    "{where_}"
+                );
+                assert_eq!(window.find_by_label(NAMED).value(), Some(MINE), "{where_}");
+            });
+            assert_eq!(asked(&desk), [], "{where_}");
+            desk.with(cx, |window, _| window.remove_window());
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+/// An example pressed on Skills while the workflow covers its chat: the words, or the
+/// question about the message that is there, are what the person comes to see.
+#[gpui_kit::test]
+fn words_for_the_box_are_seen_where_a_workflow_covers_the_chat(cx: &mut TestAppContext) {
+    const MINE: &str = "Dear Sam, about Friday";
+    const BOX: &str = "Message Sovra";
+    for size in SMALL {
+        for typed in [None, Some(MINE)] {
+            let where_ = format!("{size:?} {typed:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            let model = morning();
+            desk.list(cx, vec![model.row()]);
+            chat_alone(&desk, cx, &model);
+            if let Some(words) = typed {
+                desk.with(cx, |window, cx| {
+                    window.click("chat-composer-input", cx);
+                    window.input(words, cx);
+                });
+            }
+            desk.open(cx, &model);
+            desk.with(cx, |window, _| {
+                assert!(!there(window, "chat-composer-input"), "{where_}");
+            });
+            let shell = desk.shell.clone();
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+            });
+            desk.with(cx, |window, cx| {
+                reveal(window, "sovra-skills-view", "skill-search", cx);
+                window.click("skill-search", cx);
+                window.input("table", cx);
+            });
+            desk.with(cx, |window, cx| {
+                let example = ("skill-try-example", 0_usize);
+                reveal(window, "sovra-skills-view", example, cx);
+                window.click(example, cx);
+            });
+            desk.with(cx, |window, cx| {
+                frames(window, cx);
+                assert!(there(window, "chat-composer-input"), "{where_}");
+                let held = window
+                    .find_by_label(BOX)
+                    .value()
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(words) = typed {
+                    assert_eq!(held, words, "{where_}");
+                    assert!(there(window, ("composer-unsent", 1_usize)), "{where_}");
+                } else {
+                    assert!(held.starts_with("/table "), "{where_}: {held}");
+                    assert_eq!(window.find_by_label(BOX).focused(), Some(true), "{where_}");
+                }
                 window.remove_window();
             });
             cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));

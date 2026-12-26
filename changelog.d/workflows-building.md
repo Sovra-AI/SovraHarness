@@ -21,5 +21,5 @@
 - **Skills and the tour say what Workflows can do now.** The **Automate a
   task** card, its help and the tour's Workflows stop said Sovra could not
   build a workflow. They now say you can build one by hand on the Workflows
-  page or ask Sovra's helper in chat to draft one, and that workflows cannot
-  be run in this version yet.
+  page or ask Sovra's helper in chat to draft one, then try it, turn it on and
+  run it.

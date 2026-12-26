@@ -212,7 +212,7 @@ pub struct MotionTokens {
     pub press: Duration,
     pub control: Duration,
     pub material: Duration,
-    /// Repeating typing demonstration for discovering skills in a new chat.
+    /// One round of the typing demonstration for discovering skills in a new chat.
     pub help_hint: Duration,
     pub enter_distance: Pixels,
 }

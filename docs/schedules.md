@@ -194,7 +194,8 @@ A one-off time such as `in 10 minutes` is refused for a set, because it has no g
 
 Closed here means that Sovra had quit. Schedules still run while Sovra carries on
 without its window, but a schedule alone does not keep it running: with nothing else
-to do, closing the window quits Sovra.
+to do, closing the window quits Sovra. A [workflow](workflows.md#starting-at-a-set-time)
+that is on and has a set time does keep it running.
 
 A timed message or search note is only sent within an hour of its time. If
 Sovra was closed or the computer was off for longer, it is not sent late: the

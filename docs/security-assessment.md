@@ -240,7 +240,10 @@ Closing the window while something runs leaves Sovra running with the access it
 already had. It gives agents nothing new: a step that needs permission waits, and the
 computer's notice about it has no buttons and only opens that agent. Phone
 access that is on keeps Sovra running with no time limit, so paired phones can reach
-this computer with no window open. They keep the same typed actions, allowing a step
+this computer with no window open. A workflow that is on with a set time still to come
+keeps it running too, and starts then as the person turned it on. While every workflow
+is stopped, none keeps it running (test:
+`while_everything_is_stopped_no_set_time_keeps_sovra`). The phones keep the same typed actions, allowing a step
 included, and screen control is refused while no window is open. A password
 typed but not sent is cleared when the person signs in or out with the window closed.
 Plugin and screen pages end with the window, and so does listening through the
@@ -932,8 +935,9 @@ not been exercised on macOS or Windows.
 then on its steps act with the person's own file access, without a card for each step.
 Its words may be written by a model, and its steps may read files that someone else
 wrote. A person can build a workflow, try it, turn it on and run it from its pane.
-Turning one on waits for a trial of exactly that version that worked. Only a person's
-press starts a run. Nothing starts one at a set time in this version.
+Turning one on waits for a trial of exactly that version that worked. A person's press
+starts a run, and so does the time that is set in a workflow that is on, with nobody
+there.
 
 **What a step can do.** Eleven actions exist and none leaves this computer: show a
 notice, write a line in the workflow's chat, save a note and remove it, list files, read
@@ -1058,6 +1062,21 @@ Three of these only put another back and cannot be steps.
   hundred in a day. Tests:
   `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
   `only_so_many_tries_of_a_workflow_start_in_one_day`.
+- **A set time starts what a person turned on, and once.** The time is the event the run is
+  claimed under, so a restart, a clock that is set back or a time asked for twice adds no
+  run. What starts is the version that was turned on, only while it is on, and never for a
+  time before that. Every limit of a press holds, and a stop of everything refuses it.
+  Several missed times are one run
+  ([`timetable.rs`](../crates/sovra-core/src/workflows/timetable.rs),
+  [`set_times.rs`](../crates/sovra-runtime/src/workflow_runs/set_times.rs)). Tests:
+  `a_workflow_starts_at_its_time_as_it_was_turned_on_and_moves_no_screen`,
+  `killed_as_the_start_is_saved_it_does_not_start_again`,
+  `a_clock_that_is_set_back_over_a_time_starts_no_second_run`,
+  `turned_off_a_moment_before_its_time_it_does_not_start`,
+  `a_time_that_comes_while_everything_is_stopped_is_written_down_and_not_lost`.
+  Whoever can set this computer's clock can bring a set time forward. A clock that jumps is
+  watched for a minute before anything starts by it, which helps against a clock that is
+  wrong for a moment and not against a person.
 - **A stop holds from the moment it is asked for**, also while it cannot be saved: the
   run starts nothing, and saving is tried until it works. Tests:
   `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
@@ -1289,8 +1308,7 @@ cut in the middle of a write, and a folder shared from another computer are list
 
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; starting at a set time; and deleting the history of
-one run. The card says "There is a way
+text from outside; putting a step back; and deleting the history of one run. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
 

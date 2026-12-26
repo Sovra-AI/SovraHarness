@@ -8,7 +8,7 @@
 - **You can run a workflow and watch it.** Once a workflow is on, **Run**
   starts it. The picture and the steps show each step as it goes, and **Stop**
   stays in reach while anything runs. A workflow with a set time has **Run
-  now**: Sovra does not start one at its time in this version, and says so.
+  now**.
 - **A workflow asks you on a card that says what your answer does.** The card
   shows the question, exactly what a yes lets Sovra do with every folder in
   full, what cannot be undone, and by when to answer. **Yes** and **No** are
@@ -20,7 +20,7 @@
 - **Runs lists every run of a workflow.** The newest is first, tries are
   marked, and each says who started it, how long it took and how it ended.
   Press one to see it in the picture and the steps as it was. Starts that did
-  not happen are listed with the reason, until Sovra is closed.
+  not happen are listed with the reason.
 - **The Workflows page says how each workflow is doing.** It shows when each
   last ran and how that ended, and which one is running or needs you. **Stop
   everything** stops every run at once. Sovra then says who stopped them and

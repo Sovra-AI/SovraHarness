@@ -90,6 +90,8 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/unsent.rs"]
+mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
 #[path = "styling/whatsapp_link.rs"]

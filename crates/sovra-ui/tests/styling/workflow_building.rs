@@ -759,12 +759,12 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                     "{where_}"
                 );
                 assert!(!there(window, "workflows-empty"), "{where_}");
-                // What this version cannot do yet is said honestly.
+                // What this version can do is said honestly.
                 let status = label(window, "workflows-status");
                 assert!(
                     status.contains("You can build a whole workflow by hand here")
                         && status.contains("build a draft when you ask it in an ordinary chat")
-                        && status.contains("does not start by itself yet"),
+                        && status.contains("starts by itself once it is on"),
                     "{where_}: {status}"
                 );
                 assert_eq!(

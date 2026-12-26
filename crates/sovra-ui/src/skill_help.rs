@@ -259,7 +259,7 @@ pub(crate) fn render(
             header_actions.child(open_button.small().accessibility_label(label).on_click(
                 cx.listener(move |shell, _, window, cx| {
                     shell.skill_menu.help = None;
-                    shell.run_skill_action(action, "", window, cx);
+                    shell.press_skill_action(action, "", window, cx);
                 }),
             ));
     }
@@ -438,7 +438,7 @@ pub(crate) fn render(
                                 && let SkillKind::Action(action) = invocation.skill.kind
                             {
                                 let args = invocation.arguments.to_owned();
-                                shell.run_skill_action(action, &args, window, cx);
+                                shell.press_skill_action(action, &args, window, cx);
                             } else {
                                 let mut staged = draft.clone();
                                 if !staged.contains(char::is_whitespace) {

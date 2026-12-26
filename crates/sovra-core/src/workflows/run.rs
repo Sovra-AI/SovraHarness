@@ -45,8 +45,10 @@ use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, Undo
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{Called, MadeBy, input_name_in, named_in, reference_words};
+use super::timetable::started_by_itself_words;
 use crate::Timestamp;
 use crate::group::ContentHash;
+use crate::time_zone::LocalZone;
 
 text_id!(
     /// One run of a workflow. The driver makes it up; it must never be reused.
@@ -77,6 +79,11 @@ impl TriggerEventId {
     /// The slot of a schedule: the moment the run was due.
     pub fn at_a_time(due_at: Timestamp) -> Self {
         Self(format!("slot:{}", due_at.0))
+    }
+
+    /// Whether this is the slot of a schedule.
+    pub fn is_a_time(&self) -> bool {
+        self.0.starts_with("slot:")
     }
 
     /// One press of **Try it**. `press` is minted once where the button is
@@ -259,6 +266,16 @@ impl StartedBy {
             Self::AtATime { .. } => "It started by itself at its time.".to_owned(),
         };
         on_one_line(&said)
+    }
+
+    /// The same for a run that started at `started_at`, with the time on the
+    /// person's clock. One that started by itself long after its time says
+    /// when it was due and why it is late.
+    pub fn words_at(&self, started_at: Timestamp, zone: &LocalZone) -> String {
+        match self {
+            Self::ByHand { .. } => self.words(),
+            Self::AtATime { due_at } => started_by_itself_words(*due_at, started_at, zone),
+        }
     }
 }
 

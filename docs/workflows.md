@@ -9,12 +9,11 @@ run it.** You build it by hand or with Sovra's helper. Trying it shows what
 every step would do. Running it does the steps, asks you the questions in it,
 and keeps a list of every run.
 
-One thing is not here yet: a workflow is not started at the time you set. You
-can set a time and it is kept, and the workflow runs when you press **Run
-now**.
+A workflow that is on starts at its set time, if it has one
+([Starting at a set time](#starting-at-a-set-time)).
 
-To have Sovra do one thing at a set time today, use
-[Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
+To have Sovra do one thing at a set time, [Schedules](schedules.md) is
+simpler. What is planned is on the [roadmap](roadmap.md).
 
 Sovra's helper can build a draft from a description: say what you want done
 in an ordinary chat, and it shows a short plan, waits for your answer, then
@@ -47,7 +46,10 @@ says:
   that needs your answer;
 - **Running**, **Being tried** or **Needs you** while something of it is
   going. **Needs you** means it waits for your answer;
-- when it last ran and how that ended, or its last try when that is newer.
+- when it starts next, if it is on and has a set time;
+- when it last ran and how that ended, or its last try when that is newer;
+- the last set time it did not start at, and why, until a later start has gone
+  well.
 
 Press a row to open the workflow. Two workflows may have the same name; the
 second is shown with a number, such as "Morning summary (2)".
@@ -157,8 +159,9 @@ it can do before you turn it on." Pressing the switch then shows everything
 the workflow can do and asks once: **Turn it on** or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
-Turning one on does not start it: press [**Run**](#run-it). Turning one off
-stops its runs, and one that you turned off starts nothing.
+Turning one on does not start it: press [**Run**](#run-it), or wait for its
+[set time](#starting-at-a-set-time) if it has one. Turning one off stops its
+runs, and one that you turned off starts nothing.
 
 ### Try it
 
@@ -192,8 +195,7 @@ is still going goes on.
 ### Run it
 
 **Run** is there once the workflow is on, and starts it. For a workflow with a
-set time the button says **Run now**, and a line says that this version does
-not start it at that time yet.
+set time the button says **Run now**. Its set times stay as they are.
 
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
@@ -277,7 +279,8 @@ made from, and the pane says so. If Sovra no longer has that version, it says
 how the run ended and shows no steps.
 
 **Starts that did not happen** lists the times a run did not start, with the
-reason. Sovra keeps this list until it is closed.
+reason. Set times stay in the list, the newest 50 of them. A start you pressed
+yourself is listed until Sovra is closed.
 
 ### Changes not in use yet
 
@@ -496,12 +499,63 @@ Press the **When** box in the picture, or the first line of the step list.
 - **Once, at a date and time**.
 
 For a time on the clock, type it like 9:00 or 14:30. The form says in which
-time zone, and when the next time is. Sovra does not start a workflow at its
-time in this version: press **Run now**.
+time zone, and when the next time is.
 
 **Limits**, below, are the most a workflow may do: how many steps in one run,
 how long a step and a run may take, how often a step is tried again, and how
 many runs may happen in a day. Each has a line that says what it is for.
+
+### Starting at a set time
+
+Once a workflow that has a time is on, it starts by itself:
+
+- **The first time is the next one after you turned it on.** Turn on "every
+  weekday at 8" at 9:00 on a Friday and it first starts on Monday at 8:00.
+- **What starts is what you turned on.** Changes you make afterwards are not
+  used until you turn them on.
+- **The time is the one on your computer's clock.** 8:00 stays 8:00 when the
+  clocks change and when you travel to another time zone.
+- **It says when it starts next**, for example "Next: Monday 28 December at
+  8:00." You see it in the list of workflows and under the name of an open one.
+  While everything is stopped no time is named, because nothing starts.
+- **It asks you as any run does.** A question from a run that started by itself
+  waits behind the bell and on your paired phones. A start never changes what
+  you are looking at.
+
+**You can close the window.** Sovra keeps running while a workflow that is on
+has a set time still to come. A schedule alone does not keep Sovra open:
+turning a workflow on says that you expect it at its time. The question on
+closing says "1 workflow starts at a set time." **Quit Sovra** really quits,
+and nothing starts until you open Sovra again.
+
+**When Sovra had quit or the computer was asleep**, the workflow starts once
+when Sovra is open again, however many times were missed. A missed start comes
+about a minute after Sovra opens, so that a clock that is still being set
+cannot start anything. Until then the workflow says "Due at 8:00. Starts in a
+moment." The run says why it is late: "Started by itself at 20:00. It was due
+at 8:00, when Sovra was closed or the computer was asleep." When many workflows
+were missed, a few start at a time, the one that was due first before the
+others. Pressing **Run** never waits for any of this.
+
+**A start that does not happen is written down**, with its time and the reason,
+in the list of the workflow's runs and in its row on the Workflows page. The
+reasons are:
+
+- the run before it was still going, and the workflow skips one then;
+- every workflow was stopped;
+- the workflow had reached its limit on runs for that day, or too many of its
+  runs were already waiting their turn;
+- it was turned off just before;
+- Sovra was closed or the computer was asleep, and one run made up for several
+  times;
+- Sovra could not find the version that was turned on, or could not start it.
+
+The newest 50 are kept for each workflow. A folder that is no longer there does
+not stop a start: the run starts, and the step that needs the folder says so,
+as when you press **Run**.
+
+A set time differs from [Schedules](schedules.md) in one more way: a
+missed run is named after the last time that was missed, not the first.
 
 ### What this can do
 

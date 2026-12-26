@@ -18,9 +18,9 @@ use gpui_kit::{
     Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
-use sovra_core::workflow_runs::{LatestRun, RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::RunId;
-use sovra_core::{Command, LocalZone, NavTab};
+use sovra_core::{Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -39,9 +39,8 @@ const WHAT: &str = "A workflow is a task Sovra does the same way every time. You
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
 // Temporary (plan wave 2): remove this line, and `status` which shows it, once
-// Describe a task in chat builds a workflow and a workflow is started at its
-// time.
-const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time does not start by itself yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
+// Describe a task in chat builds a workflow.
+const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
@@ -183,6 +182,7 @@ impl WorkflowsPage {
             | WorkflowEvent::TryAnswered { .. }
             | WorkflowEvent::Run { .. }
             | WorkflowEvent::Latest { .. }
+            | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
             | WorkflowEvent::Questions { .. }
@@ -775,10 +775,9 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ));
     }
-    let zone = shell.state.local_zone_or_utc();
     for (at, one) in desk.workflows.iter().enumerate() {
-        let latest = shell.state.workflow_runs.latest.get(&one.id);
-        list = list.child(row(at, one, latest, &zone, cx));
+        let runs = RunLines::of(one, &shell.state);
+        list = list.child(row(at, one, &runs, cx));
     }
     list.into_any_element()
 }
@@ -902,26 +901,64 @@ fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     )
 }
 
+/// What a row says about the runs of its workflow.
+struct RunLines {
+    /// "Running", while one is.
+    going: Option<&'static str>,
+    /// When it starts next by itself, how it ran last, and the newest set time
+    /// it did not start at: each a line of its own, by what it is called on
+    /// screen.
+    lines: Vec<(&'static str, String)>,
+}
+
+impl RunLines {
+    fn of(one: &WorkflowRow, state: &WorkspaceState) -> Self {
+        let (runs, zone, now) = (&state.workflow_runs, state.local_zone_or_utc(), state.now());
+        let latest = runs.latest.get(&one.id);
+        // The desk says whether it is on before the times are worked out anew.
+        let next = runs.next_start(&one.id).filter(|_| one.on);
+        let not_started = runs
+            .set_times
+            .get(&one.id)
+            .filter(|_| one.on)
+            .and_then(|row| row.not_started);
+        let lines = [
+            (
+                "workflows-row-next",
+                next.map(|next| next.words(&zone, now)),
+            ),
+            (
+                "workflows-row-last",
+                latest.and_then(|latest| words::last_run_words(latest, &zone)),
+            ),
+            (
+                "workflows-row-not-started",
+                not_started.map(|one| one.words(&zone, now)),
+            ),
+        ];
+        Self {
+            going: latest.and_then(words::going_word),
+            lines: lines
+                .into_iter()
+                .filter_map(|(id, line)| Some((id, line?)))
+                .collect(),
+        }
+    }
+}
+
 /// One workflow: its name, On or Off in a word, and where it stands. The whole
 /// row opens it. A workflow whose file cannot be read says why instead, and
 /// offers the two things that still work.
-fn row(
-    at: usize,
-    one: &WorkflowRow,
-    latest: Option<&LatestRun>,
-    zone: &LocalZone,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let marks = words::row_marks(one);
-    let going = latest.and_then(words::going_word);
-    let last = latest.and_then(|latest| words::last_run_words(latest, zone));
+    let going = runs.going;
     let mut called = words::row_name(one);
     if let Some(going) = going {
         called = format!("{called} {going}.");
     }
-    if let Some(last) = &last {
-        called = format!("{called} {last}");
+    for (_, line) in &runs.lines {
+        called = format!("{called} {line}");
     }
     let about = h_flex()
         .w_full()
@@ -954,17 +991,21 @@ fn row(
         .whitespace_normal()
         .sovra_text(TextRole::SectionTitle, cx)
         .child(one.shown_as.clone());
-    let last = last.map(|last| {
-        parts::words(
-            ("workflows-row-last", at),
-            last,
-            Role::Note,
-            TextRole::Caption,
-            Tone::Quiet,
-            cx,
-        )
-        .text_left()
-    });
+    let lines: Vec<_> = runs
+        .lines
+        .iter()
+        .map(|(id, line)| {
+            parts::words(
+                (*id, at),
+                line.clone(),
+                Role::Note,
+                TextRole::Caption,
+                Tone::Quiet,
+                cx,
+            )
+            .text_left()
+        })
+        .collect();
     let Some(problem) = &one.problem else {
         let id = one.id.clone();
         return design::button(("workflows-row", at), "", cx)
@@ -985,7 +1026,7 @@ fn row(
                     .gap(t.space.compact)
                     .child(name)
                     .child(about)
-                    .children(last),
+                    .children(lines),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 // What happened last has been read by now.
@@ -1010,7 +1051,7 @@ fn row(
         .sovra_surface(Surface::Matte, cx)
         .child(name)
         .child(about)
-        .children(last)
+        .children(lines)
         .child(parts::words(
             ("workflows-row-problem", at),
             format!("This workflow cannot be opened. {problem}"),

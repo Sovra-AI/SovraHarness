@@ -1372,11 +1372,8 @@ fn card(
                         return;
                     }
                     if let Some(draft) = &coding_draft {
-                        shell
-                            .state
-                            .set_room(sovra_core::teams::TeamRoom::ordinary());
                         shell.select_tab(sovra_core::NavTab::Chat, cx);
-                        shell.offer_words(draft, window, cx);
+                        shell.offer_words_to_sovra(draft, window, cx);
                         return;
                     }
                     if run_name == "say-settings"
@@ -1389,7 +1386,7 @@ fn card(
                         return;
                     }
                     if run_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             "",
                             window,
@@ -1398,7 +1395,7 @@ fn card(
                         return;
                     }
                     if run_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
@@ -1407,7 +1404,7 @@ fn card(
                         return;
                     }
                     if run_name == "raspberry-pi" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::RaspberryPi,
                             "",
                             window,
@@ -1416,7 +1413,7 @@ fn card(
                         return;
                     }
                     if run_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &browse_example,
                             window,
@@ -1425,7 +1422,7 @@ fn card(
                         return;
                     }
                     if run_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
@@ -1434,7 +1431,7 @@ fn card(
                         return;
                     }
                     if run_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &chat_query,
                             window,
@@ -1443,7 +1440,7 @@ fn card(
                         return;
                     }
                     if let Some(action) = pattern_action(&run_name) {
-                        shell.run_skill_action(action, &chat_query, window, cx);
+                        shell.press_skill_action(action, &chat_query, window, cx);
                         return;
                     }
                     let draft = shell.composer_input.read(cx).value();
@@ -1451,7 +1448,7 @@ fn card(
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
                             .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
                     if let Some(action) = code_action(&run_name) {
-                        shell.run_skill_action(action, arguments, window, cx);
+                        shell.press_skill_action(action, arguments, window, cx);
                     } else {
                         shell.stage_skill(&run_name, arguments, window, cx);
                     }
@@ -1474,51 +1471,51 @@ fn card(
                     if let Some(platform) = install_phone {
                         shell.check_phone_release(platform, cx);
                     } else if example_name == "plugins" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if let Some(action) = pattern_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else if let Some(action) = code_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);
                     }

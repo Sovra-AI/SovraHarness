@@ -9,7 +9,6 @@ use sovra_core::Timestamp;
 use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
 
 use super::super::step_words::{SpanUnit, join_span, split_span};
-use super::super::words::NOT_BY_ITSELF;
 use super::edits::{instant_text, moment};
 use super::parts::{Option2, pick};
 use super::{FieldId, FieldNames, StepEditor};
@@ -218,7 +217,7 @@ impl StepEditor {
         let written = instant_text(&self.zone, at);
         let clock = written.split_once(' ').map_or("", |(_, clock)| clock);
         Some(format!(
-            "The next time is {} at {clock}. {NOT_BY_ITSELF}",
+            "The next time is {} at {clock}.",
             self.zone.day_words(at)
         ))
     }

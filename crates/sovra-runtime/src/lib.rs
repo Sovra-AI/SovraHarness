@@ -1062,6 +1062,8 @@ async fn serve(
                 store: services.store,
                 runner,
                 settings: services.settings,
+                clock: services.clock,
+                records: memory.clone(),
             }
         }),
         workflow_desk.reader(),

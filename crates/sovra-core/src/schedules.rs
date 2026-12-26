@@ -93,7 +93,7 @@ impl Weekday {
         }
     }
 
-    fn from_unix_days(days: i64) -> Self {
+    pub(crate) fn from_unix_days(days: i64) -> Self {
         match days.rem_euclid(7) {
             0 => Self::Thursday,
             1 => Self::Friday,
@@ -185,7 +185,7 @@ impl ScheduleCadence {
     }
 
     /// Fixed gap between turns. `None` for clock times, which follow the calendar.
-    fn step_ms(self) -> Option<i64> {
+    pub(crate) fn step_ms(self) -> Option<i64> {
         match self {
             Self::EveryHours { hours } => Some(i64::from(hours.max(1)) * HOUR_MS),
             Self::EveryMinutes { minutes } => Some(i64::from(minutes.max(1)) * MINUTE_MS),
@@ -874,7 +874,7 @@ fn ran_on(runs: &[ScheduleRun], id: &str, zone: &LocalZone) -> BTreeSet<i64> {
 
 /// Like [`next_on_clock`], but never on a day in `ran_on`, so a task does not
 /// run twice for one day on the person's clock (after a move, or a catch-up).
-fn next_on_a_new_day(
+pub(crate) fn next_on_a_new_day(
     cadence: ScheduleCadence,
     zone: &LocalZone,
     from: Timestamp,
@@ -1696,6 +1696,18 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
     })
 }
 
+/// The first time after `now` of something that repeats every `step`
+/// milliseconds and was due at `due`.
+///
+/// It steps from when it was due, not from when that was noticed: counting
+/// from the tick slid "every hour" later with each run. Times that passed
+/// meanwhile are skipped, not run one after another.
+pub(crate) fn next_step(due: Timestamp, step: i64, now: Timestamp) -> Timestamp {
+    let step = step.max(1);
+    let late = now.0.saturating_sub(due.0).max(0);
+    Timestamp(due.0.saturating_add((late / step + 1).saturating_mul(step)))
+}
+
 /// One-shots pause after they fire so a later tick cannot run them again.
 /// A bounded repeat pauses when the next slot would fall outside its window.
 /// The next run of a repeating task avoids every day in `ran_on`.
@@ -1725,15 +1737,7 @@ fn follow_on_after_run(
         return;
     }
     if let Some(step) = item.cadence.step_ms() {
-        // Step from when the run was due, not from when the tick noticed it:
-        // counting from the tick slid "every hour" later with each run. Slots
-        // missed while closed are skipped, not run one after another.
-        let late = now.0.saturating_sub(item.next_run_at.0).max(0);
-        item.next_run_at = Timestamp(
-            item.next_run_at
-                .0
-                .saturating_add((late / step + 1).saturating_mul(step)),
-        );
+        item.next_run_at = next_step(item.next_run_at, step, now);
         item.due_local = None;
         item.tz_offset_minutes = zone.offset_minutes_at(item.next_run_at);
         return;
@@ -1971,7 +1975,7 @@ pub fn snapshot_event(book: &ScheduleBook, zone: &LocalZone) -> ScheduleEvent {
     }
 }
 
-fn clock(hour: u8, minute: u8) -> String {
+pub(crate) fn clock(hour: u8, minute: u8) -> String {
     format!("{hour}:{minute:02}")
 }
 

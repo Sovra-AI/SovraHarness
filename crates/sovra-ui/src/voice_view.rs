@@ -232,7 +232,7 @@ impl Shell {
             // stay as the draft that dictation will extend.
             let value = self.composer_input.read(cx).value();
             if value.trim_start().starts_with('/') {
-                self.offer_words(arguments, window, cx);
+                self.rewrite_words(arguments, window, cx);
             }
             self.start_dictation(cx);
         }

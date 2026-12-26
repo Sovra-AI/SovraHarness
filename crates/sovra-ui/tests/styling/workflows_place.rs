@@ -200,14 +200,14 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                     "{where_}: {:?}",
                     example.label()
                 );
-                // It says plainly what this version cannot do, and names no
+                // It says plainly what this version can do, and names no
                 // workflow it does not have.
                 let status = window.find("workflows-status");
                 assert_eq!(status.role(), Some(Role::Note), "{where_}");
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words.contains("does not start by itself yet")),
+                        .is_some_and(|words| words.contains("starts by itself once it is on")),
                     "{where_}: {:?}",
                     status.label()
                 );
@@ -437,6 +437,52 @@ fn the_shortcut_and_its_other_names_open_workflows(cx: &mut TestAppContext) {
     })
     .unwrap();
     asked_no_ai(&desk.commands);
+}
+
+/// Both buttons of Workflows that lead to the message box find it with somebody's words
+/// in it. What they are about to send is not thrown away.
+#[gpui_kit::test]
+fn the_two_buttons_keep_a_message_that_was_not_sent(cx: &mut TestAppContext) {
+    const MINE: &str = "Dear Sam, about Friday";
+    const ASKED: &str = "/workflows send me a summary of new emails every morning";
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Dark);
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        send(&shell, ASKED, window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.fill_composer_draft(MINE, window, cx);
+            shell.select_tab(NavTab::Workflows, cx);
+        });
+
+        // Words that would take its place wait, and the box asks.
+        reveal(window, "workflows-asked-change", cx);
+        window.click("workflows-asked-change", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(message_box(window), MINE);
+        window.click(("composer-unsent", 1_usize), cx);
+        window.render_frame(cx);
+        assert_eq!(message_box(window), MINE);
+
+        // The bare shortcut goes in front of it.
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+        reveal(window, "workflows-describe", cx);
+        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        assert_eq!(message_box(window), format!("/workflows {MINE}"));
+
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+        reveal(window, "workflows-asked-change", cx);
+        window.click("workflows-asked-change", cx);
+        window.render_frame(cx);
+        window.click(("composer-unsent", 2_usize), cx);
+        window.render_frame(cx);
+        assert_eq!(message_box(window), ASKED);
+        window.remove_window();
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

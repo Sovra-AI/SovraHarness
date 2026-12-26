@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{Easing, Spring};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightTheme};
-use gpui_kit::{App, Global};
+use gpui_kit::{Animation, App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
@@ -46,8 +46,30 @@ pub use tokens::{
 };
 pub use workflow::WorkflowTokens;
 
-/// Letters typed after the skills pill. The `/` itself is never drawn as text.
+/// How many times the hint for a new chat types its shortcut before it stands still.
+const HELP_HINT_TIMES: u8 = 3;
+
+/// The typed letters change every 0.4 s; ten checks a second is plenty.
+const HELP_HINT_FPS: f32 = 10.;
+
+/// Types the hint's shortcut a few times, `once` long each, and then stands still.
+///
+/// It has to end. The hint is drawn inside `Shell::render`, so each of its pictures draws
+/// the whole window again, and an empty chat may stay open all day. It begins anew when
+/// the hint does: in another new chat, or on coming back to an empty one. Keep any
+/// animation in a Shell-rendered function throttled and finite like this one.
+pub(crate) fn help_hint_typing(once: std::time::Duration) -> Animation {
+    Animation::new(once * u32::from(HELP_HINT_TIMES)).with_max_fps(HELP_HINT_FPS)
+}
+
+/// Letters typed after the skills pill at this point of [`help_hint_typing`], and the
+/// whole word at its end. The `/` itself is never drawn as text.
 pub(crate) fn help_hint_command(progress: f32) -> &'static str {
+    let progress = if progress >= 1. {
+        1.
+    } else {
+        (progress * f32::from(HELP_HINT_TIMES)).fract()
+    };
     if progress < 0.12 {
         "▏"
     } else if progress < 0.22 {

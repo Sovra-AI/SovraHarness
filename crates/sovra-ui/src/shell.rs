@@ -164,6 +164,8 @@ pub struct Shell {
     pub(crate) pending_composer_text: Option<String>,
     /// What a press on a phone put into each chat's message box. Nobody typed it.
     pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// The chat whose unsent message stays in the box while a button's action runs.
+    pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
     delete_confirm_timer: Option<Task<()>>,
     _rename_events: Subscription,
@@ -1685,6 +1687,7 @@ impl Shell {
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
+            draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
@@ -2208,7 +2211,12 @@ impl Shell {
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {
-            self.offer_words(&format!("@{id} "), window, cx);
+            // What is typed already is for them, too, unless it is for somebody else.
+            let typed = self.draft_in_the_box(cx);
+            let takes_along =
+                !self.nobody_typed_the_draft(cx) && !typed.trim_start().starts_with(['@', '/']);
+            let typed = if takes_along { typed.trim_start() } else { "" };
+            self.offer_words(&format!("@{id} {typed}"), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
             self.state
@@ -3016,6 +3024,9 @@ impl Shell {
 
     pub(crate) fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = crate::skill_menu::MenuState::default();
+        if self.box_is_left_alone() {
+            return;
+        }
         self.phone_words.forget(&self.state.session_id);
         self.composer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -3038,16 +3049,30 @@ impl Shell {
         self.refresh(cx);
     }
 
-    /// Fills the message box for a button, with words nobody typed: an example, or a
-    /// shortcut's name. After a press on a phone they are no draft, and what the phone
-    /// sends next takes their place, unless the box held somebody's words before.
-    pub(crate) fn offer_words(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Writes the message in the box anew: a shortcut or a project's name in it was
+    /// completed, or a shortcut was carried out and only its words are left.
+    /// [`Self::offer_words`] is for words that have nothing to do with it.
+    pub(crate) fn rewrite_words(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.box_is_left_alone() {
+            return;
+        }
         let free = self.free_for_a_phone(cx);
         self.put_words(words, free, window, cx);
     }
 
     /// Fills the message box, and says whether nobody at the computer typed the words.
-    fn put_words(&mut self, words: &str, free: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn put_words(
+        &mut self,
+        words: &str,
+        free: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.fill_composer_draft(words, window, cx);
         self.phone_words.put(&self.state.session_id, words, free);
     }
@@ -3110,6 +3135,15 @@ impl Shell {
         let code = (self.state.active_tab == NavTab::Code)
             .then(|| self.code_view.read(cx).words_to_send())
             .flatten();
+        // Somebody is writing there: Code asks them, and the phone hears why.
+        if let Some(words) = code
+            && let Some(open) = self.state.code.active_session()
+            && self.code_view.read(cx).would_replace_draft(open, words, cx)
+        {
+            return Some(
+                "Nothing was sent. Send or clear the draft in Code on your computer first.".into(),
+            );
+        }
         Some(match code {
             Some(words) => format!(
                 "Nothing was sent yet. “{}” is in the message box on Code. Open Code and send it there.",
@@ -3653,6 +3687,12 @@ impl Shell {
             self.chat.follow_latest();
         }
         self.refresh(cx);
+    }
+
+    /// The unsent text of a conversation that is not the open one.
+    #[cfg(test)]
+    pub(crate) fn draft_of(&self, session_id: &str) -> Option<&str> {
+        self.text_drafts.get(session_id).map(String::as_str)
     }
 
     /// Remembers the unsent text of `session_id` (the conversation being left).

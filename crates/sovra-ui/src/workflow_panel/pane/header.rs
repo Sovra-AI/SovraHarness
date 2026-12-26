@@ -16,6 +16,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::{
     Asked, DeskCommand, DeskRefusal, StaysOff, TurnOnReason, WorkflowView,
 };
+use sovra_core::workflows::WorkflowId;
 
 use super::running::{self, Next};
 use super::{Sheet, WorkflowPane};
@@ -194,20 +195,35 @@ impl WorkflowPane {
             .into_any_element()
     }
 
-    /// The state in plain words, and what just happened beside it.
+    /// When it starts next by itself: "Next: Monday 28 December at 8:00."
+    fn next_start(&self, workflow: &WorkflowId, cx: &Context<Self>) -> Option<String> {
+        let shell = self.shell.upgrade()?;
+        let workspace = shell.read(cx).workspace();
+        let next = workspace.workflow_runs.next_start(workflow)?;
+        Some(next.words(&self.zone, workspace.now()))
+    }
+
+    /// The state in plain words, when it starts next by itself, and what just
+    /// happened beside it.
     fn state_row(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let mut status = if self.is_being_tried(cx) && running::next(view) == Next::Try {
+            "Being tried now".to_owned()
+        } else {
+            words::status_line(view)
+        };
+        if view.on
+            && let Some(next) = self.next_start(&view.id, cx)
+        {
+            status = format!("{status}. {next}");
+        }
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.hair)
             .child(parts::said(
                 "workflow-status",
-                if self.is_being_tried(cx) && running::next(view) == Next::Try {
-                    "Being tried now".to_owned()
-                } else {
-                    words::status_line(view)
-                },
+                status,
                 Role::Status,
                 Tone::Plain,
                 cx,
@@ -434,10 +450,15 @@ impl WorkflowPane {
         }
         let next = running::next(view);
         match &reason.kind {
-            StaysOff::ToFix { finding, step } => {
-                let found = view.report.errors().find(|one| {
-                    one.kind == *finding && one.step == *step && one.message == reason.text
-                })?;
+            StaysOff::ToFix {
+                finding,
+                step,
+                input,
+            } => {
+                let found = view
+                    .report
+                    .errors()
+                    .find(|one| one.kind == *finding && one.step == *step && one.input == *input)?;
                 Self::ways_to_fix(
                     &format!("workflow-blocker-go-{at}"),
                     found,

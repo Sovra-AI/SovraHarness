@@ -244,6 +244,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// The next step is in the message box, so no pane may cover it. One that would steps
+    /// aside as after its own Close, and one beside the chat only gives up its full size.
+    /// A workflow with something typed that cannot be saved asks about that first.
+    pub(crate) fn show_message_box(&mut self, cx: &mut Context<Self>) {
+        for pane in SidePane::ALL {
+            let shows = self.side.is_open(*pane) && pane.view(self, cx).is_some();
+            if !shows || !self.side.uncover_chat(*pane) {
+                continue;
+            }
+            match pane {
+                SidePane::Screen => self.drop_screen(),
+                SidePane::Workflow => self.leave_workflow(cx),
+                SidePane::Code => self.close_side_pane(SidePane::Code, cx),
+            }
+        }
+    }
+
     /// Forgets which pane the last frame drew. The shell calls this before it
     /// builds the page, so a page with no slot leaves none on show.
     pub(crate) fn begin_side_pane(&mut self) {
