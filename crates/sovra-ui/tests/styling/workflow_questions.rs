@@ -695,10 +695,13 @@ fn a_step_that_went_wrong_says_what_it_does_and_what_trying_again_may_do(cx: &mu
         // Never "a yes lets this through": there is no yes to give here.
         assert_eq!(says(window, 0, "about"), "This is what the step does:");
         assert_eq!(says(window, 0, "covers"), covers().words);
+        // Nobody can choose well before they have looked, so that comes first.
         assert_eq!(
-            says(window, 0, "again"),
-            "Trying again does exactly this once more."
+            says(window, 0, "look-first"),
+            "If you can, check whether it was done before you answer. If it was, choose \u{201c}It \
+             did happen: carry on\u{201d}."
         );
+        assert!(!there(window, part(0, "again")));
         assert_eq!(
             says(window, 0, "until"),
             "It waits for you, however long that takes."
@@ -715,6 +718,41 @@ fn a_step_that_went_wrong_says_what_it_does_and_what_trying_again_may_do(cx: &mu
             }
         )]
     );
+}
+
+#[gpui_kit::test]
+fn a_step_that_is_known_not_to_have_worked_says_what_trying_again_does(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let trouble = QuestionRow {
+        words: "This step did not work. The file is not there.".to_owned(),
+        covers: Some(covers()),
+        expires_at: None,
+        when_expired: None,
+        ..question(
+            &model,
+            "r1",
+            "move",
+            QuestionKind::Decision {
+                choices: [Choice::TryAgain, Choice::LeaveIt]
+                    .map(|choice| DecisionChoice {
+                        choice,
+                        label: choice.label().to_owned(),
+                    })
+                    .to_vec(),
+            },
+        )
+    };
+    ask(&desk, cx, std::slice::from_ref(&trouble));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            says(window, 0, "again"),
+            "Trying again does exactly this once more."
+        );
+        assert!(!there(window, part(0, "look-first")));
+        assert!(!there(window, part(0, "carry-on")));
+    });
 }
 
 #[gpui_kit::test]

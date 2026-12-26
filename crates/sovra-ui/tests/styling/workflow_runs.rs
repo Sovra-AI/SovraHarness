@@ -8,7 +8,7 @@
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, Pixels, Role, TestAppContext, px};
+use gpui_kit::{Bounds, Pixels, Role, TestAppContext, Window, px};
 use sovra_core::Timestamp;
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::PersonAt;
@@ -397,6 +397,32 @@ fn a_stop_that_cannot_be_read_is_lifted_by_a_second_press_only(cx: &mut TestAppC
         hear(&desk, cx, standing(None));
         desk.with(cx, |window, _| {
             assert!(!there(window, anyway) && !there(window, why));
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_words_about_a_stop_are_whole_in_the_smallest_window(cx: &mut TestAppContext) {
+    let height = |window: &Window, name: &'static str| window.find(name).bounds().size.height;
+    // How tall one line of each is at this text size, where there is room.
+    let mut one_line = Vec::new();
+    for size in [(2560., 1600., 200), (640., 420., 200)] {
+        let desk = desk(cx, size, ThemeMode::Light);
+        desk.list(cx, vec![morning().row()]);
+        hear(&desk, cx, standing(Some(stopped())));
+        desk.with(cx, |window, _| {
+            let title = height(window, "workflows-list-title");
+            let again = height(window, "workflows-run-again");
+            if one_line.is_empty() {
+                one_line = vec![title, again];
+            } else {
+                assert_eq!(
+                    title, one_line[0],
+                    "the heading is not broken inside a word"
+                );
+                assert!(again > one_line[1], "the words go on to a second line");
+            }
             window.remove_window();
         });
     }

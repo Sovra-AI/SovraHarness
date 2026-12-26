@@ -1876,6 +1876,11 @@ impl StepEditor {
             // what is there now.
             let now = self.fields.get(field).map(|known| known.accepted.as_str());
             let words = match (draft.over.as_deref(), now) {
+                // What cannot be used is not saved by pressing Enter again.
+                (Some(_) | None, Some(_) | None) if self.problems.contains_key(&key) => {
+                    "Not saved. Change it, then press Enter or leave this box to save it."
+                        .to_owned()
+                }
                 (Some(over), Some("")) if !over.is_empty() => {
                     "Not saved yet. This was emptied while you were typing. Press Enter or \
                      leave this box to save what you typed."

@@ -260,6 +260,12 @@ comes.
 A step that did not work asks you too, when it could be tried again. The card
 names the step, says what went wrong, and says what trying again does.
 
+If Sovra or the computer stopped in the middle of a step, Sovra may not be able
+to tell whether the step was done. The card then says so. Look first, for
+example whether the file is in the folder. If it was done, press **It did
+happen: carry on**. If it was not, press **Try again**. **Leave it** ends the
+run there.
+
 ### Runs
 
 **Runs**, beside **Flow** and **Steps**, lists every run and every try of the
@@ -394,10 +400,11 @@ long as the workflow is open.
 
 Typing is saved when you press Enter or leave the box. Until then the box says
 "Not saved yet". If what you typed cannot be used, the reason is shown under
-the box and nothing is changed. If Sovra refuses a change, the reason is shown
-under the field you changed, and the field goes back to what it was. If you
-have already gone on to another step, the reason is shown at the top of that
-one, starting with which step it is about.
+the box, your words stay in it to be put right, and nothing is changed. If
+Sovra refuses a change, the reason is shown under the field you changed, and
+the field goes back to what it was. If you have already gone on to another
+step, the reason is shown at the top of that one, starting with which step it
+is about.
 
 Sovra's helper may change the workflow while you are typing. Your words stay
 in the box, and a line under it says what the box holds now and that your

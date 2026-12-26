@@ -27,6 +27,8 @@
   starts nothing until you press **Let workflows run again**. If Sovra can no
   longer read who stopped them, it says so, and **Let them run again anyway**
   lets them run all the same.
+  In a small window with large text the words on those buttons go on to a
+  second line instead of being cut off.
 - **What keeps a workflow off is one press from being put right.** Each reason
   under the switch has a button to the step or the limit it is about, and the
   button that stands out is always what the workflow needs next.
@@ -45,3 +47,6 @@
   The workflow, its steps and its questions scroll to what the Tab key is on, in
   the smallest window and with the largest text. Pressing Enter twice on an
   answer never answers the next question.
+- **When Sovra cannot tell whether a step was done, the question says to look
+  first.** This can happen when Sovra or the computer stops in the middle of a
+  step. The card says which answer is right if it was done.

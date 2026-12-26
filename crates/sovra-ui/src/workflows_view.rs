@@ -721,9 +721,12 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(t.space.small)
                 .child(
+                    // In a narrow window the button goes under the heading,
+                    // before the heading breaks inside a word.
                     parts::heading("workflows-list-title", "Your workflows", cx)
                         .w_auto()
-                        .flex_1(),
+                        .flex_grow_1()
+                        .flex_shrink_0(),
                 )
                 .children(stop_everything(shell, cx)),
         )
@@ -845,24 +848,15 @@ fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .items_start()
             .gap(t.space.small)
             .child(
-                design::button(
-                    "workflows-run-again",
-                    if page.asked_of_all {
-                        "Letting them run…"
-                    } else {
-                        "Let workflows run again"
-                    },
-                    cx,
-                )
-                .flex_shrink_0()
-                .disabled(page.asked_of_all || stop.is_none())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    let Some(stop) = stop.clone() else {
-                        return;
-                    };
-                    shell.let_workflows_run_again(stop, false, cx);
-                }))
-                .map(design::in_sight),
+                parts::run_again("workflows-run-again", page.asked_of_all, cx)
+                    .disabled(page.asked_of_all || stop.is_none())
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        let Some(stop) = stop.clone() else {
+                            return;
+                        };
+                        shell.let_workflows_run_again(stop, false, cx);
+                    }))
+                    .map(design::in_sight),
             )
             .child(
                 div()

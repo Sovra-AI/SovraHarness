@@ -212,6 +212,11 @@ impl SideSlot {
         self.docked && !self.is_full(pane)
     }
 
+    /// Whether the pane this frame draws covers the chat and the sidebar.
+    pub(crate) fn covers_chat(&self) -> bool {
+        self.showing.is_some_and(|(_, covers)| covers)
+    }
+
     /// The pane this frame draws, for tests.
     #[cfg(test)]
     pub(crate) fn on_show(&self) -> Option<SidePane> {
@@ -619,13 +624,12 @@ mod tests {
                     let rem = window.rem_size();
                     let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() <= px(1.);
                     let body = window.find("sovra-main-workspace").bounds();
-                    let sidebar = window.find("sovra-sidebar").bounds();
 
                     // The code panel: a narrow column beside the chat, or over it.
                     let slot = window.find("side-pane").bounds();
-                    let chat = window.find("sovra-chat-main").bounds();
                     assert!(window.find("code-writing-panel").visible(), "{where_}");
                     if beside {
+                        let chat = window.find("sovra-chat-main").bounds();
                         assert!(
                             near(slot.size.width, tokens.layout.inspector_width.to_pixels(rem)),
                             "the code panel is not its own width at {where_}: {slot:?}"
@@ -644,9 +648,10 @@ mod tests {
                     shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
                     window.render_frame(cx);
                     let slot = window.find("side-pane").bounds();
-                    let chat = window.find("sovra-chat-main").bounds();
                     assert!(window.find("screen-pane").visible(), "{where_}");
                     if beside {
+                        let chat = window.find("sovra-chat-main").bounds();
+                        let sidebar = window.find("sovra-sidebar").bounds();
                         let half = (body.size.width - sidebar.size.width) / 2.;
                         assert!(
                             near(slot.size.width, half) && near(chat.size.width, half),
@@ -779,6 +784,88 @@ mod tests {
                 cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_never_goes_under_a_pane_that_covers_the_chat(cx: &mut TestAppContext) {
+        for (size, full) in [
+            ((640., 420., 100), false),
+            ((640., 420., 200), false),
+            ((2560., 1440., 100), true),
+        ] {
+            let bench = Bench::open(cx, size, ThemeMode::Light);
+            bench.save_screen(cx);
+            let shell = bench.shell.clone();
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                window.render_frame(cx);
+                if full {
+                    window.click("screen-full", cx);
+                    window.render_frame(cx);
+                }
+                // What is under the pane is not there: not for the Tab key, and
+                // not for a screen reader, which reads what is drawn.
+                for under in ["sovra-sidebar", "sovra-chat-main", "chat-composer-input"] {
+                    assert!(window.try_find(under).is_none(), "{under} at {size:?}");
+                }
+                // Twice round, both ways, and the message box never has it.
+                for key in ["tab", "shift-tab"] {
+                    let mut rounds = 0;
+                    for _ in 0..30 {
+                        window.press(key, cx);
+                        window.render_frame(cx);
+                        assert!(
+                            !message_box_focused(&shell, window, cx),
+                            "{key} at {size:?}"
+                        );
+                        rounds += usize::from(window.find("screen-close").focused() == Some(true));
+                    }
+                    assert!(rounds >= 2, "{key} went {rounds} times round at {size:?}");
+                }
+                // Closed, the chat is there again and has the keyboard.
+                for _ in 0..30 {
+                    if window.find("screen-close").focused() == Some(true) {
+                        break;
+                    }
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                }
+                window.press("enter", cx);
+                window.render_frame(cx);
+                assert!(window.find("sovra-chat-main").visible(), "{size:?}");
+                assert!(window.find("sovra-sidebar").visible(), "{size:?}");
+                assert!(message_box_focused(&shell, window, cx), "{size:?}");
+                window.remove_window();
+            })
+            .unwrap();
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_reaches_a_pane_and_the_chat_that_stands_beside_it(cx: &mut TestAppContext) {
+        let bench = Bench::open(cx, (2560., 1440., 100), ThemeMode::Light);
+        bench.save_screen(cx);
+        let shell = bench.shell.clone();
+        cx.update_window(bench.window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+            window.render_frame(cx);
+            for key in ["tab", "shift-tab"] {
+                let (mut sidebar, mut chat, mut pane) = (false, false, false);
+                for _ in 0..80 {
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    sidebar |= window.find("nav-projects").focused() == Some(true);
+                    chat |= message_box_focused(&shell, window, cx);
+                    pane |= window.find("screen-close").focused() == Some(true);
+                }
+                assert!(
+                    sidebar && chat && pane,
+                    "{key}: sidebar {sidebar}, chat {chat}, pane {pane}"
+                );
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

@@ -572,6 +572,9 @@ no pane has docking rules of its own.
   `layout.inspector_width`. Below Large the pane covers the chat. **Full
   size** makes a docked pane cover the chat and **Show the chat** puts it
   back.
+- **What it covers is not drawn.** While a pane covers the chat, the chat and the
+  sidebar are left out of the window, so neither the Tab key nor a screen reader
+  goes under it. Closed, or beside the chat again, everything is reached as before.
 - **The keyboard.** A pane the person opened, or one that covers the chat,
   takes the keyboard, and Tab goes on to its controls. A pane that opens by
   itself beside the chat leaves the keyboard in the message box, so a sentence
