@@ -688,7 +688,7 @@ const GROUPS: [Group; 10] = [
     Group {
         key: WORKFLOWS,
         heading: WORKFLOWS,
-        blurb: "Tasks you turned on in Workflows. Each does the same steps every time.",
+        blurb: "Tasks you turned on in Workflows. Run starts one at once, with the same steps every time.",
         icon: IconName::Workflow,
         tone: |tiles| tiles.neutral,
     },
