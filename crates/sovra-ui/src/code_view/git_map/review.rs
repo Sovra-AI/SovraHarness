@@ -1,6 +1,7 @@
 //! The branch list leads to one review, with one explicit action. Keep drafts
 //! separate from Git reports so refreshing, switching projects and retries are safe.
 use super::*;
+use design::FitsPane as _;
 use sovra_core::code::integration::{MAX_INSTRUCTIONS, Phase, Report, Request};
 use std::sync::Arc;
 
@@ -19,6 +20,47 @@ struct Draft {
 }
 
 impl Flow {
+    pub(super) fn updating(&self) -> Option<&Report> {
+        self.current
+            .as_deref()
+            .filter(|r| matches!(r.phase, Phase::Updating | Phase::Merging))
+    }
+
+    // There is one review slot. Keep an in-flight change reachable if someone
+    // switches projects, and never let a second preview replace its progress.
+    pub(super) fn progress_link(&self, cx: &Context<CodeView>) -> Option<AnyElement> {
+        let running = self.updating()?;
+        let folder = running.project.clone();
+        let name = visible(sovra_core::code::board::folder_name(&folder));
+        let text = format!("Updating {name} · {}", visible(&running.message));
+        let t = design::tokens(cx);
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    div().prefer_width(t.layout.card_min_width).child(
+                        agents::caption(text.clone(), cx)
+                            .id("code-git-active-update")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(text),
+                    ),
+                )
+                .child(
+                    design::button("code-git-show-progress", "View progress", cx)
+                        .tooltip(visible(&folder).into_owned())
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.choose_project(&folder, window, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn id(&mut self) -> String {
         self.serial = self.serial.wrapping_add(1);
         format!("desktop-{}", self.serial)
@@ -31,12 +73,44 @@ impl Flow {
 }
 
 impl CodeView {
+    /// Leave a preview without approving it or discarding its instructions.
+    /// A running Git change has no cancel action, even on the keyboard.
+    pub(in crate::code_view) fn git_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let map = &mut self.git_map;
+        if let Some(report) = map
+            .review
+            .current
+            .as_ref()
+            .filter(|r| Some(&r.project) == map.project.as_ref())
+        {
+            if matches!(report.phase, Phase::Updating | Phase::Merging) {
+                return;
+            }
+            map.review.current = None;
+        } else if map.history {
+            if map.commit.take().is_none() {
+                map.history = false;
+                map.scroll.set_offset(gpui_kit::Point::default());
+            }
+        } else if !map.search.read(cx).value().is_empty() {
+            map.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+        } else {
+            map.details.clear();
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn begin_git_review(
         &mut self,
         source: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.git_map.review.updating().is_some() {
+            return;
+        }
         let Some(project) = self.git_map.project.clone() else {
             return;
         };
@@ -127,7 +201,12 @@ impl CodeView {
         }
     }
 
-    pub(super) fn git_review(&self, project: &str, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn git_review(
+        &self,
+        project: &str,
+        repo: Option<&Repository>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let flow = &self.git_map.review;
         let report = flow.current.as_ref().filter(|r| r.project == project)?;
         let t = design::tokens(cx);
@@ -157,7 +236,8 @@ impl CodeView {
                     .sovra_text(TextRole::PageTitle, cx)
                     .child(title),
             )
-            .child(agents::caption(visible(project).into_owned(), cx));
+            .child(agents::caption(visible(project).into_owned(), cx))
+            .children(repo.and_then(|repo| checkout_scope(repo, project, cx)));
         let mut card = v_flex()
             .w_full()
             .min_w_0()
@@ -172,24 +252,57 @@ impl CodeView {
         };
         if !from.is_empty() && !report.target.is_empty() {
             let route = format!("{}  →  {}", visible(from), visible(&report.target));
+            let endpoint = |icon, title: &'static str, branch: &str, id: &str| {
+                let label = if id.is_empty() {
+                    title.to_owned()
+                } else {
+                    format!("{title} · {}", short(id))
+                };
+                v_flex()
+                    .prefer_width(t.layout.card_min_width)
+                    .gap(t.space.hair)
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(t.space.compact)
+                            .child(Icon::new(icon).small().flex_shrink_0())
+                            .child(agents::caption(label, cx)),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(visible(branch).into_owned()),
+                    )
+            };
             card = card.child(
-                div()
+                h_flex()
                     .id("git-review-route")
                     .test_support()
-                    .role(Role::Note)
-                    .aria_label(route.clone())
-                    .whitespace_normal()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(route),
+                    .role(Role::Group)
+                    .aria_label(route)
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .pb(t.space.small)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(endpoint(IconName::GitBranch, "From", from, &report.tip))
+                    .child(endpoint(
+                        if pull {
+                            IconName::ArrowDown
+                        } else {
+                            IconName::GitMerge
+                        },
+                        "Into current branch",
+                        &report.target,
+                        &report.head,
+                    )),
             );
-        }
-        if report.phase != Phase::Ready {
-            for line in &report.steps {
-                card = card.child(agents::caption(
-                    format!("· {}", line.trim_end_matches('…')),
-                    cx,
-                ));
-            }
         }
         let text = if report.phase == Phase::Ready && pull {
             if report.upstream.is_empty() {
@@ -201,29 +314,75 @@ impl CodeView {
         } else {
             report.message.clone()
         };
+        let symbol = match report.phase {
+            Phase::Updating | Phase::Merging | Phase::Checking => {
+                design::spinner(Icon::new(IconName::LoaderCircle).text_color(t.text_secondary))
+            }
+            Phase::Blocked => Icon::new(IconName::CircleAlert)
+                .small()
+                .text_color(cx.theme().danger)
+                .into_any_element(),
+            Phase::Done => Icon::new(IconName::CircleCheck)
+                .small()
+                .text_color(cx.theme().success)
+                .into_any_element(),
+            Phase::Ready => Icon::new(if pull {
+                IconName::ArrowDown
+            } else {
+                IconName::GitMerge
+            })
+            .small()
+            .into_any_element(),
+        };
         card = card.child(
-            div()
+            h_flex()
                 .id("git-review-status")
                 .role(Role::Status)
                 .test_support()
                 .aria_label(text.clone())
-                .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .child(text),
-        );
-        if report.phase == Phase::Ready && !pull {
-            let label = format!(
-                "{} · {} → {}",
-                counted(
-                    usize::try_from(report.commits).unwrap_or(usize::MAX),
-                    "commit",
-                    "commits"
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(symbol)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(text),
                 ),
-                short(&report.tip),
-                short(&report.head)
+        );
+        if report.phase != Phase::Ready {
+            for line in &report.steps {
+                card = card.child(agents::caption(
+                    format!("· {}", line.trim_end_matches('…')),
+                    cx,
+                ));
+            }
+        }
+        if report.phase == Phase::Ready && !pull {
+            let n = counted(
+                usize::try_from(report.commits).unwrap_or(usize::MAX),
+                "commit",
+                "commits",
             );
-            card = card.child(agents::caption(label, cx))
-                .child(agents::caption("Only committed changes are included. The source branch and folder stay in place. Nothing is pushed.", cx));
+            card = card.child(agents::caption(format!(
+                "{n} to merge. Uncommitted files stay in the original folder. The source branch stays in place. Nothing is pushed."
+            ), cx));
+            for (i, commit) in report.commit_preview.iter().enumerate() {
+                card = card.child(note(
+                    format!("git-review-commit-{i}"),
+                    format!("{} · {}", short(&commit.id), visible(&commit.subject)),
+                    cx,
+                ));
+            }
+            let more = report
+                .commits
+                .saturating_sub(report.commit_preview.len() as u64);
+            if more > 0 && !report.commit_preview.is_empty() {
+                card = card.child(agents::caption(format!("+ {more} earlier"), cx));
+            }
         }
         if !report.files.is_empty() {
             let label = format!(
@@ -234,6 +393,8 @@ impl CodeView {
             card = card.child(
                 design::button("git-review-files", label, cx)
                     .ghost()
+                    .toggled(flow.show_files)
+                    .selected(flow.show_files)
                     .on_click(cx.listener(|view, _, _, cx| {
                         let flow = &mut view.git_map.review;
                         flow.show_files = !flow.show_files;
@@ -241,8 +402,15 @@ impl CodeView {
                     })),
             );
             if flow.show_files {
-                for path in &report.files {
-                    card = card.child(agents::caption(visible(path).into_owned(), cx));
+                for (i, path) in report.files.iter().enumerate() {
+                    let label = visible(path).into_owned();
+                    card = card.child(
+                        agents::caption(label.clone(), cx)
+                            .id(gpui_kit::SharedString::from(format!("git-review-file-{i}")))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(label),
+                    );
                 }
             }
         }
@@ -306,13 +474,10 @@ impl CodeView {
             } else {
                 "Back to branches"
             };
-            actions = actions.child(design::button("git-review-back", label, cx).on_click(
-                cx.listener(|view, _, _, cx| {
-                    view.git_map.review.current = None;
-                    view.git_map.project = None;
-                    cx.notify();
-                }),
-            ));
+            actions = actions.child(
+                design::button("git-review-back", label, cx)
+                    .on_click(cx.listener(|view, _, window, cx| view.git_back(window, cx))),
+            );
         }
         Some(body.child(actions).into_any_element())
     }
@@ -391,8 +556,4 @@ impl CodeView {
             )
             .into_any_element()
     }
-}
-
-fn short(id: &str) -> &str {
-    &id[..id.floor_char_boundary(8.min(id.len()))]
 }

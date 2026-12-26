@@ -150,12 +150,25 @@
       }
     },
     {
+      "target": "f58b8aecce3fba91",
+      "label": "Terminal",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 799.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "13fb4e7af1079a07",
       "label": "New session",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 799.0,
+        "x": 839.0,
         "y": 42.0,
         "width": 149.0,
         "height": 36.0
@@ -168,7 +181,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 956.0,
+        "x": 996.0,
         "y": 42.0,
         "width": 32.0,
         "height": 36.0
@@ -180,7 +193,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 996.0,
+        "x": 1036.0,
         "y": 42.0,
         "width": 125.0,
         "height": 36.0
@@ -188,20 +201,7 @@
     },
     {
       "target": "4bcf19cabf970361",
-      "label": "Terminal: your own shell in the project folder",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 1160.0,
-        "y": 42.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "d844975e764e0f6a",
-      "label": "Review changes: every file that differs from the last commit",
+      "label": "Session terminal",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -213,8 +213,8 @@
       }
     },
     {
-      "target": "5e41abffc2dd0003",
-      "label": "More: name, model, thinking, language, instructions and git",
+      "target": "d844975e764e0f6a",
+      "label": "Review changes: every file that differs from the last commit",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -238,13 +238,26 @@
       }
     },
     {
+      "target": "5e41abffc2dd0003",
+      "label": "More: name, model, thinking, language, instructions and git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 264.0,
+        "y": 86.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "518af55800fab9cd",
       "label": "Run this project",
       "role": "Button",
       "visible": true,
       "disabled": true,
       "bounds": {
-        "x": 264.0,
+        "x": 304.0,
         "y": 86.0,
         "width": 82.0,
         "height": 36.0
@@ -945,7 +958,7 @@
       }
     },
     {
-      "target": "5b827bc109f6cf56",
+      "target": "e0fe18a76f1ef7bc",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -957,7 +970,7 @@
       }
     },
     {
-      "target": "91de26093d9f5463",
+      "target": "9bd8c84a84e2741c",
       "visible": true,
       "bounds": {
         "x": 433.0,
@@ -1336,7 +1349,7 @@
       }
     }
   ],
-  "total": 117,
+  "total": 118,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1418,6 +1431,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "86b363200ad066e1",
-  "view": "f23a65cfddb55010"
+  "revision": "e1eef4337074742f",
+  "view": "f8c8ae5d33e2e7bd"
 }

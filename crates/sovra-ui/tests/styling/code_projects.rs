@@ -239,6 +239,9 @@ fn an_agent_waiting_in_another_project_can_be_reached_without_showing_everyone(
     });
 }
 
+#[path = "code_projects/git_map.rs"]
+mod git_map_tests;
+
 #[gpui_kit::test]
 fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContext) {
     use sovra_core::code::git_map::{Report, Repository};
@@ -261,7 +264,7 @@ fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContex
         let repo = Repository::parse(
             PROJECT,
             "worktree /projects/garden\0HEAD abc\0branch refs/heads/main\0\0",
-            "main\0abc\0\0\0First\nother\0def\0\0\0Second\n",
+            "main\0abc\0\0\0\0\0First\nother\0def\0\0\0\0\0Second\n",
         )
         .unwrap();
         desk.deliver(
@@ -332,7 +335,7 @@ fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
         let repo = git_map::Repository::parse(
             PROJECT,
             "worktree /projects/garden\0HEAD abc\0branch refs/heads/main\0\0",
-            "main\0abc\0\0\0First\nfeature/alerts\0def\0\0\0Add alerts\n",
+            "main\0abc\0\0\0\0\0First\nfeature/alerts\0def\0\0\0\0\0Add alerts\n",
         )
         .unwrap();
         desk.deliver(
@@ -344,6 +347,9 @@ fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
             cx,
         );
         desk.draw(cx, |window, cx| {
+            assert!(window.try_find("code-git-merge-1").is_none());
+            reveal(window, "code-git-scroll", "code-git-branch-1", cx);
+            window.click("code-git-branch-1", cx);
             reveal(window, "code-git-scroll", "code-git-merge-1", cx);
             window.click("code-git-merge-1", cx);
             window.render_frame(cx);
@@ -359,6 +365,13 @@ fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
         report.head = "a".repeat(40);
         report.tip = "b".repeat(40);
         report.commits = 1;
+        report.commit_preview = vec![git_map::Commit {
+            id: report.tip.clone(),
+            parents: vec![report.head.clone()],
+            author: "Maya".into(),
+            date: "2026-12-25".into(),
+            subject: "Remind me when to water".into(),
+        }];
         report.files = vec!["alerts.md".into()];
         report.finish(Phase::Ready, "Check the changes");
         desk.deliver(
@@ -370,6 +383,11 @@ fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
             assert_eq!(
                 window.find("git-review-route").label(),
                 Some("feature/alerts  →  main")
+            );
+            reveal(window, "code-git-review-scroll", "git-review-commit-0", cx);
+            assert_eq!(
+                window.find("git-review-commit-0").label(),
+                Some("bbbbbbbb · Remind me when to water")
             );
             reveal(window, "code-git-review-scroll", "git-review-approve", cx);
             window.click("git-review-approve", cx);
@@ -406,6 +424,16 @@ fn git_review_waits_for_approval_and_preserves_the_exact_branches_at_every_size(
             assert!(window.try_find("git-review-approve").is_none());
         });
     }
+}
+
+#[path = "code_projects/provider_sessions.rs"]
+mod provider_sessions;
+
+fn choose_provider(window: &mut gpui_kit::Window, name: &str, cx: &mut gpui_kit::App) {
+    let id = format!("code-provider-{name}");
+    reveal(window, "code-agents", id.clone(), cx);
+    window.click(id, cx);
+    window.render_frame(cx);
 }
 
 fn from_terminals() -> CodeEvent {
@@ -465,6 +493,7 @@ fn terminal_agents_are_scoped_to_the_project_and_answer_the_exact_step(cx: &mut 
                         .unwrap()
                         .contains("1 needs you")
                 );
+                choose_provider(window, "Claude Code", cx);
                 reveal(window, "code-agents", "code-terminal-row-claude-42", cx);
                 window.click("code-terminal-row-claude-42", cx);
                 reveal(window, "code-agents", "code-terminal-detail-step-1", cx);
@@ -498,6 +527,7 @@ fn terminal_agents_are_scoped_to_the_project_and_answer_the_exact_step(cx: &mut 
             );
             desk.deliver(chosen(RECIPES), cx);
             desk.draw(cx, |window, cx| {
+                choose_provider(window, "Grok", cx);
                 reveal(window, "code-agents", "code-terminal-row-grok-37", cx);
                 assert!(window.try_find("code-terminal-row-claude-42").is_none());
                 assert!(window.try_find("code-terminal-allow-step-1").is_none());
@@ -579,6 +609,7 @@ fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut T
         window.click("code-terminal-settings", cx);
         window.render_frame(cx);
         assert!(window.try_find("code-terminal-message").is_none());
+        choose_provider(window, "Claude Code", cx);
         reveal(window, "code-agents", "code-terminal-row-claude-42", cx);
     });
 }
@@ -671,6 +702,10 @@ fn saved_and_live_sessions_share_the_native_overview(cx: &mut TestAppContext) {
     desk.drain();
     desk.draw(cx, |window, cx| {
         show_overview(window, cx);
+        assert!(window.try_find("code-provider-Claude Code").is_some());
+        assert!(window.try_find("code-provider-OpenCode").is_some());
+        window.click("code-providers-all", cx);
+        window.render_frame(cx);
         assert!(window.try_find("code-overview-row-one").is_some());
         assert!(window.try_find("code-terminal-row-claude-42").is_some());
         window.click("code-overview-filter-Needs you", cx);
@@ -792,6 +827,7 @@ fn opening_a_managed_row_goes_straight_to_the_conversation(cx: &mut TestAppConte
     desk.drain();
     desk.draw(cx, |window, cx| {
         show_overview(window, cx);
+        choose_provider(window, "Codex", cx);
         window.click("code-overview-row-two", cx);
     });
     assert_eq!(
@@ -852,7 +888,7 @@ fn a_session_opens_its_team_and_messages_only_the_selected_recipient(cx: &mut Te
         window.click("code-overview-filter-Needs you", cx);
         window.render_frame(cx);
         let row = "code-terminal-row-main";
-        assert!(window.find(row).label().unwrap().contains("2 agents"));
+        assert!(window.find(row).label().unwrap().contains("1 subagent"));
         assert!(window.try_find("code-terminal-row-helper").is_none());
         window.click(row, cx);
         window.render_frame(cx);
@@ -861,8 +897,13 @@ fn a_session_opens_its_team_and_messages_only_the_selected_recipient(cx: &mut Te
             Some("Review icons")
         );
         assert!(window.try_find("code-private-session-send").is_none());
-        window.click("code-session-team", cx);
-        window.render_frame(cx);
+        assert!(
+            window
+                .find("code-private-session-member-helper")
+                .label()
+                .unwrap()
+                .contains("Review icons")
+        );
         window.click("code-private-session-member-main", cx);
         window.render_frame(cx);
         assert_eq!(

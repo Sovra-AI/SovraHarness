@@ -103,6 +103,9 @@ pub(super) struct SessionRow {
     pub(super) model: Option<String>,
     /// Who alone: `Sovra`, `Claude`.
     pub(super) who: String,
+    /// Which coding tool or connection is actually backing this session.
+    pub(super) provider: &'static str,
+    pub(super) subagents: usize,
     pub(super) since: sovra_core::Timestamp,
     /// When the agent itself last did something; nothing is said when nobody knows.
     pub(super) last_active: Option<sovra_core::Timestamp>,
@@ -134,6 +137,8 @@ impl SessionRow {
         session: Option<&CodeSessionSummary>,
         transcript: Option<&CodeTranscript>,
         model: Option<&str>,
+        provider: &'static str,
+        subagents: usize,
     ) -> Self {
         let brief = card.asks.first().and_then(AgentAsk::brief);
         let helper = sovra_core::code::helper_on(card.helper(), model);
@@ -144,6 +149,7 @@ impl SessionRow {
             worktree_root: session.and_then(|session| session.worktree_root.clone()),
             archived: card.archived,
             running: transcript.is_some_and(|transcript| transcript.running),
+            subagents,
             state: card.state,
             interruption: card
                 .unfinished
@@ -154,6 +160,7 @@ impl SessionRow {
             helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
             model: model.map(str::to_owned),
             who: card.helper().to_owned(),
+            provider,
             since: card.since,
             last_active: card.last_active,
             doing: card.doing.clone(),
@@ -233,9 +240,10 @@ impl SessionRow {
 /// the archived ones. Other projects' agents are not drawn at all.
 pub(super) fn rows(
     state: &CodeState,
-    board: &sovra_core::code::board::AgentBoard,
+    project: Option<&str>,
     models: &ModelsState,
 ) -> Vec<SessionRow> {
+    let board = &state.board;
     let shown = board.cards();
     let archived = state
         .sessions
@@ -245,6 +253,7 @@ pub(super) fn rows(
     shown
         .into_iter()
         .chain(archived)
+        .filter(|card| project.is_none_or(|p| projects::same(&card.project, p)))
         .map(|card| {
             let session = state.sessions.iter().find(|session| session.id == card.id);
             let model = model_words(card, state.engine_options.get(&card.id), models);
@@ -253,6 +262,12 @@ pub(super) fn rows(
                 session,
                 state.transcripts.get(&card.id),
                 model.as_deref(),
+                session_list::family::managed_provider(card, models),
+                state
+                    .subagent_counts
+                    .get(&card.id)
+                    .copied()
+                    .unwrap_or_default(),
             )
         })
         .collect()
@@ -283,28 +298,25 @@ pub(super) fn summary(snapshot: &Snapshot) -> Option<String> {
             .iter()
             .filter(|row| !row.archived)
             .map(|row| row.state),
-        &snapshot.terminal,
-        session_list::session_count(&snapshot.terminal.agents, false),
+        snapshot.external,
     )
 }
 
 /// The All projects row includes saved provider conversations, excluding Archived.
 pub(super) fn summary_everywhere(
     board: &sovra_core::code::board::AgentBoard,
-    live: usize,
-    saved: usize,
+    external: session_list::Totals,
 ) -> String {
     let cards = board.cards();
-    let summary = summary_of(cards.iter().map(|card| card.state), &board.terminal, live);
-    project_line(summary, cards.len() + live, saved)
+    let summary = summary_of(cards.iter().map(|card| card.state), external);
+    project_line(summary, cards.len() + external.live, external.saved)
 }
 
 fn summary_of(
     states: impl Iterator<Item = AgentState>,
-    terminals: &sovra_core::code::terminal_agents::Snapshot,
-    live: usize,
+    external: session_list::Totals,
 ) -> Option<String> {
-    let waiting = terminal_agents::waiting(terminals);
+    let session_list::Totals { live, waiting, .. } = external;
     let states: Vec<AgentState> = states
         .chain(std::iter::repeat_n(AgentState::NeedsYou, waiting))
         .collect();
@@ -474,11 +486,10 @@ impl CodeView {
             })
             .cloned()
             .collect();
-        let terminals = session_list::roots(&snapshot.terminal.agents)
-            .into_iter()
-            .filter(|agent| {
-                !agent.saved && !self.archived && terminal_agents::matches(agent, &query)
-            })
+        let terminals = snapshot
+            .families
+            .roots()
+            .filter(|agent| !self.archived && terminal_agents::matches(agent, &query))
             .map(terminal_agents::Row::new)
             .collect::<Vec<_>>();
         let empty = rows.is_empty() && terminals.is_empty();
@@ -496,11 +507,7 @@ impl CodeView {
             items.push(RailItem::AllProjects);
         }
         for project in projects {
-            let saved = snapshot
-                .saved_by_project
-                .get(&project.folder)
-                .copied()
-                .unwrap_or_default();
+            let saved = snapshot.families.for_folder(&project.folder).saved;
             items.push(RailItem::Project(Box::new(project.clone()), saved));
             if let Some(removing @ Removing::Project { folder, .. }) = &self.removing
                 && *folder == project.folder
@@ -1808,12 +1815,18 @@ impl CodeView {
         // This one agent's row only: the whole list is not rebuilt to find it.
         let row = {
             let code = &shell.read(cx).state.code;
+            let card = code.board.get(session_id)?;
             SessionRow::new(
-                code.board.get(session_id)?,
+                card,
                 None,
                 code.transcripts.get(session_id),
                 // Copy actions do not name the model.
                 None,
+                session_list::family::managed_provider(card, shell.read(cx).models_state(cx)),
+                code.subagent_counts
+                    .get(session_id)
+                    .copied()
+                    .unwrap_or_default(),
             )
         };
         let shared = self.shared_files(session_id, cx);
@@ -2255,6 +2268,8 @@ mod tests {
             helper_spoken: "Grok, using Grok 4".into(),
             model: Some("Grok 4".into()),
             who: "Grok".into(),
+            provider: "Grok",
+            subagents: 0,
             since: sovra_core::Timestamp::default(),
             last_active: None,
             doing: "Editing 2 files".into(),

@@ -61,7 +61,9 @@ impl CodeView {
     pub(super) fn draft_lines(&self) -> (usize, usize) {
         match self.page {
             Page::Agents => PANE_LINES,
-            Page::Start | Page::New | Page::Git | Page::Session => lines_shown(self.box_lines),
+            Page::Start | Page::New | Page::Git | Page::Terminal | Page::Session => {
+                lines_shown(self.box_lines)
+            }
         }
     }
 

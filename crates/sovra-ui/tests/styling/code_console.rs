@@ -2,6 +2,9 @@
 //! earlier output, and typing, at the minimum window, a wide one and 200% text,
 //! in both themes.
 
+#[path = "code_console/page.rs"]
+mod page;
+
 use super::code_workspace::{deliver, open_more};
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
@@ -127,6 +130,7 @@ fn screen(history: u32, scrolled: u32) -> ConsoleScreen {
         cursor: (scrolled == 0).then_some((PANE_ROWS - 1, 2)),
         cols: 120,
         title: String::new(),
+        shell: String::new(),
         application_cursor: false,
         bracketed_paste: false,
         ended: None,
@@ -454,7 +458,7 @@ fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppC
                 "{shortcut} opens Code"
             );
             assert!(
-                window.try_find("code-console-panel").is_some(),
+                window.try_find("code-private-terminal-page").is_some(),
                 "{shortcut} shows the terminal"
             );
         })
@@ -496,7 +500,7 @@ fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppC
             window.render_frame(cx);
         }
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
-        assert!(window.try_find("code-console-panel").is_some());
+        assert!(window.try_find("code-private-terminal-page").is_some());
     })
     .unwrap();
     settle(cx);
@@ -536,12 +540,10 @@ fn the_terminal_shortcut_says_what_to_do_when_no_project_is_open(cx: &mut TestAp
             window.try_find("code-console-panel").is_none(),
             "no terminal without a folder to start it in"
         );
-        let said = window
-            .try_find("code-error")
-            .map(|notice| notice.label().map(ToString::to_string).unwrap_or_default());
+        assert!(window.find("code-terminal-new-project").visible());
         assert_eq!(
-            said.as_deref(),
-            Some("Open a project first. The terminal starts in that project's folder."),
+            window.find("code-terminal-empty").label(),
+            Some("Open a project to use the terminal in its folder."),
             "the page says what to do"
         );
     })

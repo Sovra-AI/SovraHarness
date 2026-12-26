@@ -338,7 +338,10 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         (agents > 1).then(|| {
-            design::button("code-agents-tell", "Message several sessions…", cx)
+            let label = "Message several sessions…";
+            let compact = self.width_class == design::WidthClass::Compact;
+            design::button("code-agents-tell", if compact { "" } else { label }, cx)
+                .accessibility_label(label)
                 .icon(IconName::Send)
                 .tooltip(if cfg!(target_os = "macos") {
                     "Write something once and choose which sessions get it (Cmd+Shift+B)"

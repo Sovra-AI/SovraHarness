@@ -27,6 +27,31 @@ pub(super) fn codex_daemon_ancestor(pid: u32) -> bool {
     linux::daemon(pid)
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn antigravity_daemons() -> Vec<u32> {
+    linux::antigravity_daemons()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn antigravity_daemon_ancestor(pid: u32) -> bool {
+    linux::antigravity_daemon_ancestor(pid)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn antigravity_daemons() -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(super) fn is_codex_exe(exe: &Path) -> bool {
+    native(exe) == Some(Provider::Codex)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(super) fn is_grok_exe(exe: &Path) -> bool {
+    native(exe) == Some(Provider::Grok)
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) async fn scan(
     _projects: &[String],
@@ -335,23 +360,18 @@ fn interactive(exe: &Path, args: &[&str]) -> Option<Provider> {
         (provider, rest.first().copied()),
         (Provider::Codex, Some("e" | "review" | "sandbox" | "apply"))
             | (Provider::OpenCode, Some("run" | "web" | "auth"))
-            | (
-                Provider::Grok,
-                Some("agent" | "leader" | "dashboard" | "worker" | "wrap")
-            )
-            | (
-                Provider::Antigravity,
-                Some("agentview" | "server" | "remote-control")
-            )
+            | (Provider::Grok, Some("agent" | "leader" | "worker" | "wrap"))
+            | (Provider::Antigravity, Some("server" | "remote-control"))
     ) {
         return None;
     }
     if rest
         .iter()
         .any(|arg| match arg.split('=').next().unwrap_or_default() {
-            "--print" | "--headless" | "--bg-pty-host" | "--bg-spare" | "--non-interactive"
+            "--print" | "--headless" | "--bg-pty-host" | "--non-interactive"
             | "--output-format" | "--input-format" | "--version" | "--help" | "--stdio"
             | "--acp" => true,
+            "--bg-spare" => provider != Provider::Claude,
             "-p" => provider != Provider::Codex,
             "--single" | "--prompt-file" | "--prompt-json" => provider == Provider::Grok,
             "--hub" => provider == Provider::Antigravity,
@@ -369,23 +389,58 @@ fn interactive(exe: &Path, args: &[&str]) -> Option<Provider> {
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn session_arg(provider: Provider, args: &[&str]) -> Option<String> {
-    if provider != Provider::OpenCode {
-        return None;
-    }
     let mut rest = args.iter().copied().take_while(|arg| *arg != "--");
-    while let Some(arg) = rest.next() {
-        let id = if matches!(arg, "-s" | "--session") {
-            rest.next()?
-        } else if let Some(s) = arg.strip_prefix("--session=") {
-            s
-        } else {
-            continue;
-        };
-        // An open session must not appear as a separate, resumable saved row.
-        return crate::code::engine::delivery::valid_session_id(provider, id)
-            .then(|| id.to_owned());
+    match provider {
+        Provider::OpenCode => {
+            while let Some(arg) = rest.next() {
+                let id = if matches!(arg, "-s" | "--session") {
+                    rest.next()?
+                } else if let Some(s) = arg.strip_prefix("--session=") {
+                    s
+                } else {
+                    continue;
+                };
+                // An open session must not appear as a separate, resumable saved row.
+                return crate::code::engine::delivery::valid_session_id(provider, id)
+                    .then(|| id.to_owned());
+            }
+            None
+        }
+        Provider::Codex => {
+            if rest.next()? != "resume" {
+                return None;
+            }
+            for arg in rest {
+                if arg == "--last" {
+                    return None;
+                }
+                if arg.starts_with('-') {
+                    continue;
+                }
+                return crate::code::engine::delivery::valid_session_id(provider, arg)
+                    .then(|| arg.to_owned());
+            }
+            None
+        }
+        Provider::Antigravity => {
+            while let Some(arg) = rest.next() {
+                let id = if matches!(arg, "--conversation" | "--resume" | "-r") {
+                    rest.next()?
+                } else if let Some(s) = arg
+                    .strip_prefix("--conversation=")
+                    .or_else(|| arg.strip_prefix("--resume="))
+                {
+                    s
+                } else {
+                    continue;
+                };
+                return crate::code::engine::delivery::valid_session_id(provider, id)
+                    .then(|| id.to_owned());
+            }
+            None
+        }
+        _ => None,
     }
-    None
 }
 
 #[cfg(target_os = "linux")]
@@ -479,6 +534,41 @@ mod linux {
         found
     }
 
+    fn antigravity_server(pid: u32) -> bool {
+        let Some(identity) = stat(pid) else {
+            return false;
+        };
+        fs::read_link(path(pid).join("exe"))
+            .is_ok_and(|exe| native(&exe) == Some(Provider::Antigravity))
+            && arguments(pid, |args| {
+                matches!(args.first().copied(), Some("server" | "remote-control"))
+            }) == Some(true)
+            && stat(pid) == Some(identity)
+    }
+
+    pub(super) fn antigravity_daemon_ancestor(pid: u32) -> bool {
+        let mut found = false;
+        for at in ancestors(pid) {
+            if at != pid && sovra(at) {
+                return false;
+            }
+            found |= antigravity_server(at);
+        }
+        found
+    }
+
+    pub(super) fn antigravity_daemons() -> Vec<u32> {
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|pid| antigravity_server(*pid) && !ancestors(*pid).any(sovra))
+            .take(32)
+            .collect()
+    }
+
     fn valid_terminal(path: &Path) -> bool {
         let Some(name) = path.to_str() else {
             return false;
@@ -499,9 +589,10 @@ mod linux {
         if !valid_terminal(&terminal) {
             return None;
         }
-        let (provider, session_id) = arguments(pid, |args| {
+        let (provider, session_id, is_bg_spare) = arguments(pid, |args| {
             let provider = interactive(&exe, args)?;
-            Some((provider, super::session_arg(provider, args)))
+            let bg_spare = provider == Provider::Claude && args.contains(&"--bg-spare");
+            Some((provider, super::session_arg(provider, args), bg_spare))
         })??;
         let folder = fs::read_link(base.join("cwd")).ok()?;
         let folder = folder.to_str()?;
@@ -523,20 +614,30 @@ mod linux {
             terminal: Some(terminal.to_str()?.to_owned()),
             ..Agent::default()
         };
-        if provider == Provider::Claude
-            && let Some(dir) = config
-        {
-            claude(&mut agent, started, dir);
+        if provider == Provider::Claude {
+            if let Some(dir) = config {
+                claude(&mut agent, started, dir);
+            }
+            // Unclaimed Claude background spares have no verified session record.
+            if is_bg_spare && agent.session_id.is_none() {
+                return None;
+            }
         }
         (stat(pid) == Some(identity)).then_some(agent)
     }
 
     pub(super) fn ancestor(pid: u32) -> Option<Agent> {
-        // A shared Codex server's parent is just the first terminal that
-        // launched it. A hook behind it must use the unambiguous cwd match.
+        let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")));
+        // A shared Codex/Antigravity server's parent is just the first terminal
+        // that launched it. A hook behind it must bind by session ID or cwd.
         ancestors(pid)
-            .take_while(|at| !app_server(*at) && (*at == pid || !sovra(*at)))
-            .find_map(|at| read_agent(at, None))
+            .take_while(|at| {
+                !app_server(*at) && !antigravity_server(*at) && (*at == pid || !sovra(*at))
+            })
+            .find_map(|at| read_agent(at, claude_dir.as_deref()))
     }
 
     pub(super) fn all(config: Option<&Path>) -> Vec<Agent> {
@@ -575,6 +676,13 @@ mod linux {
         status: Option<String>,
         job_id: Option<String>,
         session_id: Option<String>,
+        name: Option<String>,
+        former_names: Option<Vec<ClaudeFormerName>>,
+    }
+
+    #[derive(Deserialize)]
+    struct ClaudeFormerName {
+        name: String,
     }
 
     // Only live, same-owner records tied to the exact process; an old session
@@ -602,6 +710,17 @@ mod linux {
             Some("waiting" | "needs_input" | "blocked") => Some("Waiting for input".into()),
             _ => None,
         };
+        let clean = |s: &str| {
+            let t = s.trim();
+            !t.is_empty() && !t.starts_with('<')
+        };
+        if agent.title.is_none() {
+            agent.title = session.name.filter(|s| clean(s)).or_else(|| {
+                session
+                    .former_names
+                    .and_then(|list| list.into_iter().rev().map(|n| n.name).find(|s| clean(s)))
+            });
+        }
         agent.claude_job = session.job_id.filter(|id| {
             id.len() == 8
                 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -895,7 +1014,7 @@ mod tests {
             ("codex", vec!["app-server"], None),
             ("codex", vec!["exec", "build"], None),
             ("codex", vec!["mcp-server"], None),
-            ("claude", vec!["--bg-spare"], None),
+            ("claude", vec!["--bg-spare"], Some(Provider::Claude)),
             ("claude", vec!["-p", "hello"], None),
             ("claude", vec!["--bg-pty-host"], None),
             (
@@ -928,12 +1047,12 @@ mod tests {
             ),
             ("agy.not-a-version.old", vec![], None),
             ("opencode.exe", vec![], Some(Provider::OpenCode)),
-            ("agy", vec!["agentview"], None),
+            ("agy", vec!["agentview"], Some(Provider::Antigravity)),
             ("agy", vec!["acp"], None),
             ("gemini", vec!["--acp"], None),
             ("grok", vec!["--single", "hello"], None),
             ("grok", vec!["agent", "leader"], None),
-            ("grok", vec!["dashboard"], None),
+            ("grok", vec!["dashboard"], Some(Provider::Grok)),
             ("opencode", vec!["serve"], None),
             ("opencode", vec![], Some(Provider::OpenCode)),
             ("grok-server", vec![], None),

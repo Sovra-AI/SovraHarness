@@ -568,8 +568,9 @@ pub enum CodeCommand {
         session_id: String,
         base: Option<String>,
     },
-    /// Starts (or shows again) one of the agent's terminals: the person's own shell
-    /// in the project folder. `console` is its number ([`console::FIRST`] for the
+    /// Opens the person's shell in a session's working folder or, with a
+    /// [`console::project_key`] in `session_id`, directly in a project folder.
+    /// `console` is its number ([`console::FIRST`] for the
     /// first; [`console::next_number`] for another). Answers with
     /// [`CodeEvent::Console`], or an error at the limits ([`console::may_open`]).
     ConsoleOpen {
@@ -868,6 +869,9 @@ pub enum CodeCommand {
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
+    /// Number of retained delegations per saved session, available before
+    /// opening the full conversations or reading their recent messages.
+    SubagentCounts(BTreeMap<String, usize>),
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
     TerminalAgents(std::sync::Arc<terminal_agents::Snapshot>),
@@ -1043,7 +1047,7 @@ pub enum CodeEvent {
         session_id: String,
         agent: Option<String>,
     },
-    /// What one of the agent's terminals shows now. A shell that ended by itself
+    /// What a terminal shows now. A shell that ended by itself
     /// sends a last screen with `ended` set; `None` once the terminal is closed,
     /// its agent is archived or Sovra stops.
     Console {
@@ -1313,6 +1317,8 @@ pub struct CodeState {
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: Transcripts,
+    /// Sparse. Provider and session lists never scan transcripts while rendering.
+    pub subagent_counts: BTreeMap<String, usize>,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
     pub git_map: Option<std::sync::Arc<git_map::Report>>,
@@ -1346,7 +1352,7 @@ pub struct CodeState {
     pub redo: std::collections::BTreeSet<String>,
     /// What each session's next request carries.
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
-    /// Each session's terminal, while it is open.
+    /// Open terminals by session, project or sign-in key, then by number.
     pub consoles: BTreeMap<String, BTreeMap<u32, console::ConsoleScreen>>,
     /// Services each session's project suggests.
     pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
@@ -1486,12 +1492,28 @@ impl CodeState {
         self.board.in_project(self.shown_project().as_deref())
     }
 
+    fn count_subagents(&mut self, session_id: &str) {
+        let Some(transcript) = self.transcripts.get(session_id) else {
+            return;
+        };
+        let count = transcript.subagents().count();
+        if count == 0 {
+            self.subagent_counts.remove(session_id);
+        } else {
+            self.subagent_counts.insert(session_id.to_owned(), count);
+        }
+    }
+
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
+            CodeEvent::SubagentCounts(counts) => self.subagent_counts.clone_from(counts),
             CodeEvent::Projects(choice) => self.projects = choice.clone(),
             CodeEvent::GitMap(report) => {
                 if self.git_map.as_ref().is_none_or(|current| current.request <= report.request) {
+                    if let Ok(Some(repo)) = &report.result {
+                        self.board.refresh_checkout_labels(&report.project, repo);
+                    }
                     self.git_map = Some(report.clone());
                 }
             }
@@ -1646,10 +1668,15 @@ impl CodeState {
                 screen,
             } => match screen {
                 Some(screen) => {
-                    self.consoles
+                    let previous = self.consoles
                         .entry(session_id.clone())
                         .or_default()
                         .insert(*console, screen.clone());
+                    // A successful retry dismisses the launch error. Subsequent
+                    // frames arrive in the background and must leave errors alone.
+                    if previous.is_none() {
+                        self.error = None;
+                    }
                 }
                 None => {
                     if let Some(open) = self.consoles.get_mut(session_id) {
@@ -1783,6 +1810,7 @@ impl CodeState {
                 self.tails.insert(session_id.clone(), tail);
                 self.transcripts
                     .insert(session_id.clone(), transcript.clone());
+                self.count_subagents(session_id);
                 self.questions.remove(session_id);
             }
             CodeEvent::Peeked {
@@ -1811,6 +1839,7 @@ impl CodeState {
                     self.tails
                         .insert(session_id.clone(), tail::LiveTail::from_transcript(&merged));
                     self.transcripts.insert(session_id.clone(), merged);
+                    self.count_subagents(session_id);
                 }
                 let tail = self.tail(session_id);
                 tail.restored = true;
@@ -1895,6 +1924,9 @@ impl CodeState {
             CodeEvent::Call { session_id, call } => {
                 self.transcript(session_id).call(call);
                 self.tail(session_id).call(call);
+                if call.kind == CallKind::Subagent {
+                    self.count_subagents(session_id);
+                }
             }
             CodeEvent::Todos { session_id, items } => {
                 self.transcript(session_id).todos.clone_from(items);
@@ -1908,6 +1940,10 @@ impl CodeState {
                 self.questions.remove(session_id);
                 self.transcript(session_id).end(error.as_deref(), *undoable);
                 self.tail(session_id).ended(error.as_deref());
+                // An old subagent can fall out of the bounded transcript.
+                if self.subagent_counts.contains_key(session_id) {
+                    self.count_subagents(session_id);
+                }
             }
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
             CodeEvent::Notice { session_id, text } => {

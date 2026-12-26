@@ -473,6 +473,34 @@ fn step(id: &str, state: CallState, summary: &str) -> CodeEvent {
 }
 
 #[test]
+fn a_subagent_is_counted_once_when_running_saved_and_previewed() {
+    let mut live = desk();
+    live.apply(&started("a"));
+    for progress in [CallState::Running, CallState::Done] {
+        let mut event = step("a", progress, "Check shortcuts");
+        if let CodeEvent::Call { call, .. } = &mut event {
+            call.kind = crate::code::CallKind::Subagent;
+        }
+        live.apply(&event);
+        assert_eq!(live.subagent_counts["a"], 1);
+    }
+
+    // Older session books have no saved count. A preview should populate it.
+    let mut reopened = desk();
+    reopened.apply(&CodeEvent::Peeked {
+        session_id: "a".into(),
+        transcript: Some(live.transcripts["a"].clone()),
+        error: None,
+    });
+    assert_eq!(reopened.subagent_counts["a"], 1);
+    reopened.apply(&CodeEvent::ConversationRestored {
+        session_id: "a".into(),
+        transcript: CodeTranscript::default(),
+    });
+    assert!(!reopened.subagent_counts.contains_key("a"));
+}
+
+#[test]
 fn an_entry_reads_as_plain_words_with_its_state() {
     let mut state = desk();
     state.apply(&started("a"));

@@ -164,7 +164,7 @@ impl Skill {
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
             "code-agent" => ("Let the careful reviewer my project describes do the work on my garden club website.".into(), "/code-agent".into()),
             "project-git" => ("Show me who is working on each branch and help me review a merge.".into(), "/project-git".into()),
-            "coding-sessions" => ("Show me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.".into(), "/coding-sessions".into()),
+            "coding-sessions" => ("Show my coding sessions by provider so I can check the subagents working on the garden club site and answer requests.".into(), "/coding-sessions".into()),
             "code-terminal" => ("Open a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.".into(), "/code-terminal".into()),
             "new-session" => ("Have another helper make my garden club website easier to read on phones while the first one adds the photo page.".into(), "/new-session Make my garden club website easier to read on phones.".into()),
             "tell-sessions" => ("Tell all the helpers working on my garden club website that the opening times moved to their own page, so none of them changes the old one.".into(), "/tell-sessions The opening times moved to their own page. Please don't change the old one.".into()),
@@ -685,14 +685,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "project-git",
             "Review and merge project branches",
-            "See the branches, worktrees and helpers in your project. Check what will change, give a helper instructions, merge finished work or pull updates. You decide when to apply changes.",
+            "See which sessions use each branch or folder. Explore recent commits and changed files. Review a merge or pull updates, with a chance to check the destination before anything changes.",
             SkillAction::CodeGit,
             &["code-git"],
         ),
         action(
             "coding-sessions",
             "See all your coding sessions",
-            "Open your coding sessions, see which helpers are working together, read recent messages and reply where supported. Switch projects or review a request from the bell.",
+            "Choose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Search across providers or follow a request from the bell.",
             SkillAction::CodeAgents,
             &[
                 "all-sessions",
@@ -705,7 +705,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code-terminal",
             "Open a terminal in your project",
-            "Open Code's Terminal: your own command line, already in the project folder of the session you have open. Run the tests, start the website on your computer or look at a log without leaving Sovra. It shows colours, keeps earlier output to scroll back through, and a session can have up to four.",
+            "Open your computer’s terminal in a project folder or a session’s own copy. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.",
             SkillAction::CodeTerminal,
             &["project-terminal", "code-shell"],
         ),

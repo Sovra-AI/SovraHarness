@@ -4574,7 +4574,7 @@
     },
     {
       "target": "3c37d3931f924001",
-      "label": "Review and merge project branches\nSee the branches, worktrees and helpers in your project. Check what will change, give a helper instructions, merge finished work or pull updates. You decide when to apply changes.\nShow me who is working on each branch and help me review a merge.",
+      "label": "Review and merge project branches\nSee which sessions use each branch or folder. Explore recent commits and changed files. Review a merge or pull updates, with a chance to check the destination before anything changes.\nShow me who is working on each branch and help me review a merge.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4718,7 +4718,7 @@
     },
     {
       "target": "51ff85219b1b9089",
-      "label": "See all your coding sessions\nOpen your coding sessions, see which helpers are working together, read recent messages and reply where supported. Switch projects or review a request from the bell.\nShow me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.",
+      "label": "See all your coding sessions\nChoose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Search across providers or follow a request from the bell.\nShow my coding sessions by provider so I can check the subagents working on the garden club site and answer requests.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4730,7 +4730,7 @@
     },
     {
       "target": "2b047da6b5844346",
-      "label": "Type commands in your project yourself\nOpen Code's Terminal: your own command line, already in the project folder of the session you have open. Run the tests, start the website on your computer or look at a log without leaving Sovra. It shows colours, keeps earlier output to scroll back through, and a session can have up to four.\nOpen a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.",
+      "label": "Type commands in your project yourself\nOpen your computer’s terminal in a project folder or a session’s own copy. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.\nOpen a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4757,7 +4757,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 10532.0,
+        "y": 10553.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -4767,7 +4767,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 10616.0,
+        "y": 10553.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -8760,5 +8760,5 @@
   ],
   "code_session": null,
   "revision": "d0d2a7be81e867f8",
-  "view": "5d693746a503451f"
+  "view": "ad3de6e2ccfccc7c"
 }

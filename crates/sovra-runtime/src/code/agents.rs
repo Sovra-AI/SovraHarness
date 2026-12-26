@@ -856,7 +856,7 @@ const PROJECT_BUSY: &str =
 const SAVE_FAILED: &str = "Sovra could not save those changes, so nothing was saved. The files themselves are as they were.";
 
 /// Files looked up per copy when Sovra starts; a card keeps no more.
-const MAX_COPY_FILES: usize = 200;
+pub(super) const MAX_COPY_FILES: usize = 200;
 
 /// Why a copy is not made now: the person must be asked, or it cannot be.
 #[derive(Debug)]

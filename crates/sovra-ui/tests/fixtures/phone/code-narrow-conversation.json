@@ -114,25 +114,13 @@
       }
     },
     {
-      "target": "dcc0d2322c18dcc2",
-      "label": "New project",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 196.0,
-        "y": 42.0,
-        "width": 149.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "3cf9b934a7c0c832",
       "label": "Sessions: 1 finished",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 353.0,
+        "x": 196.0,
         "y": 42.0,
         "width": 124.0,
         "height": 36.0
@@ -145,9 +133,47 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 485.0,
+        "x": 328.0,
         "y": 42.0,
         "width": 82.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f58b8aecce3fba91",
+      "label": "Terminal",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 418.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "13fb4e7af1079a07",
+      "label": "New session",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 458.0,
+        "y": 42.0,
+        "width": 149.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "de4cd705474654b3",
+      "label": "Files",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 615.0,
+        "y": 42.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
@@ -164,37 +190,12 @@
       }
     },
     {
-      "target": "13fb4e7af1079a07",
-      "label": "New session",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 64.0,
-        "y": 86.0,
-        "width": 149.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "de4cd705474654b3",
-      "label": "Files",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 221.0,
-        "y": 86.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "19e5867729d50d5b",
       "label": "Project garden-site. Copy its folder path",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 261.0,
+        "x": 64.0,
         "y": 86.0,
         "width": 125.0,
         "height": 36.0
@@ -202,7 +203,7 @@
     },
     {
       "target": "4bcf19cabf970361",
-      "label": "Terminal: your own shell in the project folder",
+      "label": "Session terminal",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -691,7 +692,7 @@
       }
     },
     {
-      "target": "68139fe3b5e4dc67",
+      "target": "4082a1d0ed6c14fc",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -703,7 +704,7 @@
       }
     },
     {
-      "target": "80e6190633403ebd",
+      "target": "9351374b2abfdc73",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -967,6 +968,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "8c9036b06457e165",
-  "view": "610e4d51b2eb9225"
+  "revision": "94d36056aee27871",
+  "view": "90be1e994cfda07d"
 }

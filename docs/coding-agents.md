@@ -49,8 +49,8 @@ Already running a helper in a terminal? [Find it in your project](#agents-in-oth
    so a second press of Enter after **Start** saves nothing.
 3. **Sessions** (⌘⇧A or Ctrl+Shift+A) shows the current project's sessions.
    In Code, type `/coding-sessions`. In Chat, send `/coding-sessions` and
-   choose **Open Sessions**. Look for the task you want, then choose its row to
-   see the details or review a request. [Helpers started elsewhere](#agents-in-other-terminals)
+   choose **Open Sessions**. Choose the provider and open the main session
+   to see its subagents. Use **Needs you** to go straight to requests. [Helpers started elsewhere](#agents-in-other-terminals)
    appear alongside sessions you started in Sovra.
 4. **Notifications.** For agents started in Sovra, the bell, the computer and a
    connected phone say when one needs your OK, has a question, finished or got stuck.
@@ -353,16 +353,30 @@ folders or choose **All projects** to see sessions from every folder.
 Choose **Git** in Code or type `/project-git` in Chat. If **All projects** is
 selected, pick a project. The view follows your selection in **Projects**.
 
-- **Worktrees** shows each checked-out copy with its folder, branch and
-  related sessions. Open a session to continue the conversation.
-- **Other branches** shows local branches without a worktree. Search by
-  branch or folder, then expand a row for the latest commit and tracking
-  details. Copy a branch name or folder path from the row.
+- **Branches** starts with the current folder. Each worktree is a separate
+  folder. Expand one to see the branch, last commit, open Sovra sessions
+  and live external sessions using it. Older external conversations are
+  under **Sessions → Saved** because a folder can change branches.
+  Open a session to continue the conversation. **Changed files** shows up to
+  100 paths, with changes already staged for a commit marked separately.
+  A changed submodule appears as one folder, even when your usual Git
+  settings hide it. A folder Sovra has not checked has an unknown status.
+- **Other local branches** lists branches without a worktree. Search by
+  branch, folder, session or commit. A row can also copy the branch name or
+  folder path. Outgoing commits are local. Incoming ones are on the tracked
+  branch as of the last fetch.
+- **History** draws the recent commits on the current branch. Lines trace
+  how the work came together. Open a commit to see the author, date and
+  previous commits. **Copy ID** copies the full commit identifier. When
+  branches point to it, **See branches** finds them in the branch list.
+  Browsing history leaves your files and current branch alone.
 - **Refresh** reads the local repository again. It leaves files and branches
   alone and does not contact a remote. Tracking information reflects the
   last fetch. Change details are available for folders open in Sovra.
-- **Pull updates…** shows which remote branch feeds the current branch.
-  Confirm to download its updates. Sovra uses a
+- **Review pull** shows which remote branch feeds the current branch.
+  If the last local record of that branch is missing, you can still review
+  the pull. For a branch tracking another local branch, use **Review merge**
+  to bring in its work. Only **Pull updates** contacts the remote. Sovra uses a
   [fast-forward only](https://git-scm.com/docs/git-pull) update. If both sides
   have new work, the remote tracking information may change, but your branch
   stays where it is. Review the two histories in Git before continuing.
@@ -370,8 +384,9 @@ selected, pick a project. The view follows your selection in **Projects**.
 To bring a finished feature into the project, commit the work you want to
 include in the feature folder. Open the project folder that should receive it.
 
-1. Choose **Review merge** on a worktree or another branch. Check the arrow
-   points to the branch you want to update. Review the commit count and files.
+1. Choose **Review merge** on a worktree or another branch. Check **From**
+   and **Into current branch**. Review the commit count and files. On desktop,
+   the review also shows up to five recent incoming commit titles when available.
    The [preview](https://git-scm.com/docs/git-merge-tree) leaves the working
    files untouched.
 2. Optionally enter instructions, such as “Run the tests and check sign-in”.
@@ -410,20 +425,40 @@ Sovra's data folder.
 
 ## The Sessions page
 
-**Code → Sessions** starts with an overview of your selected project.
-Choose **All projects** to see sessions across the folders on your list.
-Search by task, helper, folder or branch. **Needs you** brings up requests
-and reported waits. **Live** narrows the list to open external sessions and
-active Sovra tasks. **Saved** finds previous work. **All** clears the status
-filter. **Show more** reveals the next group of results.
+**Code → Sessions** groups the selected project's sessions by the tool
+or connection running them. A Claude model used through OpenRouter appears
+under **OpenRouter**. The **Claude Code** tool has its own group.
+Archived Sovra sessions without a recorded connection appear under **Sovra**.
 
-Choose a session to read the conversation. In a session with several agents,
-open **Agents** to see the team. **Agents (3)** means three agents belong
-to this session. Select one to see its activity. **Open main session**
-takes you back to the conversation that assigned the work. Helpers with
-no verified parent are grouped separately by provider and project.
+1. Choose a provider. Each row tells you how many sessions and subagents
+   it has and which need attention. With just one provider you already see
+   its sessions. **View all sessions** brings the providers together.
+2. Open a main session. For an external tool the main conversation and its
+   subagents appear together. A further indent means a helper delegated
+   part of its task. Choose a subagent to see its activity and any requests.
+   **Open main session** returns to the conversation that assigned the work.
+   Helpers with no verified parent stay separate by provider and project.
+3. For tasks delegated inside Sovra, open the subagent list below the
+   conversation to see each task and its report. Send messages and answer
+   requests in the main conversation. Older saved tasks without delegation
+   information remain visible as ordinary tool calls.
+
+Choose **All projects** to see work across folders. From the provider
+list, search by task, helper, folder or branch across providers. Within a
+provider those filters apply to that provider. **Needs you** takes you to
+requests and reported waits, including those from subagents. **Live** finds
+open external sessions and active Sovra tasks. **Saved** finds previous work.
+**All** clears the status filter. **Show more** reveals more results.
+**Back to sessions** keeps your place. **Providers** or the **Sessions** tab
+returns to the provider list and clears the filters.
+
 A running program can be idle. Activity and titles can be missing or out of
 date. Check the project and action before deciding.
+
+The navigation follows [VS Code’s session filters](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)
+and [W3C’s disclosure guidance](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/).
+The [commit graph](https://code.visualstudio.com/docs/sourcecontrol/history)
+keeps commit details one click away.
 
 Choose **Live panes** for side-by-side controls for helpers started in Sovra.
 **Overview** returns to the list. The following controls apply to those panes.
@@ -601,10 +636,10 @@ and conversation alone. **Git** links open helpers to their worktrees.
 
 | Helper | What Sovra can show when available |
 | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/agent-view) | Session names, recent tool activity and the state of a matching process |
-| [Codex](https://developers.openai.com/codex/app-server) | Named threads, work in progress and recent steps |
-| [Grok](https://docs.grok.com/build/features/sessions) | Multiple sessions in one process, generated titles and activity |
-| [Google Antigravity](https://antigravity.google/docs/cli/agent-view/) | Local conversations and the state of a matching CLI session |
+| [Claude Code](https://code.claude.com/docs/en/agent-view) | Session names, job state (including blocked or rate-limited jobs), active worktree subagents, recent tool activity, and matching terminal and background `claude agents` workers |
+| [Codex](https://developers.openai.com/codex/app-server) | Named threads (including `resume` links), long-running work in progress, helper names, and recent steps |
+| [Grok](https://docs.grok.com/build/features/sessions) | Multiple sessions in one process, Agent Dashboard and generated titles, `subagents/*/meta.json` links, and tool-call activity |
+| [Google Antigravity](https://antigravity.google/docs/cli/agent-view/) | Local conversations (excluding archived ones), live state including `not_fully_idle` and waiting steps from the CLI and its server daemons, and subagent grouping |
 | [OpenCode](https://opencode.ai/docs/build/api) | Local session titles and file change totals, with a live match when a session ID is available |
 | [Gemini CLI](https://geminicli.com/docs/cli/session-management/) | Available project session metadata |
 
@@ -619,11 +654,13 @@ resumes a conversation.
 **Read and reply**
 
 Opening an external session shows up to 40 recent public messages and
-activity entries when available. The provider may not have saved every
-turn. Check **Agents** for individual helpers. Searching for a helper by
-its unique title opens that helper when you select the result. Use **Back to sessions**
-to return to the list. Follow a notification from the bell to open the
-session that needs you.
+activity entries formatted as Markdown when available, with the reply box or
+status note pinned at the bottom. Raw internal tag titles such as
+`<task-notification>` or `<monitor-event>` are ignored. The provider may not
+have saved every turn. Check **Subagents** for individual helpers. Searching
+for a helper by its unique title opens that helper when you select the result.
+Use **Back to sessions** to return to the list. Follow a notification from the
+bell to open the session that needs you.
 
 - For work started here, use the usual message box.
 - For a recognized Codex thread, **Queue message** uses the installed

@@ -161,7 +161,9 @@ pub fn headline(call: &CodeCall, place: &str) -> String {
             };
             format!("{lead} in {place}: {}", shortened(command))
         }
-        CallKind::Look | CallKind::Service | CallKind::Todos => first_line(summary).to_owned(),
+        CallKind::Look | CallKind::Subagent | CallKind::Service | CallKind::Todos => {
+            first_line(summary).to_owned()
+        }
     }
 }
 

@@ -2002,6 +2002,73 @@ fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn empty_state_open_folder_asks_before_creating_a_missing_folder(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        design::set_interface_scale(InterfaceScale::from_percent(100), cx);
+    });
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+        window.click("code-folder-path", cx);
+        window.input("~/Projects/new-pulseboard", cx);
+        reveal(window, "code-workspace-scroll", "code-start-here", cx);
+        window.click("code-start-here", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(matches!(
+        take(&commands),
+        CodeCommand::OpenTyped { folder } if folder == "~/Projects/new-pulseboard"
+    ));
+    deliver(
+        &events,
+        CodeEvent::FolderMissing {
+            folder: "/home/me/Projects/new-pulseboard".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-folder-missing", cx);
+        reveal(window, "code-workspace-scroll", "code-folder-create", cx);
+        assert_eq!(
+            window.find("code-folder-missing-path").label(),
+            Some("/home/me/Projects/new-pulseboard")
+        );
+        assert_eq!(
+            window.find("code-folder-create").label(),
+            Some("Create the folder")
+        );
+        window.click("code-folder-create", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(matches!(
+        take(&commands),
+        CodeCommand::Open { folder } if folder == "/home/me/Projects/new-pulseboard"
+    ));
+}
+
+#[gpui_kit::test]
 fn modes_switch_from_the_composer_and_projects_leave_the_list(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();
@@ -3048,6 +3115,7 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
                 console: sovra_core::code::console::FIRST,
                 session_id: "long".into(),
                 screen: Some(sovra_core::code::console::ConsoleScreen {
+                    shell: String::new(),
                     styles: vec![Vec::new(); rows.len()],
                     history: 0,
                     scrolled: 0,

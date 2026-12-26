@@ -2175,7 +2175,7 @@ fn by_shortcut(shortcut: &str, cx: &mut TestAppContext) {
             "{shortcut} shows the Sessions page"
         );
         assert!(
-            window.try_find("code-overview-row-one").is_some(),
+            window.try_find("code-provider-Claude Code").is_some(),
             "{shortcut} opens the session overview"
         );
         window.click("code-show-panes", cx);
@@ -2224,7 +2224,7 @@ fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestA
         }
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
         assert!(window.try_find("code-agents-title").is_some());
-        assert!(window.try_find("code-overview-row-three").is_some());
+        assert!(window.try_find("code-provider-Grok").is_some());
         window.click("code-show-panes", cx);
         window.render_frame(cx);
         assert!(window.try_find(pane("three")).is_some());
@@ -2747,6 +2747,7 @@ fn shell_screen() -> sovra_core::code::console::ConsoleScreen {
     let mut rows = vec![String::new(); rows_shown];
     rows[0] = "garden $ ".into();
     sovra_core::code::console::ConsoleScreen {
+        shell: String::new(),
         rows,
         styles: vec![Vec::new(); rows_shown],
         history: 0,
