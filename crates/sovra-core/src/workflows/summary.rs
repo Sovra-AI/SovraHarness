@@ -678,6 +678,8 @@ pub(super) struct Writer<'a> {
     zone: &'a LocalZone,
     numbers: BTreeMap<StepId, String>,
     steps: BTreeMap<&'a StepId, &'a Step>,
+    /// The most one run may take.
+    run_time_ms: u64,
 }
 
 impl<'a> Writer<'a> {
@@ -695,6 +697,7 @@ impl<'a> Writer<'a> {
             zone,
             numbers: definition.numbers(),
             steps,
+            run_time_ms: definition.limits.run_time_ms,
         }
     }
 
@@ -710,6 +713,10 @@ impl<'a> Writer<'a> {
             Step::If(step) => self.if_words(step),
             Step::Wait(step) => match step.wait {
                 WaitFor::Duration { ms } => format!("Wait {}.", span_words(ms)),
+                // It has as long as the run has, which its limits say.
+                WaitFor::Until { at, at_most_ms } if at_most_ms == self.run_time_ms => {
+                    format!("Wait until {}.", moment_words(at, self.zone))
+                }
                 WaitFor::Until { at, at_most_ms } => format!(
                     "Wait until {}, and no longer than {}.",
                     moment_words(at, self.zone),
@@ -1528,6 +1535,12 @@ It will ask:
         assert_eq!(
             lines[1].text,
             "Wait until 25 December 2026 at 13:00, and no longer than 2 days."
+        );
+        // One that may take as long as the run has no limit to speak of.
+        definition.limits.run_time_ms = 172_800_000;
+        assert_eq!(
+            sentences(&definition, &catalogue(), &zone)[1].text,
+            "Wait until 25 December 2026 at 13:00."
         );
     }
 

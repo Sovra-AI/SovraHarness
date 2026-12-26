@@ -828,10 +828,13 @@ impl<'a> Checker<'a> {
             );
         }
         // A wait for a length of time always takes that long. A wait until a
-        // moment and a question may take anything up to their limit.
+        // moment and a question may take anything up to their limit. One until
+        // a moment that has no shorter limit than the run says nothing about
+        // the others: the day decides (`dates.rs`).
         let waited = span(steps, 0, &|step| match step {
             Step::Wait(wait) => match wait.wait {
                 WaitFor::Duration { ms } => (ms, ms),
+                WaitFor::Until { at_most_ms, .. } if at_most_ms == limits.run_time_ms => (0, 0),
                 WaitFor::Until { at_most_ms, .. } => (0, at_most_ms),
             },
             Step::AskMeFirst(ask) => (0, longest_answer_ms(ask)),
@@ -2039,7 +2042,7 @@ mod tests {
     use crate::Timestamp;
     use crate::connection_catalogue::CatalogueKind;
     use crate::workflows::definition::{
-        ConnectionKind, FieldKind, FormField, Number, Value, WorkflowId,
+        ConnectionKind, FieldKind, FormField, Limits, Number, Value, WorkflowId,
     };
     use crate::workflows::start_time::{ClockTime, StartTime};
     use crate::workflows::testing::{
@@ -3308,6 +3311,23 @@ mod tests {
             then: vec![renamed(only_step("notify.show"), "thanks")],
             otherwise: Vec::new(),
         }));
+        assert_eq!(messages(&definition), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_new_question_and_a_new_wait_until_a_date_warn_about_nothing() {
+        let mut definition = asked_first("notify.show");
+        definition.limits = Limits::starter();
+        definition.steps.insert(
+            0,
+            Step::Wait(WaitStep {
+                id: StepId::from("pause"),
+                wait: WaitFor::Until {
+                    at: Timestamp(1_798_189_200_000),
+                    at_most_ms: definition.limits.run_time_ms,
+                },
+            }),
+        );
         assert_eq!(messages(&definition), [] as [&str; 0]);
     }
 
