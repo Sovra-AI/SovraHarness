@@ -113,7 +113,7 @@ fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
 
 /// Enter that stays down a little long: it comes again and again, and is let go once.
 fn hold_enter(desk: &Desk, cx: &mut TestAppContext) {
-    let keystroke = Keystroke::parse("enter").unwrap();
+    let keystroke = Keystroke::parse("enter").expect("a key there is");
     for _ in 0..4 {
         let pressed = PlatformInput::KeyDown(KeyDownEvent {
             keystroke: keystroke.clone(),
