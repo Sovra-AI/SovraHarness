@@ -51,6 +51,12 @@ impl IndexRuntime {
         repository: Option<sovra_providers::ModelRepository>,
         built_in: Option<sovra_core::BuiltInSearchHelper>,
     ) -> Self {
+        let controls = Arc::new(Mutex::new(Controls::default()));
+        // Told whenever a folder's saved content may have changed, so the
+        // background workers can rest in between instead of asking on a timer.
+        // Each has its own, because one notice wakes one worker.
+        let content = Arc::new(Notify::new());
+        let passages = Arc::new(Notify::new());
         let semantic = store
             .as_ref()
             .filter(|s| s.semantic().is_some())
@@ -61,12 +67,12 @@ impl IndexRuntime {
                     built_in,
                     events.clone(),
                     handle,
+                    discovery::Wake {
+                        content: Arc::clone(&passages),
+                        controls: controls.clone(),
+                    },
                 )
             });
-        let controls = Arc::new(Mutex::new(Controls::default()));
-        // Told whenever a folder's saved content may have changed, so the
-        // analysis worker can rest in between instead of asking on a timer.
-        let content = Arc::new(Notify::new());
         let discovery = store.as_ref().filter(|s| s.automatic().is_some()).map(|s| {
             discovery::start(
                 s.clone(),
@@ -98,6 +104,7 @@ impl IndexRuntime {
                 let Some(store) = store else {
                     return;
                 };
+                let content = [content, passages];
                 run_actor(store, receiver, events, controls, wake, stopped, content).await;
             }
         });
@@ -415,7 +422,7 @@ async fn run_actor(
     controls: SharedControls,
     wake: Arc<Notify>,
     stopped: Arc<AtomicBool>,
-    content: Arc<Notify>,
+    content: [Arc<Notify>; 2],
 ) {
     let mut monitors = monitor::Monitors::new(events.clone());
     let initial = store.clone();
@@ -538,7 +545,9 @@ async fn run_actor(
         let work_handle = tokio::runtime::Handle::current();
         // Before, so analysis keeps pace with a long scan; after, so it sees
         // the finished result.
-        content.notify_one();
+        for worker in &content {
+            worker.notify_one();
+        }
         let result = tokio::task::spawn_blocking(move || {
             mutate(
                 &work_store,
@@ -550,7 +559,9 @@ async fn run_actor(
             )
         })
         .await;
-        content.notify_one();
+        for worker in &content {
+            worker.notify_one();
+        }
         if let Some(path) = requested {
             // A removed or inaccessible folder can fail before there is an
             // IndexedRoot. Don't leave a stale “Scanned” badge in the project.

@@ -259,13 +259,14 @@ fn read_and_prepare(
         path,
         metadata: before,
     } = job;
-    let source_limit = context.budget.source_bytes();
     let Some(mut reservation) = shared.reserve(before.len()) else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
     let mut buffer = vec![0_u8; 64 * 1024];
-    let mut reader = file.by_ref().take(source_limit + 1);
+    // One byte more than the size shows whether that size is true. The size was checked
+    // against the folder's document budget before the file was sent here.
+    let mut reader = file.by_ref().take(before.len() + 1);
     loop {
         if shared.stopped() {
             return Ok(None);
@@ -278,15 +279,11 @@ fn read_and_prepare(
         bytes.extend_from_slice(&buffer[..count]);
         shared.bytes_read.fetch_add(count as u64, Relaxed);
     }
-    let after = file.metadata().map_err(|e| io_error(&e))?;
-    if bytes.len() as u64 > source_limit
-        || before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-    {
-        return Err(IndexError(
-            "The file changed while being read. Refresh the folder to retry.".into(),
-        ));
-    }
+    super::whole(
+        bytes.len(),
+        &before,
+        &file.metadata().map_err(|e| io_error(&e))?,
+    )?;
     let content_hash = digest(&bytes);
     let physical = identity(&before);
     // A reader-side lookup failure (busy database, checkpoint) only costs an extraction;
@@ -488,5 +485,41 @@ mod tests {
         );
         drop((first, second));
         assert_eq!(*shared.budget.lock().expect("lock"), 100);
+    }
+
+    /// The kernel's version line: harmless, and made up when it is opened, so its size
+    /// is stated as zero.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_size_is_not_true_is_refused_after_one_byte() {
+        let dir = cap_std::fs::Dir::open_ambient_dir("/proc", cap_std::ambient_authority())
+            .expect("the kernel's folder");
+        let file = dir.open("version").expect("a kernel file");
+        let metadata = file.metadata().expect("its metadata");
+        assert_eq!(metadata.len(), 0);
+        let observer = Observer;
+        let shared = Shared::new(&observer, ByteBudget::new(100));
+        let context = ReadContext {
+            root_id: "root".into(),
+            root_path: "/nowhere".into(),
+            generation: 1,
+            budget: DocumentBudget::default(),
+            database: "/nowhere".into(),
+            has_previous_files: false,
+        };
+        let root = crate::index::tests::plain_root("root", "/nowhere");
+        let live = super::super::activity::Live::new(&observer, &root, 1);
+        let work = live.working(1, super::super::ScanPhase::Reading, Some("version"));
+        let job = Job {
+            file,
+            name: "version".into(),
+            path: "version".into(),
+            metadata,
+        };
+        let Err(refused) = read_and_prepare(&context, &shared, None, job, &work) else {
+            panic!("a made-up file must not be read");
+        };
+        assert!(refused.0.contains("its size states"), "{refused}");
+        assert_eq!(shared.bytes_read.load(Relaxed), 1);
     }
 }

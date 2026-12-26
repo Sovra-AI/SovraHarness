@@ -9,12 +9,15 @@ mod graph;
 mod history;
 mod map;
 mod matching;
+mod mounts;
 mod report;
 mod scan;
 mod semantic;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod tidy;
+mod unwanted;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -52,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 21;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -64,7 +67,10 @@ const LANGUAGE_FILL_BUDGET: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub struct LocalFileIndex {
     directory: PathBuf,
+    /// Held by a scan from its beginning to its end, and by other long changes.
     writes: Mutex<()>,
+    /// How far the preparation of search by meaning has come.
+    meaning: semantic::Progress,
 }
 
 impl LocalFileIndex {
@@ -72,6 +78,7 @@ impl LocalFileIndex {
         Self {
             directory,
             writes: Mutex::new(()),
+            meaning: semantic::Progress::default(),
         }
     }
 
@@ -168,91 +175,75 @@ impl LocalFileIndex {
                     "This file index was upgraded by a newer Sovra version.".into(),
                 ));
             }
-            if current == 0 {
-                tx.execute_batch(include_str!("schema.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 2 {
-                tx.execute_batch(include_str!("catalogue_v2.sql"))
-                    .map_err(|e| db_error(&e))?;
-                let mut statement = tx
-                    .prepare("SELECT id,path FROM index_files")
-                    .map_err(|e| db_error(&e))?;
-                let rows = statement
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                    .map_err(|e| db_error(&e))?;
-                for row in rows {
-                    let (id, path) = row.map_err(|e| db_error(&e))?;
-                    let (name, directory, extension) = catalogue::path_parts(&path);
-                    tx.execute(
-                        "UPDATE index_files SET filename=?2,directory=?3,extension=?4 WHERE id=?1",
-                        params![id, name, directory, extension],
-                    )
-                    .map_err(|e| db_error(&e))?;
-                }
-            }
-            if current < 3 {
-                tx.execute_batch("CREATE INDEX IF NOT EXISTS file_catalogue_version ON index_files(current_version) WHERE available=1; PRAGMA user_version=3;").map_err(|e| db_error(&e))?;
-            }
-            if current < 4 {
-                history::migrate(&tx)?;
-            }
-            if current < 5 {
-                tx.execute_batch(include_str!("history_indexes_v5.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 6 {
-                tx.execute_batch(include_str!("semantic_v6.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 7 {
-                tx.execute_batch(include_str!("knowledge_v7.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 8 {
-                tx.execute_batch(include_str!("summary_v8.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 9 {
-                tx.execute_batch(include_str!("report_v9.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 10 {
-                tx.execute_batch(include_str!("partial_v10.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 11 {
-                tx.execute_batch(include_str!("knowledge_v11.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 12 {
-                tx.execute_batch(include_str!("word_forms_v12.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 13 {
-                tx.execute_batch(include_str!("answers_v13.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 14 {
-                tx.execute_batch(include_str!("mask_v14.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 15 {
-                tx.execute_batch("CREATE INDEX IF NOT EXISTS knowledge_property_id ON index_knowledge_relations(json_extract(kind,'$.property.id')); PRAGMA user_version=15;")
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 16 {
-                tx.execute_batch(include_str!("automatic_v16.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
-            if current < 17 {
-                tx.execute_batch(include_str!("semantic_v17.sql"))
-                    .map_err(|e| db_error(&e))?;
-            }
+            migrate(&tx, current, SCHEMA_VERSION)?;
             tx.commit().map_err(|e| db_error(&e))?;
         }
         Ok(db)
     }
+}
+
+/// Brings a database from the version it was saved with up to `target`, one step at a
+/// time. A step must stay quick on an index of any size: anything that has to visit
+/// many rows belongs in the background, in small parts, as [`unwanted`] does.
+fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError> {
+    for step in current + 1..=target {
+        let sql = match step {
+            1 => include_str!("schema.sql"),
+            2 => include_str!("catalogue_v2.sql"),
+            3 => {
+                "CREATE INDEX IF NOT EXISTS file_catalogue_version ON index_files(current_version) WHERE available=1; PRAGMA user_version=3;"
+            }
+            // Creates its tables itself, then imports what was indexed before them.
+            4 => "",
+            5 => include_str!("history_indexes_v5.sql"),
+            6 => include_str!("semantic_v6.sql"),
+            7 => include_str!("knowledge_v7.sql"),
+            8 => include_str!("summary_v8.sql"),
+            9 => include_str!("report_v9.sql"),
+            10 => include_str!("partial_v10.sql"),
+            11 => include_str!("knowledge_v11.sql"),
+            12 => include_str!("word_forms_v12.sql"),
+            13 => include_str!("answers_v13.sql"),
+            14 => include_str!("mask_v14.sql"),
+            15 => {
+                "CREATE INDEX IF NOT EXISTS knowledge_property_id ON index_knowledge_relations(json_extract(kind,'$.property.id')); PRAGMA user_version=15;"
+            }
+            16 => include_str!("automatic_v16.sql"),
+            17 => include_str!("semantic_v17.sql"),
+            18 => include_str!("unwanted_v18.sql"),
+            19 => include_str!("tidy_v19.sql"),
+            20 => include_str!("tidy_v20.sql"),
+            21 => include_str!("semantic_v21.sql"),
+            _ => unreachable!("every version up to the current one has a step"),
+        };
+        tx.execute_batch(sql).map_err(|e| db_error(&e))?;
+        match step {
+            2 => name_catalogued_files(tx)?,
+            4 => history::migrate(tx)?,
+            18 => unwanted::find_kernel_files(tx)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn name_catalogued_files(tx: &Connection) -> Result<(), IndexError> {
+    let mut statement = tx
+        .prepare("SELECT id,path FROM index_files")
+        .map_err(|e| db_error(&e))?;
+    let rows = statement
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| db_error(&e))?;
+    for row in rows {
+        let (id, path) = row.map_err(|e| db_error(&e))?;
+        let (name, directory, extension) = catalogue::path_parts(&path);
+        tx.execute(
+            "UPDATE index_files SET filename=?2,directory=?3,extension=?4 WHERE id=?1",
+            params![id, name, directory, extension],
+        )
+        .map_err(|e| db_error(&e))?;
+    }
+    Ok(())
 }
 
 impl FileIndex for LocalFileIndex {
@@ -382,6 +373,9 @@ impl FileIndex for LocalFileIndex {
             .ok_or_else(|| IndexError("Choose a folder with a Unicode path.".into()))?;
         let dir =
             Dir::open_ambient_dir(&path, cap_std::ambient_authority()).map_err(|e| io_error(&e))?;
+        if mounts::is_kernel(&dir) {
+            return Err(IndexError(mounts::REFUSED.into()));
+        }
         let identity = scan::identity(&dir.dir_metadata().map_err(|e| io_error(&e))?);
         let db = self.connect()?;
         if let Some(details) = db
@@ -454,10 +448,10 @@ impl FileIndex for LocalFileIndex {
                     &[report::PendingNotice {
                         kind: sovra_core::file_index::NoticeKind::Failed,
                         path: ".".into(),
-                        message: error.to_string(),
+                        message: Some(error.to_string()),
                     }],
                 )?;
-                scan::issue(&mut root, error.to_string());
+                scan::issue(&mut root, &error.to_string());
             }
         }
         let tx = db.transaction().map_err(|e| db_error(&e))?;
@@ -584,6 +578,17 @@ impl FileIndex for LocalFileIndex {
         } else {
             Vec::new()
         };
+        // Hidden with the folder at once, and deleted in the background.
+        let claims: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM index_knowledge_evidence WHERE root_id=?1)",
+                [root_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| db_error(&error))?;
+        if claims {
+            tidy::recheck_claims(&tx)?;
+        }
         tx.execute("DELETE FROM index_files WHERE root_id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
         tx.execute("DELETE FROM index_chunks WHERE NOT EXISTS (SELECT 1 FROM index_version_chunks vc WHERE vc.chunk_id=index_chunks.id)", []).map_err(|error| db_error(&error))?;

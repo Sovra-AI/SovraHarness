@@ -28,7 +28,7 @@ use sovra_core::file_index::{
     ScanObserver,
 };
 
-use super::{db_error, digest, io_error, now, save_root, writing};
+use super::{db_error, digest, io_error, mounts, now, save_root, unwanted, writing};
 
 mod activity;
 mod read;
@@ -52,6 +52,8 @@ const BATCH_SOURCE_BYTES: u64 = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Persist the folder's progress (for crash recovery) at most once a second.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+/// The most bytes of one example kept with the folder.
+const ISSUE_BYTES: usize = 600;
 /// Source bytes all readers may hold at once.
 const IN_FLIGHT_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -88,6 +90,11 @@ fn run_observed(
         .map_err(|e| db_error(&e))?;
     let dir = Dir::open_ambient_dir(&root.path, cap_std::ambient_authority())
         .map_err(|e| io_error(&e))?;
+    if mounts::is_kernel(&dir) {
+        // Listed before such folders were refused.
+        unwanted::queue(db, &root.id, "")?;
+        return Err(IndexError(mounts::REFUSED.into()));
+    }
     let expected: String = db
         .query_row(
             "SELECT identity FROM index_roots WHERE id=?1",
@@ -310,8 +317,9 @@ struct Clock {
 }
 
 impl Scan<'_> {
-    fn notice(&mut self, kind: NoticeKind, path: &str, message: &str) -> Result<(), IndexError> {
-        note(self.root, &mut self.notices, kind, path, message);
+    /// Reports the note saved with a streamed file.
+    fn notice(&mut self, kind: NoticeKind, path: &str, saved: &str) -> Result<(), IndexError> {
+        note_of_file(self.root, &mut self.notices, kind, path, saved);
         if self.notices.len() >= 64 {
             self.flush_notices()?;
         }
@@ -334,8 +342,12 @@ impl Scan<'_> {
         // Shared so the walker's sends fail once every reader has gone.
         let job_rx = Arc::new(Mutex::new(job_rx));
         let (out_tx, out_rx) = sync_channel::<Outcome>(readers * 4);
-        let options = self.root.scan_options;
-        let excluded = self.excluded.clone();
+        let scope = walk::Scope {
+            options: self.root.scan_options,
+            excluded: self.excluded.clone(),
+            mounts: mounts::Mounts::new(&dir),
+            cleared: unwanted::places(self.db, &self.root.id)?,
+        };
         let context = read::ReadContext {
             root_id: self.root.id.clone(),
             root_path: self.root.path.clone(),
@@ -354,26 +366,21 @@ impl Scan<'_> {
                 .map_err(|e| db_error(&e))?,
         };
         let counter_dir = dir.try_clone().ok();
-        let count_excluded = self.excluded.clone();
-        std::thread::scope(|scope| {
+        std::thread::scope(|threads| {
             if let Some(counter_dir) = counter_dir {
-                let shared = &shared;
-                scope.spawn(move || {
-                    walk::count(counter_dir, options, count_excluded.as_deref(), shared);
-                });
+                let (scope, shared) = (&scope, &shared);
+                threads.spawn(move || walk::count(counter_dir, scope, shared));
             }
             let walker = {
-                let (shared, out) = (&shared, out_tx.clone());
-                scope.spawn(move || {
-                    walk::walk(dir, options, excluded.as_deref(), shared, &job_tx, &out)
-                })
+                let (scope, shared, out) = (&scope, &shared, out_tx.clone());
+                threads.spawn(move || walk::walk(dir, scope, shared, &job_tx, &out))
             };
             let workers: Vec<_> = (0..readers)
                 .map(|slot| {
                     let live = self.observer;
                     let (context, shared) = (&context, &shared);
                     let (jobs, out) = (Arc::clone(&job_rx), out_tx.clone());
-                    scope.spawn(move || read::work(context, shared, &jobs, &out, live, slot + 1))
+                    threads.spawn(move || read::work(context, shared, &jobs, &out, live, slot + 1))
                 })
                 .collect();
             drop((out_tx, job_rx));
@@ -383,13 +390,16 @@ impl Scan<'_> {
             }
             // Dropping the receiver unblocks any stage waiting to send.
             drop(out_rx);
-            let unread = walker.join().map_err(|_| {
+            let walked = walker.join().map_err(|_| {
                 IndexError("The folder walk stopped unexpectedly. Refresh to retry.".into())
             });
             // Joined explicitly so a reader crash is an ordinary, recoverable scan error.
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
             written?;
-            let unread = unread?;
+            let walk::Walked { unread, kernel } = walked?;
+            for folder in kernel {
+                unwanted::queue(self.db, &self.root.id, &folder)?;
+            }
             if !readers_ok {
                 return Err(IndexError(
                     "Reading stopped unexpectedly. Files already saved were kept; refresh to retry."
@@ -409,7 +419,7 @@ impl Scan<'_> {
                 // each affected location has already been counted and reported.
                 issue(
                     self.root,
-                    if unread > 0 {
+                    &if unread > 0 {
                         format!(
                             "Scan incomplete: {unread} folders or entries could not be read. Accessible files were updated. Older entries were kept because this scan cannot confirm which files are missing. Check the scan report, fix access, then refresh to retry."
                         )
@@ -636,7 +646,8 @@ impl Scan<'_> {
         }
         let mut bytes = Vec::new();
         let mut buffer = vec![0_u8; 64 * 1024];
-        let mut reader = file.by_ref().take(source_limit + 1);
+        // One byte more than the size shows whether that size is true.
+        let mut reader = file.by_ref().take(before.len() + 1);
         loop {
             if self.observer.cancelled() {
                 return Ok(None);
@@ -649,15 +660,11 @@ impl Scan<'_> {
             bytes.extend_from_slice(&buffer[..count]);
             self.root.progress.bytes_read += count as u64;
         }
-        let after = file.metadata().map_err(|e| io_error(&e))?;
-        if bytes.len() as u64 > source_limit
-            || before.len() != after.len()
-            || before.modified().ok() != after.modified().ok()
-        {
-            return Err(IndexError(
-                "The file changed while being read. Refresh the folder to retry.".into(),
-            ));
-        }
+        whole(
+            bytes.len(),
+            before,
+            &file.metadata().map_err(|e| io_error(&e))?,
+        )?;
         let read = ReadFile {
             name: name.to_owned(),
             path: path.to_owned(),
@@ -739,7 +746,7 @@ impl<'a> Writer<'a> {
                 tally,
             } => {
                 count(root, tally);
-                note(root, notices, notice, &path, &detail);
+                note_of_file(root, notices, notice, &path, &detail);
                 self.metadata_only(tx, &path, &metadata, state, &detail)?;
                 settle(root, &path, None);
             }
@@ -759,7 +766,7 @@ impl<'a> Writer<'a> {
                         tx.execute_batch("ROLLBACK TO scan_file; RELEASE scan_file")
                             .map_err(|e| db_error(&e))?;
                         root.progress.failed += 1;
-                        note(root, notices, NoticeKind::Failed, &path, &error.0);
+                        note_of_file(root, notices, NoticeKind::Failed, &path, &error.0);
                         // Like any failed read: keep its metadata in this generation so a
                         // completed walk never mistakes a present file for a removed one.
                         self.metadata_only(
@@ -787,6 +794,8 @@ impl<'a> Writer<'a> {
         note: &str,
     ) -> Result<(), IndexError> {
         let physical = identity(metadata);
+        let shortened = crate::notes::shortened(note);
+        let note = shortened.as_deref().unwrap_or(note);
         let id = file_id(
             tx,
             &self.root_id,
@@ -817,7 +826,7 @@ impl<'a> Writer<'a> {
         let mut update = tx.prepare_cached(
             "UPDATE index_files SET generation=?1, observed=?2
              WHERE id=?3 AND root_id=?4 AND path=?5 AND identity=?6 AND current_version=?7 AND available=1
-             RETURNING extraction,detail"
+             RETURNING extraction,coalesce(detail,(SELECT note FROM index_versions WHERE id=current_version))"
         ).map_err(|e| db_error(&e))?;
         update
             .query_row(
@@ -931,7 +940,7 @@ impl<'a> Writer<'a> {
                 self.generation,
                 Some(&version),
                 state,
-                note.as_deref(),
+                None,
             )?;
             tx.execute_cached("INSERT INTO index_versions(id,file_id,digest,mime,note,observed,modified,extractor_revision,generated_by,partial) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![version, file_id, content_hash, prepared.attachment.mime_type, note, i64::try_from(now()).expect("current Unix time fits i64"), modified.and_then(|v| i64::try_from(v).ok()),super::history::EXTRACTOR_REVISION,self.activity,partial]).map_err(|error| db_error(&error))?;
@@ -983,7 +992,7 @@ impl<'a> Writer<'a> {
                 self.generation,
                 Some(&version),
                 state,
-                note.as_deref(),
+                None,
             )?;
             (state, note, mime)
         };
@@ -996,6 +1005,24 @@ impl<'a> Writer<'a> {
         }
         Ok(media_type)
     }
+}
+
+/// Checks that what was read is the whole saved file. The kernel and some connected
+/// services make files up when they are opened and state a size that is not true; the
+/// memory set aside for a file relies on that size.
+fn whole(read: usize, before: &Metadata, after: &Metadata) -> Result<(), IndexError> {
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(IndexError(
+            "The file changed while being read. Refresh the folder to retry.".into(),
+        ));
+    }
+    if read as u64 != before.len() {
+        return Err(IndexError(
+            "This file does not hold the amount of data its size states, so it was left out. The system or a connected service makes such files up when they are opened. Save a copy as an ordinary file to include it."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Extract with panic isolation: a decoder bug on one damaged file becomes that file's
@@ -1026,26 +1053,23 @@ fn extraction_notice(
     state: ExtractionState,
     detail: Option<&str>,
 ) {
-    if state == ExtractionState::MetadataOnly {
-        note(
-            root,
-            notices,
-            NoticeKind::Unreadable,
-            path,
-            detail.unwrap_or("No searchable text was extracted."),
-        );
-    }
-    if state == ExtractionState::PartialText {
-        note(
-            root,
-            notices,
+    let (kind, otherwise) = match state {
+        ExtractionState::MetadataOnly => {
+            (NoticeKind::Unreadable, "No searchable text was extracted.")
+        }
+        ExtractionState::PartialText => (
             NoticeKind::Partial,
-            path,
-            detail.unwrap_or("Some content could not be read. Check the original file."),
-        );
+            "Some content could not be read. Check the original file.",
+        ),
+        ExtractionState::Text | ExtractionState::Failed => return,
+    };
+    match detail {
+        Some(detail) => note_of_file(root, notices, kind, path, detail),
+        None => note(root, notices, kind, path, otherwise),
     }
 }
 
+/// Reports something about an entry that has no saved note of its own.
 fn note(
     root: &mut IndexedRoot,
     notices: &mut Vec<super::report::PendingNotice>,
@@ -1053,11 +1077,27 @@ fn note(
     path: &str,
     message: &str,
 ) {
-    issue(root, format!("{path}: {message}"));
+    issue(root, &format!("{path}: {message}"));
     notices.push(super::report::PendingNotice {
         kind,
         path: path.into(),
-        message: message.into(),
+        message: Some(message.into()),
+    });
+}
+
+/// Reports the note that is saved with the file itself.
+fn note_of_file(
+    root: &mut IndexedRoot,
+    notices: &mut Vec<super::report::PendingNotice>,
+    kind: NoticeKind,
+    path: &str,
+    saved: &str,
+) {
+    issue(root, &format!("{path}: {saved}"));
+    notices.push(super::report::PendingNotice {
+        kind,
+        path: path.into(),
+        message: None,
     });
 }
 
@@ -1151,6 +1191,7 @@ struct CatalogFile<'a> {
 impl CatalogFile<'_> {
     /// Insert the complete catalogue row before storing a new version. Both
     /// the initial entry and an update maintain the secondary indexes once.
+    /// A file with a version has that version's note; `note` is for one without.
     fn save(
         &self,
         db: &Connection,
@@ -1217,9 +1258,11 @@ pub(super) fn identity(metadata: &Metadata) -> String {
     )
 }
 
-pub(super) fn issue(root: &mut IndexedRoot, message: String) {
+/// Keeps an example for the folder's card. The scan report has every notice in full;
+/// these go along with each progress update.
+pub(super) fn issue(root: &mut IndexedRoot, message: &str) {
     if root.issues.len() < MAX_INDEX_ISSUES {
-        root.issues.push(message);
+        root.issues.push(crate::notes::cut(message, ISSUE_BYTES));
     }
 }
 

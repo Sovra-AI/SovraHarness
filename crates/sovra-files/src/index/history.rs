@@ -56,13 +56,15 @@ pub(super) fn recover(db: &Connection) -> Result<(), IndexError> {
 pub(super) fn observe(db: &Connection, file_id: &str, activity: i64) -> Result<(), IndexError> {
     // Repeated scans update the catalogue's last-seen time without bloating history.
     // Each meaningful transition atomically points at its immutable predecessor.
+    // Without a note of its own, an entry has the note of its version.
     db.execute_cached(
         "INSERT INTO index_observations(file_id,scan_id,version_id,path,identity,present,byte_size,modified,created,extraction,note,recorded,observed,origin,replaces)
          SELECT f.id,?2,f.current_version,f.path,f.identity,f.available,f.byte_size,f.modified,f.created,f.extraction,f.detail,?3,f.observed,'scan',o.sequence
          FROM index_files f LEFT JOIN index_observations o ON o.sequence=(SELECT max(sequence) FROM index_observations WHERE file_id=f.id)
+         LEFT JOIN index_versions v ON v.id=f.current_version
          WHERE f.id=?1 AND (o.sequence IS NULL OR o.origin='legacy_import' OR o.version_id IS NOT f.current_version OR o.path IS NOT f.path
          OR o.identity IS NOT f.identity OR o.present IS NOT f.available OR o.byte_size IS NOT f.byte_size OR o.modified IS NOT f.modified
-         OR o.created IS NOT f.created OR o.extraction IS NOT f.extraction OR o.note IS NOT f.detail)",
+         OR o.created IS NOT f.created OR o.extraction IS NOT f.extraction OR coalesce(o.note,v.note) IS NOT coalesce(f.detail,v.note))",
         params![file_id,activity,time()],
     ).map_err(|e| db_error(&e))?;
     Ok(())
@@ -181,7 +183,7 @@ fn resolve(db: &Connection, query: &FileHistoryQuery) -> Result<String, IndexErr
     }
 }
 
-const OBSERVATIONS: &str = "SELECT o.sequence,o.path,o.identity,o.present,o.byte_size,o.modified,o.created,o.extraction,o.note,o.recorded,o.observed,o.origin,o.replaces,
+const OBSERVATIONS: &str = "SELECT o.sequence,o.path,o.identity,o.present,o.byte_size,o.modified,o.created,o.extraction,coalesce(o.note,v.note),o.recorded,o.observed,o.origin,o.replaces,
  s.id,s.started,s.finished,s.status,s.extractor_revision,v.id,v.digest,v.mime,v.observed,v.extractor_revision,v.generated_by,
  (SELECT count(*) FROM index_version_chunks WHERE version_id=v.id)
  FROM index_observations o LEFT JOIN index_scans s ON s.id=o.scan_id LEFT JOIN index_versions v ON v.id=o.version_id";

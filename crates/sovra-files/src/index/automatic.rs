@@ -36,6 +36,10 @@ const JOBS: u32 = 12;
 impl AutomaticIndex for LocalFileIndex {
     fn advance(&self, zone: &LocalZone) -> Result<bool> {
         let mut db = self.connect()?;
+        // Private text that should not be here goes before anything new is read from it.
+        if super::unwanted::step(&mut db)? || super::tidy::step(&mut db)? {
+            return Ok(true);
+        }
         let backfilling = backfill(&mut db)?;
         let pending_sql =
             "SELECT f.id, f.path, f.current_version, v.mime, a.next_ordinal, a.byte_offset
@@ -526,7 +530,7 @@ fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
         if graph::write::automatic_cycle(&tx, &draft)? {
             continue;
         }
-        let saved = graph::write::propose(&tx, &draft, &origin, Some(tier))?;
+        let claim = graph::write::record(&tx, &draft, &origin, tier)?;
         for entity in &draft.entities {
             tx.execute_cached(
                 "INSERT OR IGNORE INTO index_auto_terms VALUES(?1,'subject',?2,?3)",
@@ -539,7 +543,7 @@ fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
             params![
                 job.file,
                 json(&draft.relations[0].relation)?,
-                saved.id.to_string()
+                claim.to_string()
             ],
         )
         .map_err(|e| db_error(&e))?;

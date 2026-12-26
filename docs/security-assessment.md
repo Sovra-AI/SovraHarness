@@ -406,8 +406,17 @@ nested extraction, and ordinary attachment traversal caps entry counts. Indexed
 reading uses different budgets, so attachment limits must not be advertised as
 universal indexing limits. Parser dependencies remain an attack surface even
 when the surrounding Rust code is safe.
+Folder scans on Linux compare the file system of every folder with the one above it.
+Kernel file systems are refused by type, so the environment of running programs is not
+read; other virtual, networked and read-only image mounts are left out unless listed
+directly. A read is also bounded by the size the file states, and refused when that size
+is not true. What earlier versions stored from `/proc` and `/sys` is deleted and
+overwritten in the background, but unused parts of a database page can keep scraps until
+that page is written again. macOS and Windows scans have no mount check.
 Evidence: [file reader](../crates/sovra-files/src/lib.rs),
-[archive traversal](../crates/sovra-files/src/archives.rs).
+[archive traversal](../crates/sovra-files/src/archives.rs),
+[mount check](../crates/sovra-files/src/index/mounts.rs),
+[deletion](../crates/sovra-files/src/index/unwanted.rs).
 
 Training model downloads carry pinned byte counts and SHA-256 values into the
 shared downloader, which verifies the digest before finalizing the file.

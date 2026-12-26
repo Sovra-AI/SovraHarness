@@ -119,7 +119,7 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
             Value::Integer(i64::try_from(query.limit + 1).expect("bounded query limit")),
         );
         let sql = format!(
-            "SELECT f.root_id,r.path,f.id,f.path,f.byte_size,v.mime,v.digest,f.observed,f.modified,f.created,f.extraction,f.detail,f.current_version,CASE WHEN f.extraction IN ('text','partial_text') THEN (SELECT count(*) FROM index_version_chunks vc WHERE vc.version_id=f.current_version) ELSE 0 END {filtered} ORDER BY f.root_id,f.path,f.id LIMIT {limit}"
+            "SELECT f.root_id,r.path,f.id,f.path,f.byte_size,v.mime,v.digest,f.observed,f.modified,f.created,f.extraction,coalesce(f.detail,v.note),f.current_version,CASE WHEN f.extraction IN ('text','partial_text') THEN (SELECT count(*) FROM index_version_chunks vc WHERE vc.version_id=f.current_version) ELSE 0 END {filtered} ORDER BY f.root_id,f.path,f.id LIMIT {limit}"
         );
         let mut statement = tx.prepare(&sql).map_err(|e| db_error(&e))?;
         page.files = statement

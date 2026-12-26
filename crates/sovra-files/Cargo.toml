@@ -44,6 +44,10 @@ sovra-core = { workspace = true }
 tracing = { workspace = true }
 xberg = { workspace = true }
 
+# Which file system a folder is on (`statfs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true }
+
 [dev-dependencies]
 criterion = { workspace = true }
 tempfile = { workspace = true }

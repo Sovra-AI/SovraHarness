@@ -337,6 +337,24 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### Connected folders
+
+Sovra copies the text of files in a connected folder into its own index, which is not
+encrypted. On Linux it never reads the kernel's view of running programs and devices
+(`/proc`, `/sys` and others like them): the environment of a program can hold passwords
+and keys. Such a folder cannot be connected, and inside a connected folder it is left
+out and named in the scan report. So are network drives, connected services, temporary
+storage and read-only images, unless that folder was connected itself. macOS and Windows
+have no such rule. A file that holds more or less data than its size states is refused
+on every system.
+
+Versions up to 0.66.0 did read those folders when `/` was connected. Sovra now deletes
+what they stored, with the search entries and automatic knowledge made from it, and
+overwrites the space. Scraps can remain in unused parts of the index file. Knowledge a
+person accepted, saved answers and summaries are kept. Text that was already sent to an
+online helper cannot be called back, so change the passwords and keys your programs use
+if one searched that folder.
+
 ### Auto mode for coding agents
 
 **Auto** answers approval requests without asking the person, including the first

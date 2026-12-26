@@ -1,6 +1,7 @@
 //! Reviewed knowledge records share the index's access grants and source lineage.
 //! Grant removal nulls evidence links permanently, including across re-grants.
 
+pub(super) mod forget;
 mod read;
 pub(super) mod write;
 
@@ -24,6 +25,10 @@ use sovra_core::file_index::{
         KnowledgeProposal, ProposalState, RelationKind,
     },
 };
+
+/// The details of an automatic claim. Its relationship, entities and citations are
+/// saved on their own, and nobody reviews it, so a copy of the draft has no use.
+const NO_DETAILS: &str = "{}";
 
 fn missing() -> IndexError {
     IndexError(
@@ -54,7 +59,10 @@ fn evidence(db: &Connection, id: u64, roots: &[String]) -> Result<GraphEvidence,
     if !roots.is_empty() && !roots.contains(&root) {
         return Err(missing());
     }
-    let passage: IndexPassage = decode(&snapshot)?;
+    let mut passage: IndexPassage = decode(&snapshot)?;
+    if passage.text.is_empty() {
+        quote(db, &mut passage)?;
+    }
     Ok(GraphEvidence {
         source: GraphSource {
             id,
@@ -66,6 +74,28 @@ fn evidence(db: &Connection, id: u64, roots: &[String]) -> Result<GraphEvidence,
         },
         passage,
     })
+}
+
+/// Fills in the wording an automatic claim refers to. The version it was read from is
+/// kept for as long as the file is, also after the file changed.
+fn quote(db: &Connection, passage: &mut IndexPassage) -> Result<(), IndexError> {
+    let reference = &passage.reference;
+    let saved: Option<(String, Option<String>)> = db
+        .prepare_cached(
+            "SELECT c.body,v.note FROM index_version_chunks vc
+             JOIN index_chunks c ON c.id=vc.chunk_id JOIN index_versions v ON v.id=vc.version_id
+             WHERE vc.version_id=?1 AND vc.ordinal=?2",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_row(params![reference.version_id, reference.ordinal], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()
+        })
+        .map_err(|e| db_error(&e))?;
+    (passage.text, passage.note) = saved.ok_or_else(missing)?;
+    Ok(())
 }
 
 /// Where a citation points and whether it is still current, without decoding the
@@ -103,6 +133,11 @@ fn proposal(db: &Connection, id: u64) -> Result<KnowledgeProposal, IndexError> {
         .optional()
         .map_err(|e| db_error(&e))?
         .ok_or_else(missing)?;
+    if details == NO_DETAILS {
+        return Err(IndexError(
+            "Sovra read this from a file by itself. There is nothing to review.".into(),
+        ));
+    }
     let mut proposal: KnowledgeProposal = decode(&details)?;
     proposal.state = decode(&state)?;
     for evidence in evidence_ids(db, id)? {
@@ -143,7 +178,7 @@ impl FileKnowledge for LocalFileIndex {
         let mut db = self.connect()?;
         bounded(&mut db)?;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
-        let proposal = write::propose(&tx, draft, origin, None)?;
+        let proposal = write::propose(&tx, draft, origin)?;
         tx.commit().map_err(|e| db_error(&e))?;
         Ok(proposal)
     }

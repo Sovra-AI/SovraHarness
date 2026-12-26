@@ -228,9 +228,24 @@ interrupted, or cancelled scan. **Pause updates** stops automatic updates;
 cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
 indexed retrieval and deletes that folder's index and saved quotations without
 changing the original files. Sovra says the folder is being removed until it
-leaves the list. Re-adding a folder does not restore old revoked access
-references. A cancelled or incomplete scan does not mark all unvisited files
+leaves the list. The relationships Sovra read from the folder by itself are out of
+sight at once and deleted while it runs. Relationships you accepted keep their
+quotation in the index but are no longer shown, because their source is gone.
+Re-adding a folder does not restore old revoked access references. A cancelled or incomplete scan does not mark all unvisited files
 as deleted.
+
+On Linux, a folder can contain other drives and parts of the system. Sovra reads
+ordinary disks inside it, and leaves these out:
+
+- network drives, connected services such as a mounted cloud drive, and temporary storage
+- read-only app and disc images
+- the system's own view of running programs and devices (`/proc`, `/sys`), which holds no
+  saved files and can show passwords
+
+The **Scan report** names each one. Add a network drive or an image as its own folder to
+include it. The system's own view can't be added. If an earlier version of Sovra stored
+files from it, they are deleted while Sovra runs, and the scan report says so. On macOS
+and Windows no drive is left out for this reason.
 
 Folder settings control document-reading budgets and optional meaning search.
 For supported formats, partial-reading warnings, saved-text navigation, and
@@ -338,6 +353,12 @@ and future questions to that destination. The supported transports are Ollama
 `/api/embed` and compatible `/embeddings`; requests may incur costs. Editing the
 service destination requires choosing again. Adding a folder never authorizes
 sending its bulk contents to an external search service.
+
+When every passage is prepared, Sovra rests until a scan or a settings change says
+there may be more; it also looks once a minute, which costs a few milliseconds. A
+folder is counted once after its files changed, in parts of about 0.2 seconds. If
+counting it takes longer than a second, the next count waits 20 times as long, so
+the number shown for a very large, busy folder can be some minutes old.
 
 Lexical search remains available independently. Vector search checks current
 versions and grants, scans eligible vectors within its bounded deadline, and does

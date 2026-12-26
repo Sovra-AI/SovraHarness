@@ -1,40 +1,124 @@
 use super::*;
+use crate::index::BatchWrites as _;
 use sovra_core::file_index::{EvidenceBasis, EvidenceTier};
 use std::collections::BTreeMap;
 
-pub(in crate::index) fn propose(
+/// Saves a suggestion for a person to review.
+pub(super) fn propose(
     db: &Connection,
     draft: &GraphDraft,
     origin: &GraphOrigin,
-    automatic: Option<EvidenceTier>,
 ) -> Result<KnowledgeProposal, IndexError> {
-    let mut fingerprint = super::super::digest(json(&(draft, origin))?.as_bytes());
-    if automatic.is_some() {
-        fingerprint.insert_str(0, "auto:");
+    let fingerprint = super::super::digest(json(&(draft, origin))?.as_bytes());
+    if let Some(id) = known(db, &fingerprint)? {
+        return proposal(db, id);
     }
-    if let Some(id) = db
-        .query_row(
-            "SELECT id FROM index_knowledge_proposals WHERE fingerprint=?1",
-            [&fingerprint],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()
-        .map_err(|e| db_error(&e))?
-    {
-        return proposal(db, u64::try_from(id).map_err(|_| missing())?);
-    }
-    if automatic.is_none() {
-        let (pending, total): (i64, i64) = db
+    let (pending, total): (i64, i64) = db
         .query_row(
             "SELECT coalesce(sum(state='\"pending\"'),0),count(*) FROM index_knowledge_proposals WHERE state IN ('\"pending\"','\"accepted\"','\"rejected\"')",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| db_error(&e))?;
-        if pending >= 8 || total >= 10_000 {
-            return Err(IndexError("Review or reject waiting proposals before creating more. Knowledge retains at most 10,000 proposal records.".into()));
-        }
+    if pending >= 8 || total >= 10_000 {
+        return Err(IndexError("Review or reject waiting proposals before creating more. Knowledge retains at most 10,000 proposal records.".into()));
     }
+    let mut result = prepare(db, draft, origin, ProposalState::Pending)?;
+    insert(db, &fingerprint, &mut result)?;
+    db.execute(
+        "UPDATE index_knowledge_proposals SET details=?2 WHERE id=?1",
+        params![number(result.id)?, json(&result)?],
+    )
+    .map_err(|e| db_error(&e))?;
+    for (ordinal, passage) in result.sources.iter().enumerate() {
+        cite(db, result.id, ordinal, passage)?;
+    }
+    Ok(result)
+}
+
+/// Saves a claim Sovra read from a file by itself. It refers to its passage, whose
+/// text is saved with the file already and leaves together with it.
+pub(in crate::index) fn record(
+    db: &Connection,
+    draft: &GraphDraft,
+    origin: &GraphOrigin,
+    tier: EvidenceTier,
+) -> Result<u64, IndexError> {
+    let mut fingerprint = super::super::digest(json(&(draft, origin))?.as_bytes());
+    fingerprint.insert_str(0, "auto:");
+    if let Some(id) = known(db, &fingerprint)? {
+        return Ok(id);
+    }
+    let mut result = prepare(db, draft, origin, ProposalState::Automatic)?;
+    insert(db, &fingerprint, &mut result)?;
+    for (ordinal, passage) in result.sources.iter_mut().enumerate() {
+        passage.text.clear();
+        passage.note = None;
+        cite(db, result.id, ordinal, passage)?;
+    }
+    accept(db, &result, &evidence_ids(db, result.id)?, tier)?;
+    Ok(result.id)
+}
+
+fn known(db: &Connection, fingerprint: &str) -> Result<Option<u64>, IndexError> {
+    db.prepare_cached("SELECT id FROM index_knowledge_proposals WHERE fingerprint=?1")
+        .and_then(|mut statement| {
+            statement
+                .query_row([fingerprint], |row| super::super::derived::unsigned(row, 0))
+                .optional()
+        })
+        .map_err(|e| db_error(&e))
+}
+
+/// Adds the record without its details and gives it its number.
+fn insert(
+    db: &Connection,
+    fingerprint: &str,
+    proposal: &mut KnowledgeProposal,
+) -> Result<(), IndexError> {
+    db.execute_cached(
+        "INSERT INTO index_knowledge_proposals(fingerprint,state,created,details) VALUES(?1,?2,?3,?4)",
+        params![
+            fingerprint,
+            json(&proposal.state)?,
+            number(proposal.created_at)?,
+            NO_DETAILS
+        ],
+    )
+    .map_err(|e| db_error(&e))?;
+    proposal.id = u64::try_from(db.last_insert_rowid()).map_err(|_| missing())?;
+    Ok(())
+}
+
+fn cite(
+    db: &Connection,
+    proposal: u64,
+    ordinal: usize,
+    passage: &IndexPassage,
+) -> Result<(), IndexError> {
+    let reference = &passage.reference;
+    db.execute_cached(
+        "INSERT INTO index_knowledge_evidence(proposal_id,ordinal,root_id,file_id,version_id,snapshot) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![
+            number(proposal)?,
+            u32::try_from(ordinal).expect("bounded evidence ordinal"),
+            reference.root_id,
+            reference.file_id,
+            reference.version_id,
+            json(passage)?
+        ],
+    )
+    .map_err(|e| db_error(&e))?;
+    Ok(())
+}
+
+/// Checks a draft against what is saved and gathers everything it refers to.
+fn prepare(
+    db: &Connection,
+    draft: &GraphDraft,
+    origin: &GraphOrigin,
+    state: ProposalState,
+) -> Result<KnowledgeProposal, IndexError> {
     let mut sources = vec![];
     for reference in &draft.evidence {
         sources.push(db.query_row(&format!("{} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id",super::super::PASSAGES),params![reference.root_id,reference.file_id,reference.version_id,reference.ordinal],super::super::passage).optional().map_err(|e|db_error(&e))?.ok_or_else(||IndexError("A cited passage changed or is no longer granted. Search current sources before proposing knowledge.".into()))?);
@@ -80,15 +164,10 @@ pub(in crate::index) fn propose(
     for id in dependencies {
         required_roots.insert(evidence(db, id, &[])?.source.reference.root_id);
     }
-    let created_at = now();
-    let mut result = KnowledgeProposal {
+    let result = KnowledgeProposal {
         id: 0,
-        state: if automatic.is_some() {
-            ProposalState::Automatic
-        } else {
-            ProposalState::Pending
-        },
-        created_at,
+        state,
+        created_at: now(),
         reviewed_at: None,
         origin: origin.clone(),
         draft: draft.clone(),
@@ -98,20 +177,6 @@ pub(in crate::index) fn propose(
         required_roots: required_roots.into_iter().collect(),
     };
     validate_kinds(db, &result)?;
-    db.execute("INSERT INTO index_knowledge_proposals(fingerprint,state,created,details) VALUES(?1,?2,?3,'')",params![fingerprint,json(&result.state)?,number(created_at)?]).map_err(|e|db_error(&e))?;
-    result.id = u64::try_from(db.last_insert_rowid()).map_err(|_| missing())?;
-    db.execute(
-        "UPDATE index_knowledge_proposals SET details=?2 WHERE id=?1",
-        params![number(result.id)?, json(&result)?],
-    )
-    .map_err(|e| db_error(&e))?;
-    for (ordinal, passage) in result.sources.iter().enumerate() {
-        let reference = &passage.reference;
-        db.execute("INSERT INTO index_knowledge_evidence(proposal_id,ordinal,root_id,file_id,version_id,snapshot) VALUES(?1,?2,?3,?4,?5,?6)",params![number(result.id)?,u32::try_from(ordinal).expect("bounded evidence ordinal"),reference.root_id,reference.file_id,reference.version_id,json(passage)?]).map_err(|e|db_error(&e))?;
-    }
-    if let Some(tier) = automatic {
-        accept(db, &result, &evidence_ids(db, result.id)?, tier)?;
-    }
     Ok(result)
 }
 

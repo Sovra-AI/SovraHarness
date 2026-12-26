@@ -167,13 +167,21 @@ pub trait SemanticIndex: Send + Sync {
         root_id: &str,
         target: Option<&FolderSearchHelper>,
     ) -> Result<(), IndexError>;
+    /// How much of the folder is prepared. Cheap to ask: a folder too large to count
+    /// at once answers with its last finished count.
     fn status(&self, setting: &SemanticSetting) -> Result<SemanticStatus, IndexError>;
+    /// Counts one short part of a folder whose files changed since the last count.
+    /// Returns whether to go on; an index that counts at once never asks for that.
+    fn recount(&self, _setting: &SemanticSetting) -> Result<bool, IndexError> {
+        Ok(false)
+    }
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError>;
     /// The next passages to embed, looking on from `after`, with where the look
     /// stopped. No place to continue means the folder was read to its end; the
     /// caller then starts again from the beginning, which is also when vectors of
-    /// passages no longer in the folder are dropped. An index that keeps no place
-    /// looks from the beginning every time.
+    /// passages no longer in the folder are dropped. A look takes a short time only:
+    /// it may find nothing and still name a place to go on from. An index that keeps
+    /// no place looks from the beginning every time.
     fn pending_after(
         &self,
         setting: &SemanticSetting,

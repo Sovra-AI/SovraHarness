@@ -9,8 +9,15 @@ use sovra_core::file_index::{
 pub(super) struct PendingNotice {
     pub(super) kind: NoticeKind,
     pub(super) path: String,
-    pub(super) message: String,
+    /// `None` refers to the note saved with the file at that path.
+    pub(super) message: Option<String>,
 }
+
+/// Notices with their text. An empty message stands for the file's own note.
+const NOTICES: &str = "index_scan_notices n
+    LEFT JOIN index_files f ON n.message='' AND f.root_id=n.root_id AND f.path=n.path
+    LEFT JOIN index_versions v ON v.id=f.current_version";
+const MESSAGE: &str = "CASE n.message WHEN '' THEN coalesce(f.detail,v.note,'') ELSE n.message END";
 
 pub(super) fn begin(db: &Connection, root: &str, scan: i64) -> Result<(), IndexError> {
     db.execute("DELETE FROM index_scan_reports WHERE root_id=?1", [root])
@@ -44,7 +51,7 @@ pub(super) fn append(
                     root,
                     kind_key(notice.kind),
                     notice.path,
-                    notice.message
+                    notice.message.as_deref().unwrap_or_default()
                 ])
                 .map_err(|e| db_error(&e))?;
         }
@@ -132,13 +139,24 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
         }
     });
     let (path, message) = if query.match_case {
-        ("path", "message")
+        ("n.path".to_owned(), MESSAGE.to_owned())
     } else {
-        ("sovra_fold(path)", "sovra_fold(message)")
+        (
+            "sovra_fold(n.path)".to_owned(),
+            format!("sovra_fold({MESSAGE})"),
+        )
     };
-    let total = tx.query_row(&format!("SELECT count(*) FROM index_scan_notices WHERE root_id=?1 AND sequence<=?2 AND (?3 IS NULL OR kind=?3) AND (?4 IS NULL OR instr({path},?4)>0 OR instr({message},?4)>0)"), params![query.root_id,through_sql,kind,contains], |r| counted(r,0)).map_err(|e| db_error(&e))?;
+    let total = if contains.is_some() {
+        tx.query_row(&format!("SELECT count(*) FROM {NOTICES} WHERE n.root_id=?1 AND n.sequence<=?2 AND (?3 IS NULL OR n.kind=?3) AND (instr({path},?4)>0 OR instr({message},?4)>0)"), params![query.root_id,through_sql,kind,contains], |r| counted(r,0)).map_err(|e| db_error(&e))?
+    } else {
+        counts
+            .iter()
+            .filter(|(of, _)| query.kind.is_none_or(|kind| kind == *of))
+            .map(|(_, count)| count)
+            .sum()
+    };
     let mut notices = {
-        let mut statement = tx.prepare(&format!("SELECT sequence,kind,path,message FROM index_scan_notices WHERE root_id=?1 AND sequence>?2 AND sequence<=?3 AND (?4 IS NULL OR kind=?4) AND (?5 IS NULL OR instr({path},?5)>0 OR instr({message},?5)>0) ORDER BY sequence LIMIT ?6")).map_err(|e| db_error(&e))?;
+        let mut statement = tx.prepare(&format!("SELECT n.sequence,n.kind,n.path,{MESSAGE} FROM {NOTICES} WHERE n.root_id=?1 AND n.sequence>?2 AND n.sequence<=?3 AND (?4 IS NULL OR n.kind=?4) AND (?5 IS NULL OR instr({path},?5)>0 OR instr({message},?5)>0) ORDER BY n.sequence LIMIT ?6")).map_err(|e| db_error(&e))?;
         statement
             .query_map(
                 params![
