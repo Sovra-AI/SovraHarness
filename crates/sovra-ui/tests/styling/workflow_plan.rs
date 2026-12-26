@@ -540,6 +540,67 @@ fn a_press_sends_the_helper_on_and_the_card_says_what_became_of_it(cx: &mut Test
     });
 }
 
+/// Each answer gives the chat the keyboard back, and Enter in the message box
+/// would send what the person is still writing there.
+#[gpui_kit::test]
+fn an_answer_pressed_twice_with_enter_sends_no_half_written_message(cx: &mut TestAppContext) {
+    const WORDS: &str = "Please tell Sam that";
+    for answer in ANSWERS.into_iter().chain(["workflow-plan-carry-on"]) {
+        let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+        desk.shows(cx, "a", &LINES, &[]);
+        let carries_on = answer == "workflow-plan-carry-on";
+        if carries_on {
+            desk.stands(cx, "a", PlanStanding::Approved);
+            let session_id = desk.session(cx);
+            desk.tell(cx, Event::AgentCompleted { session_id });
+        }
+        let shell = desk.shell.clone();
+        desk.with(cx, |window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft(WORDS, window, cx);
+            });
+        });
+        let _ = desk.sent();
+        desk.with(cx, |window, cx| {
+            let mut stops = 0;
+            while window.find(whole(answer)).focused() != Some(true) {
+                window.press("tab", cx);
+                window.render_frame(cx);
+                stops += 1;
+                assert!(stops < 120, "Tab does not reach {answer}");
+            }
+        });
+        // What a key sets off comes when the window is done with it, so each press
+        // is an update of its own.
+        for _ in 0..3 {
+            desk.with(cx, |window, cx| window.press("enter", cx));
+        }
+        let said: Vec<String> = desk
+            .sent()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::RunPrompt { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect();
+        let own: &[&str] = if carries_on { &[BUILD_IT] } else { &[] };
+        assert_eq!(said, own, "{answer}");
+        desk.with(cx, |window, cx| {
+            let held = message_box(window);
+            if answer == "workflow-plan-change-plan" {
+                assert_eq!(held, format!("Change the plan: {WORDS}"));
+            } else {
+                assert_eq!(held, WORDS, "{answer}");
+            }
+            // The next Tab is on the box, to go on writing or to send.
+            window.press("tab", cx);
+            window.render_frame(cx);
+            let message_box = window.find_by_label("Message Sovra");
+            assert_eq!(message_box.focused(), Some(true), "{answer}");
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn change_the_plan_starts_a_message_and_loses_nothing_that_was_written(cx: &mut TestAppContext) {
     let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);

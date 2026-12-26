@@ -1502,8 +1502,9 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
                 // The card is read and answered all the same.
                 reveal(window, "chat-workflow-questions", part(0, "no"), cx);
             });
-            // Enter on Keep my message gives the keyboard to the box, and a second Enter
-            // held too long presses nothing of the card's.
+            // Enter on Keep my message goes to the area around the box. A second Enter
+            // neither sends the message nor presses anything of the card's, and the
+            // next Tab is on the box.
             offer(cx);
             desk.with(cx, |window, cx| {
                 for _ in 0..80 {
@@ -1520,8 +1521,12 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
                 );
                 window.press("enter", cx);
             });
-            desk.with(cx, |window, _| {
+            desk.with(cx, |window, cx| window.press("enter", cx));
+            desk.with(cx, |window, cx| {
                 assert!(!there(window, ("composer-unsent", 0_usize)), "{where_}");
+                assert_eq!(window.find(BOX).focused(), Some(true), "{where_}");
+                window.press("tab", cx);
+                window.render_frame(cx);
                 assert_eq!(
                     window.find_by_label(NAMED).focused(),
                     Some(true),

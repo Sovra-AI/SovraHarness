@@ -724,6 +724,10 @@ fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
         desk.with(cx, |window, _| {
             assert_eq!(label(window, "workflow-run-refused"), words);
             assert!(!there(window, "workflow-run-bar"));
+            // As wide as its words. A button across the whole pane reads as a heading.
+            let limits = window.find("workflow-run-limits").bounds().size.width;
+            let line = window.find("workflow-run-refused").bounds().size.width;
+            assert!(limits < line * 0.5, "{limits:?} of {line:?}");
             assert!(!disabled(window, "workflow-run"));
         });
     }

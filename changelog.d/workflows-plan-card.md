@@ -18,3 +18,6 @@
   workflow** instead.
 - **The helper knows which workflow you mean.** In a workflow's own chat, and in
   the chat where it was built, "make it 300 instead of 500" changes that one.
+- **Enter pressed twice on a plan's button sends no half-written message.** With
+  words waiting in the message box, press Tab to go on writing after **Build
+  it**, **Change the plan**, **Not now** or **Carry on**.

@@ -667,7 +667,8 @@ Every workflow that is on is a skill, too. It has a shortcut made of its name:
   **Run**. **Run now** is the same for a workflow that has a set time.
 - **In chat**, type `/` and the first letters of its name. The menu marks it
   **Workflow** and shows its name in quotes. Press Enter to take it, and Enter
-  again to run it. You can type the name as you wrote it, in any alphabet.
+  again to run it. Holding Enter only takes it. You can type the name as you
+  wrote it, in any alphabet.
 - **From a paired phone**, send `/morning-summary` as a message.
 
 All three open the workflow and press **Run** there, with the same checks and

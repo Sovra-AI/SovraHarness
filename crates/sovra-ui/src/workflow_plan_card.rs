@@ -307,7 +307,7 @@ impl Shell {
         edits.problem = (!sent).then(|| NOT_READY.to_owned());
         if sent {
             // The buttons go with the answer; the message box is what is next.
-            self.focus_message_box(window, cx);
+            self.return_to_message_box(window, cx);
         }
         self.plan_card_changed(place, cx);
     }
@@ -364,8 +364,8 @@ impl Shell {
         self.put_in_message_box(&typed, &message, window, cx);
     }
 
-    /// Puts `message` in the message box, where `typed` is, with the keyboard
-    /// at its end.
+    /// Puts `message` in the message box, where `typed` is, and gives the chat the
+    /// keyboard.
     fn put_in_message_box(
         &mut self,
         typed: &str,
@@ -377,14 +377,7 @@ impl Shell {
             // It holds what was typed: nothing is lost, and nothing else asks.
             self.rewrite_words(message, window, cx);
         }
-        self.focus_message_box(window, cx);
-    }
-
-    fn focus_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     /// The runtime said where a plan stands. One that is still waiting can be
@@ -658,7 +651,7 @@ fn actions(
                         .state
                         .set_room(sovra_core::teams::TeamRoom::ordinary());
                     shell.send_prompt_text(BUILD_IT, window, cx);
-                    shell.focus_message_box(window, cx);
+                    shell.return_to_message_box(window, cx);
                 })),
         ),
         PlanFace::Built { workflow } if !gone(face, state) => {

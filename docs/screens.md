@@ -40,6 +40,8 @@ mistakes, so check the result and ask for a change when something is off.
 In a wide window the screen sits beside the chat; in a smaller one it covers the chat, and
 **Close** brings the chat back. Opening a screen from its card puts the keyboard in it, so Tab
 reaches its buttons, and **Close** puts the keyboard back in the message box.
+With words or files waiting there, Enter on **Close** stops just before the box, so a second Enter
+sends nothing. Press Tab to go on writing.
 
 On the **Code** page, `/build-ui` opens a new chat and builds the screen there. On a paired phone
 the questions arrive as text you can answer in your own words, and a saved screen is described

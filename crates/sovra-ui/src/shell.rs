@@ -152,6 +152,11 @@ pub struct Shell {
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
     pub(crate) composer_input: Entity<TextareaState>,
+    /// The area around the message box, for when the box itself is no safe place for
+    /// the keyboard. It is no tab stop, and Tab goes on from it to the box.
+    pub(crate) composer_area: FocusHandle,
+    /// That area has the keyboard.
+    pub(crate) before_message_box: bool,
     /// What was typed but not sent in conversations other than the open one, so
     /// starting or opening another chat never throws words away.
     text_drafts: std::collections::HashMap<String, String>,
@@ -328,7 +333,7 @@ impl Shell {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
-                } => shell.submit_composer(window, cx),
+                } => shell.enter_in_message_box(window, cx),
                 InputEvent::Change => {
                     let held = shell.composer_input.read(cx).value();
                     // Until a restored draft is drawn, the box holds another chat's text.
@@ -1690,6 +1695,8 @@ impl Shell {
             short_window: design::is_short_window(window),
             window_rems: design::window_room(window),
             composer_input,
+            composer_area: cx.focus_handle(),
+            before_message_box: false,
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
@@ -4336,6 +4343,7 @@ impl Render for Shell {
         self.chat.follow_plan_keyboard(window, cx);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
+        self.before_message_box = self.composer_area.is_focused(window);
         if self.history_compact != compact {
             self.history_compact = compact;
             self.history_overlay_open = false;
@@ -4444,6 +4452,8 @@ impl Render for Shell {
             .aria_label(self.state.active_tab.label())
             .track_focus(&self.focus_handle)
             .tab_stop(false)
+            .capture_any_mouse_down(cx.listener(|shell, _, _, _| shell.keyboard.mouse_pressed()))
+            .capture_key_up(cx.listener(|shell, _, _, _| shell.keyboard.key_let_go()))
             .size_full()
             // After a key press the interface library treats nothing as under
             // the pointer until the mouse moves, and a file dragged in from
