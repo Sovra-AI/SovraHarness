@@ -17,7 +17,8 @@ use sovra_core::workflow_runs::{
     WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{
-    ActedFrom, NextStart, NotStarted, PhoneName, RunCursor, RunId, StartedBy, Who, WhyNotStarted,
+    ActedFrom, Edit, NextStart, NotStarted, PhoneName, RunCursor, RunId, StartTime, StartedBy,
+    When, Who, WhyNotStarted,
 };
 use sovra_ui::design;
 
@@ -598,7 +599,19 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
     const SKIPPED: &str = "Did not start on Tuesday 17 May 2033 at 8:00. The run before it was \
                            still going, so this one was skipped.";
     let desk = desk(cx, WIDE, ThemeMode::Dark);
-    let mut model = morning();
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[
+            add(0, wait("pause")),
+            Edit::SetWhen {
+                when: When::AtATime {
+                    cadence: StartTime::Weekdays { hour: 8, minute: 0 },
+                },
+            },
+        ],
+    );
+    model.turned_on();
     let at = NextStart::At(Timestamp(LATER));
     desk.list(cx, vec![model.row()]);
     desk.with(cx, |window, _| {
@@ -647,18 +660,20 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
     };
     let said = status(&desk, cx);
     assert!(
-        said.starts_with("On. Due at ") && said.ends_with(". Starts in a moment."),
+        said.starts_with("Due at ") && said.ends_with(". Starts in a moment."),
         "{said}"
     );
     hear(&desk, cx, set_time(&model, at, None));
-    assert_eq!(status(&desk, cx), format!("On. {NEXT}"));
-    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
-    assert_eq!(
-        status(&desk, cx),
-        format!("On. Changes not in use yet. {NEXT}")
-    );
+    assert_eq!(status(&desk, cx), NEXT);
+    // With every start stopped there is nothing to say that the switch does not.
     hear(&desk, cx, standing(Some(stopped())));
-    assert_eq!(status(&desk, cx), "On. Changes not in use yet");
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-status")));
+    hear(&desk, cx, standing(None));
+    hear(&desk, cx, set_time(&model, at, None));
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    assert_eq!(status(&desk, cx), format!("Changes not in use yet. {NEXT}"));
+    hear(&desk, cx, standing(Some(stopped())));
+    assert_eq!(status(&desk, cx), "Changes not in use yet");
 }
 
 #[gpui_kit::test]

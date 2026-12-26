@@ -171,7 +171,7 @@ pub fn can_do_card(
                     continue;
                 };
                 // What is touched, and each place the step names for it in
-                // full: `Files in a folder you choose: "/home/sam/Paid"`. An
+                // full: `Files in a folder: "/home/sam/Paid"`. An
                 // action that names no place is listed by what it touches.
                 let listed = |what: &str, kind: PlaceKind, ending: &str| -> Vec<String> {
                     let what = capitalised(what);

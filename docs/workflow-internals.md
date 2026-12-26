@@ -515,7 +515,7 @@ telling a model what the input is.
   workflow until it is renamed.
 - **A sentence names a folder as a person does**, by its last name in quotes:
   `into "Paid"`. The card lists every place in full under what is done there
-  (`Files in a folder you choose: "/home/sam/Paid". There is a way back, but
+  (`Files in a folder: "/home/sam/Paid". There is a way back, but
   Sovra cannot do it for you yet`), and so does `Covered::places` beside a
   question.
 - **A run records what each input must be, and not the words for it.** The
@@ -599,7 +599,9 @@ reached" once it is over. "Refused" is only for what Sovra did not allow. A
 person's no is "Said no", with who said it and from where under the step (a trial
 says that once, for the whole of it), and silence that counts as a no is "Nobody
 answered". Each step also has its number
-of tries and its times, and the run has its status in a sentence. A run that
+of tries and its times, and the run has its status in a sentence. A question is
+one try, however many people it asked: the step says in words that nobody
+answered at first and whom it asked then, or that the run carried on. A run that
 waits for a time says which, on the person's own clock: "Waiting until 25
 December 2026 at 9:05." `run_view` is given their time zone for that; the driver
 takes it from `WorkflowClock`, where the runtime puts this computer's zone.
@@ -642,6 +644,14 @@ draws nothing itself. `layout(definition, catalogue, zone)` returns a
 [Sovra native styling](styling.md#workflow-picture)). The Workflow pane
 beside the chat owns that view (`workflow_panel/pane.rs`): it lays out the
 open workflow, and turns what a person does in the picture into edits.
+
+`layout_as` draws the same workflow in one of two shapes (`FlowShape`). Side by
+side is the one people work in. One column puts the lists of an **If** under each
+other, set in, for a pane that has no room for them side by side at their natural
+size. The pane uses it while a workflow is built and when it is read for the first
+time. In one column a box has one place, so it cannot be put anywhere else. While it
+is built, `FlowScene::with_room_for_the_next` adds the place of the step that comes
+next, and `newest` (`workflows/newest.rs`) says which step the last change was about.
 
 Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
 multiplies by one size of its own. A saved place (`editor.places`) is the
@@ -2538,8 +2548,8 @@ So the helper writes a workflow in a flat form that reads like the plan:
   step, come from the catalogue. A test writes workflows of every kind in the easy
   form, reads them back and compares the edits. Another sends the schema through the
   adapter of each AI service.
-- **What it costs.** The guide is about @NEW@ tokens for the actions there are. In
-  the saved form it is about @OLD@.
+- **What it costs.** The guide is about 750 tokens for the actions there are. In
+  the saved form it is about 4,700.
 
 A call is read strictly:
 
@@ -2808,10 +2818,9 @@ plan.
   `PlanFace::said_of` takes the name, the number of steps and whether it is on
   from its row in the list (`WorkflowRow`), never from the helper's reply. After a
   restart the window asks for the list once when a chat with such a card is open.
-- **While the reply is still building** (`BuildReply::Going`), the pane says
-  "Sovra's helper is building this now" and leaves out that the workflow has no
-  steps, which is the checker's finding `NoSteps`. The desk's own answer to turning
-  it on or trying it does not change.
+- **While the reply is still building** (`BuildReply::Going`), the pane shows the
+  building and nothing the checker finds: what is missing is on its way. The desk's
+  own answer to turning it on or trying it does not change.
 - **A plan is plain text.** `without_marks` takes out the pairs of `**` and of
   `` ` `` that models write around words, and a mark for a heading or a list at the
   start of a line, because nothing on the card turns them into a format. All else
@@ -2826,9 +2835,25 @@ plan.
 - **A paired phone reads the plan as words** (`PlanCard::in_words`), with where
   to press **Build it**, and beside them as a card it can answer
   ([A paired phone](#a-paired-phone)).
-- **The draft opens beside the chat it was asked for in** (`Shell::show_draft`)
-  when there is room, without changing the page, the chat or the keyboard. A
-  workflow open beside another chat on screen is left alone.
+- **The pane shows the building from the approval on** (`Shell::follow_builds`),
+  in the chat the plan is in and in no other. `workflow_panel/builds.rs` keeps the
+  last build of each chat: whether the person put it away, which holds for the
+  whole build, and whether they saw it finished. It is looked at on each render, so
+  every way back to the chat brings the pane back.
+- **What the pane says is decided in core** (`workflow_builder/watching.rs`), from
+  the same `PlanFace` as the card. `watching` gives the line of state, one new line
+  for each step. `first_look` gives the sentence and the one next thing for a
+  workflow the helper made that was never turned on. `chat_now` gives the helper's
+  last words for a pane that covers the chat.
+- **A build that ended far from its plan says so.** `FallsShort` counts the lines of
+  the plan and the steps of the workflow, once the helper has ended by itself. Which
+  line is which step is not known, and one line often says only when it starts, so a
+  workflow is called unfinished only when at least two are missing. Card and pane
+  use the same words and both offer **Carry on**.
+- **A line of the plan is never shown as done**, or as a step. Which step does what
+  a line says is not known.
+- **Beside the chat the pane takes no keyboard.** Where it covers the chat it does,
+  as a whole and not on a button, so that a key held down presses nothing.
 
 ### A paired phone
 
@@ -2870,7 +2895,7 @@ card. `WorkflowTurn::facts` therefore says, as each turn begins, what is true:
 - that the person asked for a workflow, when they used `/workflows`,
   `/workflow` or `/automate`;
 - the workflow this chat belongs to, by id and title, in a workflow's own chat
-  (`workflow_chat_id`), so "make it 300 instead of 500" needs no name;
+  (`workflow_chat_id`), so "start at ten instead of nine" needs no name;
 - the workflow that was made from the plan in this chat.
 
 Sovra's sentences are outside; what a model, a person or a workflow wrote is one

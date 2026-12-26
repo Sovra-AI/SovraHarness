@@ -37,15 +37,30 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::questions::Place;
-use crate::workflow_panel::{EditorSubject, StepEditor};
+use crate::workflow_panel::{EditorSubject, StepEditor, words};
 
 /// Said when something typed cannot be saved, so what is on screen is not yet
 /// what would be tried.
 const SAVE_FIRST: &str =
     "You have not saved what you typed. Save it or leave it, then press again.";
-/// Why **Run** cannot be pressed while the working copy is not in use.
-const RUN_IS_THE_ONE_IN_USE: &str =
-    "Run starts the version in use. Use your changes first, or undo them.";
+/// Why **Run** cannot be pressed while the working copy is not in use, with the
+/// ways on that there are. Undo goes back no further than the last time a
+/// version was brought back or Sovra was started.
+fn why_run_waits(view: &WorkflowView) -> String {
+    const FIRST: &str = "Run starts the version in use. Use your changes first";
+    if view.can_undo {
+        return format!("{FIRST}, or undo them.");
+    }
+    view.versions.iter().find(|row| row.in_use).map_or_else(
+        || format!("{FIRST}."),
+        |row| {
+            format!(
+                "{FIRST}, or restore {} under Versions.",
+                words::version_title(row)
+            )
+        },
+    )
+}
 
 /// Said once workflows were let run again from here.
 pub(crate) const RESUMED: &str = "Workflows may run again. Runs that were stopped stay stopped.";
@@ -266,6 +281,11 @@ impl Running {
 
     fn is_press(&self, name: &str) -> bool {
         self.press.as_ref().is_some_and(|press| press.name == name)
+    }
+
+    /// **Try it** or **Run** was pressed and has no answer yet.
+    pub(super) const fn is_pressed(&self) -> bool {
+        self.press.is_some()
     }
 
     pub(super) const fn is_unlisted(&self) -> bool {
@@ -948,13 +968,17 @@ impl WorkflowPane {
     // -----------------------------------------------------------------------
 
     /// **Try it**, **Turn on** and **Run**, for the row that holds the switch.
-    pub(super) fn run_buttons(&self, view: &WorkflowView, cx: &Context<Self>) -> Vec<AnyElement> {
-        // Nothing is asked of the person while the helper still builds it.
-        let next = if self.is_being_built() {
-            Next::Nothing
-        } else {
-            stands_out(next(view), self.all_stopped(cx).is_some())
-        };
+    /// `may_stand_out` is false beside another button that is the marked one.
+    pub(super) fn run_buttons(
+        &self,
+        view: &WorkflowView,
+        may_stand_out: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let next = stands_out(next(view), self.all_stopped(cx).is_some());
+        // Where the chat under the pane waits for an answer, the way back there
+        // is what stands out.
+        let marked = may_stand_out && !self.is_asked_in_chat(cx);
         let read = view.hash;
         let pressed = self.running.press.as_ref().map(|press| press.start);
         // While a run is looked at that is still going, the bar over the pane
@@ -971,7 +995,7 @@ impl WorkflowPane {
                 cx,
             )
             .icon(IconName::Eye)
-            .when(next == Next::Try, ButtonVariants::primary)
+            .when(next == Next::Try && marked, ButtonVariants::primary)
             .disabled(busy)
             .accessibility_label("Try it. Nothing is changed or sent")
             .tooltip("Shows what each step would do. Nothing is changed or sent.")
@@ -988,7 +1012,7 @@ impl WorkflowPane {
         if next == Next::TurnOn {
             row.push(
                 design::button("workflow-turn-on", "Turn on", cx)
-                    .primary()
+                    .when(marked, ButtonVariants::primary)
                     .disabled(busy)
                     .accessibility_label("Turn on this workflow")
                     .on_click(cx.listener(move |pane, _, _, cx| pane.turn_on(read, false, cx)))
@@ -1126,7 +1150,7 @@ impl WorkflowPane {
                 .children(run_waits.then(|| {
                     parts::words(
                         "workflow-run-why",
-                        RUN_IS_THE_ONE_IN_USE,
+                        why_run_waits(view),
                         Role::Note,
                         TextRole::Caption,
                         Tone::Quiet,

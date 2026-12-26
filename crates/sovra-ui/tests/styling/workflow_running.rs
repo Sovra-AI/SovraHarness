@@ -14,7 +14,8 @@ use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanId, PlanStanding};
 use sovra_core::workflow_desk::{
-    Asked, DeskCommand, DeskEvent, DeskRefusal, NextStep, PersonAt, Proposer, StaysOff, Tried,
+    Asked, DeskCommand, DeskEvent, DeskRefusal, KeptWhy, NextStep, PersonAt, Proposer, StaysOff,
+    Tried,
 };
 use sovra_core::workflow_runs::{
     MadeFrom, NotTried, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat,
@@ -501,6 +502,36 @@ fn run_waits_while_there_are_changes_that_are_not_in_use(cx: &mut TestAppContext
         window.click("workflow-try", cx);
     });
     assert_eq!(asked(&desk), [try_now(&model, model.definition.hash(), 1)]);
+}
+
+/// Bringing a version back, or closing Sovra, leaves nothing to undo. What is
+/// said then is what works.
+#[gpui_kit::test]
+fn what_run_waits_for_names_a_way_that_there_is(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.keep(KeptWhy::Asked);
+    model.edit(&[add(1, wait("again"))]);
+    model.turned_on();
+    model.edit(&[add(2, wait("more"))]);
+    model.undo = false;
+    open(&desk, cx, &model);
+    desk.with(cx, |window, _| {
+        assert!(disabled(window, "workflow-run"));
+        assert!(disabled(window, "workflow-undo"));
+        assert_eq!(
+            label(window, "workflow-run-why"),
+            "Run starts the version in use. Use your changes first, or restore Version 2 under \
+             Versions."
+        );
+        // And there it is under that name.
+        assert!(!disabled(window, "workflow-versions"));
+    });
+    click(&desk, cx, "workflow-versions");
+    desk.with(cx, |window, _| {
+        assert!(there(window, ("workflow-version-restore", 0usize)));
+        assert!(there(window, ("workflow-version-in-use", 0usize)));
+    });
 }
 
 #[gpui_kit::test]
@@ -2057,9 +2088,12 @@ fn a_workflow_without_steps_is_no_fault_while_it_is_being_built(cx: &mut TestApp
     stands(cx, BuildReply::Going);
     desk.with(cx, |window, _| {
         assert_eq!(
-            label(window, "workflow-status"),
-            "Sovra's helper is building this now"
+            label(window, "workflow-build-says"),
+            "Sovra's helper is building it."
         );
+        // Beside another chat than the one it is built in, that one's Stop is
+        // not here.
+        assert!(!there(window, "workflow-build-stop"));
     });
     assert_eq!(faults(cx), [""; 0], "it is being built");
     for ended in [BuildReply::BrokeOff, BuildReply::Ended] {

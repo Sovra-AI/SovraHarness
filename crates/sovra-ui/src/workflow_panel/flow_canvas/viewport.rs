@@ -80,6 +80,18 @@ impl Pane {
         self.unit * view.zoom
     }
 
+    /// How many grid units the pane shows from side to side at zoom 1.
+    pub(super) fn across(self) -> f32 {
+        self.span(1.).0
+    }
+
+    /// Whether a rectangle fits in the pane with a unit clear round it,
+    /// wherever it is now.
+    pub(super) fn has_room_for(self, view: FlowView, rect: FlowRect) -> bool {
+        let (across, down) = self.span(view.zoom);
+        units(rect.width) + 2. <= across && units(rect.height) + 2. <= down
+    }
+
     /// How many grid units the pane shows across and down.
     fn span(self, zoom: f32) -> (f32, f32) {
         let scale = self.unit * zoom;

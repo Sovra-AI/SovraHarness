@@ -390,6 +390,7 @@ fn the_yes_of_a_question_is_known_by_the_names_it_is_given() {
         json!({ "if": "{sure.response} == 'yes'" }),
         json!({ "if": "{sure.answer} is yes" }),
         json!({ "if": "{sure.result}", "equals": "yes" }),
+        json!({ "if": "{sure.choice}", "contains": "yes" }),
         json!({ "if": "{sure.approved}", "equals": true }),
         json!({ "if": "{sure}" }),
     ] {
@@ -418,6 +419,61 @@ fn the_yes_of_a_question_is_known_by_the_names_it_is_given() {
         { "do": "chat.say", "text": "{sure.person}" },
     ]));
     assert_eq!(refused.at, "Step 2");
+}
+
+/// Seen live with qwen2.5-coder:7b: a question that is answered with yes or no
+/// was to give the name of a file.
+#[test]
+fn a_yes_is_not_the_name_of_a_file() {
+    for (name, is) in [("ask.choice", "a yes or no"), ("list.files", "a list")] {
+        let refused = wrong(&json!([
+            list_step(),
+            { "ask": "Which file should I read?", "id": "ask" },
+            { "do": "files.read_text", "folder": "/home/sam", "file": format!("{{{name}}}") },
+        ]));
+        assert_eq!(refused.at, "Step 3");
+        assert!(refused.why.contains(is), "{refused:?}");
+        assert!(
+            refused
+                .why
+                .contains("and not the name of a file. Write the name")
+        );
+        assert!(refused.write.unwrap()["file"]["blank"].is_string());
+    }
+    // One that was typed or chosen can be one.
+    let read = steps(&json!([
+        { "ask": "Which one?", "id": "ask", "choices": ["a.txt", "b.txt"] },
+        { "do": "files.read_text", "folder": "/home/sam", "file": "{ask.choice}" },
+    ]));
+    assert_eq!(read.len(), 2);
+}
+
+/// Seen live with qwen2.5-coder:7b: "at home or in the office?" without the two
+/// answers, and a note of the one that was given.
+#[test]
+fn a_question_whose_answer_is_used_is_shown_with_answers_to_choose_from() {
+    let refused = wrong(&json!([
+        { "wait": "1 minute" },
+        { "ask": "At home or in the office?" },
+        { "do": "note.save", "text": "{ask.choice}", "title": "Where" },
+    ]));
+    assert_eq!(refused.at, "Step 2");
+    assert!(
+        refused.why.starts_with(
+            "can only be answered with yes or no, and a later step uses the answer. Write the \
+             answers there are to choose from."
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.write,
+        Some(json!({ "id": "ask", "ask": "At home or in the office?", "choices": ["…", "…"] }))
+    );
+    let read = steps(&json!([
+        { "ask": "At home or in the office?", "details": ["Where you are"] },
+        { "do": "note.save", "text": "{ask.where_you_are}", "title": "Where" },
+    ]));
+    assert_eq!(read.len(), 2);
 }
 
 /// Seen live with qwen2.5-coder:7b.
@@ -464,6 +520,25 @@ fn words_looked_for_in_a_list_of_files_are_told_where_they_are_read() {
             { "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] },
         ]))
     );
+    // The step says itself which file it is about.
+    for (says, file) in [
+        ("The file list.txt holds milk.", json!("list.txt")),
+        ("\"list.txt\": see list.txt.", json!("list.txt")),
+        (
+            "Neither a.txt nor b.txt.",
+            json!({ "blank": "Which file?" }),
+        ),
+        (
+            "Milk, e.g. today at 9.30 in {list.count}.",
+            json!({ "blank": "Which file?" }),
+        ),
+    ] {
+        let refused = wrong(&json!([
+            list_step(),
+            { "if": "{list.files}", "contains": "milk", "then": [{ "stop": says }] },
+        ]));
+        assert_eq!(refused.write.unwrap()[0]["file"], file, "{says}");
+    }
     let named = wrong(&json!([list_step(), { "do": "chat.say", "text": "{list.text}" }]));
     assert!(
         named

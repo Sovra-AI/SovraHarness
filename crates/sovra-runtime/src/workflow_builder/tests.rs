@@ -469,8 +469,9 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     let facts = carried.facts().await;
     assert!(facts.build_now);
     let words = facts.words().unwrap();
+    // It has no steps yet, so it is told as at the start.
     assert!(
-        words.contains("The person asks you to go on building the workflow below"),
+        words.contains("Sovra has made its workflow, which is empty"),
         "{words}"
     );
     assert!(words.contains(view.id.as_str()));
@@ -542,10 +543,11 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     let facts = builds.facts().await;
     assert!(facts.fills() && facts.step_schema.is_some());
     let words = facts.words().unwrap();
-    assert!(words.contains("Fill it now") && words.contains(view.id.as_str()));
+    assert!(words.contains("Sovra has made its workflow, which is empty"));
+    assert!(words.contains(view.id.as_str()));
     assert!(
-        words.contains("- files.list: "),
-        "and how a step is written"
+        words.contains("- List the files in a folder: {\"do\":\"files.list\""),
+        "and how a step is written: {words}"
     );
     // The approval is used, and nothing further can be made with it.
     let port = builds.port();

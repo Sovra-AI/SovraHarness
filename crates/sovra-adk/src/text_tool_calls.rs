@@ -677,14 +677,15 @@ mod tests {
         }
         // With any other tool there, a call has to be a whole one.
         let llm = TextToolCalls::wrap(Arc::new(Scripted { chunks: vec![plan] }));
-        assert!(calls(&drain(&llm, &["workflow_plan", "run_terminal_command"])).is_empty());
+        let out = drain(&llm, &["workflow_plan", "run_terminal_command"]);
+        assert_eq!(calls(&out), []);
 
         // One that ran out of room may have lost some of its lines.
         let llm = TextToolCalls::wrap(Arc::new(Ends {
             text: plan.to_owned(),
             finish: Some(FinishReason::MaxTokens),
         }));
-        assert!(calls(&drain(&llm, &["workflow_plan"])).is_empty());
+        assert_eq!(calls(&drain(&llm, &["workflow_plan"])), []);
 
         let llm = TextToolCalls::wrap(Arc::new(Scripted {
             chunks: vec!["Which ", "folder?"],

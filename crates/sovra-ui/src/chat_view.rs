@@ -21,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Rems, Render, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
@@ -34,6 +34,19 @@ use crate::composer::render_composer;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::markdown_segments::Segmenter;
 use crate::shell::{Shell, logo};
+
+/// What is still to be done to bring the card of a plan into sight. A row has a
+/// height once it was drawn, so this takes a few frames.
+#[derive(Clone, Copy)]
+enum PlanInSight {
+    /// The end of the chat is drawn first: the card may be in sight there.
+    AtTheEnd,
+    /// The card was put at the top. Its buttons are at its end.
+    AtTheCard,
+}
+
+/// How many frames that may take before it is let go.
+const FRAMES_TO_SHOW_A_PLAN: u8 = 8;
 
 /// One rendered slice of a reply (see `markdown_segments`).
 struct Segment {
@@ -113,6 +126,8 @@ pub(crate) struct ChatPresentation {
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
     /// What the person changed on the plan for a workflow and has not answered
     /// yet. By plan and not by place, so another chat does not lose it.
+    /// The message whose plan is to come into sight, and the frames left for it.
+    plan_to_show: Option<(usize, PlanInSight, u8)>,
     pub(crate) plan_edits:
         HashMap<sovra_core::workflow_builder::PlanId, crate::workflow_plan_card::PlanEdits>,
     /// Terminal cards showing all their output, by call id.
@@ -313,6 +328,7 @@ impl ChatPresentation {
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
             screen_answers: HashSet::new(),
+            plan_to_show: None,
             plan_edits: HashMap::new(),
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
@@ -339,13 +355,15 @@ impl ChatPresentation {
 
     /// A card on a reply changed height. Cards are drawn in its last row.
     pub(crate) fn remeasure_cards(&self, message: usize) {
-        if let Some(row) = self
-            .rows
-            .iter()
-            .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
-        {
+        if let Some(row) = self.cards_row(message) {
             self.list.remeasure_items(row..row + 1);
         }
+    }
+
+    fn cards_row(&self, message: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
     }
 
     fn remeasure(&self, message: usize, segment: usize) {
@@ -366,6 +384,7 @@ impl ChatPresentation {
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
             self.list.reset(0);
+            self.plan_to_show = None;
             self.follow_latest();
         }
         if state.is_generating {
@@ -534,6 +553,62 @@ impl ChatPresentation {
         }
     }
 
+    /// Brings the plan that waits for an answer into sight, with its buttons.
+    pub(crate) fn show_waiting_plan(&mut self, state: &WorkspaceState) {
+        let waits = |widget: &AgUiWidget| {
+            matches!(widget, AgUiWidget::WorkflowPlan(card)
+                if state.workflow_plans.standing(&card.plan)
+                    == Some(&sovra_core::workflow_builder::PlanStanding::Waiting))
+        };
+        self.plan_to_show = state
+            .messages
+            .iter()
+            .rposition(|message| message.widgets.iter().any(waits))
+            .map(|message| (message, PlanInSight::AtTheEnd, FRAMES_TO_SHOW_A_PLAN));
+    }
+
+    /// The next move of that. Returns whether another frame is needed for it.
+    fn move_to_the_plan(&mut self) -> bool {
+        let Some((message, at, frames)) = self.plan_to_show.take() else {
+            return false;
+        };
+        let Some(row) = self.cards_row(message) else {
+            return false;
+        };
+        let view = self.list.viewport_bounds();
+        let card = self.list.bounds_for_item(row);
+        let at = match at {
+            PlanInSight::AtTheEnd => {
+                let end = self.list.item_count().saturating_sub(1);
+                if self.list.bounds_for_item(end).is_none() {
+                    at
+                } else if card.is_some_and(|card| {
+                    card.top() >= view.top() || card.bottom() - view.top() >= view.size.height * 0.5
+                }) {
+                    return false;
+                } else {
+                    self.list.scroll_to(ListOffset {
+                        item_ix: row,
+                        offset_in_item: px(0.),
+                    });
+                    PlanInSight::AtTheCard
+                }
+            }
+            PlanInSight::AtTheCard => match card {
+                None => at,
+                Some(card) => {
+                    let below = card.bottom() - view.bottom();
+                    if below > px(0.) {
+                        self.list.scroll_by(below);
+                    }
+                    return false;
+                }
+            },
+        };
+        self.plan_to_show = frames.checked_sub(1).map(|left| (message, at, left));
+        self.plan_to_show.is_some()
+    }
+
     pub(crate) fn follow_latest(&self) {
         self.list.set_follow_mode(FollowMode::Tail);
     }
@@ -600,7 +675,7 @@ impl Transcript {
 }
 
 impl Render for Transcript {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.renders += 1;
@@ -608,11 +683,16 @@ impl Render for Transcript {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
-        shell.update(cx, |shell, cx| {
+        let (transcript, again) = shell.update(cx, |shell, cx| {
             let Shell { chat, state, .. } = shell;
             chat.sync(state, cx);
-            render_transcript(&shell.chat, cx).into_any_element()
-        })
+            let again = chat.move_to_the_plan();
+            (render_transcript(&shell.chat, cx).into_any_element(), again)
+        });
+        if again {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        transcript
     }
 }
 

@@ -1353,7 +1353,7 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
     for (facts, only) in [(ordinary, false), (asked, true), (builds, true)] {
         let model: Arc<ScriptedModel> = Arc::default();
         let builder: Arc<FakeBuilder> = Arc::default();
-        model.will([calls(LIST, json!({})), says("Done.")]);
+        model.will([calls(LIST, json!({})), says("Done."), says("Done.")]);
         // The runtime adds some before the workflow tools and most after them.
         // For a workflow all of it is added on both sides here.
         let before = if only {
@@ -1372,7 +1372,9 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
         );
 
         let offered = model.offered.lock().unwrap().clone();
-        assert_eq!(offered.len(), 2, "{facts:?}");
+        // A turn that is there for a plan is asked for it once more.
+        let times = if facts.plans.is_some() { 3 } else { 2 };
+        assert_eq!(offered.len(), times, "{facts:?}");
         let read = model.instructions.lock().unwrap().concat();
         for tools in &offered {
             if only {
@@ -1441,7 +1443,7 @@ async fn a_turn_that_fills_a_workflow_has_three_tools_and_all_it_needs_in_front_
     for said in [
         "Your whole reply is one call of workflow_edit",
         "Count the files",
-        "{\"do\":\"files.list\"",
+        "- List the files in a folder: ",
         "art-1-0",
     ] {
         assert!(read.contains(said), "{said}");

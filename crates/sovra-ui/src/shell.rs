@@ -3342,6 +3342,9 @@ impl Shell {
             self.dispatch_runtime_prompt(&dispatched, cx);
         } else if !prompt.trim().is_empty() {
             self.message_waits = self.state.last_message_waits();
+            if self.state.points_at_the_plan() {
+                self.chat.show_waiting_plan(&self.state);
+            }
         }
         self.persist_active_thread(cx);
         self.refresh(cx);
@@ -3794,7 +3797,7 @@ impl Shell {
         false
     }
 
-    fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
         self.delete_confirm_timer = None;
         if cx
             .try_global::<PendingDelete>()
@@ -4336,7 +4339,9 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
+        self.state.workflow_beside = self.workflow_beside(cx);
         self.list_for_plan_cards(cx);
+        self.follow_builds(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();
@@ -4366,7 +4371,10 @@ impl Render for Shell {
                 || (self.history_compact && self.history_overlay_open));
             workspace.update(cx, |workspace, _| workspace.set_visible(visible));
         }
-        self.side.fit(design::WidthClass::of_window(window));
+        self.side.fit(
+            design::WidthClass::of_window(window),
+            design::has_room_beside_a_whole_chat(window, cx),
+        );
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
         self.short_window = design::is_short_window(window);
@@ -5007,6 +5015,17 @@ impl Shell {
                 }
                 // One pane at most sits beside the chat; `side_pane.rs` says which and how.
                 let pane = self.side_pane(cx);
+                let center = if self.side.chat_keeps_its_width() {
+                    h_flex()
+                        .flex_1()
+                        .min_w(t.layout.reading_width)
+                        .min_h_0()
+                        .h_full()
+                        .child(center)
+                        .into_any_element()
+                } else {
+                    center
+                };
                 // What a pane covers is not drawn. Under it, it would still take the
                 // Tab key and be read out, though nobody can see it.
                 let uncovered = !self.side.covers_chat();

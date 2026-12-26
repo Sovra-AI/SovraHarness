@@ -20,6 +20,8 @@
 //!   ([`easy_guide`]), or with every saved form, written out from the
 //!   catalogue and the types themselves so it cannot drift from the code
 //!   ([`guide`]);
+//! - what the pane beside the chat shows while the helper builds, and the one
+//!   thing it says first afterwards ([`watching()`], [`first_look`]);
 //! - a workflow as the helper reads it: sentences, the easy form, blanks and
 //!   findings, cut to a size a model's context can take ([`reading`]).
 //!
@@ -47,6 +49,7 @@ mod parse;
 mod plan;
 mod reading;
 mod talk;
+mod watching;
 
 #[cfg(test)]
 mod tests;
@@ -67,6 +70,10 @@ pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, note_without_a_plan,
     only_asks, still_planning,
+};
+pub use watching::{
+    BUILDING_TITLE, BuildView, Building, ChatNow, FallsShort, FirstLook, FirstThing,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, chat_now, first_look, to_choose, watching,
 };
 
 // ---------------------------------------------------------------------------

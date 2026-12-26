@@ -23,6 +23,8 @@ use sovra_runtime::Client;
 use sovra_ui::design;
 use sovra_ui::workflow_panel::{FlowCanvas, FlowCanvasEvent, StepState};
 
+use super::workflow_building::press_at;
+
 /// Every workflow these tests draw is written here and nowhere else: started
 /// by hand, with plain text for every input. A change to how a workflow is
 /// stored touches this one module.
@@ -653,6 +655,44 @@ fn every_state_is_shown_with_its_word(cx: &mut TestAppContext) {
     });
 }
 
+/// A run has the chosen step in full under the picture or beside it, so the
+/// picture does not say it once more, over its own boxes.
+#[gpui_kit::test]
+fn the_chosen_step_of_a_run_is_not_read_out_over_the_picture_too(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let scene = sample::picture(&sample::notes(3));
+    let stage = Stage::open(cx, &scene, 1280., 820.);
+    let states: HashMap<StepId, StepState> = (1..=3)
+        .map(|at| (step(&format!("n{at}")), StepState::Done))
+        .collect();
+    stage.give(cx, |canvas, cx| {
+        canvas.set_editable(false, cx);
+        canvas.set_states(states, cx);
+        canvas.set_selected(Some(step("n2")), cx);
+    });
+    let reads = |window: &mut Window, cx: &mut App| {
+        frames(window, cx);
+        window.try_find("workflow-flow-reading").is_some()
+    };
+    stage.with(cx, |window, cx| {
+        focus_picture(window, cx);
+        window.press("down", cx);
+        assert_eq!(stage.canvas.read(cx).keyboard_box(), Some(2));
+        assert!(!reads(window, cx), "it is under the picture");
+        window.press("down", cx);
+        assert!(reads(window, cx), "another step is said nowhere else");
+    });
+    // While it is worked on nothing else has the whole sentence.
+    stage.give(cx, |canvas, cx| {
+        canvas.set_states(HashMap::new(), cx);
+        canvas.set_editable(true, cx);
+    });
+    stage.with(cx, |window, cx| {
+        window.press("up", cx);
+        assert!(reads(window, cx));
+    });
+}
+
 #[gpui_kit::test]
 fn a_box_says_everything_about_its_step_to_a_screen_reader(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Light);
@@ -779,12 +819,17 @@ fn the_keyboard_alone_walks_opens_moves_and_adds(cx: &mut TestAppContext) {
         frames(window, cx);
         assert_eq!(
             window.find("workflow-flow-target-name").label(),
-            Some("Before step 2")
+            Some("Before step 2.1"),
+            "before step 2 is where it is"
         );
         let status = window.find("workflow-flow-status");
         let said = status.label().unwrap();
-        assert!(said.starts_with("Moving step 1: Before step 2."), "{said}");
+        assert!(
+            said.starts_with("Moving step 1: Before step 2.1."),
+            "{said}"
+        );
         window.press("down", cx);
+        window.press("up", cx);
         frames(window, cx);
         assert_eq!(
             window.find("workflow-flow-target-name").label(),
@@ -991,6 +1036,14 @@ fn dragging_a_box_reports_where_it_was_dropped_and_moves_nothing(cx: &mut TestAp
             FlowCanvasEvent::OpenWhen,
         ]
     );
+
+    // The second press of a double click lands on whatever came to be there,
+    // such as a box where the open step had its Close. It opens nothing.
+    stage.with(cx, |window, cx| {
+        let on = window.find(("workflow-flow-box", 1usize)).bounds().center();
+        press_at(window, on, 2, cx);
+    });
+    assert_eq!(stage.reported(), []);
 
     // The When is not a step, so it cannot be carried: dragging it moves the
     // picture instead.
@@ -1552,6 +1605,12 @@ fn the_picture_keeps_its_contrast_in_both_themes(cx: &mut TestAppContext) {
                 ("a heading", t.text_secondary, w.backdrop, 4.5),
                 ("the edge of a box", w.box_border, w.backdrop, 3.),
                 ("the edge of a box in the lane", w.box_border, lane, 3.),
+                (
+                    "the edge of a line of the plan",
+                    w.plan_border,
+                    t.canvas,
+                    3.,
+                ),
                 ("a line", theme.muted_foreground, w.backdrop, 3.),
                 (
                     "a dotted line in the lane",

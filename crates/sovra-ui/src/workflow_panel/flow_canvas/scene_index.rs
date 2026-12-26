@@ -30,8 +30,6 @@ pub(super) struct SceneIndex {
     pub(super) words: Vec<BoxWords>,
     /// What each drop target is called, as the scene names it.
     pub(super) target_names: Vec<SharedString>,
-    /// Drop targets from the top down, then from left to right.
-    pub(super) target_order: Vec<usize>,
     /// For each column, the drop target directly under its heading: the gap
     /// above the column's first step. `None` for a column with no steps.
     pub(super) gap_under_heading: Vec<Option<usize>>,
@@ -81,11 +79,6 @@ impl SceneIndex {
                 }
             })
             .collect();
-        let mut target_order: Vec<usize> = (0..scene.drop_targets.len()).collect();
-        target_order.sort_by_key(|&at| {
-            let rect = scene.drop_targets[at].rect;
-            (rect.y, rect.x)
-        });
         let gap_under_heading = scene
             .columns
             .iter()
@@ -106,7 +99,6 @@ impl SceneIndex {
                 .iter()
                 .map(|target| SharedString::from(target.name.clone()))
                 .collect(),
-            target_order,
             gap_under_heading,
             line_bounds: scene
                 .lines

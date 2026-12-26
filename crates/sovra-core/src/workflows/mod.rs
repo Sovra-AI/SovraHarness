@@ -48,6 +48,8 @@
 //!   what it could not show ([`trial_notes`]);
 //! - `flow.rs`: where everything in a picture of a workflow goes
 //!   ([`layout`]);
+//! - `newest.rs`: which step a change was about, for a person who watches a
+//!   workflow being built ([`newest`]);
 //! - `edit.rs`: the small checked edits a workflow is built and changed
 //!   through ([`apply_edits`]), the way back from each, and what a change
 //!   widens ([`widenings`]);
@@ -77,6 +79,7 @@ mod edit;
 mod effects;
 mod flow;
 mod history;
+mod newest;
 mod run;
 mod seen;
 mod shown;
@@ -127,10 +130,11 @@ pub use effects::{
 };
 pub use flow::{
     BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
-    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowTail, LineEnd, Mark, Neighbours,
-    UndoItem, UndoLane, layout, slot_at,
+    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
+    Neighbours, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
+pub use newest::{Came, Newest, newest};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,

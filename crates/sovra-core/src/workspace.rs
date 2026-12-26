@@ -334,7 +334,7 @@ impl TourStep {
                 "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
             }
             Self::Workflows => {
-                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. Describe the task and Sovra's helper shows you a short plan, then drafts it once you press Build it. You can also build one here by hand, step by step. Press Try it to see what it would do without changing anything, then turn it on and press Run. This page is where yours are kept."
+                "A workflow is a task with several steps that Sovra does the same way every time, like counting the files in your Invoices folder every weekday at nine and telling you how many there are. It can also stop to ask you, for example before it moves a file. Describe the task and Sovra's helper shows you a short plan, then drafts it once you press Build it. You can also build one here by hand, step by step. Press Try it to see what it would do without changing anything, then turn it on and press Run. This page is where yours are kept."
             }
             Self::SavedWork => {
                 "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
@@ -2201,19 +2201,6 @@ impl WorkspaceState {
         crate::workflow_chat::is_workflow_chat(&self.session_id)
             || self.workflow_plans.open_in(&self.session_id)
             || crate::workflow_builder::still_planning(&self.messages).is_some()
-    }
-
-    /// Shows the card that helps a person choose an AI in the open chat,
-    /// without taking or sending anything they typed.
-    pub fn offer_ai_setup(&mut self) {
-        let widget = crate::agui::llm_setup_widget_for_stage(
-            &self.setup_stage,
-            self.llm_setup_hint.as_deref(),
-        );
-        // Asked twice, the chat still shows one.
-        self.clear_setup_card();
-        self.attach_agui_widget(widget);
-        self.sync_active_thread();
     }
 
     fn attach_agui_widget(&mut self, mut widget: AgUiWidget) {

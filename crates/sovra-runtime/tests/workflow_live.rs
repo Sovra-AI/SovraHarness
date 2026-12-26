@@ -301,7 +301,16 @@ fn tasks() -> Vec<Task> {
             judge: |workflow| {
                 let steps = &workflow.steps;
                 by_hand(workflow)?;
-                steps_are(steps, &[&["files.list"], &["ask"], &["notify.show"]])?;
+                let tell = if let Some(look) = steps.get(2)
+                    && kinds(steps) == ["files.list", "ask", "if"]
+                    && let Step::If(look) = look
+                {
+                    // The yes may be looked at by an If of its own.
+                    done(&look.then, "notify.show")?
+                } else {
+                    steps_are(steps, &[&["files.list"], &["ask"], &["notify.show"]])?;
+                    done(steps, "notify.show")?
+                };
                 let list = done(steps, "files.list")?;
                 is_text(list, "folder", "/home/sam/invoices")?;
                 no_input(list, "ending")?;
@@ -311,7 +320,7 @@ fn tasks() -> Vec<Task> {
                 if ask.answer != AskKind::Approval || !uses_in(&ask.question, "count") {
                     return Err(format!("it asks {ask:?}"));
                 }
-                says(done(steps, "notify.show")?, "text", "count")
+                says(tell, "text", "count")
             },
         },
         Task {
@@ -569,6 +578,8 @@ struct Row {
     came: Result<(), String>,
     calls: usize,
     refusals: usize,
+    /// What went to and fro for the plan, and after the press.
+    planning: Vec<Exchange>,
     asked: Vec<Exchange>,
 }
 
@@ -674,7 +685,10 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
         };
         (if planned.is_some() { "yes" } else { "no" }, came, made)
     };
-    let asked = kept.lock().unwrap()[before..].to_vec();
+    let (planning, asked) = {
+        let kept = kept.lock().unwrap();
+        (kept[..before].to_vec(), kept[before..].to_vec())
+    };
     let told = answers_in(&asked);
     let came = came.and_then(|()| match (planned, &made) {
         ("no", _) => Err("there was no plan".to_owned()),
@@ -707,6 +721,7 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
             .iter()
             .filter(|answer| answer["result"] == "refused")
             .count(),
+        planning,
         asked,
     }
 }
@@ -726,12 +741,13 @@ async fn a_real_ai_plans_and_builds() {
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(1);
     line(&format!(
-        "\n{model}, from the press of Build it, or from the words about an open workflow:\n"
+        "\n{model}. The plan is from the message to the card. The rest is from the press of \
+         Build it, or from the words about an open workflow:\n"
     ));
     line(
-        "| Task | Round | Plan | Right | Tool calls | Refusals | Tokens in | Tokens out | Seconds | What is wrong |",
+        "| Task | Round | Plan | Plan, seconds | Right | Tool calls | Refusals | Tokens in | Tokens out | Seconds | All, seconds | What is wrong |",
     );
-    line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let mut rows = Vec::new();
     for task in tasks() {
         let wanted = match which.as_str() {
@@ -746,9 +762,15 @@ async fn a_real_ai_plans_and_builds() {
         for round in 1..=rounds {
             let row = does(&task, &model, round).await;
             let sum = |count: fn(&Exchange) -> u64| row.asked.iter().map(count).sum::<u64>();
-            let took: Duration = row.asked.iter().map(|asked| asked.took).sum();
+            let seconds = |of: &[Exchange]| {
+                of.iter()
+                    .map(|asked| asked.took)
+                    .sum::<Duration>()
+                    .as_secs_f64()
+            };
+            let (plan, build) = (seconds(&row.planning), seconds(&row.asked));
             line(&format!(
-                "| {} | {round} | {} | {} | {} | {} | {} | {} | {:.0} | {} |",
+                "| {} | {round} | {} | {plan:.0} | {} | {} | {} | {} | {} | {build:.0} | {:.0} | {} |",
                 row.task,
                 row.planned,
                 if row.came.is_ok() { "yes" } else { "no" },
@@ -756,7 +778,7 @@ async fn a_real_ai_plans_and_builds() {
                 row.refusals,
                 sum(|asked| asked.tokens_in),
                 sum(|asked| asked.tokens_out),
-                took.as_secs_f64(),
+                plan + build,
                 row.came.as_ref().err().map_or("", String::as_str)
             ));
             rows.push(row);

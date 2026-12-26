@@ -628,12 +628,8 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     assert_eq!(told.len(), 3);
     assert_eq!(told[0]["result"], "actions");
     assert!(told[0]["steps"][0]["write"].is_object() && told[0]["edits"][0]["write"].is_object());
-    assert!(told[0]["actions"].as_array().is_some_and(|actions| {
-        actions
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|action| action.starts_with("files.list: "))
-    }));
+    let steps = told[0]["steps"].as_array().unwrap();
+    assert!(steps.iter().any(|step| step["write"]["do"] == "files.list"));
     assert_eq!(told[1]["result"], "plan_noted");
     assert_eq!(told[1]["card"]["lines"].as_array().map(Vec::len), Some(3));
     assert_eq!(told[2]["result"], "refused", "planned and built in one go");
@@ -745,10 +741,12 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
         "nothing to fix, and it has not been tried"
     );
     assert!(!saved.on && saved.in_use.is_none() && saved.helper_built);
-    // It is what the helper wrote, step for step.
+    // It is what the helper wrote, step for step, with how long the question
+    // waits.
     let is = EasyWorkflow::of(&saved.definition, &builtin_actions());
     let mut all = sent.as_array().unwrap().clone();
     all.extend([asking, move_step()]);
+    all[2]["within"] = json!("1 hour");
     assert_eq!(json!(is)["steps"], json!(all));
     assert_eq!(json!(is)["when"], "every weekday at 9:00");
     assert_eq!(chat.workflows().await.len(), 1);

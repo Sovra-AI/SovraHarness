@@ -157,56 +157,51 @@ impl WorkflowPane {
                     .child(title),
             )
             .child(
-                v_flex()
-                    .id(SharedString::from(format!("{name}-scroll")))
-                    .w_full()
-                    .min_w_0()
-                    .max_h(t.workflow.pane_list_max_height)
-                    .overflow_y_scroll()
-                    .gap(t.space.hair)
-                    .children(
-                        lines
-                            .iter()
-                            .zip(marks)
-                            .enumerate()
-                            .map(|(at, (line, mark))| {
-                                let text = words::numbered(line);
-                                // The mark is a word in front of the line and part of
-                                // what is read out, never a colour alone.
-                                let read = match mark.word() {
-                                    Some(word) => format!("{word}: {text}"),
-                                    None => text.clone(),
-                                };
-                                h_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .items_start()
-                                    .gap(t.space.compact)
-                                    .pl(t.space.medium * depth(line))
-                                    .children(mark.word().map(|word| {
-                                        parts::tag(
-                                            SharedString::from(format!("{name}-mark-{at}")),
-                                            word,
-                                            true,
-                                            cx,
-                                        )
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .whitespace_normal()
-                                            .sovra_text(TextRole::Body, cx)
-                                            .child(
-                                                design::paragraph(text)
-                                                    .id(line_id(at))
-                                                    .test_support()
-                                                    .role(Role::ListItem)
-                                                    .aria_label(read),
-                                            ),
+                // All of them, in the scroll of the pane. A box with a scroll of
+                // its own cut its last line in half and hid that there was more.
+                v_flex().w_full().min_w_0().gap(t.space.hair).children(
+                    lines
+                        .iter()
+                        .zip(marks)
+                        .enumerate()
+                        .map(|(at, (line, mark))| {
+                            let text = words::numbered(line);
+                            // The mark is a word in front of the line and part of
+                            // what is read out, never a colour alone.
+                            let read = match mark.word() {
+                                Some(word) => format!("{word}: {text}"),
+                                None => text.clone(),
+                            };
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_start()
+                                .gap(t.space.compact)
+                                .pl(t.space.medium * depth(line))
+                                .children(mark.word().map(|word| {
+                                    parts::tag(
+                                        SharedString::from(format!("{name}-mark-{at}")),
+                                        word,
+                                        true,
+                                        cx,
                                     )
-                            }),
-                    ),
+                                }))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .whitespace_normal()
+                                        .sovra_text(TextRole::Body, cx)
+                                        .child(
+                                            design::paragraph(text)
+                                                .id(line_id(at))
+                                                .test_support()
+                                                .role(Role::ListItem)
+                                                .aria_label(read),
+                                        ),
+                                )
+                        }),
+                ),
             )
             .into_any_element()
     }
@@ -280,13 +275,6 @@ impl WorkflowPane {
                         cx,
                     )
                 }))
-                .children(differs.map(|in_use| {
-                    Self::before_and_after(
-                        ("workflow-changes-in-use", "The version in use", in_use),
-                        ("workflow-changes-here", "The version here", &view.sentences),
-                        cx,
-                    )
-                }))
                 .child(
                     h_flex().w_full().min_w_0().flex_wrap().child(
                         design::button("workflow-use-version", "Use this version", cx)
@@ -305,6 +293,15 @@ impl WorkflowPane {
                         Role::Note,
                         TextRole::Body,
                         Tone::Quiet,
+                        cx,
+                    )
+                }))
+                // Last: they are as long as the workflow, and the answer to them is
+                // not to be looked for at their end.
+                .children(differs.map(|in_use| {
+                    Self::before_and_after(
+                        ("workflow-changes-in-use", "The version in use", in_use),
+                        ("workflow-changes-here", "The version here", &view.sentences),
                         cx,
                     )
                 }))

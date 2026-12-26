@@ -14,7 +14,7 @@ use crate::workflows::{
 // Building workflows
 // ---------------------------------------------------------------------------
 
-fn act(id: &str, action: &str, inputs: &[(&str, Input)]) -> Step {
+pub(super) fn act(id: &str, action: &str, inputs: &[(&str, Input)]) -> Step {
     Step::Do(DoStep {
         id: StepId::from(id),
         action: ActionName::from(action),
@@ -26,31 +26,31 @@ fn act(id: &str, action: &str, inputs: &[(&str, Input)]) -> Step {
     })
 }
 
-fn text(words: &str) -> Input {
+pub(super) fn text(words: &str) -> Input {
     Input::Value(Value::text(words))
 }
 
-fn blank(ask: &str) -> Input {
+pub(super) fn blank(ask: &str) -> Input {
     Input::Blank {
         ask: ask.to_owned(),
     }
 }
 
-fn add(index: usize, step: Step) -> Edit {
+pub(super) fn add(index: usize, step: Step) -> Edit {
     Edit::AddStep {
         at: Slot::new(SequenceRef::Top, index),
         step,
     }
 }
 
-fn built(edits: &[Edit]) -> Definition {
+pub(super) fn built(edits: &[Edit]) -> Definition {
     let draft = Definition::draft(WorkflowId::from("art-1-0"), "Count my invoices");
     apply_edits(&draft, edits, &builtin_actions())
         .expect("the edits are accepted")
         .definition
 }
 
-fn seen(definition: &Definition) -> WorkflowView {
+pub(super) fn seen(definition: &Definition) -> WorkflowView {
     view(
         &ViewParts {
             definition,
@@ -73,7 +73,7 @@ fn read(view: &WorkflowView, ask: &ReadAsk<'_>) -> serde_json::Value {
     reading(view, Some(&easy), ask)
 }
 
-fn list_in(folder: Input) -> Step {
+pub(super) fn list_in(folder: Input) -> Step {
     act("list", "files.list", &[("folder", folder)])
 }
 

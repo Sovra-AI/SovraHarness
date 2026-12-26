@@ -1,6 +1,10 @@
 //! The pane's header: the workflow's name, its state in a line, the switch
 //! that turns it on, Try it and Run (`running.rs`), Undo and Redo, and the
 //! ways into its card and versions.
+//!
+//! Over a workflow Sovra's helper has made, and that was never on, it is
+//! shorter: one sentence, the one thing to do next, and the rest under
+//! **More** (`building.rs`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -10,9 +14,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
+use sovra_core::workflow_builder::{FirstLook, FirstThing};
 use sovra_core::workflow_desk::{
     Asked, DeskCommand, DeskRefusal, StaysOff, TurnOnReason, WorkflowView,
 };
@@ -22,6 +27,7 @@ use super::running::{self, Next};
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole, WidthClass};
 use crate::side_pane::SidePane;
+use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::words;
 
@@ -34,6 +40,10 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let look = view.and_then(|view| self.first_look(view, cx));
+        let look = look.as_ref();
+        let settled = look.is_none();
+        let asks = matches!(self.sheet, Sheet::HelperBuilt { .. });
         v_flex()
             .id("workflow-header")
             .test_support()
@@ -42,21 +52,32 @@ impl WorkflowPane {
             .flex_shrink_0()
             .gap(t.space.compact)
             .child(self.title_row(view, cx))
-            .children(view.map(|view| self.state_row(view, cx)))
-            .children(view.map(|view| self.actions(view, cx)))
+            .children(view.map(|view| self.state_row(view, look, cx)))
+            .children(
+                view.zip(look)
+                    .and_then(|(view, look)| Self::first_thing(look, view, cx)),
+            )
+            .children(view.map(|view| self.actions(view, look, cx)))
             .children(view.and_then(|view| self.run_lines(view, cx)))
-            .children(view.and_then(|view| self.blockers(view, cx)))
+            .children(
+                view.filter(|_| settled)
+                    .and_then(|view| self.blockers(view, cx)),
+            )
             // Sovra's helper built parts of it, and nobody was asked about
             // those one by one. It is said here, beside the switch, until the
-            // person has turned the workflow on for the first time.
-            .children(view.filter(|view| view.helper_built).map(|_| {
-                parts::signed(
-                    "workflow-helper-built",
-                    Sign::WorthKnowing,
-                    super::sheets::HELPER_BUILT,
-                    cx,
-                )
-            }))
+            // person has turned the workflow on for the first time. The question
+            // before that has it too, and then it is said there.
+            .children(
+                view.filter(|view| settled && !asks && view.helper_built)
+                    .map(|_| {
+                        parts::signed(
+                            "workflow-helper-built",
+                            Sign::WorthKnowing,
+                            super::sheets::HELPER_BUILT,
+                            cx,
+                        )
+                    }),
+            )
             // What was refused that is not about a step in the picture: turning
             // on, a version, deleting. It stays until the next thing that is done.
             .children(
@@ -84,13 +105,9 @@ impl WorkflowPane {
             .into_any_element()
     }
 
-    /// The name, and the slot's own buttons: Full size, Close, Back to chat.
+    /// The name, and the slot's own buttons.
     fn title_row(&self, view: Option<&WorkflowView>, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let (docked, full) = self.shell.upgrade().map_or((false, false), |shell| {
-            let side = &shell.read(cx).side;
-            (side.docked(), side.is_full(SidePane::Workflow))
-        });
         let name = match view {
             Some(_) if self.renaming => h_flex()
                 .flex_1()
@@ -131,7 +148,12 @@ impl WorkflowPane {
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(title),
                     )
-                    .on_click(cx.listener(|pane, _, window, cx| pane.begin_rename(window, cx)))
+                    // The **Stop** of a build lay here a moment ago.
+                    .on_click(cx.listener(|pane, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 1 {
+                            pane.begin_rename(window, cx);
+                        }
+                    }))
                     .map(design::in_sight)
                     .into_any_element()
             }
@@ -142,9 +164,26 @@ impl WorkflowPane {
                 .child("Workflow")
                 .into_any_element(),
         };
+        self.top_row(name, None, cx)
+    }
+
+    /// `name`, `first` when there is one, and the slot's own buttons: Full size,
+    /// and Close or Back to chat, which are always the last.
+    pub(super) fn top_row(
+        &self,
+        name: AnyElement,
+        first: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let (docked, full) = self.shell.upgrade().map_or((false, false), |shell| {
+            let side = &shell.read(cx).side;
+            (side.docked(), side.is_full(SidePane::Workflow))
+        });
+        let asked_in_chat = self.is_asked_in_chat(cx);
         let slot = |change: fn(&mut crate::shell::Shell, &mut Context<crate::shell::Shell>)| {
             let shell = self.shell.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            move |_: &ClickEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
                 // The shell owns the slot, and it changes the pane in turn, so
                 // this runs outside the pane's own update.
                 shell.update(cx, change).ok();
@@ -156,6 +195,7 @@ impl WorkflowPane {
             .items_center()
             .gap(t.space.compact)
             .child(name)
+            .children(first)
             // A pane that covers the chat already has all the room.
             .when(docked, |row| {
                 row.child(
@@ -188,8 +228,19 @@ impl WorkflowPane {
                 } else {
                     "Back to chat"
                 })
-                .tooltip("Every change is saved. Open it again from Workflows.")
-                .on_click(slot(crate::shell::Shell::leave_workflow))
+                .tooltip(if self.watch.is_some() {
+                    "Every change is saved. Open it again from the plan in the chat, or from \
+                     Workflows."
+                } else {
+                    "Every change is saved. Open it again from Workflows."
+                })
+                // The helper waits for an answer in the chat under this pane.
+                .when(asked_in_chat, ButtonVariants::primary)
+                // **Close** on a step and **Back** on a run can lie where this
+                // one is a moment later. Two quick presses there mean those.
+                .on_click(parts::pressed_once(slot(
+                    crate::shell::Shell::leave_workflow,
+                )))
                 .map(design::in_sight),
             )
             .into_any_element()
@@ -205,31 +256,32 @@ impl WorkflowPane {
 
     /// The state in plain words, when it starts next by itself, and what just
     /// happened beside it.
-    fn state_row(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+    fn state_row(
+        &self,
+        view: &WorkflowView,
+        look: Option<&FirstLook<'_>>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut status = if self.is_being_tried(cx) && running::next(view) == Next::Try {
-            "Being tried now".to_owned()
-        } else if self.is_being_built() && !view.on {
-            "Sovra's helper is building this now".to_owned()
+        let status = if let Some(look) = look {
+            Some(look.says.clone())
+        } else if self.is_being_tried(cx) && running::next(view) == Next::Try {
+            Some("Being tried now".to_owned())
         } else {
             words::status_line(view)
         };
-        if view.on
-            && let Some(next) = self.next_start(&view.id, cx)
-        {
-            status = format!("{status}. {next}");
-        }
+        let next = self.next_start(&view.id, cx).filter(|_| view.on);
+        let status = match (status, next) {
+            (Some(status), Some(next)) => Some(format!("{status}. {next}")),
+            (status, next) => status.or(next),
+        };
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.hair)
-            .child(parts::said(
-                "workflow-status",
-                status,
-                Role::Status,
-                Tone::Plain,
-                cx,
-            ))
+            .children(status.map(|status| {
+                parts::said("workflow-status", status, Role::Status, Tone::Plain, cx)
+            }))
             .children(self.happened.as_ref().map(|happened| {
                 parts::said(
                     "workflow-happened",
@@ -242,11 +294,18 @@ impl WorkflowPane {
             .into_any_element()
     }
 
-    fn actions(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+    fn actions(
+        &self,
+        view: &WorkflowView,
+        look: Option<&FirstLook<'_>>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         // A narrow pane keeps the row short by showing icons for the two
         // everyone knows. The others keep their words: an icon would not say.
         let short = self.width_class == WidthClass::Compact;
+        // At the first look a narrow pane keeps these for later.
+        let tidy = look.is_some() && self.width_class < WidthClass::Expanded;
         let blocked = !view.on && !view.turn_on_blockers.is_empty();
         let on = view.on;
         // The switch is pressed for the workflow that was drawn with it.
@@ -277,29 +336,34 @@ impl WorkflowPane {
             .flex_wrap()
             .items_center()
             .gap(t.space.small)
-            .child(
+            // At the first look the button for what is next comes first, and it
+            // is **Turn on** once there is nothing before that.
+            .children(look.is_none().then(|| {
                 div()
                     .id("workflow-on-place")
                     .flex_shrink_0()
                     .child(switch)
-                    .map(design::group_in_sight),
-            )
-            .children(self.run_buttons(view, cx))
-            .child(
-                design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
-                    .disabled(!view.can_undo || self.looking_at_a_run())
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.ask(|id| DeskCommand::Undo { id }, cx);
-                    }))
-                    .map(design::in_sight),
-            )
-            .child(
-                design::bar_button("workflow-redo", "Redo", IconName::Redo2, short, cx)
-                    .disabled(!view.can_redo || self.looking_at_a_run())
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.ask(|id| DeskCommand::Redo { id }, cx);
-                    }))
-                    .map(design::in_sight),
+                    .map(design::group_in_sight)
+            }))
+            .children(look.and_then(|look| self.first_button(look, view, cx)))
+            .children(match look.map(|look| &look.next) {
+                // Only the person knows whether something is missing. When
+                // nothing is, they go on without the helper.
+                Some(FirstThing::CarryOn)
+                    if matches!(running::next(view), Next::Try | Next::TurnOn) =>
+                {
+                    self.run_buttons(view, false, cx)
+                }
+                Some(FirstThing::CarryOn | FirstThing::Finish(_)) => Vec::new(),
+                Some(FirstThing::Try | FirstThing::TurnOn | FirstThing::Nothing) | None => {
+                    self.run_buttons(view, true, cx)
+                }
+            })
+            .children(
+                (!tidy)
+                    .then(|| self.undo_and_redo(view, short, cx))
+                    .into_iter()
+                    .flatten(),
             )
             .child(
                 design::button("workflow-can-do", "What this can do", cx)
@@ -318,18 +382,7 @@ impl WorkflowPane {
                     }))
                     .map(design::in_sight),
             )
-            .child(
-                design::button("workflow-versions", "Versions", cx)
-                    .selected(matches!(self.sheet, Sheet::Versions { .. }))
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        if matches!(pane.sheet, Sheet::Versions { .. }) {
-                            pane.close_sheet(cx);
-                        } else {
-                            pane.open_sheet(Sheet::Versions { restore: None }, cx);
-                        }
-                    }))
-                    .map(design::in_sight),
-            )
+            .children((!tidy).then(|| self.versions_button(cx)))
             .child(
                 design::button("workflow-more", "More", cx)
                     .selected(self.more_open)
@@ -364,6 +417,20 @@ impl WorkflowPane {
                     .flex_wrap()
                     .items_center()
                     .gap(t.space.small)
+                    .children(
+                        tidy.then(|| self.undo_and_redo(view, false, cx))
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .children(tidy.then(|| self.versions_button(cx)))
+                    .children(look.map(|_| {
+                        design::button("workflow-limits", "Its limits", cx)
+                            .tooltip("How long it may run, and how much it may do")
+                            .on_click(cx.listener(|pane, _, _, cx| {
+                                pane.go_to(EditorSubject::Limits, cx);
+                            }))
+                            .map(design::in_sight)
+                    }))
                     .child(
                         design::button("workflow-keep-version", "Keep this version", cx)
                             .small()
@@ -387,14 +454,48 @@ impl WorkflowPane {
             .into_any_element()
     }
 
+    fn undo_and_redo(
+        &self,
+        view: &WorkflowView,
+        short: bool,
+        cx: &Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
+                .disabled(!view.can_undo || self.looking_at_a_run())
+                .on_click(cx.listener(|pane, _, _, cx| {
+                    pane.ask(|id| DeskCommand::Undo { id }, cx);
+                }))
+                .map(design::in_sight)
+                .into_any_element(),
+            design::bar_button("workflow-redo", "Redo", IconName::Redo2, short, cx)
+                .disabled(!view.can_redo || self.looking_at_a_run())
+                .on_click(cx.listener(|pane, _, _, cx| {
+                    pane.ask(|id| DeskCommand::Redo { id }, cx);
+                }))
+                .map(design::in_sight)
+                .into_any_element(),
+        ]
+    }
+
+    fn versions_button(&self, cx: &Context<Self>) -> AnyElement {
+        design::button("workflow-versions", "Versions", cx)
+            .selected(matches!(self.sheet, Sheet::Versions { .. }))
+            .on_click(cx.listener(|pane, _, _, cx| {
+                if matches!(pane.sheet, Sheet::Versions { .. }) {
+                    pane.close_sheet(cx);
+                } else {
+                    pane.open_sheet(Sheet::Versions { restore: None }, cx);
+                }
+            }))
+            .map(design::in_sight)
+            .into_any_element()
+    }
+
     /// Why the switch is off and cannot be pressed, each reason as a sentence
     /// beside it, with the way to put it right. A tooltip alone would hide them
     /// from a keyboard and a phone.
     fn blockers(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
-        // What is missing while the helper is still building it is on its way.
-        if self.is_being_built() {
-            return None;
-        }
         // A try that is going is what one of the reasons asks for.
         let trying = self.is_being_tried(cx);
         let reasons: Vec<(usize, &TurnOnReason)> = view

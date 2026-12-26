@@ -79,8 +79,7 @@ fn call_in<'a>(
 /// A lead-in longer than this is an answer that mentions JSON, not a call.
 const MAX_LEAD_IN_CHARS: usize = 600;
 /// Tool arguments are small; a longer block is content (code, data), not a call.
-/// The largest is a whole workflow, written out with a line for each part.
-const MAX_CALL_CHARS: usize = 16_000;
+const MAX_CALL_CHARS: usize = 4_000;
 /// What a model puts around a call. Qwen 2.5 Coder writes its own call in the
 /// tags its answer would come in.
 const TAGS: [(&str, &str); 4] = [

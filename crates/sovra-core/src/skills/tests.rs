@@ -163,19 +163,15 @@ fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
     // The card: a plain title, an everyday example, and the same action.
     let copy = skill.friendly_card_copy();
     assert_eq!(copy.friendly_title, "Automate a task");
-    assert_eq!(
-        copy.example_display,
-        "When an invoice arrives, read it, ask me if it is over 500, then file it."
-    );
+    assert_eq!(copy.example_display, WORKFLOW_EXAMPLE);
     let example = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
     assert_eq!(example.skill.name, "workflows");
     assert_eq!(example.arguments, copy.example_display);
     // Try in chat starts the shortcut and leaves the words to the person.
     assert_eq!(skill.composer_draft(), "/workflows ");
-    assert!(
-        skill
-            .placeholder()
-            .is_some_and(|hint| hint.starts_with("e.g. ") && hint.contains("invoice"))
+    assert_eq!(
+        skill.placeholder(),
+        Some(format!("e.g. {WORKFLOW_EXAMPLE}"))
     );
     assert_ne!(skill.argument_hint, "");
 

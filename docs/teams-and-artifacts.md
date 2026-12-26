@@ -156,6 +156,8 @@ The compiler lists every `match` that needs the new variant.
 - **Never lose work.**
   - Editing an artifact keeps the old content as a version.
   - Deleting is soft in the store and needs a second click ("Click again to delete").
+    For a workflow, which cannot come back, **Yes, delete it** is a button of its
+    own beside **Keep it**.
   - Built-in helpers are switched off rather than deleted, and **Restore original**
     brings back their settings, including how they sound and where they step back.
   - A saved team gains any missing shipped helper. It does not overwrite an edit

@@ -738,6 +738,16 @@ impl<'a> Reader<'a> {
         }
         let mut read = read?;
         let only = (read.0.len() == 1).then(|| read.0.pop()).flatten();
+        if let (Some(TextRule::FileName), Some(Part::From(from))) = (spec.rule, &only)
+            && let Some(shape @ (Shape::YesNo | Shape::List(_) | Shape::Record(_))) =
+                self.shape_of(from)
+        {
+            return Err(format!(
+                "is {} and not the name of a file. Write the name the person gave, or leave it \
+                 blank with a question.",
+                shape.words()
+            ));
+        }
         match only {
             // A number in a text is the text of it.
             Some(Part::From(from))
@@ -939,10 +949,9 @@ impl<'a> Reader<'a> {
 
     /// `value` put right, when it is plain how, and a question otherwise.
     fn righted(&self, wanted: &InputSpec, name: &str, value: &Json) -> Json {
-        if wanted.rule == Some(TextRule::FileName)
-            && let Some((_, file)) = value.as_str().and_then(folder_and_file)
-        {
-            return json!(file);
+        if wanted.rule == Some(TextRule::FileName) {
+            let file = value.as_str().and_then(folder_and_file);
+            return file.map_or_else(|| blank_for(name, wanted), |(_, file)| json!(file));
         }
         if wanted.shape == Shape::Text
             && wanted.place.is_none()
@@ -1268,13 +1277,15 @@ impl<'a> Reader<'a> {
             matches!(self.shape_of(left), Some(Shape::List(of)) if matches!(**of, Shape::Record(_)))
         })?;
         let id = short_name(&spec.name);
+        let file = the_file_named_in(parts)
+            .map_or_else(|| json!({ "blank": "Which file?" }), |file| json!(file));
         let mut looks = parts.clone();
         looks.insert(
             "if".to_owned(),
             json!(format!("{{{}.{text}}}", id.as_str())),
         );
         Some(json!([
-            { "do": read, "id": id, "folder": of_files, "file": { "blank": "Which file?" } },
+            { "do": read, "id": id, "folder": of_files, "file": file },
             looks,
         ]))
     }
@@ -1314,6 +1325,11 @@ impl<'a> Reader<'a> {
     }
 
     fn test(&self, word: &str, left: &Shape, value: &Json) -> Result<Comparison, String> {
+        // A yes or no holds nothing else: "contains yes" is "is yes".
+        let word = match (word, left) {
+            ("contains", Shape::YesNo) => "equals",
+            (word, _) => word,
+        };
         // What is compared is of the kind of the result it is compared with.
         let like = match (word, left) {
             ("contains", Shape::List(of)) => (**of).clone(),
@@ -1365,6 +1381,37 @@ fn in_itself<'p>(spec: &InputSpec, parts: &'p Map<String, Json>) -> Option<&'p s
     (spec.place.is_some() && A_PLACE.contains(&name.as_str()))
         .then(|| place.as_str())
         .flatten()
+}
+
+/// The one file whose name stands somewhere in the texts of `parts`: what a step
+/// says of "list.txt" tells which file it is about.
+fn the_file_named_in(parts: &Map<String, Json>) -> Option<&str> {
+    fn texts<'p>(value: &'p Json, found: &mut Vec<&'p str>) {
+        match value {
+            Json::String(text) => found.push(text),
+            Json::Array(items) => items.iter().for_each(|item| texts(item, found)),
+            Json::Object(parts) => parts.values().for_each(|value| texts(value, found)),
+            Json::Null | Json::Bool(_) | Json::Number(_) => {}
+        }
+    }
+    let is_a_name = |word: &&str| {
+        word.rsplit_once('.').is_some_and(|(name, ending)| {
+            !name.is_empty()
+                && (2..=5).contains(&ending.len())
+                && ending.chars().all(|letter| letter.is_ascii_alphanumeric())
+                && ending.chars().any(|letter| letter.is_ascii_alphabetic())
+        }) && TextRule::FileName.check(word).is_ok()
+    };
+    let mut found = Vec::new();
+    parts.values().for_each(|value| texts(value, &mut found));
+    let mut names = found
+        .into_iter()
+        .flat_map(str::split_whitespace)
+        .filter(|word| !word.contains(['{', '}']))
+        .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()))
+        .filter(is_a_name);
+    let one = names.next()?;
+    names.all(|name| name == one).then_some(one)
 }
 
 /// Whether `place` is in the folders the examples of the guide are about.

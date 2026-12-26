@@ -21,7 +21,8 @@ use sovra_ui::{Shell, design};
 use crate::nav;
 
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
-const EXAMPLE: &str = "When an invoice arrives, read it, ask me if it is over 500, then file it.";
+const EXAMPLE: &str =
+    "Every weekday at nine, count the files in my Invoices folder and tell me how many there are.";
 
 struct Desk {
     window: gpui_kit::WindowHandle<Root>,
@@ -416,10 +417,65 @@ fn asks_the_helper(desk: &Desk, words: &str, how: &str, cx: &mut TestAppContext)
     .unwrap();
 }
 
+/// A model is chosen to answer in chat. Its service has its key, or lacks it.
+fn an_ai_is_chosen(desk: &Desk, has_key: bool, cx: &mut TestAppContext) {
+    use sovra_core::models::{
+        ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
+    };
+    let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+    connection.has_credential = has_key;
+    for event in [
+        ModelEvent::Loaded {
+            connections: vec![connection],
+            preferences: ModelPreferences {
+                onboarding_completed: true,
+                active: Some(ModelKey {
+                    connection_id: "test".into(),
+                    model_id: "saved-chat-ai".into(),
+                }),
+                ..ModelPreferences::default()
+            },
+        },
+        ModelEvent::ActiveModelStatus { problem: None },
+    ] {
+        desk.events.send_blocking(Event::Models(event)).unwrap();
+    }
+    settle(cx);
+}
+
+/// What the helper was asked to answer since this was last asked.
+fn asked_of_the_helper(desk: &Desk) -> Vec<String> {
+    std::iter::from_fn(|| desk.commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::RunPrompt { prompt, .. } | Command::RunWithFiles { prompt, .. } => {
+                Some(prompt)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many cards ask the person to choose an AI.
+fn cards_that_ask_for_an_ai(shell: &Entity<Shell>, cx: &App) -> usize {
+    let messages = &shell.read(cx).workspace().messages;
+    messages.iter().map(|message| message.widgets.len()).sum()
+}
+
+/// The card says that the message is kept and sent as soon as an AI is there.
+/// That is as true of a task for a workflow as of every other message.
 #[gpui_kit::test]
-fn with_no_ai_ready_the_words_stay_and_choosing_one_is_offered(cx: &mut TestAppContext) {
+fn with_no_ai_ready_a_task_waits_and_is_sent_by_itself(cx: &mut TestAppContext) {
     use sovra_core::models::{ModelEvent, ModelPreferences};
-    for typed in ["/workflows file my invoices", "/automate file my invoices"] {
+    for (typed, sent) in [
+        (
+            "/workflows count my invoices",
+            "/workflows count my invoices",
+        ),
+        (
+            "/automate count my invoices",
+            "/workflows count my invoices",
+        ),
+    ] {
         let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
         desk.events
             .send_blocking(Event::Models(ModelEvent::Loaded {
@@ -433,36 +489,71 @@ fn with_no_ai_ready_the_words_stay_and_choosing_one_is_offered(cx: &mut TestAppC
         settle(cx);
         let shell = desk.shell.clone();
         cx.update_window(desk.window.into(), |_, window, cx| {
-            // Asked twice, nothing is lost or doubled.
-            for _ in 0..2 {
-                send(&shell, typed, window, cx);
-                assert_eq!(message_box(window), typed);
-                assert!(
-                    window
-                        .find("skill-command-notice")
-                        .label()
-                        .is_some_and(|said| said.starts_with("Choose an AI first.")),
-                );
-                let state = shell.read(cx).workspace();
-                assert_eq!(state.active_tab, NavTab::Chat);
-                assert_eq!(state.messages.len(), 1, "only the way to choose an AI");
-                assert_eq!(state.messages[0].widgets.len(), 1);
-            }
+            send(&shell, typed, window, cx);
+            // It stands in the chat as the person's own, over the way to choose
+            // an AI, and nothing says that it was not sent or has to be again.
+            assert_eq!(message_box(window), "");
+            assert!(window.try_find("skill-command-notice").is_none());
+            let state = shell.read(cx).workspace();
+            assert_eq!(state.active_tab, NavTab::Chat);
+            assert_eq!(state.messages[0].text, sent);
+            assert_eq!(cards_that_ask_for_an_ai(&shell, cx), 1);
             assert!(window.find_by_label("2. Paste my key").visible());
 
-            // From another page the words come along to the message box.
-            shell.update(cx, |shell, cx| {
-                shell.fill_composer_draft("", window, cx);
-                shell.select_tab(NavTab::Workflows, cx);
-            });
-            window.render_frame(cx);
-            window.click("workflows-describe", cx);
-            window.render_frame(cx);
-            assert_eq!(message_box(window), "/workflows ");
-            window.remove_window();
+            // One more waits behind it, and there is still one card.
+            send(&shell, "/workflows and my receipts", window, cx);
+            assert_eq!(message_box(window), "");
+            assert_eq!(cards_that_ask_for_an_ai(&shell, cx), 1);
         })
         .unwrap();
-        asked_no_ai(&desk.commands);
+        assert_eq!(asked_of_the_helper(&desk), [""; 0], "there is no AI to ask");
+
+        // The person chooses an AI and does nothing more.
+        an_ai_is_chosen(&desk, true, cx);
+        assert_eq!(asked_of_the_helper(&desk), [sent]);
+        cx.update_window(desk.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(cards_that_ask_for_an_ai(&shell, cx), 0);
+            assert!(window.try_find("skill-command-notice").is_none());
+        })
+        .unwrap();
+        // The second goes out when the first is answered, and not before.
+        let session = cx.update(|cx| shell.read(cx).workspace().session_id.clone());
+        desk.events
+            .send_blocking(Event::AgUi {
+                session_id: session,
+                event: sovra_core::AgUiEvent::RunFinished {
+                    run_id: "run-1".into(),
+                },
+            })
+            .unwrap();
+        settle(cx);
+        assert_eq!(asked_of_the_helper(&desk), ["/workflows and my receipts"]);
+        cx.update_window(desk.window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}
+
+/// With an AI chosen that only lacks its key, a message of any kind stays in
+/// the message box and the page for the key opens. A task for a workflow too.
+#[gpui_kit::test]
+fn with_only_the_key_missing_a_task_stays_in_the_message_box(cx: &mut TestAppContext) {
+    for typed in ["/workflows count my invoices", "How is the weather?"] {
+        let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+        an_ai_is_chosen(&desk, false, cx);
+        let shell = desk.shell.clone();
+        cx.update_window(desk.window.into(), |_, window, cx| {
+            send(&shell, typed, window, cx);
+            assert_eq!(shell.read(cx).workspace().messages.len(), 0, "{typed}");
+            assert_eq!(cards_that_ask_for_an_ai(&shell, cx), 0, "{typed}");
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+            window.render_frame(cx);
+            assert_eq!(message_box(window), typed);
+        })
+        .unwrap();
+        assert_eq!(asked_of_the_helper(&desk), [""; 0], "{typed}");
+        cx.update_window(desk.window.into(), |_, window, _| window.remove_window())
+            .unwrap();
     }
 }
 

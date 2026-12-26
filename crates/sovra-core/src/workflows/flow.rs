@@ -33,6 +33,8 @@
 //! - The gap after the last step hangs from that step by a short line
 //!   ([`FlowScene::tail`]), so the last place to add a step is joined to the
 //!   picture.
+//! - A pane too narrow for that asks for one column ([`FlowShape`]): the same
+//!   boxes, words and gaps under each other (`column.rs`).
 //!
 //! The picture holds exactly the steps `Definition::outline` lists. An **If**
 //! nested deeper than the outline reads is drawn closed, and
@@ -43,6 +45,9 @@
 //! lists is one more [`FlowColumn`], whose rectangle is the frame drawn round
 //! it, under a new [`SequenceRef`] and a new [`BoxKind`].
 
+mod column;
+mod places;
+
 use std::collections::BTreeSet;
 
 use serde::Serialize;
@@ -52,6 +57,8 @@ use super::definition::{AskKind, Branch, Definition, IfStep, OnExpiry, OutlineRo
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration};
 use super::summary::{Writer, when_without_kind};
 use crate::time_zone::LocalZone;
+
+pub use places::Moves;
 
 /// How wide every box is, in grid units.
 pub const FLOW_BOX_WIDTH: i32 = 24;
@@ -351,9 +358,70 @@ pub struct FlowScene {
     /// `None` when no step can be put back.
     pub undo_lane: Option<UndoLane>,
     pub drop_targets: Vec<DropTarget>,
+    /// Where the next step goes, while Sovra's helper is still adding them
+    /// ([`FlowScene::with_room_for_the_next`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coming: Option<FlowRect>,
+    /// Drawn in one column, where no box can be put anywhere else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub one_column: bool,
     /// Steps nested deeper than Sovra reads, which have no box. The checker
     /// refuses such a workflow long before this is more than zero.
     pub not_shown: usize,
+}
+
+impl FlowScene {
+    /// The same picture with room for one more step at its end, joined to the
+    /// last one: Sovra's helper is adding it. In an empty workflow it is the
+    /// room that is kept for the first step.
+    #[must_use]
+    pub fn with_room_for_the_next(mut self) -> Self {
+        if self.coming.is_some() {
+            return self;
+        }
+        let last_gap = self
+            .drop_targets
+            .iter()
+            .rfind(|target| target.slot.sequence == SequenceRef::Top);
+        let Some(gap) = last_gap else {
+            return self;
+        };
+        let room = if gap.empty_list {
+            gap.rect
+        } else {
+            FlowRect {
+                y: gap.rect.bottom(),
+                height: FLOW_BOX_HEIGHT,
+                ..gap.rect
+            }
+        };
+        // Straight on where it came down, and with a corner where it came across.
+        let comes_down =
+            |points: &[FlowPoint]| matches!(points, [.., from, end] if from.x == end.x);
+        if let Some(end) = self.tail.points.last().copied() {
+            if comes_down(&self.tail.points) {
+                self.tail.points.pop();
+            }
+            self.tail.points.push(FlowPoint { y: room.y, ..end });
+        }
+        for bounds in [&mut self.bounds, &mut self.steps_bounds] {
+            let mut around = Bounds(*bounds);
+            around.rect(room);
+            *bounds = around.0;
+        }
+        self.coming = Some(room);
+        self
+    }
+}
+
+/// How the two lists of an **If** are put.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FlowShape {
+    /// Beside each other, where a person can also move boxes about.
+    #[default]
+    SideBySide,
+    /// Under each other, in one column this many grid units wide.
+    OneColumn { width: i32 },
 }
 
 /// The workflow as a picture.
@@ -367,6 +435,17 @@ pub struct FlowScene {
 /// place for a step that is gone is ignored, and no saved place changes which
 /// drop targets there are.
 pub fn layout(definition: &Definition, catalogue: &ActionCatalogue, zone: &LocalZone) -> FlowScene {
+    layout_as(definition, catalogue, zone, FlowShape::SideBySide)
+}
+
+/// The workflow as a picture of one shape. In one column no saved place is
+/// used, and nothing says what can be put back: there is no room for it.
+pub fn layout_as(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+    shape: FlowShape,
+) -> FlowScene {
     let rows = definition.outline();
     let tree = Tree::grow(&rows);
     let cares: Vec<Care> = tree
@@ -375,7 +454,10 @@ pub fn layout(definition: &Definition, catalogue: &ActionCatalogue, zone: &Local
         .map(|node| Care::of(node, &tree.nodes, catalogue))
         .collect();
     let words = Words::write(definition, catalogue, zone, &tree, &cares);
-    let mut scene = Picture::new(definition, &tree, &cares, words).draw();
+    let mut scene = match shape {
+        FlowShape::SideBySide => Picture::new(definition, &tree, &cares, words).draw(),
+        FlowShape::OneColumn { width } => column::draw(&tree, &cares, words, width),
+    };
     scene.not_shown = tree
         .nodes
         .iter()
@@ -479,6 +561,26 @@ struct Node<'a> {
     /// An **If** whose lists are drawn. Any other step, and an **If** too deep
     /// for the outline to have read what is inside it, is one plain box.
     open: bool,
+}
+
+impl Node<'_> {
+    /// Where the step is, as an edit names it.
+    fn slot(&self, tree: &Tree<'_>) -> Slot {
+        let sequence = self.parent.map_or(SequenceRef::Top, |(parent, side)| {
+            side.sequence(tree.nodes[parent].step.id())
+        });
+        Slot::new(sequence, self.place)
+    }
+}
+
+const fn kind_of(step: &Step) -> BoxKind {
+    match step {
+        Step::Do(_) => BoxKind::Do,
+        Step::AskMeFirst(_) => BoxKind::AskMeFirst,
+        Step::If(_) => BoxKind::If,
+        Step::Wait(_) => BoxKind::Wait,
+        Step::Stop(_) => BoxKind::Stop,
+    }
 }
 
 /// The room a step takes in the tidy layout, with everything under it.
@@ -959,6 +1061,8 @@ impl<'a> Picture<'a> {
             tail,
             undo_lane,
             drop_targets,
+            coming: None,
+            one_column: false,
             not_shown: 0,
         }
     }
@@ -1034,22 +1138,11 @@ impl<'a> Picture<'a> {
             });
             self.boxes.push(FlowBox {
                 step: Some(id.clone()),
-                kind: match node.step {
-                    Step::Do(_) => BoxKind::Do,
-                    Step::AskMeFirst(_) => BoxKind::AskMeFirst,
-                    Step::If(_) => BoxKind::If,
-                    Step::Wait(_) => BoxKind::Wait,
-                    Step::Stop(_) => BoxKind::Stop,
-                },
+                kind: kind_of(node.step),
                 // The outline's own number for this row. It is what
                 // `Definition::numbers` holds whenever names are unique.
                 number: Some(node.number.to_owned()),
-                slot: Some(Slot::new(
-                    node.parent.map_or(SequenceRef::Top, |(parent, side)| {
-                        side.sequence(tree.nodes[parent].step.id())
-                    }),
-                    node.place,
-                )),
+                slot: Some(node.slot(tree)),
                 sentence: std::mem::take(&mut self.words.steps[index]),
                 marks: self.cares[index].marks.clone(),
                 rect,

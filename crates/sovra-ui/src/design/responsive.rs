@@ -131,6 +131,25 @@ pub(crate) fn sidebar_height_probe<V: 'static>(
     })
 }
 
+/// Whether a pane is so low that its title and what it says share one line,
+/// and what it shows gets the rest.
+pub(crate) fn low_pane_probe<V: 'static>(
+    view: &Context<V>,
+    low: fn(&mut V) -> &mut bool,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, low, |size, window| {
+        size.height / window.rem_size() < 30.
+    })
+}
+
+/// Whether the window has room for the sidebar, a chat at its full reading
+/// width and as much again beside it. Only the shell reads the window.
+pub(crate) fn has_room_beside_a_whole_chat(window: &Window, cx: &App) -> bool {
+    let layout = tokens(cx).layout;
+    let (width, _) = window_room(window);
+    width >= layout.sidebar_width.0 + layout.reading_width.0 * 2.
+}
+
 fn pane_probe<V: 'static, T: Eq + 'static>(
     view: &Context<V>,
     class: fn(&mut V) -> &mut T,

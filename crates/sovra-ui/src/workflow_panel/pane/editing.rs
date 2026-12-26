@@ -81,8 +81,13 @@ impl Tab {
 impl WorkflowPane {
     /// The tab on screen: the one the person chose, and until they choose,
     /// the list where the pane is narrow or the text is large and the
-    /// picture everywhere else.
+    /// picture everywhere else. A workflow that was shown to be read, while it
+    /// was being built or right after, is a picture at every width: it is drawn
+    /// to be read there.
     pub(super) fn tab(&self, cx: &App) -> Tab {
+        if self.shows_picture_first() {
+            return Tab::Flow;
+        }
         self.tab.unwrap_or_else(|| {
             let large_text = design::interface_scale(cx).percent() >= LARGE_TEXT_PERCENT;
             if large_text || self.width_class < WidthClass::Expanded {
@@ -133,7 +138,11 @@ impl WorkflowPane {
         if tab == Tab::Runs {
             self.running.stay();
             if self.tab != Some(Tab::Runs) {
-                self.before_runs = self.tab;
+                self.before_runs = if self.shows_picture_first() {
+                    None
+                } else {
+                    self.tab
+                };
             }
             // It was refused while Sovra was starting up.
             if self.running.is_unlisted() {
@@ -141,6 +150,7 @@ impl WorkflowPane {
             }
         }
         self.tab = Some(tab);
+        self.reading.tab_chosen = true;
         cx.notify();
     }
 
@@ -148,6 +158,7 @@ impl WorkflowPane {
     pub(super) fn leave_runs_tab(&mut self) {
         if self.tab == Some(Tab::Runs) {
             self.tab = self.before_runs.take();
+            self.reading.tab_chosen = self.tab.is_some();
         }
     }
 

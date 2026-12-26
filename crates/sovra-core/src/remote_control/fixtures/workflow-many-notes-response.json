@@ -1,11 +1,11 @@
 {
   "gone": null,
-  "view": "d83bfe234e3d9fc7",
+  "view": "e9dca10f8d3e0df7",
   "workflow": {
     "can_do": {
       "asks": [],
       "changes": [
-        "Files in a folder you choose: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
+        "Files in a folder: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
       ],
       "reads": [],
       "sends": []

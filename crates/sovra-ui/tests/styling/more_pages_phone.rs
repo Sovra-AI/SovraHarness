@@ -252,7 +252,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                 ),
                 (
                     "Note",
-                    "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”",
+                    "For example: “Every weekday at nine, count the files in my Invoices folder and tell me how many there are.”",
                 ),
                 ("Button", "Describe a task in chat"),
             ] {

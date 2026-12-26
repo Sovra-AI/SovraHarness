@@ -75,16 +75,22 @@ pub struct WorkflowTokens {
     /// too short for that and its header scrolls as one, so the picture is
     /// never squeezed to a strip.
     pub pane_picture_min_height: Rems,
+    /// The least height the picture keeps while a workflow is being built: a
+    /// box and a little air. The pane has nothing else to give room to then.
+    pub build_picture_min_height: Rems,
+    /// The widest a workflow is beside the chat. On a very wide screen the
+    /// rest is the chat's.
+    pub pane_max_width: Rems,
     /// How wide the step editor is where it sits beside the picture or the
     /// list.
     pub pane_editor_width: Rems,
-    /// Tallest a list inside the pane gets before it scrolls there: the steps
-    /// of a suggestion, before and after.
-    pub pane_list_max_height: Rems,
     pub backdrop: Hsla,
     pub grid: Hsla,
     pub box_fill: Hsla,
     pub box_border: Hsla,
+    /// The dashed edge around each line of the plan while there is no step yet.
+    /// It is all that sets one line apart from the next.
+    pub plan_border: Hsla,
     /// The lane on the right that holds what putting each step back would do.
     pub lane: Hsla,
     /// A gap a step can be dropped into.
@@ -167,8 +173,9 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid_min_step: rem(20.),
         reading_width: rem(320.),
         pane_picture_min_height: rem(320.),
+        build_picture_min_height: rem(144.),
+        pane_max_width: rem(1280.),
         pane_editor_width: rem(416.),
-        pane_list_max_height: rem(192.),
         backdrop: if dark {
             canvas.blend(colour(INDIGO).alpha(0.07))
         } else {
@@ -177,6 +184,7 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark { 0.05 } else { 0.06 }),
         box_fill: colour(p.surface),
         box_border: colour(p.control_border),
+        plan_border: colour(p.control_border),
         lane: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark { 0.035 } else { 0.04 }),
         drop: colour(VIOLET).alpha(if dark { 0.14 } else { 0.07 }),
         drop_active: colour(VIOLET).alpha(if dark { 0.38 } else { 0.2 }),

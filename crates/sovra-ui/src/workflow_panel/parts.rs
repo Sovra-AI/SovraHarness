@@ -4,11 +4,16 @@
 use std::borrow::Cow;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, button::Button, h_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div,
 };
 
 use sovra_core::workflow_runs::{RunAsked, RunRefusal, WhyNot};
@@ -41,6 +46,55 @@ pub(crate) fn run_without_the_stop(id: &'static str, cx: &App) -> Button {
     let name = "Let workflows run again, although this stop cannot be read";
     wrapping(id, "Let them run again anyway", name, cx).px(design::tokens(cx).space.medium)
 }
+
+/// What a button does, for a press of its own. The second press of a double
+/// click was meant for what lay there before, so it does nothing.
+pub(crate) fn pressed_once(
+    does: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if event.click_count() == 1 {
+            does(event, window, cx);
+        }
+    }
+}
+
+/// The two answers to the last question before a workflow is deleted for good.
+///
+/// **Keep it** takes the place **Delete** had and the yes stands behind it, so
+/// a hand that presses the same place again deletes nothing. After a double
+/// click on Delete the question stays on the screen, to be read. `called` is
+/// the name of the workflow, where more than one is in sight.
+pub(crate) fn keep_or_delete(
+    keep: impl Into<ElementId>,
+    yes: impl Into<ElementId>,
+    called: Option<&str>,
+    keeps: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    deletes: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> [AnyElement; 2] {
+    // Each name starts with the words on the button, for a person who says them.
+    let name = |words: &str| match called {
+        Some(called) => format!("{words}: {}", shown(called.to_owned())),
+        None => words.to_owned(),
+    };
+    [
+        design::button(keep, KEEP, cx)
+            .accessibility_label(name(KEEP))
+            .on_click(pressed_once(keeps))
+            .map(design::in_sight)
+            .into_any_element(),
+        design::button(yes, YES, cx)
+            .danger()
+            .accessibility_label(name(YES))
+            .on_click(pressed_once(deletes))
+            .map(design::in_sight)
+            .into_any_element(),
+    ]
+}
+
+const KEEP: &str = "Keep it";
+const YES: &str = "Yes, delete it";
 
 /// A button whose words go on to a second line where one line has no room, so
 /// that none of them is cut off in a small window with large text.

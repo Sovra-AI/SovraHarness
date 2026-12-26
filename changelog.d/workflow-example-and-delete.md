@@ -1,0 +1,12 @@
+- **The example of a workflow is one you can build today.** Everywhere Sovra gives
+  one it is "Every weekday at nine, count the files in my Invoices folder and tell
+  me how many there are." The old one started from an arriving invoice, which
+  Sovra cannot do yet. See [Workflows](docs/workflows.md).
+- **A double click no longer deletes a workflow.** When you press **Delete**, **Keep
+  it** takes its place and **Yes, delete it** stands beside it, on the Workflows
+  page, beside the chat and in Artifacts. The question says that the workflow, all
+  its versions and the history of its runs go and cannot be brought back.
+- **Closing a step with a double click leaves the workflow open.**
+- **A task you describe before an AI is chosen waits in the chat** and is sent by
+  itself as soon as one is ready, as the card there says. Before, it stayed in the
+  message box.

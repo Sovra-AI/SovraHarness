@@ -2580,7 +2580,7 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 NewAction,
                 &["look"],
                 "Step 1 does something this workflow did not do before: look up today's weather \
-                 in …."
+                 in …"
             ),
             one(
                 SendsSomewhereNew,
@@ -2601,7 +2601,7 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
             one(
                 NewAction,
                 &["send"],
-                "Step 5 does something this workflow did not do before: send … to …."
+                "Step 5 does something this workflow did not do before: send … to …"
             ),
             one(
                 NewConnection,
@@ -2631,7 +2631,7 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 NewAction,
                 &["look", "again"],
                 "Steps 2 and 3 do something this workflow did not do before: look up today's \
-                 weather in …."
+                 weather in …"
             ),
             one(
                 LeavesThisComputer,
@@ -2824,7 +2824,7 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
             one(
                 NewAction,
                 &["only"],
-                "Step 1 does something this workflow did not do before: move the file … into …."
+                "Step 1 does something this workflow did not do before: move the file … into …"
             ),
             one(
                 WideningKind::ChangesSomewhereNew,
@@ -2848,7 +2848,7 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
                 NewAction,
                 &["only"],
                 "Step 1 does something this workflow did not do before: show a notification \
-                 saying …."
+                 saying …"
             ),
             one(
                 UndoChanged,

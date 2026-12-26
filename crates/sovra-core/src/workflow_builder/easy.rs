@@ -33,8 +33,8 @@ use super::{MAX_EDITS_BYTES, MAX_NAME_CHARS, Refused};
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCatalogue, Definition, Edit, Finding, FindingKind, Input, SequenceRef, Slot, Step,
-    StepId, When, apply_edits, as_edited, check, in_quotes,
+    ActionCatalogue, AskKind, Definition, Edit, Finding, FindingKind, Input, RefusalKind,
+    SequenceRef, Slot, Step, StepId, When, apply_edits, as_edited, check, in_quotes,
 };
 
 mod guide;
@@ -697,13 +697,27 @@ impl Work<'_> {
         let applied = match apply_edits(self.on.workflow, &self.edits, self.on.catalogue) {
             Ok(applied) => applied,
             Err(refusal) => {
+                if refusal.kind == RefusalKind::UsesOwnApproval
+                    && let Some((ask, write)) = refusal
+                        .steps
+                        .iter()
+                        .find_map(|step| self.with_choices(step))
+                {
+                    let at = self.place(&ask).unwrap_or_else(|| "This change".to_owned());
+                    let why = "can only be answered with yes or no, and a later step uses the \
+                               answer. Write the answers there are to choose from. To let the \
+                               person type one, send \"details\":[\"what to type\"] in place of \
+                               \"choices\".";
+                    self.no(&at, why, Some(write));
+                    return;
+                }
                 let at = refusal
                     .steps
                     .iter()
                     .find_map(|step| self.place(step))
                     .unwrap_or_else(|| "This change".to_owned());
                 let fix = refusal.fix.map(|fix| format!(" {fix}")).unwrap_or_default();
-                let write = (refusal.kind == crate::workflows::RefusalKind::NeedsAskFirst)
+                let write = (refusal.kind == RefusalKind::NeedsAskFirst)
                     .then(|| json!({ "ask": "Shall I go on with the next step?" }));
                 self.no(
                     &at,
@@ -733,6 +747,20 @@ impl Work<'_> {
         for (at, why) in found {
             self.no(&at, why, None);
         }
+    }
+
+    /// The yes-or-no question right before `step`, written as one with answers to
+    /// choose from.
+    fn with_choices(&self, step: &StepId) -> Option<(StepId, Json)> {
+        let slot = slot_of(&self.now.steps, &SequenceRef::Top, step)?;
+        let done = done_before(&self.now.steps, &SequenceRef::Top, &slot)?;
+        let ask = done.last().filter(
+            |step| matches!(step, Step::AskMeFirst(ask) if ask.answer == AskKind::Approval),
+        )?;
+        let mut write = write::easy_step(ask, self.reader_at(&slot), self.on.catalogue);
+        write.as_object_mut()?.remove("within");
+        write["choices"] = json!(["…", "…"]);
+        Some((ask.id().clone(), write))
     }
 
     fn place(&self, step: &StepId) -> Option<String> {

@@ -52,7 +52,7 @@ pub const MAX_TEXT_READ_BYTES: usize = 128 * 1024;
 const NOTIFICATIONS: &str = "notifications on this computer";
 const CHAT: &str = "this workflow's chat";
 const NOTES: &str = "notes in your Artifacts";
-const FILES: &str = "files in a folder you choose";
+const FILES: &str = "files in a folder";
 
 /// Every built-in action. A runner matches on this, so the compiler lists
 /// each place to change when one is added.
@@ -1721,7 +1721,7 @@ mod tests {
         assert_eq!(card.sends, [] as [&str; 0]);
         // Every folder is listed in full, under what is done there. A copy
         // reads the folder it copies from and changes the one it copies into.
-        let at = |name: &str| format!("Files in a folder you choose: \"{}\"", place(name));
+        let at = |name: &str| format!("Files in a folder: \"{}\"", place(name));
         assert_eq!(card.reads, [at("Inbox")]);
         assert_eq!(
             card.changes,
@@ -2732,11 +2732,11 @@ mod tests {
             card.changes,
             [
                 format!(
-                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
+                    "Files in a folder: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place("Inbox")
                 ),
                 format!(
-                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
+                    "Files in a folder: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place_elsewhere("Paid")
                 ),
             ]
@@ -2801,7 +2801,7 @@ mod tests {
         );
         assert_eq!(
             can_do_card(&unpicked, &catalogue, &zone).changes[1],
-            "Files in a folder you choose: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
+            "Files in a folder: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
         );
         // The top folder has no name of its own, so it is shown as it is.
         let top = if cfg!(windows) { "C:\\" } else { "/" };
@@ -2915,7 +2915,7 @@ mod tests {
             [
                 (
                     WideningKind::NewAction,
-                    "Step 2 does something this workflow did not do before: list the files in …."
+                    "Step 2 does something this workflow did not do before: list the files in …"
                         .to_owned()
                 ),
                 (

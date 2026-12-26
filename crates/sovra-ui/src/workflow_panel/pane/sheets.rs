@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
 use sovra_core::workflows::{
@@ -70,7 +70,7 @@ impl WorkflowPane {
             ),
             Sheet::HelperBuilt { read } => self.frame(
                 "workflow-first-sheet",
-                "Read what this can do before you turn it on",
+                "Turn it on?",
                 self.helper_built(view, *read, cx),
                 cx,
             ),
@@ -255,6 +255,17 @@ impl WorkflowPane {
         card.into_any_element()
     }
 
+    /// Opens the part of the pane something is put right in.
+    pub(super) fn put_right(&mut self, fix: Fix, window: &mut Window, cx: &mut Context<Self>) {
+        match fix {
+            Fix::Open(subject) => self.go_to(subject, cx),
+            Fix::Rename => {
+                self.sheet = Sheet::None;
+                self.begin_rename(window, cx);
+            }
+        }
+    }
+
     /// The buttons under a finding that open the parts it can be put right in.
     /// The first of them stands out when it is what the workflow needs next.
     pub(super) fn ways_to_fix(
@@ -279,12 +290,8 @@ impl WorkflowPane {
                     let words = fix.words(definition);
                     wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
                         .when(stands_out && at == 0, ButtonVariants::primary)
-                        .on_click(cx.listener(move |pane, _, window, cx| match fix.clone() {
-                            Fix::Open(subject) => pane.go_to(subject, cx),
-                            Fix::Rename => {
-                                pane.sheet = Sheet::None;
-                                pane.begin_rename(window, cx);
-                            }
+                        .on_click(cx.listener(move |pane, _, window, cx| {
+                            pane.put_right(fix.clone(), window, cx);
                         }))
                         .map(design::in_sight)
                 }))
@@ -503,60 +510,50 @@ impl WorkflowPane {
                 )
                 .into_any_element();
         }
-        let (words, yes) = if sure {
+        // The first yes only asks again. The second question has its yes in
+        // another place ([`parts::keep_or_delete`]), and the keyboard goes to
+        // the question and to neither answer.
+        let (id, asked, answers) = if sure {
             (
+                "workflow-delete-sure",
                 format!(
                     "Are you sure? Sovra has no way to bring “{title}” back once it is deleted."
                 ),
-                "Yes, delete it",
+                row.children(parts::keep_or_delete(
+                    "workflow-delete-no",
+                    "workflow-delete-yes",
+                    None,
+                    cx.listener(|pane, _, _, cx| pane.close_sheet(cx)),
+                    cx.listener(|pane, _, _, cx| pane.delete_now(cx)),
+                    cx,
+                )),
             )
         } else {
+            let ask_again = design::button("workflow-delete-first", "Delete", cx)
+                .danger()
+                .on_click(cx.listener(|pane, _, _, cx| {
+                    pane.sheet = Sheet::Delete { sure: true };
+                    pane.keyboard = Some(super::Keyboard::Sheet);
+                    cx.notify();
+                }))
+                .map(design::in_sight);
             (
-                format!(
-                    "“{title}” will be taken off your Workflows page and out of your saved \
-                     work, with every version kept of it."
-                ),
-                "Delete",
+                "workflow-delete-ask",
+                words::what_goes(title),
+                row.child(ask_again).child(keep),
             )
         };
         sheet
+            .child(parts::said(id, asked, Role::Note, Tone::Plain, cx))
+            // At both questions: what the person need not fear for.
             .child(parts::said(
-                if sure {
-                    "workflow-delete-sure"
-                } else {
-                    "workflow-delete-ask"
-                },
-                words,
+                "workflow-delete-stays",
+                words::WHAT_STAYS,
                 Role::Note,
                 Tone::Plain,
                 cx,
             ))
-            // At both questions: this is what the person cannot get back, and
-            // what they need not fear for.
-            .child(parts::said(
-                "workflow-delete-runs",
-                words::DELETES_THE_HISTORY,
-                Role::Note,
-                Tone::Plain,
-                cx,
-            ))
-            .child(
-                row.child(
-                    design::button("workflow-delete-yes", yes, cx)
-                        .danger()
-                        .on_click(cx.listener(move |pane, _, _, cx| {
-                            if sure {
-                                pane.delete_now(cx);
-                            } else {
-                                pane.sheet = Sheet::Delete { sure: true };
-                                pane.keyboard = Some(super::Keyboard::Sheet);
-                                cx.notify();
-                            }
-                        }))
-                        .map(design::in_sight),
-                )
-                .child(keep),
-            )
+            .child(answers)
             .into_any_element()
     }
 
@@ -639,7 +636,7 @@ impl WorkflowPane {
             .gap(t.space.small)
             .child(parts::said(
                 "workflow-first-why",
-                HELPER_BUILT,
+                "Sovra's helper built parts of this. Read what it can do once it is on:",
                 Role::Note,
                 Tone::Plain,
                 cx,

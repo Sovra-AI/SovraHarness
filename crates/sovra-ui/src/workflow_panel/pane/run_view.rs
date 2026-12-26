@@ -19,6 +19,7 @@ use sovra_core::workflows::{
 
 use super::{Tab, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::workflow_panel::flow_canvas::PictureFor;
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::{RunSteps, StepState, run_step, words};
 
@@ -112,17 +113,23 @@ impl WorkflowPane {
             self.selected = None;
         }
         let selected = self.selected.clone();
-        let report = self.to_put_right(&view.report);
+        let picture = self.picture_for(view);
+        let (newest, drawing) = (self.newest(), self.drawing(&view.definition));
         self.list.update(cx, |list, cx| {
             list.set_editable(true, cx);
             list.set_run(None, cx);
-            list.set_workflow(&view.definition, &view.sentences, &report, &scene, cx);
+            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
             list.set_selected(selected.clone(), cx);
         });
         self.canvas.update(cx, |canvas, cx| {
-            canvas.set_editable(true, cx);
+            canvas.set_editable(picture != PictureFor::Building, cx);
             canvas.set_states(std::collections::HashMap::new(), cx);
-            canvas.set_scene(scene, cx);
+            match picture {
+                PictureFor::Work => canvas.set_scene(scene, cx),
+                PictureFor::FirstLook | PictureFor::Building => {
+                    canvas.set_drawing(drawing, picture, newest, cx);
+                }
+            }
             canvas.set_selected(selected, cx);
         });
     }

@@ -1,0 +1,384 @@
+//! What the pane says while a workflow is built, and first of all afterwards.
+
+use super::super::tests::{act, add, blank, built, list_in, seen, text};
+use super::*;
+use crate::workflow_desk::TurnOnReason;
+use crate::workflows::{Definition, Edit, Value, WorkflowId};
+
+fn made() -> WorkflowId {
+    WorkflowId::from("art-1-0")
+}
+
+fn every_face() -> Vec<PlanFace> {
+    let workflow = made();
+    vec![
+        PlanFace::Waiting,
+        PlanFace::Building { workflow: None },
+        PlanFace::Building {
+            workflow: Some(workflow.clone()),
+        },
+        PlanFace::NotMadeYet,
+        PlanFace::Built {
+            workflow: workflow.clone(),
+            known: true,
+        },
+        PlanFace::StoppedShort {
+            workflow,
+            known: true,
+        },
+        PlanFace::Declined,
+        PlanFace::Replaced,
+        PlanFace::FromBefore,
+        PlanFace::StoppedBefore,
+        PlanFace::Forgotten,
+    ]
+}
+
+fn watched<'a>(face: &'a PlanFace, draft: Option<&'a Definition>) -> Watched<'a> {
+    Watched {
+        face,
+        draft,
+        quiet: false,
+        ai_here: false,
+    }
+}
+
+fn tell(id: &str) -> Step {
+    act(id, "chat.say", &[("text", text("Hello"))])
+}
+
+fn wants_a_folder(id: &str) -> Step {
+    act(id, "files.list", &[("folder", blank("Which folder?"))])
+}
+
+fn from_the_helper(definition: &Definition) -> WorkflowView {
+    WorkflowView {
+        helper_built: true,
+        ..seen(definition)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// While it is built
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_building_is_shown_from_the_yes_until_the_workflow_speaks_for_itself() {
+    for face in every_face() {
+        let shown = watching(&watched(&face, None)).map(|view| view.stands);
+        let expected = match face {
+            PlanFace::Building { .. } => Some(Building::Going),
+            PlanFace::NotMadeYet => Some(Building::NothingYet),
+            _ => None,
+        };
+        assert_eq!(shown, expected, "{face:?}");
+    }
+}
+
+#[test]
+fn each_step_that_comes_gives_one_new_line_to_read_out() {
+    let face = PlanFace::Building {
+        workflow: Some(made()),
+    };
+    let said = |steps: &[Edit]| {
+        let draft = built(steps);
+        let view = watching(&watched(&face, Some(&draft))).unwrap();
+        assert_eq!(view.has_steps, !steps.is_empty());
+        // In a few words it says how far it is, and the same number.
+        let short = if steps.is_empty() {
+            "No steps yet."
+        } else {
+            view.says
+                .strip_prefix("Sovra's helper is building it. ")
+                .unwrap()
+        };
+        assert_eq!(view.short, short);
+        view.says
+    };
+    assert_eq!(said(&[]), "Sovra's helper is building it.");
+    assert_eq!(
+        said(&[add(0, tell("a"))]),
+        "Sovra's helper is building it. 1 step so far."
+    );
+    assert_eq!(
+        said(&[add(0, tell("a")), add(1, tell("b"))]),
+        "Sovra's helper is building it. 2 steps so far."
+    );
+    // And the same line for as long as nothing comes.
+    assert_eq!(
+        watching(&watched(&face, None)).unwrap().says,
+        said(&[]),
+        "an empty workflow is no news"
+    );
+}
+
+#[test]
+fn after_a_quiet_while_it_says_how_long_this_takes_where_the_ai_is() {
+    let going = PlanFace::Building { workflow: None };
+    let patience = |face: &PlanFace, quiet, ai_here| {
+        watching(&Watched {
+            face,
+            draft: None,
+            quiet,
+            ai_here,
+        })
+        .unwrap()
+        .patience
+    };
+    assert_eq!(patience(&going, false, true), None);
+    assert_eq!(
+        patience(&going, true, true),
+        Some("An AI on your own computer can take a few minutes.")
+    );
+    assert_eq!(
+        patience(&going, true, false),
+        Some("This can take a minute.")
+    );
+    // Nobody is asked to wait for a helper that is not at work.
+    assert_eq!(patience(&PlanFace::NotMadeYet, true, true), None);
+}
+
+// ---------------------------------------------------------------------------
+// The first look
+// ---------------------------------------------------------------------------
+
+#[test]
+fn what_only_the_person_knows_comes_first_and_only_that_is_counted() {
+    // One step that names an action nobody has, before a blank.
+    let broken = act("odd", "files.count_all", &[]);
+    let mut definition = built(&[add(0, wants_a_folder("list"))]);
+    definition.steps.insert(0, broken);
+    definition.limits.run_time_ms = 0;
+    let view = from_the_helper(&definition);
+    assert!(view.report.errors().count() > 1, "{:?}", view.report);
+    let look = first_look(&view, None, None, false).unwrap();
+    assert_eq!(
+        look.says,
+        "It is off until you turn it on. One thing is left for you to choose."
+    );
+    let FirstThing::Finish(finding) = look.next else {
+        panic!("{look:?}");
+    };
+    assert_eq!(finding.kind, FindingKind::Blank);
+    assert_eq!(finding.step, Some(StepId::from("list")));
+
+    let two = from_the_helper(&built(&[
+        add(0, wants_a_folder("one")),
+        add(1, wants_a_folder("two")),
+    ]));
+    let look = first_look(&two, None, None, false).unwrap();
+    assert!(look.says.ends_with("2 things are left for you to choose."));
+}
+
+#[test]
+fn what_is_wrong_is_never_called_something_to_choose() {
+    let mut definition = built(&[add(0, tell("say"))]);
+    definition.limits.run_time_ms = 0;
+    let view = from_the_helper(&definition);
+    let look = first_look(&view, None, None, false).unwrap();
+    assert!(!look.says.contains("choose"), "{}", look.says);
+    assert!(matches!(look.next, FirstThing::Finish(_)));
+}
+
+#[test]
+fn a_finished_draft_is_tried_and_after_that_turned_on() {
+    let mut view = from_the_helper(&built(&[add(0, tell("say"))]));
+    let look = first_look(&view, None, None, false).unwrap();
+    assert_eq!(look.next, FirstThing::Try);
+    assert!(
+        look.says.ends_with("A try changes nothing."),
+        "{}",
+        look.says
+    );
+
+    // A try that went wrong is said in the words of the workflow itself.
+    view.turn_on_blockers = vec![TurnOnReason {
+        kind: StaysOff::TryFailed,
+        text: "The last try stopped at step 1.".to_owned(),
+    }];
+    assert!(
+        first_look(&view, None, None, false)
+            .unwrap()
+            .says
+            .ends_with("The last try stopped at step 1.")
+    );
+
+    view.turn_on_blockers.clear();
+    view.next = Some(NextStep::TurnOn);
+    let look = first_look(&view, None, None, false).unwrap();
+    assert_eq!(look.next, FirstThing::TurnOn);
+
+    // On, or built by the person alone: the workflow speaks for itself.
+    view.on = true;
+    assert_eq!(first_look(&view, None, None, false), None);
+    let own = seen(&built(&[add(0, tell("say"))]));
+    assert_eq!(first_look(&own, None, None, false), None);
+}
+
+/// The card in the chat and the pane beside it never give two answers.
+#[test]
+fn the_pane_offers_to_carry_on_exactly_when_the_card_does() {
+    let some = from_the_helper(&built(&[add(0, wants_a_folder("list"))]));
+    let none = from_the_helper(&built(&[]));
+    for face in every_face() {
+        for view in [&some, &none] {
+            let steps = view.definition.outline().len();
+            let carry_on = face.can_carry_on(Some(steps));
+            let look = first_look(view, Some(&face), None, carry_on).unwrap();
+            assert_eq!(look.next == FirstThing::CarryOn, carry_on, "{face:?}");
+        }
+    }
+    let stopped = |known| PlanFace::StoppedShort {
+        workflow: made(),
+        known,
+    };
+    let look = first_look(&some, Some(&stopped(true)), None, true).unwrap();
+    assert_eq!(look.says, "Building stopped. What was made is kept.");
+    // After Sovra was closed the helper cannot be sent on by a button.
+    let look = first_look(&some, Some(&stopped(false)), None, false).unwrap();
+    assert!(
+        look.says
+            .starts_with("Building stopped. What was made is kept. To go on, tell Sovra's helper"),
+        "{}",
+        look.says
+    );
+    assert!(matches!(look.next, FirstThing::Finish(_)));
+}
+
+/// Seen live: a plan of four lines came to one step, and the card had a tick.
+#[test]
+fn a_build_that_ended_far_from_its_plan_says_so_and_offers_to_go_on() {
+    let face = |known| PlanFace::Built {
+        workflow: made(),
+        known,
+    };
+    let view = from_the_helper(&built(&[add(0, wants_a_folder("list"))]));
+    let row = WorkflowRow::of(&view);
+    let short = FallsShort::of(&face(true), 4, Some(&row)).unwrap();
+    assert!(short.can_carry_on());
+    let said = short.said_of(&row);
+    assert!(
+        said.contains("it may not be finished. The plan has 4 lines and this has 1 step so far."),
+        "{said}"
+    );
+    assert!(said.contains("Press Carry on"), "{said}");
+    let look = first_look(&view, Some(&face(true)), Some(short), true).unwrap();
+    assert_eq!(
+        look.says,
+        "It may not be finished. The plan has 4 lines and this has 1 step so far."
+    );
+    assert_eq!(look.next, FirstThing::CarryOn);
+
+    // After Sovra was closed no button sends the helper on: nothing speaks of one.
+    let closed = FallsShort::of(&face(false), 4, Some(&row)).unwrap();
+    assert!(!closed.can_carry_on());
+    assert!(!closed.said_of(&row).contains("Carry on"));
+    let look = first_look(&view, Some(&face(false)), Some(closed), false).unwrap();
+    assert!(
+        look.says
+            .starts_with("It may not be finished. The plan has 4 lines")
+    );
+    assert!(matches!(look.next, FirstThing::Finish(_)));
+
+    // One line can be about when it starts, and one step less is no sign.
+    for (lines, steps, says) in [(2, 1, false), (3, 1, true), (4, 3, false), (6, 4, true)] {
+        let row = WorkflowRow {
+            steps: Some(steps),
+            ..row.clone()
+        };
+        let short = FallsShort::of(&face(true), lines, Some(&row));
+        assert_eq!(short.is_some(), says, "{lines} lines, {steps} steps");
+    }
+    // Not without a step, not of what is on, and of nothing the list does not have.
+    for row in [
+        WorkflowRow {
+            steps: Some(0),
+            ..row.clone()
+        },
+        WorkflowRow {
+            steps: None,
+            ..row.clone()
+        },
+        WorkflowRow {
+            on: true,
+            ..row.clone()
+        },
+    ] {
+        assert_eq!(FallsShort::of(&face(true), 6, Some(&row)), None);
+    }
+    assert_eq!(FallsShort::of(&face(true), 6, None), None);
+    // And only of a build that ended by itself.
+    for face in every_face() {
+        let ended = matches!(face, PlanFace::Built { .. });
+        let short = FallsShort::of(&face, 6, Some(&row));
+        assert_eq!(short.is_some(), ended, "{face:?}");
+    }
+}
+
+#[test]
+fn every_blank_is_found_with_its_question_as_it_was_written() {
+    let definition = built(&[
+        add(0, list_in(Input::Value(Value::text("/home/sam/Invoices")))),
+        add(1, wants_a_folder("second")),
+    ]);
+    assert_eq!(
+        to_choose(&definition),
+        [ToChoose {
+            step: StepId::from("second"),
+            input: "folder".to_owned(),
+            asks: "Which folder?".to_owned(),
+        }]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What the chat says
+// ---------------------------------------------------------------------------
+
+fn chat(says: &[(&str, bool)]) -> Vec<ChatMessage> {
+    says.iter()
+        .enumerate()
+        .map(|(at, (words, person))| {
+            let id = format!("m{at}");
+            if *person {
+                ChatMessage::user(id, *words, "")
+            } else {
+                ChatMessage::assistant(id, *words, "", Vec::new())
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn the_foot_of_a_covering_pane_says_what_the_helper_says_now() {
+    let now = |says: &[(&str, bool)], going| chat_now(&chat(says), going);
+    assert_eq!(now(&[], false), None);
+    // The person's own words are not the helper's, nor is an older answer one
+    // to them.
+    assert_eq!(now(&[("Done.", false), ("Build it", true)], true), None);
+    assert_eq!(now(&[("Build it", true), ("  \n", false)], true), None);
+
+    let asked = now(
+        &[
+            ("Build it", true),
+            (
+                "I made two steps.\n\n- **Which folder** holds `them`?\n",
+                false,
+            ),
+        ],
+        false,
+    )
+    .unwrap();
+    assert_eq!(asked.text, "Which folder holds them?");
+    assert!(asked.asks);
+
+    // While it writes, a question mark is not yet a question to answer.
+    let going = now(&[("Go", true), ("Which one?", false)], true).unwrap();
+    assert!(!going.asks);
+    let told = now(&[("Go", true), ("It is ready.", false)], false).unwrap();
+    assert!(!told.asks);
+
+    let long = "a".repeat(5_000);
+    let cut = now(&[("Go", true), (long.as_str(), false)], false).unwrap();
+    assert_eq!(cut.text.chars().count(), MAX_LINE_CHARS + 1);
+}

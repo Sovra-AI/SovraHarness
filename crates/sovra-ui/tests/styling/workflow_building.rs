@@ -434,15 +434,24 @@ pub(super) fn show_flow(desk: &Desk, cx: &mut TestAppContext) {
     });
 }
 
-/// The picture measures its pane while it draws, then builds its boxes for
-/// that pane on the next frame.
 /// The second press of a double click alone: what a hand that pressed twice
 /// does to whatever is under the pointer by then.
 pub(super) fn second_press(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
-    use gpui_kit::InputEvent as _;
     window.render_frame(cx);
-    let (button, click_count) = (gpui_kit::MouseButton::Left, 2);
     let position = window.find(id).bounds().center();
+    press_at(window, position, 2, cx);
+}
+
+/// One press of the mouse at `position`, whatever lies there. `click_count` is
+/// what the system says of it: 2 for the second press of a double click.
+pub(super) fn press_at(
+    window: &mut Window,
+    position: Point<Pixels>,
+    click_count: usize,
+    cx: &mut App,
+) {
+    use gpui_kit::InputEvent as _;
+    let button = gpui_kit::MouseButton::Left;
     window.pointer_move(position, None, cx);
     let modifiers = window.modifiers();
     window.dispatch_event(
@@ -467,9 +476,11 @@ pub(super) fn second_press(window: &mut Window, id: impl Into<ElementId>, cx: &m
         .to_platform_input(),
         cx,
     );
-    window.render_frame(cx);
+    frames(window, cx);
 }
 
+/// The picture measures its pane while it draws, then builds its boxes for
+/// that pane on the next frame.
 pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);
@@ -896,15 +907,26 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
             desk.with(cx, |window, cx| {
                 assert_eq!(
                     label(window, ("workflows-row-delete", 0usize)),
-                    "Click again to delete An old one",
+                    "Keep it: An old one",
+                    "{where_}"
+                );
+                assert_eq!(
+                    label(window, ("workflows-row-delete-yes", 0usize)),
+                    "Yes, delete it: An old one",
                     "{where_}"
                 );
                 assert_eq!(
                     label(window, ("workflows-row-history", 0usize)),
-                    HISTORY,
+                    format!("{} {STAYS}", goes("An old one")),
                     "{where_}"
                 );
+                // **Keep it** takes the question back.
                 window.click(("workflows-row-delete", 0usize), cx);
+                frames(window, cx);
+                assert!(!there(window, ("workflows-row-history", 0usize)));
+                window.click(("workflows-row-delete", 0usize), cx);
+                frames(window, cx);
+                window.click(("workflows-row-delete-yes", 0usize), cx);
             });
             assert_eq!(
                 desk.sent(),
@@ -1013,9 +1035,9 @@ fn a_workflows_name_is_shown_whole_on_the_page_and_never_as_sovras_words(cx: &mu
     desk.with(cx, |window, _| {
         assert!((0..2_usize).any(|at| {
             window
-                .try_find(("workflows-row-delete", at))
+                .try_find(("workflows-row-delete-yes", at))
                 .and_then(|button| button.label().map(str::to_owned))
-                .is_some_and(|label| label == format!("Click again to delete {SHOWN} (2)"))
+                .is_some_and(|label| label == format!("Yes, delete it: {SHOWN} (2)"))
         }));
     });
 
@@ -1212,11 +1234,18 @@ fn the_pane_fits_and_every_control_is_reached_by_keyboard_at_every_size(cx: &mut
                 );
                 let slot = window.find("side-pane").bounds();
                 if width >= 2560. {
-                    // Large or wider: half the room, with the chat beside it.
+                    // The chat beside it keeps the width it reads well at, and
+                    // the workflow has the rest, up to the width of a page.
                     let sidebar = window.find("sovra-sidebar").bounds();
-                    let half = (body.size.width - sidebar.size.width) / 2.;
+                    let layout = design::tokens(cx).layout;
+                    let reads = layout.reading_width.to_pixels(window.rem_size());
+                    let most = design::tokens(cx)
+                        .workflow
+                        .pane_max_width
+                        .to_pixels(window.rem_size());
+                    let rest = (body.size.width - sidebar.size.width - reads).min(most);
                     assert!(
-                        (slot.size.width - half).abs() <= px(1.),
+                        (slot.size.width - rest).abs() <= px(1.),
                         "the workflow does not share the room at {where_}: {slot:?}"
                     );
                     assert!(
@@ -1483,7 +1512,8 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
     );
     desk.tell(cx, model.turned_on());
     desk.with(cx, |window, cx| {
-        assert_eq!(label(window, "workflow-status"), "On");
+        // The switch says that it is on, and the line what starts it.
+        assert_eq!(label(window, "workflow-status"), "Runs when you press Run");
         let switch = window.find("workflow-on");
         assert_eq!(switch.checked(), Some(true));
         assert_eq!(switch.label(), Some("This workflow is on. Turn it off"));
@@ -1498,7 +1528,7 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
     );
     desk.tell(cx, model.turned_off());
     desk.with(cx, |window, cx| {
-        assert_eq!(label(window, "workflow-status"), "Off");
+        assert_eq!(label(window, "workflow-status"), "Ready to turn on");
         assert_eq!(label(window, "workflow-happened"), "Off.");
         // Close puts the pane away and sends nothing: all of it was saved.
         window.click("workflow-close", cx);
@@ -1611,7 +1641,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
     model.turned_on();
     desk.open(cx, &model);
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-status"), "On");
+        assert_eq!(label(window, "workflow-status"), "Runs when you press Run");
         assert!(!there(window, "workflow-changes"));
     });
 
@@ -1620,10 +1650,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
     desk.tell(cx, model.edit(&[add(1, wait("again"))]));
     let seen = model.view().hash;
     desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-status"),
-            "On. Changes not in use yet"
-        );
+        assert_eq!(label(window, "workflow-status"), "Changes not in use yet");
         let band = window.find("workflow-changes");
         assert_eq!(band.role(), Some(Role::Group));
         assert_eq!(band.label(), Some("Changes not in use yet"));
@@ -1739,8 +1766,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
 fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
     cx: &mut TestAppContext,
 ) {
-    const SAYS: &str =
-        "Sovra's helper built parts of this. Read what it can do before you turn it on.";
+    const SAYS: &str = "Sovra's helper built parts of this. Read what it can do once it is on:";
     for size in [(1600., 1000., 100), (640., 420., 200)] {
         let where_ = format!("{size:?}");
         let desk = desk(cx, size, ThemeMode::Light);
@@ -1754,24 +1780,19 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         desk.open(cx, &model);
         let seen = model.view().hash;
         desk.with(cx, |window, cx| {
-            // It is said beside the switch, in a sentence, before anything is pressed.
-            reveal(window, "workflow-pane", "workflow-helper-built", cx);
-            assert_eq!(
-                label(window, "workflow-helper-built"),
-                format!("Worth knowing: {SAYS}"),
-                "{where_}"
-            );
-            press(window, "workflow-on", cx);
+            // One button for what is next, and no switch beside it.
+            assert!(!there(window, "workflow-on"), "{where_}");
+            press(window, "workflow-turn-on", cx);
         });
-        assert_eq!(desk.sent(), [], "the switch asks first at {where_}");
+        assert_eq!(desk.sent(), [], "the button asks first at {where_}");
         desk.with(cx, |window, cx| {
             let sheet = window.find("workflow-first-sheet");
-            assert_eq!(
-                sheet.label(),
-                Some("Read what this can do before you turn it on"),
-                "{where_}"
-            );
+            assert_eq!(sheet.label(), Some("Turn it on?"), "{where_}");
             assert_eq!(label(window, "workflow-first-why"), SAYS, "{where_}");
+            // Said once: neither the line under the name nor a note says it too.
+            assert!(!there(window, "workflow-helper-built"), "{where_}");
+            let state = label(window, "workflow-status");
+            assert!(!state.contains("ead what it can do"), "{where_}: {state}");
             // Everything it can do is on the sheet, in the card's own words.
             let card = model.view().card.text();
             let mut parts = card
@@ -1796,7 +1817,7 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         assert_eq!(desk.sent(), [], "Not now turns nothing on at {where_}");
         desk.with(cx, |window, cx| {
             assert!(!there(window, "workflow-first-sheet"), "{where_}");
-            press(window, "workflow-on", cx);
+            press(window, "workflow-turn-on", cx);
         });
         desk.with(cx, |window, cx| press(window, "workflow-first-yes", cx));
         assert_eq!(
@@ -2242,7 +2263,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
         .record
         .note_change(Proposer::Helper, &PersonAt::ThisComputer);
     desk.open(cx, &model);
-    desk.with(cx, |window, cx| press(window, "workflow-on", cx));
+    desk.with(cx, |window, cx| press(window, "workflow-turn-on", cx));
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-first-sheet"));
     });
@@ -2254,7 +2275,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
         assert!(!there(window, "workflow-first-sheet"));
         assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
         // Looked at again, it is turned on.
-        press(window, "workflow-on", cx);
+        press(window, "workflow-turn-on", cx);
     });
     desk.with(cx, |window, cx| {
         assert!(!there(window, "workflow-problem"));
@@ -2783,10 +2804,7 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
             label(window, "workflow-happened"),
             "Version 1 is the working copy again. What is in use has not changed."
         );
-        assert_eq!(
-            label(window, "workflow-status"),
-            "On. Changes not in use yet"
-        );
+        assert_eq!(label(window, "workflow-status"), "Changes not in use yet");
         // The version that is the working copy offers nothing to restore.
         assert_eq!(
             label(window, ("workflow-version-same", 2usize)),
@@ -2813,8 +2831,15 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
     });
 }
 
-const HISTORY: &str = "The history of its runs is deleted too. The files, folders and notes they \
-                       made stay, and so does its chat.";
+const STAYS: &str = "The files, folders and notes its runs made stay, and so does its chat.";
+
+/// What is said to go for good with the workflow called `title`.
+fn goes(title: &str) -> String {
+    format!(
+        "“{title}”, all its versions and the history of its runs will be deleted. They cannot be \
+         brought back."
+    )
+}
 
 #[gpui_kit::test]
 fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut TestAppContext) {
@@ -2853,20 +2878,22 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
 
         // Off: the first yes only asks again, in plain words.
         desk.with(cx, |window, cx| {
-            let ask = label(window, "workflow-delete-ask");
-            assert!(
-                ask.starts_with("“Morning summary” will be taken off your Workflows page"),
-                "{where_}: {ask}"
+            assert_eq!(
+                label(window, "workflow-delete-ask"),
+                goes("Morning summary"),
+                "{where_}"
             );
-            assert_eq!(label(window, "workflow-delete-yes"), "Delete", "{where_}");
-            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
-            press(window, "workflow-delete-yes", cx);
+            assert_eq!(label(window, "workflow-delete-first"), "Delete", "{where_}");
+            assert!(!there(window, "workflow-delete-yes"), "{where_}");
+            assert_eq!(label(window, "workflow-delete-stays"), STAYS, "{where_}");
+            press(window, "workflow-delete-first", cx);
         });
         assert_eq!(desk.sent(), [], "the first yes deletes nothing at {where_}");
         desk.with(cx, |window, cx| {
             let sure = label(window, "workflow-delete-sure");
             assert!(sure.starts_with("Are you sure?"), "{where_}: {sure}");
-            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
+            assert_eq!(label(window, "workflow-delete-stays"), STAYS, "{where_}");
+            assert!(!there(window, "workflow-delete-first"), "{where_}");
             assert_eq!(
                 label(window, "workflow-delete-yes"),
                 "Yes, delete it",
@@ -2881,7 +2908,7 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
             press(window, "workflow-more", cx);
         });
         desk.with(cx, |window, cx| press(window, "workflow-delete", cx));
-        desk.with(cx, |window, cx| press(window, "workflow-delete-yes", cx));
+        desk.with(cx, |window, cx| press(window, "workflow-delete-first", cx));
         desk.with(cx, |window, cx| press(window, "workflow-delete-yes", cx));
         assert_eq!(
             desk.sent(),
@@ -2915,6 +2942,226 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
         });
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
+}
+
+/// Every window the last question before a delete is tried in. The buttons wrap
+/// in some of them, and the pane scrolls.
+const PLACES: [(f32, f32, u16); 6] = [
+    (1280., 820., 100),
+    (1600., 1000., 100),
+    (2560., 1440., 100),
+    (640., 420., 100),
+    (640., 420., 200),
+    (1280., 820., 200),
+];
+
+/// Every way a hand presses one place again: a double click, a triple one, and
+/// a second press that comes later.
+const AGAIN: [&[usize]; 3] = [&[1, 2], &[1, 2, 3], &[1, 1]];
+
+/// Pressing **Delete** is one thing and saying yes to it another. The yes is
+/// never where Delete was, so no second press in the same place can say it.
+#[gpui_kit::test]
+fn pressing_delete_again_in_the_same_place_deletes_nothing(cx: &mut TestAppContext) {
+    for size in PLACES {
+        for presses in AGAIN {
+            let where_ = format!("{presses:?} at {size:?}");
+            let desk = desk(cx, size, ThemeMode::Dark);
+            let model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+            desk.open(cx, &model);
+            desk.with(cx, |window, cx| press(window, "workflow-more", cx));
+            desk.with(cx, |window, cx| press(window, "workflow-delete", cx));
+            let mut first = Bounds::default();
+            desk.with(cx, |window, cx| {
+                reveal(window, "workflow-pane", "workflow-delete-first", cx);
+                first = window.find("workflow-delete-first").bounds();
+            });
+            for (at, count) in presses.iter().enumerate() {
+                desk.with(cx, |window, cx| {
+                    press_at(window, first.center(), *count, cx);
+                });
+                assert_eq!(desk.sent(), [], "press {at} of {where_} deleted it");
+            }
+            // A double click leaves the question on the screen, to be read.
+            if presses[1] == 2 {
+                desk.with(cx, |window, _| {
+                    assert!(there(window, "workflow-delete-sure"), "{where_}");
+                    let yes = window.find("workflow-delete-yes").bounds();
+                    assert!(!overlap(yes, first), "{where_}: {yes:?} over {first:?}");
+                });
+            }
+            desk.with(cx, |window, _| window.remove_window());
+        }
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// The same for a workflow that cannot be opened, whose Delete is on its row.
+#[gpui_kit::test]
+fn pressing_a_rows_delete_again_in_the_same_place_deletes_nothing(cx: &mut TestAppContext) {
+    let broken = || WorkflowRow {
+        on: true,
+        next: None,
+        problem: Some("Sovra cannot read this workflow's file.".to_owned()),
+        ..Model::new("e", "An old one", &[]).row()
+    };
+    let delete = ("workflows-row-delete", 0usize);
+    for size in PLACES {
+        for presses in AGAIN {
+            let where_ = format!("{presses:?} at {size:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            desk.list(cx, vec![broken()]);
+            let mut first = Bounds::default();
+            desk.with(cx, |window, cx| {
+                reveal(window, "sovra-workflows-view", delete, cx);
+                first = window.find(delete).bounds();
+            });
+            for (at, count) in presses.iter().enumerate() {
+                desk.with(cx, |window, cx| {
+                    press_at(window, first.center(), *count, cx);
+                });
+                assert_eq!(desk.sent(), [], "press {at} of {where_} deleted it");
+            }
+            if presses[1] == 2 {
+                desk.with(cx, |window, cx| {
+                    assert!(there(window, ("workflows-row-history", 0usize)), "{where_}");
+                    let yes = window.find(("workflows-row-delete-yes", 0usize)).bounds();
+                    assert!(!overlap(yes, first), "{where_}: {yes:?} over {first:?}");
+                    // Keep it: the question goes, and with it what it asked about.
+                    reveal(window, "sovra-workflows-view", delete, cx);
+                    window.click(delete, cx);
+                    frames(window, cx);
+                    assert!(
+                        !there(window, ("workflows-row-history", 0usize)),
+                        "{where_}"
+                    );
+                });
+                assert_eq!(desk.sent(), [], "{where_}");
+            }
+            desk.with(cx, |window, _| window.remove_window());
+        }
+        // Enter pressed twice is a second press in the same place too.
+        let desk = desk(cx, size, ThemeMode::Light);
+        desk.list(cx, vec![broken()]);
+        desk.with(cx, |window, cx| {
+            reveal(window, "sovra-workflows-view", delete, cx);
+            for _ in 0..60 {
+                if window.find(delete).focused() == Some(true) {
+                    break;
+                }
+                window.press("tab", cx);
+                frames(window, cx);
+            }
+            assert_eq!(window.find(delete).focused(), Some(true), "{size:?}");
+            window.press("enter", cx);
+            frames(window, cx);
+            assert!(there(window, ("workflows-row-history", 0usize)), "{size:?}");
+            // The keyboard is not lost on the way.
+            assert_eq!(window.find(delete).focused(), Some(true), "{size:?}");
+            window.press("enter", cx);
+            frames(window, cx);
+        });
+        assert_eq!(desk.sent(), [], "Enter twice deleted it at {size:?}");
+        desk.with(cx, |window, _| window.remove_window());
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// Where **Close** on a step was, **Close** on the whole workflow can be a
+/// moment later. The second press of a double click means the step.
+#[gpui_kit::test]
+fn a_double_click_that_closes_a_step_leaves_the_workflow_open(cx: &mut TestAppContext) {
+    // In these the pane is scrolled to the step, and back once it is closed.
+    let short = [(640., 580., 100), (640., 600., 100), (800., 640., 100)];
+    for size in PLACES.into_iter().chain(short) {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
+        desk.open(cx, &model);
+        // The widest pane opens on the picture.
+        desk.with(cx, |window, cx| press(window, "workflow-tab-steps", cx));
+        desk.with(cx, |window, cx| {
+            press(window, "workflow-steps-step-tell", cx);
+        });
+        let mut close = Point::default();
+        desk.with(cx, |window, _| {
+            close = window.find("workflow-step-close").bounds().center();
+        });
+        desk.with(cx, |window, cx| press_at(window, close, 1, cx));
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+        });
+        desk.with(cx, |window, cx| press_at(window, close, 2, cx));
+        desk.with(cx, |window, cx| {
+            assert!(there(window, "workflow-pane"), "{where_}");
+            // Nor does it open a step again that lies there now.
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+
+            // Wherever a hand was when it pressed twice, the second press of
+            // the two closes no workflow.
+            reveal(window, "workflow-pane", "workflow-close", cx);
+            second_press(window, "workflow-close", cx);
+            assert!(there(window, "workflow-pane"), "{where_}");
+        });
+        // A double click on the workflow's own Close closes it: the first
+        // press of the two does.
+        desk.with(cx, |window, cx| {
+            let close = window.find("workflow-close").bounds().center();
+            press_at(window, close, 1, cx);
+        });
+        desk.with(cx, |window, cx| {
+            assert!(!there(window, "workflow-pane"), "{where_}");
+            window.render_frame(cx);
+            window.remove_window();
+        });
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// The two lists beside each other had a height of their own and cut a line in
+/// half, with nothing to say that there was more.
+#[gpui_kit::test]
+fn every_line_of_the_version_in_use_is_shown_whole(cx: &mut TestAppContext) {
+    let steps = 14_usize;
+    let made: Vec<_> = (0..steps)
+        .map(|at| add(at, wait(&format!("pause{at}"))))
+        .collect();
+    for size in [(1600., 1000., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Light);
+        let mut model = Model::new("w1", "Morning summary", &made);
+        model.turned_on();
+        model.edit(&[add(steps, wait("again"))]);
+        desk.open(cx, &model);
+        desk.with(cx, |window, cx| {
+            // The When and every step.
+            for (list, lines) in [
+                ("workflow-changes-in-use", steps + 1),
+                ("workflow-changes-here", steps + 2),
+            ] {
+                let around = window.find(list).bounds();
+                let mut under = around.top();
+                for at in 0..lines {
+                    let line = window.find(format!("{list}-line-{at}")).bounds();
+                    assert!(
+                        line.top() >= under && line.bottom() <= around.bottom(),
+                        "line {at} of {list} is cut at {where_}: {line:?} in {around:?}"
+                    );
+                    under = line.bottom();
+                }
+                assert!(!there(window, format!("{list}-line-{lines}")), "{where_}");
+                // However long it is, the answer is not under it.
+                assert!(
+                    window.find("workflow-use-version").bounds().bottom() <= around.top(),
+                    "{where_}"
+                );
+            }
+            reveal(window, "workflow-pane", "workflow-use-version", cx);
+            assert!(window.find("workflow-use-version").visible(), "{where_}");
+            window.remove_window();
+        });
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
 }
 
 #[gpui_kit::test]
