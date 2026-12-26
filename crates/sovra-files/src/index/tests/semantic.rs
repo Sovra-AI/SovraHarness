@@ -1,6 +1,7 @@
 use super::*;
 use sovra_core::file_index::semantic::{
-    EmbeddingTarget, EmbeddingVector, FolderSearchHelper, SemanticIndex,
+    EmbeddingTarget, EmbeddingVector, FolderSearchHelper, PendingCursor, SemanticIndex,
+    SemanticSetting,
 };
 use sovra_core::models::{ModelConnection, ModelInfo, ProviderKind};
 
@@ -204,7 +205,6 @@ fn work_to_embed_is_found_without_repeats_and_ranking_does_not_depend_on_row_ord
 
 #[test]
 fn a_kept_place_offers_every_passage_once_and_starts_over_for_files_changed_behind_it() {
-    use sovra_core::file_index::semantic::PendingCursor;
     let fixture = Fixture::new();
     for n in 0..30 {
         fixture.write(
@@ -422,4 +422,192 @@ fn duplicate_files_collapse_but_shared_wording_in_different_documents_does_not()
     );
     store.remove(&root.id).unwrap();
     assert_eq!(store.read_distinct(&references).unwrap(), vec![]);
+}
+
+fn vectors(count: usize) -> Vec<EmbeddingVector> {
+    vec![EmbeddingVector::new(vec![1., 0.]).unwrap(); count]
+}
+
+/// Passages and passages with a vector, counted the slow way.
+fn truth(store: &LocalFileIndex) -> (u64, u64) {
+    let number = |sql| u64::try_from(count(&store.connect().unwrap(), sql)).unwrap();
+    (
+        number(
+            "SELECT count(*) FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version WHERE f.available=1",
+        ),
+        number(
+            "SELECT count(*) FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id WHERE f.available=1",
+        ),
+    )
+}
+
+fn numbers(store: &LocalFileIndex, setting: &SemanticSetting) -> (u64, u64) {
+    let status = store.status(setting).unwrap();
+    (status.total, status.embedded)
+}
+
+#[test]
+fn a_folder_is_counted_and_looked_through_again_only_after_a_file_changed() {
+    let fixture = Fixture::new();
+    for n in 0..5 {
+        fixture.write(&format!("{n}.txt"), &format!("Fern note {n}."));
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    let inputs = store.pending(&setting).unwrap();
+    store.commit(&setting, &inputs, &vectors(5)).unwrap();
+    assert_eq!(numbers(&store, &setting), (5, 5));
+    assert!(store.pending(&setting).unwrap().is_empty());
+
+    // Only a walk through the folder could notice this. An unchanged folder has none,
+    // also after a scan that found nothing new and in a new session.
+    let lose_a_vector = || {
+        store
+            .connect()
+            .unwrap()
+            .execute("DELETE FROM index_embeddings WHERE rowid=(SELECT min(rowid) FROM index_embeddings)", [])
+            .unwrap();
+    };
+    lose_a_vector();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let reopened = fixture.store();
+    for store in [&store, &reopened] {
+        assert_eq!(numbers(store, &setting), (5, 5));
+        assert!(!store.recount(&setting).unwrap());
+        assert!(store.pending(&setting).unwrap().is_empty());
+        let writes = store.connect().unwrap();
+        writes.execute_batch("BEGIN IMMEDIATE").unwrap();
+        store.initialize_built_in("local@1").unwrap();
+    }
+
+    fixture.write("3.txt", "Fern note, rewritten.");
+    store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(numbers(&store, &setting), (5, 3));
+    assert_eq!(store.pending(&setting).unwrap().len(), 2);
+}
+
+#[test]
+fn a_large_folder_is_prepared_in_short_parts_and_its_count_stays_exact() {
+    let fixture = Fixture::new();
+    for n in 0..350 {
+        fixture.write(
+            &format!("notes/{n:03}.txt"),
+            &format!("Moss note number {n}."),
+        );
+    }
+    let mut store = fixture.store();
+    // Every part ends as soon as it may.
+    store.meaning.part = Duration::ZERO;
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+
+    // Before the first count is finished it must not look as if all was prepared.
+    assert_eq!(numbers(&store, &setting), (101, 0));
+    // Vectors saved while the count is under way, before and after its place.
+    let (first, place) = store.pending_after(&setting, None).unwrap();
+    store
+        .commit(&setting, &first, &vectors(first.len()))
+        .unwrap();
+    assert_eq!(first.len(), 8);
+    let mut last = place.clone().unwrap();
+    last.path = "notes/345.txt".into();
+    let (late, _) = store.pending_after(&setting, Some(&last)).unwrap();
+    store.commit(&setting, &late, &vectors(late.len())).unwrap();
+    let mut parts = 0;
+    while store.recount(&setting).unwrap() {
+        parts += 1;
+    }
+    assert_eq!(parts, 2);
+    assert_eq!(numbers(&store, &setting), (350, 12));
+    assert_eq!(numbers(&store, &setting), truth(&store));
+
+    // The way the background worker goes on.
+    let prepare = |mut place: Option<PendingCursor>| {
+        let (mut offered, mut looks) = (0, 0);
+        loop {
+            looks += 1;
+            assert!(looks < 200);
+            let (inputs, next) = store.pending_after(&setting, place.as_ref()).unwrap();
+            if !inputs.is_empty() {
+                store
+                    .commit(&setting, &inputs, &vectors(inputs.len()))
+                    .unwrap();
+                offered += inputs.len();
+            }
+            place = next;
+            if place.is_none() {
+                return (offered, looks);
+            }
+        }
+    };
+    assert_eq!(prepare(place).0, 338);
+    assert_eq!(numbers(&store, &setting), (350, 350));
+    assert_eq!(prepare(None).0, 0);
+    assert_eq!(
+        prepare(None),
+        (0, 1),
+        "nothing changed, so there is no walk"
+    );
+
+    fixture.write("notes/200.txt", "Moss note, rewritten.");
+    std::fs::remove_file(fixture.source().join("notes/300.txt")).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(prepare(None).0, 1);
+    while store.recount(&setting).unwrap() {}
+    assert_eq!(numbers(&store, &setting), (349, 349));
+    assert_eq!(numbers(&store, &setting), truth(&store));
+}
+
+#[test]
+fn passages_are_prepared_while_a_scan_is_at_work() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "Clover grows here.");
+    let store = std::sync::Arc::new(fixture.store());
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    // A scan holds this from its first folder to its last file.
+    let _scan = store.writes.lock().unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = store.clone();
+    std::thread::spawn(move || {
+        worker.initialize_built_in("local@1").unwrap();
+        let setting = worker.settings().unwrap().remove(0);
+        let inputs = worker.pending(&setting).unwrap();
+        worker.commit(&setting, &inputs, &vectors(1)).unwrap();
+        worker.configure(&setting.root_id, None).unwrap();
+        done.send(inputs.len()).unwrap();
+    });
+    let prepared = finished.recv_timeout(Duration::from_secs(10));
+    assert_eq!(prepared, Ok(1));
+}
+
+#[test]
+fn a_version_17_index_keeps_its_vectors_and_offers_only_what_is_missing() {
+    let fixture = Fixture::new();
+    let db = older(&fixture, 17);
+    older_root(&db, "home", "/home/mira");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        older_file(&db, "home", name, &format!("Ivy {name}"), None);
+    }
+    db.execute_batch(
+        "INSERT INTO index_semantic_settings(id,root_id,target,dimensions) VALUES(4,'home','{\"built_in\":\"local@1\"}',2);
+         INSERT INTO index_embeddings SELECT 4,vc.chunk_id,x'0000803f00000000' FROM index_version_chunks vc WHERE version_id<>'version:home:b.txt';",
+    )
+    .unwrap();
+    drop(db);
+    let store = fixture.store();
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    assert_eq!(setting.id, 4);
+    assert_eq!(numbers(&store, &setting), (3, 2));
+    let inputs = store.pending(&setting).unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].text, "Ivy b.txt");
+    store.commit(&setting, &inputs, &vectors(1)).unwrap();
+    assert_eq!(numbers(&store, &setting), (3, 3));
 }

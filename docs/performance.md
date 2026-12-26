@@ -128,6 +128,13 @@ run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
 
+`meaning_measurements` times one round of the worker that prepares meaning search,
+in a folder where every passage already has its vector. With 240,001 passages
+(`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
+searched the whole folder, and takes 3 milliseconds since the count is saved. The
+first round after one file changed takes about a second, because the folder is then
+counted again.
+
 Five interleaved runs per build on a Ryzen 7 3700X with an ext4 NVMe disk gave
 the following median wall times. The baseline was `f02d3a8`. Both builds used
 the same Rust profiles and generated fresh synthetic folders. The OS could cache

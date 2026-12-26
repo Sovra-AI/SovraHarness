@@ -55,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -67,7 +67,10 @@ const LANGUAGE_FILL_BUDGET: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub struct LocalFileIndex {
     directory: PathBuf,
+    /// Held by a scan from its beginning to its end, and by other long changes.
     writes: Mutex<()>,
+    /// How far the preparation of search by meaning has come.
+    meaning: semantic::Progress,
 }
 
 impl LocalFileIndex {
@@ -75,6 +78,7 @@ impl LocalFileIndex {
         Self {
             directory,
             writes: Mutex::new(()),
+            meaning: semantic::Progress::default(),
         }
     }
 
@@ -209,6 +213,7 @@ fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError>
             18 => include_str!("unwanted_v18.sql"),
             19 => include_str!("tidy_v19.sql"),
             20 => include_str!("tidy_v20.sql"),
+            21 => include_str!("semantic_v21.sql"),
             _ => unreachable!("every version up to the current one has a step"),
         };
         tx.execute_batch(sql).map_err(|e| db_error(&e))?;

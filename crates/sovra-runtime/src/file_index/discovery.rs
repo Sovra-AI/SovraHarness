@@ -6,7 +6,7 @@ use std::{
 };
 use tokio::task::JoinHandle;
 
-/// How the worker learns there may be something new to analyse.
+/// How a background worker learns there may be something new to do.
 pub(super) struct Wake {
     /// Notified by the scan actor when a folder's saved content may have changed.
     pub(super) content: Arc<tokio::sync::Notify>,
@@ -23,12 +23,25 @@ impl Wake {
             .cancellations
             .is_empty()
     }
+
+    /// Returns when content changed, or after a while in case it was not announced.
+    pub(super) async fn rest(&self) {
+        let pause = if self.scanning() {
+            WHILE_SCANNING
+        } else {
+            RESTING
+        };
+        tokio::select! {
+            () = self.content.notified() => {}
+            () = tokio::time::sleep(pause) => {}
+        }
+    }
 }
 
 /// While a scan runs, how often to pick up what it has saved so far.
 const WHILE_SCANNING: Duration = Duration::from_secs(2);
 /// With nothing announced, a slow look for work that depends only on the
-/// date, such as a reading that has moved into a new day.
+/// time, such as a reading that has moved into a new day.
 const RESTING: Duration = Duration::from_mins(1);
 
 pub(super) fn start(
@@ -98,15 +111,7 @@ pub(super) fn start(
             }
             // Nothing left to do: rest until the scan actor says content
             // changed, rather than asking the index every two seconds.
-            let pause = if wake.scanning() {
-                WHILE_SCANNING
-            } else {
-                RESTING
-            };
-            tokio::select! {
-                () = wake.content.notified() => {}
-                () = tokio::time::sleep(pause) => {}
-            }
+            wake.rest().await;
         }
     })
 }

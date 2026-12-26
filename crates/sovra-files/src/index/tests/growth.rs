@@ -138,3 +138,86 @@ fn unwanted_deletion_measurements() {
             "before": before, "after": stored(&store)})
     );
 }
+
+/// One round of the background worker for search by meaning, without the model.
+fn meaning_round(store: &LocalFileIndex) -> usize {
+    use sovra_core::file_index::semantic::EmbeddingVector;
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    store.status(&setting).unwrap();
+    let mut place = None;
+    let mut offered = 0;
+    for _ in 0..32 {
+        let (inputs, next) = store.pending_after(&setting, place.as_ref()).unwrap();
+        if !inputs.is_empty() {
+            let vectors = vec![EmbeddingVector::new(vec![1.; 8]).unwrap(); inputs.len()];
+            store.commit(&setting, &inputs, &vectors).unwrap();
+            offered += inputs.len();
+        }
+        place = next;
+        if place.is_none() {
+            break;
+        }
+    }
+    store.status(&setting).unwrap();
+    offered
+}
+
+/// What an idle round costs in a folder where every passage has its vector.
+#[test]
+#[ignore = "fills an index with SOVRA_MEANING_FILES made-up files of four passages"]
+fn meaning_measurements() {
+    let files: i64 = std::env::var_os("SOVRA_MEANING_FILES")
+        .and_then(|n| n.to_str()?.parse().ok())
+        .unwrap_or(60_000);
+    let fixture = Fixture::new();
+    fixture.write("real.txt", "The only real file.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let db = store.connect().unwrap();
+    db.execute_batch(&format!(
+        "BEGIN;
+         CREATE TEMP TABLE n AS WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<{files}) SELECT i FROM c;
+         INSERT INTO index_files(id,root_id,path,identity,generation,available,extraction)
+            SELECT 'file'||i,'{root}',printf('made/%08d.txt',i),'x'||i,1,1,'text' FROM n;
+         INSERT INTO index_versions(id,file_id,digest,mime,observed,modified,extractor_revision)
+            SELECT 'version'||i,'file'||i,'d'||i,'text/plain',1,1,'extract-v10' FROM n;
+         INSERT INTO index_chunks(id,body) SELECT printf('%064d',i*4+p),'made up passage '||i||' '||p
+            FROM n,(SELECT 0 AS p UNION SELECT 1 UNION SELECT 2 UNION SELECT 3);
+         INSERT INTO index_version_chunks SELECT 'version'||i,p,printf('%064d',i*4+p),1,1
+            FROM n,(SELECT 0 AS p UNION SELECT 1 UNION SELECT 2 UNION SELECT 3);
+         UPDATE index_files SET current_version='version'||substr(id,5) WHERE id LIKE 'file%';
+         INSERT OR IGNORE INTO index_embeddings SELECT s.id,vc.chunk_id,zeroblob(32)
+            FROM index_semantic_settings s,index_version_chunks vc WHERE vc.version_id LIKE 'version%';
+         COMMIT;",
+        root = root.id
+    ))
+    .unwrap();
+    drop(db);
+    let mut rounds = Vec::new();
+    for round in 0..12 {
+        if round == 8 {
+            // One changed file, among all the others.
+            fixture.write("real.txt", "The only real file, rewritten.");
+            let db = store.connect().unwrap();
+            let version: String = db
+                .query_row(
+                    "SELECT current_version FROM index_files WHERE path='real.txt'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            db.execute("DELETE FROM index_embeddings WHERE chunk_id IN (SELECT chunk_id FROM index_version_chunks WHERE version_id=?1)", [&version]).unwrap();
+            db.execute_batch("UPDATE index_files SET available=0 WHERE path='real.txt'; UPDATE index_files SET available=1 WHERE path='real.txt';").unwrap();
+        }
+        let started = Instant::now();
+        let offered = meaning_round(&store);
+        rounds.push(json!({"ms": millis(started), "offered": offered}));
+    }
+    println!(
+        "GROWTH {}",
+        json!({"passages": files * 4 + 1, "rounds": rounds})
+    );
+}

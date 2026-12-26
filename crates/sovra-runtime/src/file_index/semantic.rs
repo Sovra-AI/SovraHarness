@@ -25,6 +25,17 @@ pub(super) struct Service {
     changed: tokio::sync::watch::Sender<u64>,
 }
 
+/// When the next round of work follows.
+#[derive(Clone, Copy)]
+enum Next {
+    /// At once: a setting changed.
+    Work,
+    /// After a short pause: some folder is not prepared yet.
+    Soon,
+    /// When a folder's content changed.
+    Rest,
+}
+
 pub(super) struct Runtime {
     pub(super) service: Arc<Service>,
     commands: Sender<(String, Option<FolderSearchHelper>)>,
@@ -38,6 +49,7 @@ impl Runtime {
         built_in: Option<BuiltInSearchHelper>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
+        wake: super::discovery::Wake,
     ) -> Self {
         let service = Arc::new(Service {
             store,
@@ -58,17 +70,17 @@ impl Runtime {
                 let mut places = BTreeMap::<u64, PendingCursor>::new();
                 // What the page was last told, so unchanged progress is not re-sent.
                 let mut told = None::<Vec<SemanticStatus>>;
-                // Recheck idle folders so a newly added grant can adopt local
-                // search without requiring a service-selection command.
-                let mut resting = false;
+                let mut next = Next::Work;
                 loop {
                     let work = async {
-                        if resting {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                            cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
-                        } else {
-                            cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
+                        match next {
+                            Next::Work => {}
+                            Next::Soon => tokio::time::sleep(Duration::from_secs(2)).await,
+                            // Also how a newly added folder adopts local search
+                            // without a service-selection command.
+                            Next::Rest => wake.rest().await,
                         }
+                        cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
                     };
                     tokio::select! {
                         biased;
@@ -82,19 +94,10 @@ impl Runtime {
                                 errors.clear();
                             }
                             changes.borrow_and_update();
-                            resting = false;
+                            next = Next::Work;
                         }
-                        _ = changes.changed() => { resting = false; }
-                        configured = work => {
-                            if !configured {
-                                resting = true;
-                                continue;
-                            }
-                            tokio::select! {
-                                () = tokio::time::sleep(Duration::from_secs(2)) => {},
-                                _ = changes.changed() => {},
-                            }
-                        }
+                        _ = changes.changed() => { next = Next::Work; }
+                        after = work => { next = after; }
                     }
                 }
             }
@@ -203,7 +206,16 @@ impl Service {
                     "Semantic search was disabled for this folder.".into(),
                 ));
             }
-            capability(service.store.as_ref())?.status(&setting)?;
+            // The passages go to this service only while it is still the chosen one.
+            if !capability(service.store.as_ref())?
+                .settings()?
+                .contains(&setting)
+            {
+                return Err(IndexError(
+                    "Semantic search permission changed. Search again after choosing a model."
+                        .into(),
+                ));
+            }
             service.resolve_embedder(&setting.target)
         })
         .await
@@ -383,15 +395,16 @@ fn tell(
     *told = sent.is_ok().then(|| statuses.to_vec());
 }
 
-/// One round of embedding work. Returns whether any folder has search by
-/// meaning set up; a failed read counts as "maybe", so it is tried again.
+/// One round of embedding work. Returns when to look again: soon while a folder still
+/// has passages to prepare or count, and otherwise not before something changed. A
+/// failed read counts as "maybe", so it is tried again.
 async fn cycle(
     service: Arc<Service>,
     events: &Sender<Event>,
     errors: &mut BTreeMap<u64, String>,
     places: &mut BTreeMap<u64, PendingCursor>,
     told: &mut Option<Vec<SemanticStatus>>,
-) -> bool {
+) -> Next {
     if let Some(helper) = &service.built_in {
         let store = service.store.clone();
         let model = helper.model.clone();
@@ -399,13 +412,13 @@ async fn cycle(
             .await
             .is_err()
         {
-            return true;
+            return Next::Soon;
         }
     }
     let Ok(settings) = service.settings().await else {
-        return true;
+        return Next::Soon;
     };
-    let configured = !settings.is_empty();
+    let mut unfinished = false;
     errors.retain(|id, _| settings.iter().any(|s| s.id == *id));
     places.retain(|id, _| settings.iter().any(|s| s.id == *id));
     let mut statuses = vec![];
@@ -425,6 +438,7 @@ async fn cycle(
         if !service.allowed(&setting.root_id) {
             continue;
         }
+        unfinished |= count(service.clone(), setting.clone()).await;
         // A local write can fail briefly while a scan is committing. Retry
         // locally on the next round; never repeat a failed paid-service batch.
         if matches!(setting.target, FolderSearchHelper::BuiltIn { .. }) {
@@ -461,13 +475,37 @@ async fn cycle(
         }
         if let Ok(mut current) = status(service.clone(), setting.clone()).await {
             current.message = errors.get(&setting.id).cloned();
+            // A failed paid request waits for the person; anything else goes on.
+            unfinished |= current.message.is_none() && current.embedded < current.total;
             if let Some(previous) = statuses.iter_mut().find(|s| s.setting.id == setting.id) {
                 *previous = current;
             }
             tell(events, told, &statuses);
+        } else {
+            unfinished = true;
+        }
+        unfinished |= places.contains_key(&setting.id)
+            || (errors.contains_key(&setting.id)
+                && matches!(setting.target, FolderSearchHelper::BuiltIn { .. }));
+    }
+    if unfinished { Next::Soon } else { Next::Rest }
+}
+
+/// Parts of a large folder counted in one round, so that the others get their turn.
+const COUNT_PARTS: usize = 8;
+
+/// Counts a folder whose files changed. Returns whether there is more to count.
+async fn count(service: Arc<Service>, setting: SemanticSetting) -> bool {
+    for _ in 0..COUNT_PARTS {
+        let (service, setting) = (service.clone(), setting.clone());
+        let part =
+            super::retrieve(move || capability(service.store.as_ref())?.recount(&setting)).await;
+        // Its status says when a folder cannot be read.
+        if !part.unwrap_or(false) {
+            return false;
         }
     }
-    configured
+    true
 }
 
 async fn status(
@@ -513,14 +551,15 @@ async fn batch(
         let found = index.pending_after(&current, after.as_ref())?;
         // Past the last file with nothing found: look once from the beginning,
         // for files that changed behind the place the last look had reached.
-        if found.0.is_empty() && after.is_some() {
+        if found.0.is_empty() && found.1.is_none() && after.is_some() {
             return index.pending_after(&current, None);
         }
         Ok(found)
     })
     .await?;
     if inputs.is_empty() {
-        return Ok(None);
+        // With a place: a large folder is looked through in short parts.
+        return Ok(place);
     }
     let embedder = service.embedder(&setting).await?;
     // The small local model is calibrated on source wording. Index-added path

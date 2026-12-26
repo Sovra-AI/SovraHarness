@@ -354,6 +354,12 @@ and future questions to that destination. The supported transports are Ollama
 service destination requires choosing again. Adding a folder never authorizes
 sending its bulk contents to an external search service.
 
+When every passage is prepared, Sovra rests until a scan or a settings change says
+there may be more; it also looks once a minute, which costs a few milliseconds. A
+folder is counted once after its files changed, in parts of about 0.2 seconds. If
+counting it takes longer than a second, the next count waits 20 times as long, so
+the number shown for a very large, busy folder can be some minutes old.
+
 Lexical search remains available independently. Vector search checks current
 versions and grants, scans eligible vectors within its bounded deadline, and does
 not establish large-corpus semantic quality. See [Retrieval benchmarks](knowledge-benchmark.md).
