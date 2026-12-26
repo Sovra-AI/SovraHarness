@@ -2364,6 +2364,12 @@ flowchart LR
 A tool's name is for the model. A person reads plain words for each in the
 step list under a reply ("Planning a workflow", "Changing a workflow").
 
+A call that is `refused` or `failed` is a step that did not work, in that list
+and in the line above it, because the helper may say that it did. The tool call
+itself counts as answered, so the tool is not switched off after three refusals.
+Only these six tools are read that way: a connected service may mean something
+else by the same word.
+
 | Tool | Takes | Answers |
 | --- | --- | --- |
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
