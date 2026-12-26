@@ -410,7 +410,7 @@ async fn after_a_newer_plan_the_earlier_yes_builds_nothing() {
 fn turn(fixture: &Fixture, prompt: &str) -> WorkflowTurn {
     fixture
         .builders
-        .for_turn(CHAT, &SkillCatalog::default(), false, prompt)
+        .for_turn(CHAT, &SkillCatalog::default(), false, prompt, None)
         .expect("the person's own chat has the tools")
 }
 
@@ -775,7 +775,7 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
     let turn = |chat: &str, prompt: &str| {
         fixture
             .builders
-            .for_turn(chat, &skills, false, prompt)
+            .for_turn(chat, &skills, false, prompt, None)
             .expect("the person's own chat has the tools")
     };
 
@@ -784,7 +784,7 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
         let asked = turn(CHAT, &format!("{shortcut}  file my invoices "));
         assert_eq!(asked.words(), Some("file my invoices"));
         assert!(asked.builds() && asked.about_a_workflow());
-        assert!(asked.facts().await.asked_for_one);
+        assert_eq!(asked.facts().await.plans, Some(PlanAsk::New));
     }
     for other in ["/workflows", "file my invoices", "/schedules at nine"] {
         let said = turn(CHAT, other);
@@ -811,13 +811,63 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
             .judged_by()
             .is_some_and(|plan| plan.contains("invoices folder"))
     );
-    assert!(fixture.builders.takes(CHAT, &skills, false, "Build it"));
+    assert!(
+        fixture
+            .builders
+            .takes(CHAT, &skills, false, "Build it", None)
+    );
     assert!(build.facts().await.build_now);
     // Another message before the workflow is made is not one to build it.
     let other = turn(CHAT, "Never mind. What is the weather?");
     assert!(!other.builds() && !other.facts().await.build_now);
     assert_eq!(other.judged_by(), None);
-    assert!(!fixture.builders.takes("chat-2", &skills, false, "Build it"));
+    assert!(
+        !fixture
+            .builders
+            .takes("chat-2", &skills, false, "Build it", None)
+    );
+
+    // An answer on the way to a plan, and a change of one, are such turns too.
+    // Both are judged by the work and not by a few easy words.
+    let asked = "/workflows Compare my invoices with last year's";
+    let chat = [
+        sovra_core::ChatMessage::user("u1", asked, ""),
+        sovra_core::ChatMessage::assistant("a1", "Which folder?", "", Vec::new()),
+        sovra_core::ChatMessage::user("u2", "~/Invoices", ""),
+    ];
+    let context = ConversationContext::before_current_turn(&chat);
+    let said = |chat: &str, prompt: &str| {
+        fixture
+            .builders
+            .for_turn(chat, &skills, false, prompt, Some(&context))
+            .unwrap()
+    };
+    let answer = said("chat-2", "~/Invoices");
+    assert!(answer.builds() && answer.about_a_workflow());
+    assert_eq!(answer.words(), None, "it is sent as it was typed");
+    assert_eq!(answer.facts().await.plans, Some(PlanAsk::New));
+    assert_eq!(answer.judged_by(), Some(format!("{asked}\n~/Invoices")));
+    let takes = |prompt| {
+        fixture
+            .builders
+            .takes("chat-2", &skills, false, prompt, Some(&context))
+    };
+    assert!(takes("~/Invoices"), "also in a chat with files");
+    assert!(!takes("/read-files what is in them"));
+    let anew = said("chat-2", "/automate my letters");
+    assert_eq!(anew.judged_by(), None, "that message says it all");
+    let plan = fixture.planned("chat-3").await;
+    let change = turn("chat-3", "Change the plan: at ten");
+    assert!(change.builds());
+    assert_eq!(change.facts().await.plans, Some(PlanAsk::Changed));
+    let judged = change.judged_by().unwrap();
+    assert!(judged.contains("invoices folder") && judged.ends_with("at ten"));
+    let not_now = PlanCommand::NotNow {
+        session_id: "chat-3".into(),
+        plan,
+    };
+    fixture.builders.answer(not_now).await.unwrap();
+    assert!(!turn("chat-3", "What is the weather?").builds());
 
     // Built: later messages here are told which workflow it was.
     let BuilderAnswer::Created { view, .. } = build.port().ask(create("Count")).await else {

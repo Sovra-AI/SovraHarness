@@ -1262,14 +1262,16 @@ async fn serve(
         });
         // Planning and building a workflow need the helper's workflow tools,
         // which answering from attached files does not have.
-        let for_workflows = |session_id: &str, prompt: &str| {
-            workflow_builders.takes(
-                session_id,
-                &skill_catalog,
-                schedules.is_unattended(session_id),
-                prompt,
-            )
-        };
+        let for_workflows =
+            |session_id: &str, prompt: &str, context: Option<&sovra_core::ConversationContext>| {
+                workflow_builders.takes(
+                    session_id,
+                    &skill_catalog,
+                    schedules.is_unattended(session_id),
+                    prompt,
+                    context,
+                )
+            };
         let command = match command {
             Command::RunPrompt {
                 session_id,
@@ -1277,7 +1279,7 @@ async fn serve(
                 context,
             } if inherit_files
                 && session_files.contains_key(&session_id)
-                && !for_workflows(&session_id, &prompt)
+                && !for_workflows(&session_id, &prompt, context.as_ref())
                 && !(web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
             {
                 let attachment_ids = session_files.get(&session_id).cloned().unwrap_or_default();
@@ -1293,7 +1295,7 @@ async fn serve(
                 session_id,
                 prompt,
                 attachment_ids,
-            } if for_workflows(&session_id, &prompt)
+            } if for_workflows(&session_id, &prompt, context.as_ref())
                 || (web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
             {
                 session_files.insert(session_id.clone(), attachment_ids);
@@ -1909,6 +1911,7 @@ async fn serve(
                         &skill_catalog,
                         schedules.is_unattended(&session_id),
                         &prompt,
+                        context.as_ref(),
                     )
                 } else {
                     None
@@ -2324,7 +2327,17 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                     return;
                 }
                 let facts = turn.facts().await;
-                Some(base.with_workflow_builder(&turn.port(), &facts).unwrap_or(base))
+                match base.with_workflow_builder(&turn.port(), &facts) {
+                    Ok(equipped) => Some(equipped),
+                    // `base` has every other tool, and this turn is to have none of them.
+                    Err(error) if facts.only_workflows() => {
+                        let _ = events
+                            .send(Event::AgentError { session_id, message: error.to_string() })
+                            .await;
+                        return;
+                    }
+                    Err(_) => Some(base),
+                }
             }
             (harness, _) => harness,
         };

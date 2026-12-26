@@ -88,6 +88,12 @@ pub fn is_step_limit_error(message: &str) -> bool {
     message.contains("Max iterations")
 }
 
+/// What the steps say that plan, make and change a workflow. A saved chat is
+/// read by them: see [`WorkActivity::planned_or_built_a_workflow`].
+const PLANNING_A_WORKFLOW: &str = "Planning a workflow";
+const STARTING_A_WORKFLOW: &str = "Starting a workflow called";
+const CHANGING_A_WORKFLOW: &str = "Changing a workflow";
+
 /// What kind of thing a step does; picks the icon and the verb.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -343,6 +349,29 @@ impl WorkActivity {
             .saturating_add(u32::try_from(self.steps.len()).unwrap_or(u32::MAX))
     }
 
+    /// Whether a plan for a workflow was noted, or a workflow made or changed.
+    /// A step that was turned down did neither.
+    pub fn planned_or_built_a_workflow(&self) -> bool {
+        self.steps.iter().any(|step| {
+            step.state == StepState::Done
+                && match step.kind {
+                    StepKind::Plan => step.label == PLANNING_A_WORKFLOW,
+                    StepKind::Write => {
+                        step.label == CHANGING_A_WORKFLOW
+                            || step.label.starts_with(STARTING_A_WORKFLOW)
+                    }
+                    StepKind::Search
+                    | StepKind::Read
+                    | StepKind::Save
+                    | StepKind::Run
+                    | StepKind::Remember
+                    | StepKind::Message
+                    | StepKind::Ask
+                    | StepKind::Other => false,
+                }
+        })
+    }
+
     /// The steps that did not work, including ones trimmed from the snapshot.
     pub fn failed_steps(&self) -> u32 {
         let failed = |step: &&WorkStep| step.state == StepState::Failed && !step.was_cut_off();
@@ -590,12 +619,9 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         "workflow_list" => (StepKind::Read, "Looking at your workflows".to_owned()),
         "workflow_actions" => (StepKind::Read, "Checking what a workflow can do".to_owned()),
         "workflow_read" => (StepKind::Read, "Reading a workflow".to_owned()),
-        "workflow_plan" => (StepKind::Plan, "Planning a workflow".to_owned()),
-        "workflow_create" => (
-            StepKind::Write,
-            with("Starting a workflow called", &["name"]),
-        ),
-        "workflow_edit" => (StepKind::Write, "Changing a workflow".to_owned()),
+        "workflow_plan" => (StepKind::Plan, PLANNING_A_WORKFLOW.to_owned()),
+        "workflow_create" => (StepKind::Write, with(STARTING_A_WORKFLOW, &["name"])),
+        "workflow_edit" => (StepKind::Write, CHANGING_A_WORKFLOW.to_owned()),
         "run_terminal_command" => (StepKind::Run, with("Running", &["command"])),
         "load_skill" => (
             StepKind::Plan,

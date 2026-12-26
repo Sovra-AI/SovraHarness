@@ -289,6 +289,11 @@ impl WorkTracker {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// What was done so far.
+    pub(crate) fn activity(&self) -> &WorkActivity {
+        &self.activity
+    }
+
     /// Whether the log has anything to show; a plain answer shows no log.
     pub(crate) fn is_empty(&self) -> bool {
         self.activity.steps.is_empty() && self.activity.hidden_steps == 0

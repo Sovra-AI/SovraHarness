@@ -743,6 +743,29 @@ Typing `/workflows count the files in my Invoices folder every weekday at nine` 
 any chat does the same in one step, and so does sending the example from **Skills**. You can also ask in an ordinary
 chat, without the shortcut.
 
+For a message that begins with `/workflows`, for **Change the plan** and **Ask for
+it again**, and after **Build it** or **Carry on**, the helper has only the tools
+that plan and build workflows. It cannot run a command, open your files, search the
+web or send anything, so it cannot do the task itself in place of the plan. If it
+starts to talk without looking at what a workflow can do, Sovra looks that up for
+it, and the helper goes on from there.
+
+The helper may ask you something before it can plan, such as which folder you mean.
+Your answer is part of the same request, so the chat stays that way until you see
+the plan. That holds after you close Sovra and open it again too. These end it:
+
+- the plan is on its card, or the helper changed a workflow you already had;
+- you press **Not now** on the plan you asked it to change;
+- you send another shortcut, such as `/search`;
+- you start a new chat.
+
+After that the helper has all its tools again.
+
+When a reply shows no plan and asks you nothing, Sovra adds a line of its own below
+it: "No plan was made yet. Say more about what the workflow should do, or start a
+new chat for something else." When you had asked for a change, it says that the plan
+was not changed.
+
 ### The plan
 
 The card says **Here is the plan** and lists what the workflow will do, in three

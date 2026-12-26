@@ -84,7 +84,7 @@ fn technical(message: &str) -> Option<&str> {
 
 /// What goes between `written` and a note after it: the AI can stop in the middle of a word,
 /// or of a piece of code that the note would become a line of.
-fn before_note(written: &str) -> &'static str {
+pub(crate) fn before_note(written: &str) -> &'static str {
     let fences = written
         .lines()
         .filter(|line| line.trim_start().starts_with("```"))

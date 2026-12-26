@@ -10,7 +10,8 @@
 //! - the plan the helper shows before it builds, and the person's approval of
 //!   it, without which no workflow is made ([`Plan`], [`Planning`],
 //!   [`PlanCommand`]);
-//! - what the helper is told of a chat before a turn ([`TurnFacts`]);
+//! - what the helper is told of a chat before a turn ([`TurnFacts`]), and which
+//!   turns are there to plan a workflow ([`still_planning`]);
 //! - reading the edits a model writes, strictly, with a plain explanation of
 //!   what is wrong with one ([`parse_edits`]);
 //! - what a workflow can be built from, written out from the catalogue and
@@ -41,6 +42,7 @@ mod guide;
 mod parse;
 mod plan;
 mod reading;
+mod talk;
 mod watching;
 
 #[cfg(test)]
@@ -55,6 +57,7 @@ pub use plan::{
     within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
+pub use talk::{OpenAsk, PlanAsk, asks_for_a_plan, note_without_a_plan, still_planning};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, FirstLook, FirstThing, QUIET_AFTER_SECONDS,
     ToChoose, Watched, chat_now, first_look, to_choose, watching,

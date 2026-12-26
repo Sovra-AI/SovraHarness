@@ -23,6 +23,7 @@ use crate::capabilities::{self, CapabilityProvider};
 use crate::required_delegation::{FirstCall, RequiredFirstCall};
 use crate::sources_footer::SourcesFooter;
 use crate::text_tool_calls::TextToolCalls;
+use crate::workflows::Given;
 
 #[cfg(test)]
 #[path = "orchestrator/concurrency_tests.rs"]
@@ -153,6 +154,8 @@ pub(crate) struct OrchestratorParts {
     /// not offered, so the parent cannot route to one that would only guess.
     pub providers: Vec<Arc<dyn CapabilityProvider>>,
     pub delegates_enabled: bool,
+    /// Whether the turn is for workflows alone.
+    pub given: Given,
     /// Connected folders, consulted before a question is forced to the web.
     pub own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     /// What the person asked earlier in this chat, newest first.
@@ -243,12 +246,17 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .collect();
     let parent_tool_names: Vec<&str> = parent_tools.iter().map(|tool| tool.name()).collect();
     routing_rules.extend(open_code_rule(&parent_tool_names, &selected).map(str::to_owned));
-    let mut instruction = parent_instruction(
-        &parts.instruction,
-        &selected,
-        &routing_rules,
-        available.contains(&Capability::WebSearch),
-    );
+    let mut instruction = if parts.given.is_everything() {
+        parent_instruction(
+            &parts.instruction,
+            &selected,
+            &routing_rules,
+            available.contains(&Capability::WebSearch),
+        )
+    } else {
+        // No specialist, no web and nothing to save, so no word about them.
+        parts.instruction.clone()
+    };
     if parent_tools
         .iter()
         .any(|tool| tool.name() == sovra_core::chrome_helper::CHROME_HELPER_ID)
@@ -265,7 +273,10 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .map(|spec| spec.id.clone());
     let parent_llm = RequiredFirstCall::wrap_checking_records(
         SourcesFooter::wrap(parts.llm),
-        FirstCall::Delegate { procedure_requests },
+        parts
+            .given
+            .first_call()
+            .unwrap_or(FirstCall::Delegate { procedure_requests }),
         parts.own_records,
         parts.earlier_requests,
     );

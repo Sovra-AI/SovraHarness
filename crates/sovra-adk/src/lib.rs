@@ -83,6 +83,7 @@ use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionServ
 use async_channel::Sender;
 use futures::StreamExt as _;
 use sovra_core::models::{Authentication, ModelConnection, ModelInfo, ModelSecret, ProviderKind};
+use sovra_core::workflow_builder::note_without_a_plan;
 use sovra_core::{AgentConfig, Event, ResponseModel};
 
 const DEFAULT_USER_ID: &str = "local-user";
@@ -240,6 +241,8 @@ pub struct AdkHarness {
     /// User settings and application guidance, without a turn's selected procedure.
     standing_instruction: String,
     documents_only: bool,
+    /// Whether this turn has every tool it was given, or the workflow tools alone.
+    given: workflows::Given,
     references: Option<document_references::References>,
     citation_reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     file_reader: Option<Arc<files::ReadAttachment>>,
@@ -329,6 +332,8 @@ impl AdkHarness {
         &self,
         reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     ) -> Result<Self, Error> {
+        // Passages reach a model without any tool.
+        let reader = reader.filter(|_| self.given.is_everything());
         let mut prepared = self.clone();
         if let Some(inner) = prepared.file_model.take() {
             prepared.llm = inner;
@@ -839,12 +844,12 @@ impl AdkHarness {
 
     /// Drops `WebSearchAgent` so this turn cannot answer from web hits.
     pub fn without_web_search(&self) -> Result<Self, Error> {
-        self.rebuild_configured(
-            web_search::web_search_disabled_instruction(&self.base_instruction),
-            self.tools_without_search(),
-            None,
-            false,
-        )
+        let instruction = if self.given.is_everything() {
+            web_search::web_search_disabled_instruction(&self.base_instruction)
+        } else {
+            self.base_instruction.clone()
+        };
+        self.rebuild_configured(instruction, self.tools_without_search(), None, false)
     }
 
     /// Same provider session, specialized for the files explicitly attached to this chat.
@@ -985,13 +990,17 @@ impl AdkHarness {
     fn assemble(
         config: &AgentConfig,
         llm: Arc<dyn Llm>,
-        tools: Vec<Arc<dyn Tool>>,
+        mut tools: Vec<Arc<dyn Tool>>,
         parent: Option<&Self>,
         search: Option<SearchClient>,
         web_search_enabled: bool,
         tools_enabled: bool,
     ) -> Result<Self, Error> {
-        let web_search_enabled = web_search_enabled && tools_enabled;
+        // Every harness of a turn comes through here, also one that was given
+        // more tools after it was made one for workflows alone.
+        let given = parent.map_or_else(workflows::Given::default, |parent| parent.given);
+        given.keep(&mut tools);
+        let web_search_enabled = web_search_enabled && tools_enabled && given.is_everything();
         let response_model = ResponseModel {
             route: None,
             model_id: llm.name().into(),
@@ -1004,7 +1013,7 @@ impl AdkHarness {
             |parent| parent.standing_instruction.clone(),
         );
         let documents_only = parent.is_some_and(|p| p.documents_only);
-        let mut instruction = if tools.is_empty() || documents_only {
+        let mut instruction = if tools.is_empty() || documents_only || !given.is_everything() {
             base_instruction.clone()
         } else {
             format!("{base_instruction}\n\n{}", native_ui::INSTRUCTION)
@@ -1037,7 +1046,8 @@ impl AdkHarness {
             ),
             // Even specialists with no required capabilities would otherwise
             // be available to answer a documents-only question.
-            delegates_enabled: tools_enabled && !documents_only,
+            delegates_enabled: tools_enabled && !documents_only && given.is_everything(),
+            given,
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
@@ -1066,6 +1076,7 @@ impl AdkHarness {
             base_instruction,
             standing_instruction,
             documents_only,
+            given,
             references: parent.and_then(|parent| parent.references.clone()),
             citation_reader: parent.and_then(|parent| parent.citation_reader.clone()),
             file_reader: None,
@@ -1166,6 +1177,9 @@ impl AdkHarness {
             }
         };
         let content = build();
+        let planning = self.given.planning();
+        // The words are read again at the end by what checks them there.
+        let reads_again = self.references.is_some() || planning.is_some();
         let mut answer = document_references::Answer::default();
         let mut stream = match self
             .runner
@@ -1209,7 +1223,7 @@ impl AdkHarness {
                     }
                     let delta = deltas.push(&adk_event);
                     if let (_, Some(text)) = extract_output(&delta) {
-                        if self.references.is_some() {
+                        if reads_again {
                             answer.append(&text);
                         }
                         closing.text(&text);
@@ -1284,6 +1298,9 @@ impl AdkHarness {
                 .save_completed(session_id, saver, events)
                 .await;
         }
+        let no_plan = planning
+            .filter(|_| !answer.overflow && !work.activity().planned_or_built_a_workflow())
+            .and_then(|ask| note_without_a_plan(ask, &answer.text));
         let footer = match &self.references {
             Some(refs) => {
                 refs.footer(
@@ -1319,13 +1336,15 @@ impl AdkHarness {
                     text,
                 })
                 .await;
-        } else if let Some(text) = footer {
-            let _ = events
-                .send(Event::AgentChunk {
-                    session_id: session_id.to_owned(),
-                    text,
-                })
-                .await;
+        } else {
+            for text in footer.into_iter().chain(no_plan) {
+                let _ = events
+                    .send(Event::AgentChunk {
+                        session_id: session_id.to_owned(),
+                        text,
+                    })
+                    .await;
+            }
         }
         let _ = events
             .send(Event::AgentCompleted {
@@ -1365,9 +1384,7 @@ impl AdkHarness {
                 break;
             };
             let delta = deltas.push(&adk_event);
-            if self.references.is_some()
-                && let (_, Some(text)) = extract_output(&delta)
-            {
+            if let (_, Some(text)) = extract_output(&delta) {
                 answer.append(&text);
             }
             if !self.documents_only

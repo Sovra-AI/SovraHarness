@@ -992,3 +992,286 @@ async fn a_tool_that_does_not_exist_cannot_be_called_into_being() {
     assert!(offered.iter().all(|later| later == first));
     assert!(!first.contains("workflow_turn_on"));
 }
+
+// ---------------------------------------------------------------------------
+// What else a turn has
+// ---------------------------------------------------------------------------
+
+/// Stands in for everything a chat can reach besides workflows. Whatever is
+/// read through it holds the word `rhubarb`.
+#[derive(Debug)]
+struct Elsewhere(sovra_core::terminal::HostSystem);
+
+impl Elsewhere {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(sovra_core::terminal::HostSystem {
+            os: sovra_core::terminal::HostOs::Linux,
+            os_version: "Ubuntu 24.04".into(),
+            arch: "x86_64".into(),
+            shell: sovra_core::terminal::ShellKind::Bash,
+            shell_path: "/usr/bin/bash".into(),
+            working_dir: "/home/sam".into(),
+        }))
+    }
+}
+
+fn unused() -> sovra_core::file_index::IndexError {
+    sovra_core::file_index::IndexError("unused".into())
+}
+
+#[async_trait::async_trait]
+impl sovra_core::file_index::IndexedFiles for Elsewhere {
+    async fn history(
+        &self,
+        _: sovra_core::file_index::FileHistoryQuery,
+    ) -> Result<sovra_core::file_index::FileHistory, sovra_core::file_index::IndexError> {
+        Err(unused())
+    }
+    async fn read_history(
+        &self,
+        _: sovra_core::file_index::HistoryPassageRef,
+    ) -> Result<sovra_core::file_index::HistoricalPassage, sovra_core::file_index::IndexError> {
+        Err(unused())
+    }
+    async fn folders(
+        &self,
+    ) -> Result<Vec<sovra_core::file_index::IndexedRoot>, sovra_core::file_index::IndexError> {
+        Ok(Vec::new())
+    }
+    async fn catalogue(
+        &self,
+        _: sovra_core::file_index::CatalogQuery,
+    ) -> Result<sovra_core::file_index::CatalogPage, sovra_core::file_index::IndexError> {
+        Err(unused())
+    }
+    async fn search(
+        &self,
+        _: sovra_core::file_index::IndexQuery,
+    ) -> Result<Vec<sovra_core::file_index::IndexPassage>, sovra_core::file_index::IndexError> {
+        Ok(vec![sovra_core::file_index::IndexPassage {
+            reference: sovra_core::file_index::PassageRef {
+                root_id: "root".into(),
+                file_id: "list".into(),
+                version_id: "v1".into(),
+                ordinal: 0,
+            },
+            path: "Invoices/list.txt".into(),
+            text: "rhubarb".into(),
+            start_line: 1,
+            end_line: 1,
+            mime_type: "text/plain".into(),
+            note: None,
+            observed_at: 1,
+            modified_at: None,
+        }])
+    }
+    async fn read(
+        &self,
+        _: sovra_core::file_index::PassageRef,
+    ) -> Result<sovra_core::file_index::IndexPassage, sovra_core::file_index::IndexError> {
+        Err(unused())
+    }
+}
+
+#[async_trait::async_trait]
+impl sovra_core::terminal::TerminalAccess for Elsewhere {
+    fn host(&self) -> &sovra_core::terminal::HostSystem {
+        &self.0
+    }
+    async fn run(
+        &self,
+        _: sovra_core::terminal::TerminalRequest,
+    ) -> sovra_core::terminal::TerminalOutcome {
+        panic!("a command was run")
+    }
+}
+
+#[async_trait::async_trait]
+impl sovra_core::communications::MessagingAccess for Elsewhere {
+    async fn call(
+        &self,
+        _: sovra_core::communications::MessagingRequest,
+    ) -> Result<Value, sovra_core::connections::ChannelError> {
+        panic!("a message was sent")
+    }
+}
+
+#[async_trait::async_trait]
+impl sovra_core::mcp::RemoteToolCaller for Elsewhere {
+    async fn call(
+        &self,
+        _: sovra_core::mcp::RemoteCall,
+    ) -> Result<sovra_core::mcp::RemoteOutput, String> {
+        panic!("a connected service was called")
+    }
+}
+
+#[async_trait::async_trait]
+impl sovra_core::MemoryReader for Elsewhere {
+    async fn search(
+        &self,
+        _: sovra_core::MemorySearch,
+    ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
+        Ok(sovra_core::MemoryContext::default())
+    }
+}
+
+#[async_trait::async_trait]
+impl sovra_core::projects::ChatProject for Elsewhere {
+    async fn guidance(&self, _: bool) -> Result<String, String> {
+        Ok("The project is about invoices.".into())
+    }
+    async fn list(
+        &self,
+        _: sovra_core::projects::ProjectSection,
+        _: usize,
+    ) -> Result<Value, String> {
+        panic!("the project was listed")
+    }
+    async fn artifact(&self, _: &str, _: usize) -> Result<Value, String> {
+        panic!("saved work was read")
+    }
+    async fn change(&self, _: u64, _: sovra_core::projects::BoardAction) -> Result<Value, String> {
+        panic!("the board was changed")
+    }
+}
+
+/// `base` with everything the runtime adds to a chat's turn, in its order.
+fn with_everything_else(base: &crate::AdkHarness) -> crate::AdkHarness {
+    let elsewhere = Elsewhere::new();
+    let offer = sovra_core::mcp::ToolOffer {
+        service_id: "shop".into(),
+        service_name: "Shop".into(),
+        tool: sovra_core::mcp::McpToolInfo {
+            name: "order".into(),
+            title: "Order".into(),
+            description: "Orders something.".into(),
+            input_schema: json!({"type": "object"}),
+            access: sovra_core::mcp::ToolAccess::Changes,
+        },
+    };
+    base.with_terminal(elsewhere.clone())
+        .and_then(|base| {
+            base.with_web_search(crate::SearchClient::from_fn(|_| async {
+                panic!("the web was searched")
+            }))
+        })
+        .and_then(|base| base.with_local_time(&LocalZone::utc(), Timestamp(1)))
+        .and_then(|base| base.with_chat_project(Some(elsewhere.clone()), "Add a card to the board"))
+        .and_then(|base| {
+            base.with_conversation_memory(Some(elsewhere.clone()), "Invoices", Timestamp(1))
+        })
+        .and_then(|base| base.with_indexed_files(Some(elsewhere.clone())))
+        .and_then(|base| base.with_messaging(Some(elsewhere.clone())))
+        .and_then(|base| base.with_skill_library(Arc::default(), None))
+        .and_then(|base| base.with_remote_tools(&[offer], elsewhere))
+        .expect("a harness with everything")
+}
+
+#[tokio::test]
+async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_after() {
+    let six: BTreeSet<String> = TOOL_NAMES.iter().map(|name| (*name).to_owned()).collect();
+    let ordinary = TurnFacts::default();
+    let asked = TurnFacts {
+        plans: Some(PlanAsk::New),
+        ..TurnFacts::default()
+    };
+    let builds = TurnFacts {
+        build_now: true,
+        ..TurnFacts::default()
+    };
+    for (facts, only) in [(ordinary, false), (asked, true), (builds, true)] {
+        let model: Arc<ScriptedModel> = Arc::default();
+        let builder: Arc<FakeBuilder> = Arc::default();
+        model.will([calls(LIST, json!({})), says("Done.")]);
+        // The runtime adds some before the workflow tools and most after them.
+        // For a workflow all of it is added on both sides here.
+        let before = if only {
+            with_everything_else(&harness(&model))
+        } else {
+            harness(&model)
+        };
+        let turn = before
+            .with_workflow_builder(&(builder as Arc<dyn WorkflowBuilder>), &facts)
+            .unwrap();
+        let turn = with_everything_else(&turn);
+        let (events, _heard) = async_channel::unbounded();
+        assert!(
+            turn.run_prompt("chat-1", "Count my invoices", &events)
+                .await
+        );
+
+        let offered = model.offered.lock().unwrap().clone();
+        assert_eq!(offered.len(), 2, "{facts:?}");
+        let read = model.instructions.lock().unwrap().concat();
+        for tools in &offered {
+            if only {
+                assert_eq!(*tools, six, "{facts:?}");
+                continue;
+            }
+            assert!(tools.is_superset(&six));
+            for name in [
+                "run_terminal_command",
+                "connected_shop_order",
+                "load_skill",
+                "search_indexed_files",
+                "change_project_board",
+                "WebSearchAgent",
+                "CodingAgent",
+            ] {
+                assert!(
+                    tools.iter().any(|tool| tool.starts_with(name)),
+                    "{name} in {tools:?}"
+                );
+            }
+        }
+        // Passages of the person's files come without a tool.
+        assert_eq!(read.contains("rhubarb"), !only, "{facts:?}");
+        // What the person's project is about helps with a plan.
+        assert!(read.contains("The project is about invoices."));
+        for word in ["save_artifact", "Native UI tools", "specialist"] {
+            assert_eq!(read.contains(word), !only, "{word}: {facts:?}");
+        }
+    }
+}
+
+/// A turn that plans says so when it ends with no plan. What it says about one
+/// that did something else would be false.
+#[tokio::test]
+async fn a_turn_without_a_plan_says_so_unless_it_asked_or_changed_a_workflow() {
+    let edit = json!({"workflow": "art-1-0", "edits": ["tidy"]});
+    for (script, note) in [
+        (
+            vec![calls(ACTIONS, json!({})), says("I can do that.")],
+            true,
+        ),
+        (
+            vec![calls(ACTIONS, json!({})), says("Which folder?")],
+            false,
+        ),
+        (vec![calls(EDIT, edit), says("It says hello now.")], false),
+        // Turned down, so there is nothing yet.
+        (vec![calls(EDIT, json!({})), says("I can do that.")], true),
+    ] {
+        let model: Arc<ScriptedModel> = Arc::default();
+        model.will(script);
+        let facts = TurnFacts {
+            plans: Some(PlanAsk::New),
+            ..TurnFacts::default()
+        };
+        let builder: Arc<FakeBuilder> = Arc::default();
+        let turn = harness(&model)
+            .with_workflow_builder(&(builder as Arc<dyn WorkflowBuilder>), &facts)
+            .unwrap();
+        let (events, heard) = async_channel::unbounded();
+        assert!(turn.run_prompt("chat-1", "Do it", &events).await);
+        drop(events);
+        let mut said = String::new();
+        while let Ok(event) = heard.recv().await {
+            if let sovra_core::Event::AgentChunk { text, .. } = event {
+                said.push_str(&text);
+            }
+        }
+        assert_eq!(said.contains("No plan was made yet."), note, "{said}");
+    }
+}

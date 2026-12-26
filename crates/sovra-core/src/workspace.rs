@@ -6,6 +6,7 @@ mod conversations;
 mod unfinished;
 mod workflow_lines;
 use conversations::ConversationRun;
+pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
@@ -2160,10 +2161,11 @@ impl WorkspaceState {
     }
 
     /// Whether what is written in the open chat is about a workflow: it is a
-    /// workflow's own chat, or a plan for one is still open in it.
+    /// workflow's own chat, or a plan for one is open in it or still to come.
     pub fn talks_about_a_workflow(&self) -> bool {
         crate::workflow_chat::is_workflow_chat(&self.session_id)
             || self.workflow_plans.open_in(&self.session_id)
+            || crate::workflow_builder::still_planning(&self.messages).is_some()
     }
 
     fn attach_agui_widget(&mut self, mut widget: AgUiWidget) {

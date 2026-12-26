@@ -751,7 +751,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
         title: hostile.into(),
     };
     let facts = TurnFacts {
-        asked_for_one: true,
+        plans: Some(PlanAsk::New),
         build_now: false,
         plan: Some(PlanFact::Waiting(Plan {
             lines: vec![hostile.into(); 3],
@@ -761,7 +761,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
         made_here: Some(named()),
     };
     let words = facts.words().unwrap();
-    assert!(words.contains("they chose Automate a task"));
+    assert!(words.contains("asked for a workflow in this chat"));
     // Every line that holds any of it is one whole line of JSON.
     for line in words.lines().filter(|line| line.contains("Turn it on.")) {
         let value: serde_json::Value = serde_json::from_str(line).expect("one line of JSON");
@@ -776,7 +776,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
 
     // The press is what its turn is for.
     let facts = TurnFacts {
-        asked_for_one: true,
+        plans: Some(PlanAsk::New),
         build_now: true,
         plan: Some(PlanFact::Approved(
             ApprovedPlan::of(&plan(&[]), &[]).unwrap(),
@@ -852,4 +852,85 @@ fn a_plan_that_is_forgotten_says_what_is_over() {
         None,
         "its card says that it broke off"
     );
+}
+
+#[test]
+fn only_a_message_that_asks_for_a_workflow_or_builds_one_is_for_workflows_alone() {
+    let (new, changed) = (Some(PlanAsk::New), Some(PlanAsk::Changed));
+    for (plans, build_now, only, planning) in [
+        (None, false, false, None),
+        (new, false, true, new),
+        (changed, false, true, changed),
+        (None, true, true, None),
+        (new, true, true, None),
+        (changed, true, true, None),
+    ] {
+        let facts = TurnFacts {
+            plans,
+            build_now,
+            ..TurnFacts::default()
+        };
+        assert_eq!(facts.only_workflows(), only, "{facts:?}");
+        assert_eq!(facts.planning(), planning, "{facts:?}");
+    }
+    // A chat about a workflow, and one with a plan in it, are ordinary chats.
+    let named = NamedWorkflow {
+        id: workflow("art-1-0"),
+        title: "Count my invoices".into(),
+    };
+    let later = TurnFacts {
+        plan: Some(PlanFact::Waiting(plan(&[]))),
+        belongs_to: Some(named.clone()),
+        made_here: Some(named),
+        ..TurnFacts::default()
+    };
+    assert!(!later.only_workflows() && later.planning().is_none());
+}
+
+#[test]
+fn a_turn_that_plans_is_told_what_it_ends_with_and_how_the_person_leaves_it() {
+    let words = |plans, plan| {
+        let facts = TurnFacts {
+            plans: Some(plans),
+            plan,
+            ..TurnFacts::default()
+        };
+        facts.words().unwrap()
+    };
+    let waiting = || Some(PlanFact::Waiting(plan(&[])));
+    let leaves = |way| {
+        format!(
+            "If they no longer want a workflow, say that this chat is making one and that {way} \
+             leaves it."
+        )
+    };
+    let chat = leaves("a new chat");
+    let card = leaves("Not now on the card or a new chat");
+    for (said, task, way_out) in [
+        (words(PlanAsk::New, None), "with a plan", &chat),
+        // Not now is about the plan on the card, and not about this one.
+        (words(PlanAsk::New, waiting()), "with a plan", &chat),
+        (
+            words(PlanAsk::Changed, None),
+            "with the whole changed plan",
+            &chat,
+        ),
+        (
+            words(PlanAsk::Changed, waiting()),
+            "with the whole changed plan",
+            &card,
+        ),
+    ] {
+        assert!(said.contains(task) && said.ends_with(way_out), "{said}");
+        assert!(said.contains("Do not do the task yourself."), "{said}");
+    }
+    // A workflow that is made is changed, and not planned again.
+    let made = PlanFact::Built {
+        workflow: workflow("art-1"),
+        approved: ApprovedPlan::of(&plan(&[]), &[]).unwrap(),
+        reply: BuildReply::Ended,
+    };
+    let said = words(PlanAsk::Changed, Some(made));
+    assert!(!said.contains("workflow_plan"), "{said}");
+    assert!(said.ends_with(&chat), "{said}");
 }

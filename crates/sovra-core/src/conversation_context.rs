@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::workflow_builder::{OpenAsk, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::{ChatMessage, MessageRole, teams::TranscriptLine};
 
@@ -127,6 +128,7 @@ pub struct ConversationContext {
     shortened: bool,
     expected_project: Option<String>,
     current: Option<ConversationInput>,
+    open_ask: Option<OpenAsk>,
 }
 impl ConversationContext {
     /// The latest user message is the new request and is sent separately.
@@ -137,6 +139,8 @@ impl ConversationContext {
             .map_or_else(Self::default, |end| {
                 let message = &messages[end];
                 let mut context = Self::from_messages(&messages[..end]);
+                // Whether there was a plan stands on cards, which are not sent.
+                context.open_ask = still_planning(&messages[..end]);
                 context.current = Some(ConversationInput {
                     id: message.id.clone(),
                     text: message.text.clone(),
@@ -213,6 +217,11 @@ impl ConversationContext {
     }
     pub fn current(&self) -> Option<&ConversationInput> {
         self.current.as_ref()
+    }
+    /// The plan for a workflow this chat was still to have when the current
+    /// message was sent.
+    pub fn open_ask(&self) -> Option<&OpenAsk> {
+        self.open_ask.as_ref()
     }
     pub fn shortened(&self) -> bool {
         self.shortened

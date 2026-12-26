@@ -27,7 +27,7 @@ use serde_json::json;
 
 use super::{
     MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_PLAN_LINE_CHARS, MAX_PLAN_LINES, MAX_PLANS_KEPT,
-    MIN_PLAN_LINES, QUOTED_NOTICE, Refused,
+    MIN_PLAN_LINES, PlanAsk, QUOTED_NOTICE, Refused,
 };
 use crate::shown_words::visible;
 use crate::workflow_desk::WorkflowRow;
@@ -1155,8 +1155,10 @@ pub struct NamedWorkflow {
 /// answer to one. So what it has to know of them is said here, by Sovra.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnFacts {
-    /// The person asked for a workflow by its shortcut.
-    pub asked_for_one: bool,
+    /// What the person asked for, when this message is there to plan a
+    /// workflow: one of theirs that asks for a plan, or an answer on the way
+    /// to it ([`super::asks_for_a_plan`]).
+    pub plans: Option<PlanAsk>,
     /// This message is the press on **Build it**, or asks to carry on after
     /// one. An approval whose workflow is not made yet outlives the reply it
     /// was for, and a later message about something else is not a request to
@@ -1170,6 +1172,60 @@ pub struct TurnFacts {
 }
 
 impl TurnFacts {
+    /// Whether this turn is there to plan a workflow or to build one. The
+    /// helper is then given the workflow tools and nothing else: with a tool
+    /// that runs a command or reads a folder it can do the task itself, and no
+    /// instruction keeps every model from that.
+    ///
+    /// A message that only sounds like a workflow is an ordinary one.
+    #[must_use]
+    pub fn only_workflows(&self) -> bool {
+        self.plans.is_some() || self.build_now
+    }
+
+    /// The plan this turn is to end with. The helper has to look at what a
+    /// workflow can do before it says anything: what it saw in an earlier turn
+    /// is not sent again. When it does not look, Sovra does.
+    #[must_use]
+    pub fn planning(&self) -> Option<PlanAsk> {
+        self.plans.filter(|_| !self.build_now)
+    }
+
+    /// What a turn that plans a workflow is there for, and the way out of it.
+    fn task(&self, ask: PlanAsk) -> String {
+        let (made, waits) = match &self.plan {
+            Some(PlanFact::Built { .. }) => (true, false),
+            Some(PlanFact::Waiting(_)) => (false, true),
+            Some(PlanFact::Approved(_) | PlanFact::Declined(_)) | None => (false, false),
+        };
+        let task = match ask {
+            PlanAsk::New => {
+                "The person asked for a workflow in this chat. Do not do the task yourself. See \
+                 what a workflow can do with workflow_actions, then answer with a plan by \
+                 calling workflow_plan. Ask one short question first only when you cannot tell \
+                 what they want done."
+            }
+            PlanAsk::Changed if made => {
+                "The person asked for a change to the workflow in this chat. Do not do the task \
+                 yourself."
+            }
+            PlanAsk::Changed => {
+                "The person asked for a change to the plan in this chat. Do not do the task \
+                 yourself. See what a workflow can do with workflow_actions, then answer with \
+                 the whole changed plan by calling workflow_plan. Ask one short question first \
+                 only when you cannot tell what to change."
+            }
+        };
+        let way_out = match ask {
+            PlanAsk::Changed if waits => "Not now on the card or a new chat leaves it",
+            PlanAsk::Changed | PlanAsk::New => "a new chat leaves it",
+        };
+        format!(
+            "{task} If they no longer want a workflow, say that this chat is making one and \
+             that {way_out}."
+        )
+    }
+
     /// The facts in words, or `None` when there is nothing to say. What a
     /// model, a workflow or a person wrote is only ever inside a line of JSON
     /// under `quoted`, where a line break or a quotation mark in it cannot end
@@ -1248,14 +1304,8 @@ impl TurnFacts {
                 quoted(&json!({ "plan": plan }))
             )),
         }
-        if self.asked_for_one && !self.build_now {
-            said.push(
-                "The person asked for a workflow with this message: they chose Automate a task. \
-                 Do not do the task yourself. See what a workflow can do with workflow_actions, \
-                 then answer with a plan by calling workflow_plan. Ask one short question first \
-                 only when you cannot tell what they want done."
-                    .to_owned(),
-            );
+        if let Some(ask) = self.planning() {
+            said.push(self.task(ask));
         }
         if let Some(workflow) = &self.belongs_to {
             said.push(format!(

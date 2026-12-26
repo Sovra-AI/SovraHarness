@@ -34,7 +34,7 @@ use crate::http::{Reply, Request, Server};
 
 const WAIT: Duration = Duration::from_secs(30);
 const CHAT: &str = "workflow-chat";
-const TOOLS: [&str; 6] = [
+pub(crate) const TOOLS: [&str; 6] = [
     "workflow_actions",
     "workflow_create",
     "workflow_edit",
@@ -89,6 +89,17 @@ impl Drop for Chat {
     }
 }
 
+/// The name of every tool in what the model was sent, whoever put it there.
+pub(crate) fn offered_in(request: &Request) -> BTreeSet<String> {
+    request.body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The id of the workflow a tool last gave back, in what the model was sent.
 fn last_made(request: &Request) -> Option<String> {
     request.body["messages"]
@@ -131,7 +142,13 @@ impl Chat {
         // A workflow is tried before it is turned on, so the person in these
         // tests has something to try one with.
         let workflows = crate::workflow_desk::something_to_try_with();
-        Self::start_on(tools, remote_control, workflows).await
+        Self::start_on(tools, remote_control, workflows, None).await
+    }
+
+    /// [`Self::start`], on a computer where the helper may use the terminal.
+    pub(crate) async fn start_with_terminal(terminal: sovra_runtime::TerminalConfig) -> Self {
+        let workflows = crate::workflow_desk::something_to_try_with();
+        Self::start_on(true, None, workflows, Some(terminal)).await
     }
 
     /// [`Self::start`], with the test's own hands for the workflows' actions.
@@ -140,13 +157,14 @@ impl Chat {
     ) -> Self {
         let mut workflows = crate::workflow_desk::something_to_try_with();
         workflows.actions = sovra_runtime::WorkflowActions::Runner(hands);
-        Self::start_on(true, None, workflows).await
+        Self::start_on(true, None, workflows, None).await
     }
 
     async fn start_on(
         tools: bool,
         remote_control: Option<sovra_runtime::RemoteConfig>,
         workflows: sovra_runtime::WorkflowServices,
+        terminal: Option<sovra_runtime::TerminalConfig>,
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
@@ -234,6 +252,7 @@ impl Chat {
                 }),
                 workflows: Some(workflows),
                 remote_control,
+                terminal,
                 ..sovra_runtime::RuntimeServices::default()
             },
         )
@@ -403,14 +422,9 @@ impl Chat {
         self.requests()
             .iter()
             .map(|request| {
-                request.body["tools"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|tool| tool["function"]["name"].as_str())
-                    .filter(|name| name.contains("workflow"))
-                    .map(str::to_owned)
-                    .collect()
+                let mut names = offered_in(request);
+                names.retain(|name| name.contains("workflow"));
+                names
             })
             .collect()
     }

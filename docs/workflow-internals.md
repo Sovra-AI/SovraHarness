@@ -2446,6 +2446,7 @@ flowchart LR
 | File | Holds |
 | --- | --- |
 | `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder/talk.rs` | Which messages of a chat are there to plan a workflow, read from the saved chat. Pure. |
 | `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
 | `crates/sovra-core/src/workflow_builder/parse.rs` | Reading the edits a model wrote (`parse_edits`), and refusing a place it made up (`place_faults`). |
@@ -2500,6 +2501,53 @@ A call is read strictly:
   a reader's own message alone.
 - **A change is bounded** before anything is read into it: at most
   `MAX_EDITS_PER_CHANGE` edits, and `MAX_EDITS_BYTES` as written.
+
+### A turn for a workflow has these tools and no others
+
+A local model that was told to plan "count the files in this folder", and not to
+do it, ran `ls` and answered. So on such a turn the other tools are not there.
+
+- **Which turns.** `TurnFacts::only_workflows`: the message is there to plan a
+  workflow (`plans`), or it is the one **Build it** or **Carry on** sends
+  (`build_now`). A message that only sounds like a workflow is an ordinary turn.
+- **What is there to plan** (`workflow_builder/talk.rs`, pure). A message asks for a
+  plan by itself when it uses the shortcut, begins with "Change the plan:" or holds
+  what **Ask for it again** writes. Any other words are for a plan while the chat is
+  still to have one (`still_planning`): the turn before was there to plan, and ended
+  with neither a plan nor a build. So the answer to "Which folder?" is such a turn,
+  and the answer after it.
+- **When it is over.** A plan is on a card. A workflow was made or changed: the saved
+  step list says so, and a step that was turned down did neither. The person called
+  another skill, or somebody else replied. A change is also over once the plan it was
+  about is declined, approved or built. A chat of its own has nothing before it.
+- **Read from the saved chat.** `ConversationContext::before_current_turn` works it out
+  from the messages and carries it with the message (`open_ask`). Nothing else keeps
+  it, so it is the same after a restart. The model is not sent it.
+- **What it is told.** What the turn is to end with, and one sentence for a person who
+  no longer wants a workflow: that this chat is making one, and that a new chat leaves
+  it, or **Not now** where a plan to change is on its card.
+- **Which AI.** A few easy words would send an answer to the AI for easy questions. It
+  is judged with what the person wrote since they asked, and a change with the plan
+  (`WorkflowTurn::judged_by`).
+- **Where it holds.** `with_workflow_builder` notes it on the harness (`Given`).
+  `AdkHarness::assemble` carries it out. Every `with_…` ends there, so a tool the
+  runtime adds later is left out too, with the specialists and web search. The
+  parts of the instruction about them are left out as well, and passages from
+  indexed folders are not added.
+- **What still reaches the model.** The person's standing instruction, the
+  earlier chat, saved details, the date and the description of the chat's project.
+- **The first call.** When the first reply of a turn that plans calls no tool,
+  `RequiredFirstCall` drops it and calls `workflow_actions` (`TurnFacts::planning`).
+  This holds for an answer and a change too: what an earlier turn looked up is not
+  sent again. The model goes on from the answer, and may plan or ask. A first call to
+  a tool that is not there is a call: the model is told that there is none. Nothing is
+  approved or built by this.
+- **An end without a plan.** When a turn that plans ends well with no plan, no workflow
+  made or changed and no question mark in the reply, `stream_content` adds the line of
+  `note_without_a_plan` to it, as it adds the list of sources elsewhere. A reply that
+  broke off has a note of its own.
+- **When it fails, the turn ends.** The harness without the workflow tools has all
+  the others, so it is never used in their place.
 
 ### What a workflow can be built from cannot drift
 
