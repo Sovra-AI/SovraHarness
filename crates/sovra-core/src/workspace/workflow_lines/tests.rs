@@ -168,6 +168,46 @@ fn one_line_says_what_came_of_it_and_changes_as_the_run_goes_on() {
 }
 
 #[test]
+fn a_chat_in_which_only_a_workflow_was_run_is_named_after_it() {
+    let title = |state: &WorkspaceState, chat: &str| {
+        let thread = state.threads.iter().find(|thread| thread.id == chat);
+        thread.unwrap().title.clone()
+    };
+    let mut state = WorkspaceState::new(1);
+    let chat = send_name(&mut state, "p1");
+    hear(&mut state, started("p1"));
+    assert_eq!(title(&state, &chat), TITLE);
+    // The line changes, and the name stays.
+    hear(&mut state, follows(row("p1", "Running.")));
+    assert_eq!(title(&state, &chat), TITLE);
+
+    // What a person wrote names a chat before any workflow does.
+    let mut state = WorkspaceState::new(1);
+    state
+        .messages
+        .push(ChatMessage::user("asked", "Plan a garden", "Now"));
+    let chat = send_name(&mut state, "p1");
+    hear(&mut state, started("p1"));
+    assert_eq!(title(&state, &chat), "Plan a garden");
+
+    // One that was saved before chats were named so gets its name when it is
+    // read back. One that a person named keeps theirs.
+    let mut thread = state
+        .threads
+        .iter()
+        .find(|one| one.id == chat)
+        .unwrap()
+        .clone();
+    thread.messages.retain(|message| message.id != "asked");
+    crate::NEW_CHAT_TITLE.clone_into(&mut thread.title);
+    thread.name_after_its_workflow();
+    assert_eq!(thread.title, TITLE);
+    "My mornings".clone_into(&mut thread.title);
+    thread.name_after_its_workflow();
+    assert_eq!(thread.title, "My mornings");
+}
+
+#[test]
 fn why_nothing_was_started_is_said_in_the_line() {
     let mut state = WorkspaceState::new(1);
     let limit = "This workflow has reached its limit on runs for today.";

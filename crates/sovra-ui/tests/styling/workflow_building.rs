@@ -217,6 +217,7 @@ impl Model {
                 can_redo: self.redo,
                 created_at: Timestamp(1_800_000_000_000),
                 updated_at: Timestamp(self.clock),
+                now: Timestamp(self.clock),
             },
             &builtin_actions(),
             &zone(),

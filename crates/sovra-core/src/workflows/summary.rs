@@ -566,12 +566,24 @@ fn people(who: &[Who], me: &str) -> String {
 pub(super) fn named_in(who: &Who, me: &str) -> String {
     match who {
         Who::Me => me.to_owned(),
-        Who::Person { name } => in_quotes(name.trim()),
+        Who::Person { name } => own_words(name),
+    }
+}
+
+/// What stands where the person has not typed anything yet.
+const TO_FILL_IN: &str = "(to fill in)";
+
+/// Words the person types, in quotes, or that they are still to be typed.
+fn own_words(text: &str) -> String {
+    if text.trim().is_empty() {
+        TO_FILL_IN.to_owned()
+    } else {
+        in_quotes(text.trim())
     }
 }
 
 fn quoted(items: &[String]) -> Vec<String> {
-    items.iter().map(|item| in_quotes(item)).collect()
+    items.iter().map(|item| own_words(item)).collect()
 }
 
 /// `text` with a capital first letter. Text that starts with anything but a
@@ -794,10 +806,8 @@ impl<'a> Writer<'a> {
                 format!("The answer is one of: {}.", any_of_words(&quoted(options)))
             }
             AskKind::Form { fields } => {
-                let labels: Vec<String> = fields
-                    .iter()
-                    .map(|field| in_quotes(field.label.trim()))
-                    .collect();
+                let labels: Vec<String> =
+                    fields.iter().map(|field| own_words(&field.label)).collect();
                 format!("The answer fills in: {}.", all_of_words(&labels))
             }
         };
@@ -806,9 +816,13 @@ impl<'a> Writer<'a> {
         } else {
             format!(" It can be answered by {}.", any_of(&step.who))
         };
+        let question = if step.question.says_nothing() {
+            format!("{TO_FILL_IN}.")
+        } else {
+            self.template(&step.question)
+        };
         format!(
-            "Ask me first: {} {answer}{who} {}",
-            self.template(&step.question),
+            "Ask me first: {question} {answer}{who} {}",
             expiry_words(step)
         )
     }
@@ -1141,6 +1155,42 @@ pub(super) fn value_words(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_ask_me_first_still_needs_is_said_to_be_filled_in() {
+        let nobody = || Who::Person {
+            name: " ".to_owned(),
+        };
+        let asked = |answer: AskKind| {
+            let mut definition = one_step("notify.show");
+            definition.steps = vec![Step::AskMeFirst(AskStep {
+                id: StepId::from("ask"),
+                question: Template::plain(""),
+                answer,
+                who: vec![nobody()],
+                expires_after_ms: 3_600_000,
+                on_expiry: OnExpiry::AskSomeoneElse {
+                    who: vec![nobody()],
+                    expires_after_ms: 3_600_000,
+                },
+            })];
+            sentences(&definition, &catalogue(), &LocalZone::utc())
+                .remove(0)
+                .text
+        };
+        assert_eq!(
+            asked(AskKind::Approval),
+            "Ask me first: (to fill in). The answer is yes or no. It can be answered by (to fill \
+             in). If nobody answers within 1 hour, it asks (to fill in) and waits 1 hour more. If \
+             there is still no answer, the workflow stops."
+        );
+        assert!(
+            asked(AskKind::Choice {
+                options: vec!["Keep it".to_owned(), String::new()],
+            })
+            .contains("The answer is one of: \"Keep it\" or (to fill in).")
+        );
+    }
     use crate::workflows::definition::{FieldKind, Limits, WaitStep};
     use crate::workflows::testing::{catalogue, invoices, morning_with_a_yes, one_step};
 

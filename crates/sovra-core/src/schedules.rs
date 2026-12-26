@@ -2136,7 +2136,7 @@ fn parse_calendar_date(words: &[String], today: i64) -> Option<(i64, usize)> {
 }
 
 /// 1–12 for "dec", "dec." or "december".
-fn month_number(word: &str) -> Option<i64> {
+pub(crate) fn month_number(word: &str) -> Option<i64> {
     const MONTHS: [(&str, &str); 12] = [
         ("jan", "january"),
         ("feb", "february"),
@@ -2161,7 +2161,7 @@ fn month_number(word: &str) -> Option<i64> {
 }
 
 /// 1–31 for "8", "8th" or "22nd".
-fn day_of_month(word: &str) -> Option<i64> {
+pub(crate) fn day_of_month(word: &str) -> Option<i64> {
     let digits = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     let day: i64 = digits.parse().ok()?;
     let suffix = word.get(digits.len()..)?;
@@ -2449,7 +2449,7 @@ fn parse_weekday(words: &[String]) -> Option<Weekday> {
     words.iter().find_map(|word| weekday_name(word))
 }
 
-fn weekday_name(word: &str) -> Option<Weekday> {
+pub(crate) fn weekday_name(word: &str) -> Option<Weekday> {
     const NAMES: &[(&str, Weekday)] = &[
         ("mondays", Weekday::Monday),
         ("monday", Weekday::Monday),

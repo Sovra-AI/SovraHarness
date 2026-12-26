@@ -10,15 +10,17 @@ use gpui_kit::{
 };
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    AskKind, AskStep, CallTest, Comparison, DoStep, EffectClass, FieldKind, IfStep, Input,
-    InputSpec, OnExpiry, Shape, Step, StopStep, TextRule, Value, WaitFor, WaitStep, Wanted, Who,
-    result_words,
+    ActionSpec, AskKind, AskStep, BuiltinAction, CallTest, ClockTime, Comparison, DoStep,
+    EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, OnExpiry, Shape, Step, StopStep,
+    Value, WaitFor, WaitStep, Wanted, Who, result_words,
 };
 
+use super::super::new_step::NEW_WAIT_MS;
 use super::super::step_words::{
     SpanUnit, action_words, blank_question, guards_final, input_order, label_of,
 };
-use super::edits::{compared_shape, instant_text, new_detail, text_given, value_text};
+use super::boxes::{is_a_folder, limit_of_its_own, ways_to_give};
+use super::edits::{compared_shape, text_given, value_text};
 use super::parts::{Option2, Owner, own_ids, pick};
 use super::{FieldId, FieldNames, How, Picker, StepEditor, StepEditorEvent};
 use crate::design;
@@ -228,6 +230,7 @@ impl StepEditor {
         );
 
         if let Some(spec) = spec {
+            parts.extend(Self::choose_a_file(step, spec, cx));
             for name in input_order(spec) {
                 if let Some(wanted) = spec.inputs.get(name) {
                     let stricter = spec.stricter.iter().any(|case| {
@@ -287,6 +290,35 @@ impl StepEditor {
         parts
     }
 
+    /// The button that gives a step its file and the folder it is in at once,
+    /// for an action that takes both.
+    fn choose_a_file(step: &DoStep, spec: &ActionSpec, cx: &Context<Self>) -> Option<AnyElement> {
+        let (file, folder) =
+            BuiltinAction::named(&spec.name).and_then(BuiltinAction::file_and_folder)?;
+        let asks = StepEditorEvent::PickFile {
+            step: step.id.clone(),
+            folder: folder.to_owned(),
+            file: file.to_owned(),
+        };
+        Some(
+            Self::section("workflow-step-part-choose-file", "Which file", cx)
+                .child(Self::help(
+                    "workflow-step-choose-file-help".to_owned(),
+                    "Choosing it here fills in the folder and the name below.",
+                    cx,
+                ))
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button("workflow-step-choose-file", "Choose a file…", cx)
+                            .icon(IconName::File)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(asks.clone())))
+                            .map(design::in_sight),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "one input of one step: the step, the input and what its action says of it"
@@ -311,41 +343,9 @@ impl StepEditor {
         let given = step.inputs.get(name);
         let field = FieldId::How(name.to_owned());
         let question = blank_question(name, self.spec_of(step));
-        let is_folder = wanted.place.is_some() && wanted.rule == Some(TextRule::FolderLocation);
-
-        // The ways this input can be given, by what it is.
-        let ways: Vec<How> = if wanted.place.is_some() {
-            // A place is written in the workflow: never an earlier result.
-            if is_folder {
-                vec![How::Later]
-            } else {
-                vec![How::Type, How::Later]
-            }
-        } else {
-            match wanted.shape {
-                Shape::Text => vec![How::Type, How::Earlier, How::Text, How::Later],
-                Shape::Number | Shape::YesNo => vec![How::Type, How::Earlier, How::Later],
-                Shape::List(_) | Shape::Record(_) => vec![How::Earlier, How::Later],
-            }
-        };
-        let stored = match given {
-            Some(Input::Value(_)) => Some(How::Type),
-            Some(Input::From(_)) => Some(How::Earlier),
-            Some(Input::Template(_)) => Some(How::Text),
-            // A blank is there to be filled in, so it opens ready for that:
-            // the first of its ways. It stays a blank only where the person
-            // said so themselves.
-            Some(Input::Blank { .. }) if self.left.contains(&self.key(&field)) => Some(How::Later),
-            Some(Input::Blank { .. }) | None => None,
-        };
-        let how = self
-            .how
-            .get(&self.key(&field))
-            .copied()
-            .or(stored)
-            .filter(|how| ways.contains(how))
-            .or_else(|| ways.first().copied())
-            .unwrap_or(How::Later);
+        let is_folder = is_a_folder(wanted);
+        let ways = ways_to_give(wanted);
+        let how = self.way_given(&self.subject_key(), name, wanted, given);
 
         let mut block = Self::section(&format!("workflow-step-part-{name}"), &heading, cx).when(
             !wanted.help.is_empty(),
@@ -514,6 +514,7 @@ impl StepEditor {
                             this.how.insert(key, way);
                         }
                     }
+                    this.let_go_with_boxes(&this.subject_key());
                     cx.notify();
                 }),
                 cx,
@@ -796,7 +797,7 @@ impl StepEditor {
                                     ],
                                 },
                                 _ => AskKind::Form {
-                                    fields: vec![new_detail(&[])],
+                                    fields: vec![FormField::one_more(&[])],
                                 },
                             };
                             Ok(())
@@ -892,15 +893,6 @@ impl StepEditor {
                         window,
                         cx,
                     );
-                    let named = self.text_field(
-                        &FieldId::FormName(at),
-                        &format!("Detail {}: its short name", at + 1),
-                        "Later steps use this name. Small letters, digits, - and _ only.",
-                        &detail.name,
-                        "",
-                        window,
-                        cx,
-                    );
                     let kinds = [FieldKind::Text, FieldKind::Number, FieldKind::YesNo];
                     let kind = Self::choices(
                         &format!("workflow-step-detail-kind-{at}"),
@@ -925,7 +917,7 @@ impl StepEditor {
                         }),
                         cx,
                     );
-                    answer = answer.child(asked).child(named).child(kind).child(
+                    answer = answer.child(asked).child(kind).child(
                         h_flex().w_full().min_w_0().flex_wrap().child(
                             div().id(rows[at].clone()).flex_shrink_0().child(
                                 design::button(
@@ -946,7 +938,14 @@ impl StepEditor {
                                             Ok(())
                                         })
                                     };
-                                    this.send_reshaping(&FieldId::AnswerKind, None, build, cx);
+                                    // What is typed in it goes with it.
+                                    let gone = FieldId::FormLabel(at);
+                                    this.send_reshaping(
+                                        &FieldId::AnswerKind,
+                                        Some(&gone),
+                                        build,
+                                        cx,
+                                    );
                                 }))
                                 .map(design::in_sight),
                             ),
@@ -962,7 +961,7 @@ impl StepEditor {
                                 this.save_rows(None, cx);
                                 let built = this.with_ask(|ask| {
                                     if let AskKind::Form { fields } = &mut ask.answer {
-                                        let next = new_detail(fields);
+                                        let next = FormField::one_more(fields);
                                         fields.push(next);
                                     }
                                     Ok(())
@@ -1440,22 +1439,20 @@ impl StepEditor {
                 &pick(|this, at, _, cx| {
                     // A day from now, on the minute, is where "until" starts.
                     let tomorrow = Timestamp((this.now.0 / 60_000) * 60_000 + 86_400_000);
+                    let longest = this.ahead.limits.run_time_ms;
                     let built = this.with_wait(|wait| {
                         wait.wait = match (at, wait.wait) {
-                            (0, WaitFor::Until { at_most_ms, .. }) => {
-                                WaitFor::Duration { ms: at_most_ms }
-                            }
-                            (1, WaitFor::Duration { ms }) => WaitFor::Until {
+                            (0, WaitFor::Until { .. }) => WaitFor::Duration { ms: NEW_WAIT_MS },
+                            (1, WaitFor::Duration { .. }) => WaitFor::Until {
                                 at: tomorrow,
-                                // The length they had is the longest it may now wait.
-                                at_most_ms: ms,
+                                // As long as a run may take: the length they
+                                // had would end before the day.
+                                at_most_ms: longest,
                             },
                             (_, same) => same,
                         };
                         Ok(())
                     });
-                    this.fields.remove(&FieldId::WaitFor);
-                    this.fields.remove(&FieldId::WaitLimit);
                     this.send_or_say(&FieldId::WaitKind, built, cx);
                 }),
                 cx,
@@ -1465,25 +1462,20 @@ impl StepEditor {
                 wait = wait.child(self.span_field(&FieldId::WaitFor, "Wait for", "", window, cx));
             }
             WaitFor::Until { at, .. } => {
-                let zone = self.zone.label(self.now);
-                let accepted = instant_text(&self.zone, at);
-                wait = wait
-                    .child(self.text_field(
-                        &FieldId::WaitUntil,
-                        "Wait until",
-                        &format!("Write it like 2026-12-08 09:00. Times are in {zone}."),
-                        &accepted,
-                        "2026-12-08 09:00",
-                        window,
-                        cx,
-                    ))
-                    .child(self.span_field(
+                if let Some(at) = ClockTime::from_local_time(self.zone.local(at)) {
+                    let when = self.moment_field(&FieldId::WaitUntil, "Wait until", at, window, cx);
+                    wait = wait.child(when);
+                }
+                let shown = self.step_id().and_then(|id| self.definition.find(id));
+                if limit_of_its_own(&self.definition, shown).is_some() {
+                    wait = wait.child(self.span_field(
                         &FieldId::WaitLimit,
                         "And never longer than",
                         "If this much time passes first, the workflow stops and says so.",
                         window,
                         cx,
                     ));
+                }
             }
         }
         parts.push(

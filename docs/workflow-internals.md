@@ -967,7 +967,7 @@ A step is named by its short name (`"step": "file"`). A place for a step is a
 | The same, from an earlier step | `{"set_input":{"step":"file","input":"subject","give":{"from":{"step":"read","field":["subject"]}}}}` |
 | Take an input away | `{"clear_input":{"step":"file","input":"label"}}` |
 | Set the **When** | `{"set_when":{"when":"by_hand"}}` or `{"set_when":{"when":{"at_a_time":{"cadence":{"weekdays":{"hour":9,"minute":0}}}}}}` |
-| Set the limits (all of them) | `{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":3600000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}` |
+| Set the limits (all of them) | `{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":86400000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}` |
 | Rename (either part may be left out) | `{"rename":{"title":"Morning news","description":"What happened overnight."}}` |
 | Place a box | `{"place_box":{"step":"read","place":{"x":4,"y":-2}}}` |
 | Clear a box's place | `{"clear_place":{"step":"read"}}` |
@@ -2331,6 +2331,12 @@ of it as it is now (`tried`), and whether the helper built parts of a
 workflow that was never turned on (`helper_built`), and the folders the person
 has to say yes to before it is tried (`ask_before_try`). The picture is not in
 it: a screen calls `layout` on the working copy.
+
+The report in a view has one thing more than what `check` finds: the dates a
+workflow waits for that are over, or further away than a run may wait
+(`workflows/dates.rs`). They depend on the day, so they are worked out each time
+a view is built, with `ViewParts::now`. They are warnings, and `check` itself says
+the same of a workflow on every day.
 
 ### What is not done
 

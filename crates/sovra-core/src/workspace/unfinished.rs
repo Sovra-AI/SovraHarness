@@ -22,6 +22,12 @@ const CLOSED_AFTER_STEPS: &str = "Note: Sovra was closed before this reply was f
 const NO_ANSWER: &str = "Note: Sovra has no answer saved for this message. \
     It may have been closed before one came. Ask again if you still need it.";
 
+/// The person pressed Stop before anything came.
+const STOPPED: &str = "Note: You stopped this before an answer came. \
+    Your message is kept. Ask again if you still need it.";
+const BUILD_STOPPED: &str = "Note: You stopped this. \
+    The plan above says how far it got, and you can go on from there.";
+
 /// The same where the reply was building the workflow of a plan. The card of that plan says
 /// what is there and how to go on, also after Sovra was closed, so it is the one place to go
 /// on from: the same words sent again build nothing.
@@ -97,6 +103,11 @@ pub(crate) fn before_note(written: &str) -> &'static str {
     }
 }
 
+/// Whether a reply has begun and has nothing in it that a person can read.
+fn is_empty(reply: &ChatMessage) -> bool {
+    reply.text.trim().is_empty() && reply.widgets.is_empty() && reply.attachments.is_empty()
+}
+
 /// Puts right a chat from the disk that was saved in the middle of a reply. Nothing asks again
 /// by itself: a step that was done could be done twice, and only the person can tell whether
 /// that matters.
@@ -123,12 +134,7 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
     });
     // Begun, and saved with nothing in it. Where not even that is there, the chat ends with
     // the message, and shows by itself that nobody answered.
-    let nothing = !reply.is_empty()
-        && reply.iter().all(|message| {
-            message.text.trim().is_empty()
-                && message.widgets.is_empty()
-                && message.attachments.is_empty()
-        });
+    let nothing = !reply.is_empty() && reply.iter().all(|message| is_empty(message));
     let said = match (left, steps, nothing) {
         (true, _, _) if was_building(messages) => BUILD_CLOSED,
         (true, true, _) => CLOSED_AFTER_STEPS,
@@ -169,6 +175,30 @@ impl WorkspaceState {
             note(message)
         };
         self.append_or_extend_assistant(&format!("{before}{note}"));
+    }
+
+    /// Says that the person stopped the reply on screen, where nothing of it is there to show
+    /// that. A reply that has begun shows by itself how far it got.
+    pub(super) fn note_a_stop(&mut self) {
+        let asked = self
+            .messages
+            .iter()
+            .rposition(|message| message.role == MessageRole::User);
+        let Some(asked) = asked.filter(|_| self.is_generating) else {
+            return;
+        };
+        if self.messages[asked + 1..]
+            .iter()
+            .filter(|message| is_a_reply(message))
+            .all(is_empty)
+        {
+            let said = if was_building(&self.messages) {
+                BUILD_STOPPED
+            } else {
+                STOPPED
+            };
+            self.append_or_extend_assistant(said);
+        }
     }
 
     /// Counts how often Sovra has asked again since the message, or since the last sign of an
@@ -221,7 +251,7 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::super::WorkspaceState;
-    use super::{CLOSED_AFTER_STEPS, NO_ANSWER};
+    use super::{CLOSED_AFTER_STEPS, NO_ANSWER, STOPPED};
     use crate::work::{StepCall, WorkActivity};
     use crate::workflow_builder::{
         BUILD_IT, BuildReply, Plan, PlanCard, PlanEvent, PlanId, PlanStanding,
@@ -339,6 +369,34 @@ mod tests {
         assert!(!state.is_trying_again(), "a late notice after Stop");
         state.submit_prompt("Once more");
         assert!(!state.is_trying_again());
+    }
+
+    #[test]
+    fn a_stop_before_the_first_word_is_said_in_the_chat() {
+        let chunk = |state: &WorkspaceState, text: &str| Event::AgentChunk {
+            session_id: state.session_id.clone(),
+            text: text.into(),
+        };
+        let mut state = WorkspaceState::new(0);
+        state.submit_prompt("Read my letters");
+        state.interrupt_generation();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].text, STOPPED);
+        assert_eq!(state.active_thread().unwrap().messages, state.messages);
+        // Stop is the last word: nothing that was on its way is written after it.
+        state.apply_event(&chunk(&state, "You have"));
+        assert_eq!(state.messages[1].text, STOPPED);
+        // Pressed again it says nothing more, and the next answer is one of its own.
+        state.interrupt_generation();
+        assert_eq!(state.messages.len(), 2);
+        state.submit_prompt("Read my letters");
+        state.apply_event(&chunk(&state, "You have"));
+        assert_eq!(state.messages.len(), 4);
+        assert_eq!(state.messages[3].text, "You have");
+        // A reply that has begun shows how far it got.
+        state.interrupt_generation();
+        assert_eq!(state.messages[3].text, "You have");
+        assert_eq!(state.messages.len(), 4);
     }
 
     /// The record of a reply that has done one step and is in the middle of the next.

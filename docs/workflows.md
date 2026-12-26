@@ -441,7 +441,14 @@ its form closes and the line under the workflow's name says so.
 
 A question, an **If**, a **Wait** and a **Stop** are filled in the same way:
 what to ask and who may answer, what to look at and what to compare it with,
-how long to wait, and what to say when it stops.
+how long to wait, and what to say when it stops. When you choose another way, the
+boxes of the way before go, and what you had typed in them with them.
+
+A **Wait** is for a length of time or until a date and a time. For a date, type it
+the way you would say it, such as "tomorrow 9am" or "8 Dec 9:00", or choose the day
+on the calendar and type the time beside it. The step waits as long as one run may
+take. When the date is over, or further away than that, a line says so. When it is
+too far away, **Give a run 5 days** gives it the time it needs.
 
 **Name and note**, at the bottom, give the step a name of your own, shown under
 the step in **Steps**, and a note to yourself. **Remove this step** takes the
@@ -471,6 +478,10 @@ that says so has a button that takes you there, such as **Open its limits** or
 **Add a step before step 2**. The same buttons stand beside each line under
 **What this can do**.
 
+**Replace a file of the same name** can only be on with a question directly before
+the step. When there is none, press **Add the question** under the refusal. Sovra puts
+an **Ask me first** there and makes your change. **Undo** takes back both.
+
 #### Choose a folder
 
 A folder is never typed as part of a sentence and never taken from an earlier
@@ -481,6 +492,9 @@ step. It is chosen, so that you can see exactly where the workflow reaches.
 2. Pick the folder and confirm. The step says "Looking at that folder…"
    while Sovra finds where the folder really is, then **Chosen:** and the
    folder's whole location.
+
+A step that reads, copies or moves one file has **Choose a file…** as well. Pick the
+file, and Sovra fills in its folder and its name. You can still type the name.
 
 The location Sovra saves is the folder's real one. If you picked the folder
 through a shortcut to it, the step shows the place the shortcut leads to.
@@ -526,12 +540,16 @@ Press the **When** box in the picture, or the first line of the step list.
 - **Every few hours** or **Every few minutes**;
 - **Once, at a date and time**.
 
-For a time on the clock, type it like 9:00 or 14:30. The form says in which
-time zone, and when the next time is.
+For a time on the clock, type it like 9:00, 14:30 or 9am. A date is typed or chosen
+on a calendar, as for a **Wait**. The form says in which time zone, and when the next
+time is.
 
 **Limits**, below, are the most a workflow may do: how many steps in one run,
 how long a step and a run may take, how often a step is tried again, and how
-many runs may happen in a day. Each has a line that says what it is for.
+many runs may happen in a day. Each has a line that says what it is for. A run
+of a new workflow may take a day, waits and questions included. When the time
+you chose comes more often than the runs in one day allow, **Worth knowing**
+says so with both numbers.
 
 ### Starting at a set time
 
@@ -602,7 +620,8 @@ written in full. Below that:
 The words of a question are the workflow's own. A line break in them is shown
 as ↵, and a character that does not show as "[hidden character]", here,
 everywhere else in the pane, and in a name on the Workflows page, so that you
-see all there is.
+see all there is. The card on which you answer a question shows its lines as
+lines, with an edge beside all of them.
 
 **Close**, Escape, or pressing the button again closes the card.
 

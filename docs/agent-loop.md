@@ -121,7 +121,8 @@ meant for live, replaceable progress.
   middle of has no finish time and reads "Not finished", never "Didn't work":
   nobody can tell whether it did its work. The chat is saved at each step, so
   that the record says what was done. A snapshot that was on its way when the
-  person pressed **Stop** is not taken in.
+  person pressed **Stop** is not taken in, and neither are words. When nothing of
+  the reply had come yet, a note in the chat says that it was stopped.
 
 ## Teams: a kanban board, members side by side
 

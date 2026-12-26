@@ -49,7 +49,6 @@ impl Followed {
         &mut self,
         driver: &WorkflowDriver,
         runs: Vec<RunId>,
-        needs_you: &BTreeSet<&RunId>,
     ) -> (Option<WorkflowEvent>, BTreeSet<RunId>) {
         let mut unread: BTreeSet<RunId> = runs.iter().cloned().collect();
         let (mut rows, mut gone) = (Vec::new(), Vec::new());
@@ -64,7 +63,7 @@ impl Followed {
             match read {
                 Ok(snapshot) => {
                     unread.remove(&run);
-                    let row = row_of(&run, &snapshot, needs_you.contains(&run));
+                    let row = row_of(&run, &snapshot);
                     let told = if row.in_progress {
                         self.0.insert(run, Some(row.clone())).flatten()
                     } else {
@@ -92,7 +91,7 @@ impl Followed {
     }
 }
 
-fn row_of(run: &RunId, snapshot: &RunSnapshot, needs_you: bool) -> RunRow {
+fn row_of(run: &RunId, snapshot: &RunSnapshot) -> RunRow {
     let state = &snapshot.state;
     let mut row = RunRow {
         run: run.clone(),
@@ -103,7 +102,7 @@ fn row_of(run: &RunId, snapshot: &RunSnapshot, needs_you: bool) -> RunRow {
         in_progress: false,
         trial: snapshot.trial,
         waiting_its_turn: false,
-        needs_you,
+        needs_you: false,
     };
     say_as_the_run(&mut row, snapshot);
     if row.ended_at.is_some() {

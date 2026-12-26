@@ -394,6 +394,9 @@ screen, it shows only for the chat it was opened beside.
   as "[hidden character]". The helpers that draw a line (`parts::words`,
   `said`, `signed`, `tag`, and the editor's own `line`, `label`, `help` and
   `section`) go through it. Anything drawn another way calls `parts::shown`.
+  The box of a question is the one place with real lines (`visible_lines`): it
+  has an edge beside every line, and it tells who only hears them how many
+  there are.
   A sheet is drawn from the fields of what it shows, never by splitting text.
   A text box is one line: it shows line breaks as spaces, says so under it,
   and does not count that as a change.

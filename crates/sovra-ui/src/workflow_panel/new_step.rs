@@ -16,8 +16,8 @@ use sovra_core::workflows::{
 
 /// How long a new **Wait** waits, and how long a new question waits for its
 /// answer, until the person says otherwise.
-const NEW_WAIT_MS: u64 = 60_000;
-const NEW_ANSWER_MS: u64 = 3_600_000;
+pub(super) const NEW_WAIT_MS: u64 = 60_000;
+pub(super) const NEW_ANSWER_MS: u64 = 3_600_000;
 /// What a new **Stop** says until the person writes their own words.
 const NEW_STOP_WORDS: &str = "This workflow stopped here";
 

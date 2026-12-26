@@ -548,6 +548,14 @@ impl Template {
     pub fn plain(text: impl Into<String>) -> Self {
         Self(vec![Part::Text(text.into())])
     }
+
+    /// Whether it has no words and no earlier result in it.
+    pub(super) fn says_nothing(&self) -> bool {
+        self.0.iter().all(|part| match part {
+            Part::Text(words) => words.trim().is_empty(),
+            Part::From(_) => false,
+        })
+    }
 }
 
 /// What a step is given for one of its inputs.
@@ -859,11 +867,15 @@ pub struct Limits {
 
 impl Limits {
     /// The low limits a new workflow starts with.
+    ///
+    /// A run may take a day, because a new question already waits an hour for
+    /// its answer. What ends a workflow that would go on and on is the number
+    /// of steps and the time for one step.
     pub const fn starter() -> Self {
         Self {
             max_steps: 20,
             step_time_ms: 60_000,
-            run_time_ms: 3_600_000,
+            run_time_ms: 86_400_000,
             tries_per_step: 3,
             overlap: Overlap::Skip,
             queue_at_most: 5,

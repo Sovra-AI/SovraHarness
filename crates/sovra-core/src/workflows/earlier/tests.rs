@@ -486,8 +486,8 @@ fn a_covered_step_is_never_offered_the_answer_to_its_own_question() {
     assert_eq!(
         list(&definition, "replace", Shape::YesNo),
         [
-            "whether step 1 was answered",
             "the answer from step 1",
+            "whether step 1 was answered",
             "the rain from step 2"
         ]
     );
@@ -659,6 +659,111 @@ fn what_a_form_asked_goes_by_the_words_beside_its_box_everywhere() {
         [
             "Step 2 uses an answer called \"detail_1\" from step 1, and step 1 does not give \
              that back."
+        ]
+    );
+}
+
+/// What each built-in step of a workflow offers, by the words of a list.
+#[test]
+fn what_a_step_is_there_for_comes_first_and_a_mark_is_not_offered() {
+    let actions = builtin_actions();
+    let Step::AskMeFirst(question) = approval("ask") else {
+        panic!("an approval is a question");
+    };
+    let detail = |name: &str| FormField {
+        name: name.to_owned(),
+        label: name.to_uppercase(),
+        kind: FieldKind::Text,
+    };
+    let mut definition = one_step("notify.show");
+    let first = [
+        "files.list",
+        "files.read_text",
+        "files.copy",
+        "files.move",
+        "files.make_folder",
+        "note.save",
+    ]
+    .map(|name| {
+        plainly(
+            &StepId::from(name),
+            actions.get(&ActionName::from(name)).unwrap(),
+        )
+    });
+    let asked = [
+        AskKind::Approval,
+        AskKind::Choice {
+            options: vec!["One".to_owned(), "Two".to_owned()],
+        },
+        AskKind::Form {
+            fields: vec![detail("zoo"), detail("ant")],
+        },
+    ];
+    let asked = asked.into_iter().enumerate().map(|(at, answer)| {
+        Step::AskMeFirst(AskStep {
+            id: StepId::from(format!("ask{at}").as_str()),
+            answer,
+            ..question.clone()
+        })
+    });
+    definition
+        .steps
+        .splice(0..0, first.into_iter().chain(asked));
+
+    let results = earlier_results(
+        &definition,
+        &actions,
+        &StepId::from("only"),
+        None,
+        Wanted::LookAt,
+    );
+    let offered: Vec<Vec<String>> = results
+        .iter()
+        .map(|step| {
+            let shown = step.fields.iter().filter(|field| field.offered);
+            shown.map(|field| field.words.clone()).collect()
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            vec![
+                "the files from step 1",
+                "the number of files from step 1",
+                "whether the list from step 1 was cut short",
+            ],
+            vec![
+                "the text from step 2",
+                "whether the text from step 2 was cut short",
+            ],
+            vec!["the copy from step 3"],
+            vec!["the file from step 4"],
+            vec![
+                "the folder from step 5",
+                "whether the folder from step 5 was new",
+            ],
+            vec!["the note from step 6"],
+            vec!["the answer from step 7", "whether step 7 was answered"],
+            vec!["the choice from step 8", "whether step 8 was answered"],
+            vec![
+                "the answer to \"ZOO\" from step 9",
+                "the answer to \"ANT\" from step 9",
+                "whether step 9 was answered",
+            ],
+        ]
+    );
+    // What is not offered can still be used, by a workflow that does.
+    let marks: Vec<&str> = results
+        .iter()
+        .flat_map(|step| &step.fields)
+        .filter(|field| !field.offered)
+        .map(|field| field.words.as_str())
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            "the mark of the copy from step 3",
+            "the mark of the file from step 4"
         ]
     );
 }

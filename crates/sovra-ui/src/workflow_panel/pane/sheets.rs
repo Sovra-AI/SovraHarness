@@ -21,7 +21,7 @@ use sovra_core::workflows::{
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-use crate::workflow_panel::fixes::Fix;
+use crate::workflow_panel::fixes::{Clock, Fix};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
@@ -220,7 +220,7 @@ impl WorkflowPane {
                     finding.message.clone(),
                     cx,
                 ))
-                .children(Self::ways_to_fix(
+                .children(self.ways_to_fix(
                     &format!("workflow-card-error-go-{at}"),
                     finding,
                     &view.definition,
@@ -244,7 +244,7 @@ impl WorkflowPane {
                     finding.message.clone(),
                     cx,
                 ))
-                .children(Self::ways_to_fix(
+                .children(self.ways_to_fix(
                     &format!("workflow-card-warning-go-{at}"),
                     finding,
                     &view.definition,
@@ -263,12 +263,31 @@ impl WorkflowPane {
                 self.sheet = Sheet::None;
                 self.begin_rename(window, cx);
             }
+            Fix::MoreTime { step, .. } => {
+                let clock = self.clock();
+                let edits = self.open_view(cx).and_then(|view| {
+                    view.definition
+                        .give_time_to_reach(&step, clock.now, clock.zone)
+                });
+                if let Some(edits) = edits {
+                    self.edit(edits, false, cx);
+                }
+            }
+        }
+    }
+
+    /// The time it is, on the person's own clock.
+    pub(super) fn clock(&self) -> Clock<'_> {
+        Clock {
+            now: crate::shell::wall_time(),
+            zone: &self.zone,
         }
     }
 
     /// The buttons under a finding that open the parts it can be put right in.
     /// The first of them stands out when it is what the workflow needs next.
     pub(super) fn ways_to_fix(
+        &self,
         id: &str,
         finding: &Finding,
         definition: &Definition,
@@ -276,7 +295,7 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let ways = Fix::all(finding, definition);
+        let ways = Fix::all(finding, definition, self.clock());
         if ways.is_empty() {
             return None;
         }

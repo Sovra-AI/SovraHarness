@@ -578,7 +578,7 @@ fn edit_examples() -> Vec<Edit> {
             limits: Limits {
                 max_steps: 20,
                 step_time_ms: 60_000,
-                run_time_ms: 3_600_000,
+                run_time_ms: 86_400_000,
                 tries_per_step: 3,
                 overlap: Overlap::Skip,
                 queue_at_most: 5,

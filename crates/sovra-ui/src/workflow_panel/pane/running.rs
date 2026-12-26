@@ -1528,6 +1528,7 @@ mod tests {
                 can_redo: false,
                 created_at: Timestamp(0),
                 updated_at: Timestamp(0),
+                now: Timestamp(0),
             },
             &builtin_actions(),
             &LocalZone::utc(),

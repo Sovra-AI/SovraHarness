@@ -1383,7 +1383,9 @@ online or shared folder is treated as an ordinary folder.
 - The words of a question, a message and a notice are the workflow's own, and nothing
   judges what they say. The card that asks marks them as the workflow's, and Sovra says
   which workflow a notice or a question is from. The pane shows a line break or a character
-  that does not show as a mark, and so do the Workflows page and the card with a plan. What
+  that does not show as a mark, and so do the Workflows page and the card with a plan. The
+  card that asks shows the lines of a question as lines, inside a box with an edge beside
+  every one of them, and counts empty lines, so that nothing Sovra says is pushed away. What
   stands under a notice's title and a line in the chat are drawn as they are.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no

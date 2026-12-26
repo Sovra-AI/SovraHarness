@@ -449,7 +449,7 @@ fn the_saved_form_of_every_kind_of_edit_is_pinned() {
             Edit::SetLimits {
                 limits: Limits::starter(),
             },
-            r#"{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":3600000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}"#,
+            r#"{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":86400000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}"#,
         ),
         (
             rename("Morning news"),

@@ -539,8 +539,12 @@ impl StepEditor {
         let Some(user) = self.step_id().cloned() else {
             return div().into_any_element();
         };
-        let steps: Vec<EarlierStep> =
+        let mut steps: Vec<EarlierStep> =
             earlier_results(&self.definition, &self.catalogue, &user, input, wanted);
+        for step in &mut steps {
+            step.fields.retain(|field| field.offered);
+        }
+        steps.retain(|step| !step.fields.is_empty());
         let count: usize = steps.iter().map(|step| step.fields.len()).sum();
         let list = v_flex()
             .id("workflow-step-sources")

@@ -86,6 +86,10 @@ From [Models](models.md).
   where the call is made and lost on the way: it has to go through `Event::AgentError` into the saved
   message, so that the chat can offer the right next step and fold the technical message away.
   [Models](models.md#if-your-internet-drops-during-a-reply).
+- **Try again on a reply that was stopped or failed.** The chat says what happened and keeps
+  the message, and the person has to write or copy it again. A button on that reply would
+  send the same message once more. It has to say first when steps of the reply were already
+  done, because they would be done twice.
 
 ## Workflows
 

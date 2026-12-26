@@ -45,7 +45,7 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflows::{
     ActionCatalogue, Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits,
-    builtin_actions, layout, sentences,
+    builtin_actions, date_findings, layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
@@ -168,6 +168,16 @@ struct FolderLookup {
     request_id: u64,
     step: StepId,
     input: String,
+    /// The file that was chosen in that folder.
+    file: Option<ChosenFile>,
+}
+
+/// A file that was chosen in the computer's file window: which input its name
+/// goes to, and the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChosenFile {
+    input: String,
+    name: String,
 }
 
 /// A change that was sent to the desk and is not answered yet.
@@ -990,14 +1000,17 @@ impl WorkflowPane {
         };
         // A step chosen from the editor's list is picked in the picture and
         // the list once the workflow holds it.
-        let adds = match edits.first() {
+        let adds = match edits.last() {
             Some(Edit::AddStep { step, .. }) if from_editor => Some(step.id().clone()),
             Some(_) | None => None,
         };
         let id = view.id.clone();
         let ahead = apply_edits(&view.definition, &edits, &self.catalogue)
             .ok()
-            .map(|applied| {
+            .map(|mut applied| {
+                let clock = self.clock();
+                let dates = date_findings(&applied.definition, clock.now, clock.zone);
+                applied.report.findings.extend(dates);
                 let scene = layout(&applied.definition, &self.catalogue, &self.zone);
                 let lines = sentences(&applied.definition, &self.catalogue, &self.zone);
                 (applied, lines, scene)

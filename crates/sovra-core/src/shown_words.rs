@@ -76,6 +76,36 @@ pub fn visible(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// `text` line by line, each as [`visible`] shows it. Only for a place that
+/// marks every line of it as somebody else's words: a box with an edge beside
+/// it. A person reads the lines the way they were written there.
+///
+/// Empty lines could push what Sovra says below the box out of sight, so more
+/// than one of them together is counted and not drawn.
+pub fn visible_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut empty = 0;
+    for line in text.trim_end().split('\n') {
+        // The other half of a line break of Windows' kind.
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.trim().is_empty() && !has_hidden(line.trim()) {
+            empty += 1;
+            continue;
+        }
+        match std::mem::take(&mut empty) {
+            0 => {}
+            _ if lines.is_empty() => {}
+            1 => lines.push(String::new()),
+            many => lines.push(format!("[{many} empty lines]")),
+        }
+        lines.push(visible(line.trim_end()).into_owned());
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
 const fn is_break(one: char) -> bool {
     matches!(
         one,
@@ -134,6 +164,28 @@ fn is_hidden(characters: &[char], at: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_of_several_lines_is_read_line_by_line() {
+        for (written, lines) in [
+            ("", &[""][..]),
+            ("Move it?", &["Move it?"]),
+            ("One\r\nTwo\n", &["One", "Two"]),
+            ("\n\nOne\n\nTwo", &["One", "", "Two"]),
+            // Nothing is pushed out of sight, and nothing is hidden.
+            ("One\n\n\n \nTwo", &["One", "[3 empty lines]", "Two"]),
+            (
+                "One\u{2028}Two\nThree\u{202e}",
+                &["One \u{21b5} Two", "Three[hidden character]"],
+            ),
+            (
+                "One\n\u{200b}\nTwo          x",
+                &["One", "[hidden character]", "Two [10 spaces] x"],
+            ),
+        ] {
+            assert_eq!(visible_lines(written), lines, "{written:?}");
+        }
+    }
 
     #[test]
     fn nothing_in_a_workflows_own_words_is_hidden_and_ordinary_words_are_left_alone() {

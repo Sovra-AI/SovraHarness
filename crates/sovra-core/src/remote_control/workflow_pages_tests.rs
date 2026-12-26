@@ -155,6 +155,7 @@ fn parts<'a>(definition: &'a Definition, record: &'a DeskRecord) -> ViewParts<'a
         can_redo: false,
         created_at: AT,
         updated_at: AT,
+        now: AT,
     }
 }
 

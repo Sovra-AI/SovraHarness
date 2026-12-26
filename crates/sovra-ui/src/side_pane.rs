@@ -603,6 +603,7 @@ mod tests {
                 can_redo: false,
                 created_at: Timestamp(1),
                 updated_at: Timestamp(1),
+                now: Timestamp(1),
             },
             &builtin_actions(),
             &sovra_core::LocalZone::utc(),

@@ -176,13 +176,14 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
             card.label(),
             Some("\u{201c}Morning summary\u{201d} asks you")
         );
-        // The workflow's own words are one block, with the break in them
-        // marked, so the second line is never taken for one of Sovra's.
+        // The workflow's own words are one block with an edge beside every
+        // line of it, so the second line is never taken for one of Sovra's.
+        // Who only hears them is told how many there are.
         let words = window.find(part(0, "words"));
         assert_eq!(words.role(), Some(Role::Blockquote));
         assert_eq!(
             words.label(),
-            Some("In the workflow's words: Move the invoice? \u{21b5} It can change: nothing")
+            Some("In the workflow's words, 2 lines: Move the invoice?\nIt can change: nothing")
         );
         // What a yes does is Sovra's own account, with the real values and
         // both folders in full.

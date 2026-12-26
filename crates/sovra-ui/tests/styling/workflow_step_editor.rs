@@ -165,6 +165,7 @@ impl Stage {
                 | StepEditorEvent::Leave
                 | StepEditorEvent::Asks
                 | StepEditorEvent::PickFolder { .. }
+                | StepEditorEvent::PickFile { .. }
                 | StepEditorEvent::FolderTyped { .. }
                 | StepEditorEvent::GoTo(_) => None,
             })
@@ -558,6 +559,7 @@ fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
             | StepEditorEvent::Leave
             | StepEditorEvent::Asks
             | StepEditorEvent::PickFolder { .. }
+            | StepEditorEvent::PickFile { .. }
             | StepEditorEvent::FolderTyped { .. }
             | StepEditorEvent::GoTo(_) => None,
         })
@@ -926,6 +928,56 @@ fn a_change_that_could_not_be_saved_can_be_tried_again(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn choosing_a_file_fills_in_its_folder_and_its_name_in_one_change(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("mv"));
+    stage.with(cx, |window, cx| {
+        // The folder stands before the name of a file in it.
+        let top = |id: &str| window.find(id.to_owned()).bounds().origin.y;
+        assert!(top("workflow-step-choose-file") < top("workflow-step-part-from"));
+        assert!(top("workflow-step-part-from") < top("workflow-step-part-file"));
+        press(window, cx, "workflow-step-choose-file");
+    });
+    assert_eq!(
+        stage.reported(),
+        vec![StepEditorEvent::PickFile {
+            step: step("mv"),
+            folder: "from".to_owned(),
+            file: "file".to_owned(),
+        }]
+    );
+    let pick = |name: &'static str| {
+        let editor = stage.editor.clone();
+        move |cx: &mut App| {
+            editor.update(cx, |editor, cx| {
+                let folder = ("from", "/home/sam/Scans");
+                editor.file_picked(&step("mv"), folder, ("file", name), cx);
+            });
+        }
+    };
+    let edits = stage.change(cx, |_, cx| pick("a b.pdf")(cx));
+    let mut both = given("mv", "from", text("/home/sam/Scans"));
+    both.extend(given("mv", "file", text("a b.pdf")));
+    assert_eq!(edits, both);
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-folder-from"),
+            "Chosen: /home/sam/Scans"
+        );
+        assert_eq!(value(window, "workflow-step-input-file"), "a b.pdf");
+    });
+    // A name no step can use changes neither of the two.
+    stage.nothing(cx, |window, cx| {
+        pick("a/b.pdf")(cx);
+        frames(window, cx);
+        assert!(
+            label(window, "workflow-step-how-from-problem")
+                .starts_with("That file cannot be used, because ")
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn a_folder_is_chosen_or_left_for_later_and_nothing_else(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Dark);
     let stage = Stage::tall(cx, &sample::pipeline(), of("mv"));
@@ -1080,9 +1132,14 @@ fn source_id(reference: &Reference) -> String {
     )
 }
 
+/// Whether `reference` is the mark of a file, which no list shows.
+fn is_a_mark(reference: &Reference) -> bool {
+    reference.field == ["fingerprint"]
+}
+
 /// Opens a list of earlier results and checks it against the engine: it
-/// offers every result the engine accepts and none the engine would refuse.
-/// Returns what it offers.
+/// offers every result the engine accepts, but for the marks of files, and
+/// none the engine would refuse. Returns what it offers.
 fn check_offers(
     stage: &Stage,
     cx: &mut TestAppContext,
@@ -1099,7 +1156,7 @@ fn check_offers(
         let mut offered = Vec::new();
         for reference in every_result(&definition, whole) {
             let shown = there(window, &source_id(&reference));
-            let takes = accepted(&definition, &edit(&reference), user);
+            let takes = accepted(&definition, &edit(&reference), user) && !is_a_mark(&reference);
             assert_eq!(
                 shown, takes,
                 "{user} and {reference:?}: offered is {shown}, accepted is {takes}"
@@ -1128,14 +1185,7 @@ fn the_list_of_earlier_results_is_exactly_what_the_checker_accepts(cx: &mut Test
         true,
         |reference| given("say", "text", Input::From(reference.clone())),
     );
-    assert_eq!(
-        offered,
-        vec![
-            from("read", "text"),
-            from("mv", "file"),
-            from("mv", "fingerprint")
-        ]
-    );
+    assert_eq!(offered, vec![from("read", "text"), from("mv", "file")]);
     // It is named in the engine's own words, and picking it is one edit.
     stage.with(cx, |window, _| {
         assert_eq!(
@@ -1166,7 +1216,7 @@ fn the_list_of_earlier_results_is_exactly_what_the_checker_accepts(cx: &mut Test
     // Every result offered anywhere reads as the engine then writes it.
     for reference in every_result(&pipeline, true) {
         let edits = given("say", "text", Input::From(reference.clone()));
-        if !accepted(&pipeline, &edits, "say") {
+        if !accepted(&pipeline, &edits, "say") || is_a_mark(&reference) {
             continue;
         }
         let stage = Stage::tall(cx, &pipeline, of("say"));
@@ -1626,6 +1676,46 @@ fn a_refusal_is_shown_beside_its_field_and_the_field_goes_back(cx: &mut TestAppC
     });
     assert_eq!(stage.definition(), alone);
 
+    // One press adds the question it needs and makes the change, as one.
+    let edits = stage.change(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-step-add-question"),
+            "Add the question before this step, and make the change"
+        );
+        press(window, cx, "workflow-step-add-question");
+    });
+    let [Edit::AddStep { at, step: added }, changed] = edits.as_slice() else {
+        panic!("a question and the change that was refused: {edits:?}");
+    };
+    assert_eq!(*at, Slot::new(SequenceRef::Top, 0));
+    let Step::AskMeFirst(asked) = added else {
+        panic!("a question: {added:?}");
+    };
+    assert_eq!(
+        asked.question,
+        Template::plain("Go ahead with the next step?")
+    );
+    assert_eq!(asked.answer, AskKind::Approval);
+    assert_eq!(asked.on_expiry, OnExpiry::Refuse);
+    assert_eq!(
+        std::slice::from_ref(changed),
+        given("mv", "replace", Input::Value(Value::YesNo(true)))
+    );
+    stage.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-step-title"), "Step 2");
+        assert_eq!(
+            window.find("workflow-step-switch-replace").checked(),
+            Some(true)
+        );
+        assert!(!there(window, "workflow-step-how-replace-refused"));
+        assert!(!there(window, "workflow-step-add-question"));
+        assert_eq!(
+            label(window, "workflow-step-notice"),
+            "An Ask me first was added before this step. It asks “Go ahead with the next step?” \
+             Open it to write your own words."
+        );
+    });
+
     // Typed text that is refused goes back to what the workflow holds.
     stage.show(cx, of("say"));
     let refusal = stage.refused(cx, |window, cx| {
@@ -1641,6 +1731,8 @@ fn a_refusal_is_shown_beside_its_field_and_the_field_goes_back(cx: &mut TestAppC
         assert_eq!(value(window, "workflow-step-input-text"), "Done for today");
         assert!(label(window, "workflow-step-input-text-refused").starts_with("Not changed. "));
         assert!(!there(window, "workflow-step-input-text-unsaved"));
+        // No question mends that.
+        assert!(!there(window, "workflow-step-add-question"));
     });
     // The next change that is accepted clears the reason.
     stage.change(cx, |window, cx| {
@@ -1719,6 +1811,246 @@ fn unsaved_text_survives_opening_another_step(cx: &mut TestAppContext) {
     stage.with(cx, |window, _| {
         assert_eq!(value(window, "workflow-step-input-file"), "notes.txt");
         assert!(!there(window, "workflow-step-input-file-unsaved"));
+    });
+}
+
+/// Presses `button` and makes what it reports, if it reports anything.
+fn chooses(stage: &Stage, cx: &mut TestAppContext, button: impl Into<ElementId>) {
+    let button = button.into();
+    changes(stage);
+    stage.with(cx, |window, cx| {
+        window.click(button, cx);
+        frames(window, cx);
+    });
+    for edits in changes(stage) {
+        made(stage, cx, &edits);
+    }
+}
+
+/// Types `typed`, which cannot be used, into the box called `id`, and makes
+/// `choice`, which takes that box away. Nothing is left of what was typed:
+/// not to be asked about, and not in the box when `back` brings it back.
+fn goes_with_its_box(
+    stage: &Stage,
+    cx: &mut TestAppContext,
+    (id, typed): (&str, &str),
+    choice: &str,
+    back: &[&str],
+) {
+    let unsaved = |stage: &Stage, cx: &mut TestAppContext| {
+        stage
+            .editor
+            .read_with(cx, |editor, _| editor.has_unsaved_text())
+    };
+    stage.nothing(cx, |window, cx| fill(window, cx, id, typed));
+    assert!(unsaved(stage, cx), "{id} holds {typed:?}");
+    chooses(stage, cx, ElementId::Name(choice.to_owned().into()));
+    assert!(!stage.with(cx, |window, _| there(window, id)), "{choice}");
+    assert!(!unsaved(stage, cx), "{choice} leaves {typed:?} of {id}");
+    for button in back {
+        chooses(stage, cx, ElementId::Name((*button).to_owned().into()));
+    }
+    stage.with(cx, |window, _| {
+        assert_ne!(value(window, id), typed, "{choice}");
+        for said in ["problem", "unsaved"] {
+            assert!(!there(window, &format!("{id}-{said}")), "{choice}: {said}");
+        }
+    });
+    assert!(!unsaved(stage, cx), "{choice} and back: {id}");
+}
+
+/// Close goes through, with nothing asked.
+fn closes(stage: &Stage, cx: &mut TestAppContext) {
+    changes(stage);
+    stage.with(cx, |window, cx| press(window, cx, "workflow-step-close"));
+    assert_eq!(stage.reported(), vec![StepEditorEvent::Close]);
+}
+
+#[gpui_kit::test]
+fn a_wrong_time_goes_when_the_workflow_starts_another_way(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::When);
+    let daily = "workflow-step-start-form-daily";
+    chooses(&stage, cx, "workflow-step-start-at-a-time");
+    let clock = ("workflow-step-clock", "25:00");
+    let minutes = "workflow-step-start-form-minutes";
+    goes_with_its_box(&stage, cx, clock, minutes, &[daily]);
+    let by_hand = "workflow-step-start-by-hand";
+    let at_a_time = "workflow-step-start-at-a-time";
+    goes_with_its_box(&stage, cx, clock, by_hand, &[at_a_time]);
+    // A box that stays keeps what is typed in it: "At" is there every week too.
+    stage.nothing(cx, |window, cx| fill(window, cx, clock.0, clock.1));
+    chooses(&stage, cx, "workflow-step-start-form-weekly");
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, clock.0), clock.1);
+        assert!(there(window, "workflow-step-clock-unsaved"));
+    });
+
+    let hours = "workflow-step-start-form-hours";
+    chooses(&stage, cx, hours);
+    let every = ("workflow-step-every", "a few");
+    goes_with_its_box(&stage, cx, every, daily, &[hours]);
+    // What was typed for hours is not a number of minutes.
+    stage.nothing(cx, |window, cx| fill(window, cx, every.0, every.1));
+    chooses(&stage, cx, minutes);
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, every.0), "30");
+        assert!(!there(window, "workflow-step-every-unsaved"));
+        assert!(!there(window, "workflow-step-every-problem"));
+    });
+    let once = "workflow-step-start-form-once";
+    chooses(&stage, cx, once);
+    let once_at = ("workflow-step-once-at", "soon");
+    goes_with_its_box(&stage, cx, once_at, daily, &[once]);
+    closes(&stage, cx);
+
+    // How many may wait their turn is asked only where any may.
+    let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::Limits);
+    let queue = "workflow-step-overlap-queue";
+    chooses(&stage, cx, queue);
+    let limit = ("workflow-step-limit-queue", "a few");
+    goes_with_its_box(&stage, cx, limit, "workflow-step-overlap-skip", &[queue]);
+    closes(&stage, cx);
+}
+
+#[gpui_kit::test]
+fn a_wrong_length_of_time_goes_when_the_wait_is_until_a_date(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::family(), of("pause"));
+    let (length, until) = (
+        "workflow-step-wait-kind-for",
+        "workflow-step-wait-kind-until",
+    );
+    let wait_for = ("workflow-step-wait-for", "a while");
+    goes_with_its_box(&stage, cx, wait_for, until, &[length]);
+    chooses(&stage, cx, until);
+    let wait_until = ("workflow-step-wait-until", "soon");
+    goes_with_its_box(&stage, cx, wait_until, length, &[until]);
+    // The box for the time of day goes with the one for the date.
+    let time = ("workflow-step-at-time", "25:00");
+    goes_with_its_box(&stage, cx, time, length, &[until]);
+    closes(&stage, cx);
+}
+
+#[gpui_kit::test]
+fn a_wrong_value_goes_when_the_input_is_given_another_way(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("read"));
+    let typed = "workflow-step-how-file-type";
+    let file = ("workflow-step-input-file", "a/b");
+    for way in ["earlier", "text", "later"] {
+        let choice = format!("workflow-step-how-file-{way}");
+        goes_with_its_box(&stage, cx, file, &choice, &[typed]);
+    }
+    // And when the step does something else, which has no such input.
+    chooses(&stage, cx, "workflow-step-change-action");
+    let change = "workflow-step-change-action";
+    let notify = "workflow-step-action-notify.show";
+    let read = "workflow-step-action-files.read_text";
+    goes_with_its_box(&stage, cx, file, notify, &[change, read]);
+    closes(&stage, cx);
+}
+
+#[gpui_kit::test]
+fn a_wrong_value_goes_when_the_if_checks_something_else(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("check"));
+    let (more, empty) = ("workflow-step-compare-more", "workflow-step-compare-empty");
+    let compared = ("workflow-step-compare-value", "a few");
+    goes_with_its_box(&stage, cx, compared, empty, &[more]);
+
+    let one_of = "workflow-step-compare-one-of";
+    let add = "workflow-step-one-of-add";
+    chooses(&stage, cx, one_of);
+    chooses(&stage, cx, add);
+    let first = ("workflow-step-one-of-0", "a few");
+    goes_with_its_box(&stage, cx, first, empty, &[one_of, add]);
+    // The value that is taken out takes its wrong words along, and the one
+    // that moves into its place is not said to be wrong.
+    chooses(&stage, cx, add);
+    stage.nothing(cx, |window, cx| fill(window, cx, first.0, first.1));
+    chooses(&stage, cx, ("workflow-step-one-of-remove", 0usize));
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, first.0), "0");
+        assert!(!there(window, "workflow-step-one-of-0-problem"));
+        assert!(!there(window, "workflow-step-one-of-1"));
+    });
+    closes(&stage, cx);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_for_one_kind_of_answer_goes_with_it(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::with_a_question(), of("quest"));
+    let someone = "workflow-step-expiry-someone-else";
+    chooses(&stage, cx, someone);
+    let expires = ("workflow-step-else-expires", "a while");
+    goes_with_its_box(&stage, cx, expires, "workflow-step-expiry-stop", &[someone]);
+
+    // Words nobody pressed Enter for, in a choice, in a detail, and in the
+    // one of either that is taken out.
+    let [one_of, details, yes_no] = [
+        "workflow-step-answer-one-of",
+        "workflow-step-answer-details",
+        "workflow-step-answer-yes-no",
+    ];
+    let half = |stage: &Stage, cx: &mut TestAppContext, id: &str| {
+        stage.with(cx, |window, cx| type_into(window, cx, id, "Half a thou"));
+    };
+    let nothing_left = |stage: &Stage, cx: &mut TestAppContext, after: &str| {
+        let unsaved = stage
+            .editor
+            .read_with(cx, |editor, _| editor.has_unsaved_text());
+        assert!(!unsaved, "{after}");
+    };
+    chooses(&stage, cx, one_of);
+    half(&stage, cx, "workflow-step-choice-1");
+    chooses(&stage, cx, ("workflow-step-choice-remove", 1usize));
+    nothing_left(&stage, cx, "a choice taken out");
+    half(&stage, cx, "workflow-step-choice-0");
+    chooses(&stage, cx, details);
+    nothing_left(&stage, cx, "choices to details");
+    chooses(&stage, cx, "workflow-step-detail-add");
+    half(&stage, cx, "workflow-step-detail-label-1");
+    chooses(&stage, cx, ("workflow-step-detail-remove", 1usize));
+    nothing_left(&stage, cx, "a detail taken out");
+    half(&stage, cx, "workflow-step-detail-label-0");
+    chooses(&stage, cx, yes_no);
+    nothing_left(&stage, cx, "details to yes or no");
+    closes(&stage, cx);
+}
+
+#[gpui_kit::test]
+fn close_right_after_a_choice_waits_for_it_and_asks_nothing(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::When);
+    chooses(&stage, cx, "workflow-step-start-at-a-time");
+    stage.nothing(cx, |window, cx| {
+        fill(window, cx, "workflow-step-clock", "25:00");
+    });
+    // The page has not answered the choice yet when Close is pressed.
+    let edits = stage.asked(cx, |window, cx| {
+        press(window, cx, "workflow-step-start-form-minutes");
+    });
+    stage.with(cx, |window, cx| press(window, cx, "workflow-step-close"));
+    assert_eq!(stage.reported(), Vec::new());
+    assert!(stage.with(cx, |window, _| there(window, "workflow-step-closing")));
+    made(&stage, cx, &edits);
+    assert_eq!(stage.reported(), vec![StepEditorEvent::Close]);
+
+    // A choice that was not made leaves the box, and what was typed in it.
+    let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::When);
+    chooses(&stage, cx, "workflow-step-start-at-a-time");
+    stage.nothing(cx, |window, cx| {
+        fill(window, cx, "workflow-step-clock", "25:00");
+    });
+    stage.asked(cx, |window, cx| {
+        press(window, cx, "workflow-step-start-form-minutes");
+    });
+    no(&stage, cx, "Not now.");
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-clock"), "25:00");
+        assert!(there(window, "workflow-step-clock-unsaved"));
     });
 }
 
@@ -2034,15 +2366,24 @@ fn a_question_reports_its_words_and_its_kind_of_answer(cx: &mut TestAppContext) 
     });
     expect(&stage, edits, &|asked| {
         asked.answer = AskKind::Form {
-            fields: vec![detail("detail_1", "How much was it?", FieldKind::Text)],
+            fields: vec![detail(
+                "how_much_was_it",
+                "How much was it?",
+                FieldKind::Text,
+            )],
         };
     });
+    // Nobody is asked for the name an answer is saved under, and it stays
+    // when the words change.
+    stage.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-detail-name-0"));
+    });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-detail-name-0", "amount");
+        fill(window, cx, "workflow-step-detail-label-0", "The amount");
     });
     expect(&stage, edits, &|asked| {
         asked.answer = AskKind::Form {
-            fields: vec![detail("amount", "How much was it?", FieldKind::Text)],
+            fields: vec![detail("how_much_was_it", "The amount", FieldKind::Text)],
         };
     });
     let edits = stage.change(cx, |window, cx| {
@@ -2050,7 +2391,7 @@ fn a_question_reports_its_words_and_its_kind_of_answer(cx: &mut TestAppContext) 
     });
     expect(&stage, edits, &|asked| {
         asked.answer = AskKind::Form {
-            fields: vec![detail("amount", "How much was it?", FieldKind::Number)],
+            fields: vec![detail("how_much_was_it", "The amount", FieldKind::Number)],
         };
     });
     let edits = stage.change(cx, |window, cx| {
@@ -2059,7 +2400,7 @@ fn a_question_reports_its_words_and_its_kind_of_answer(cx: &mut TestAppContext) 
     expect(&stage, edits, &|asked| {
         asked.answer = AskKind::Form {
             fields: vec![
-                detail("amount", "How much was it?", FieldKind::Number),
+                detail("how_much_was_it", "The amount", FieldKind::Number),
                 detail("detail_2", "Detail 2", FieldKind::Text),
             ],
         };
@@ -2081,6 +2422,66 @@ fn a_question_reports_its_words_and_its_kind_of_answer(cx: &mut TestAppContext) 
     stage.nothing(cx, |window, cx| {
         press(window, cx, "workflow-step-answer-yes-no");
     });
+}
+
+#[gpui_kit::test]
+fn a_detail_is_asked_for_in_the_persons_words_and_later_steps_say_them(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::with_a_question(), of("quest"));
+    chooses(&stage, cx, "workflow-step-answer-details");
+    chooses(&stage, cx, "workflow-step-detail-add");
+    let names = |stage: &Stage| {
+        let Step::AskMeFirst(asked) = stage.found("quest") else {
+            panic!("a question");
+        };
+        let AskKind::Form { fields } = asked.answer else {
+            panic!("it asks for details");
+        };
+        fields
+            .into_iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>()
+    };
+    // Two that are asked for in the same words, in an alphabet with no a to z,
+    // and the first of them again in one that has them.
+    for (at, words) in [(0, "谁拿着它们"), (1, "谁拿着它们"), (0, "Who has them")] {
+        let id = format!("workflow-step-detail-label-{at}");
+        stage.change(cx, |window, cx| fill(window, cx, &id, words));
+    }
+    assert_eq!(names(&stage), ["detail_1", "detail_2"]);
+    // Nothing on the page is a name, a rule for one, or a word for programs.
+    stage.with(cx, |window, _| {
+        for at in 0..2 {
+            assert!(!there(window, &format!("workflow-step-detail-name-{at}")));
+            let id = format!("workflow-step-detail-label-{at}");
+            assert!(!there(window, &format!("{id}-help")));
+            assert!(!there(window, &format!("{id}-problem")));
+        }
+    });
+    // A later step is offered the person's words.
+    stage.show(cx, of("after"));
+    stage.with(cx, |window, cx| {
+        press(window, cx, "workflow-step-how-text-earlier");
+        assert_eq!(
+            label(window, &source_id(&from("quest", "detail_1"))),
+            "the answer to \"Who has them\" from step 2"
+        );
+    });
+    chooses(
+        &stage,
+        cx,
+        ElementId::Name(source_id(&from("quest", "detail_1")).into()),
+    );
+    // New words for it reach the step that uses it.
+    stage.show(cx, of("quest"));
+    stage.change(cx, |window, cx| {
+        fill(window, cx, "workflow-step-detail-label-0", "Who took them");
+    });
+    assert!(
+        stage.sentence("after").contains("Who took them"),
+        "{}",
+        stage.sentence("after")
+    );
 }
 
 #[gpui_kit::test]
@@ -2386,6 +2787,95 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
     });
 }
 
+/// Opens the calendar beside the box called `id` and presses `day`.
+fn choose_a_day(window: &mut Window, cx: &mut App, id: &str, day: &str) {
+    press(window, cx, &format!("{id}-day"));
+    // The calendar opens on the month of the date there is, and a day carries
+    // the row it stands in.
+    for _ in 0..2 {
+        let cell = (0..6)
+            .map(|row| format!("calendar-{day}-0-{row}"))
+            .find(|cell| there(window, cell));
+        if let Some(cell) = cell {
+            press(window, cx, &cell);
+            return;
+        }
+        press(window, cx, "calendar-next");
+    }
+    panic!("{day} is on the calendar");
+}
+
+#[gpui_kit::test]
+fn a_date_no_run_can_wait_for_is_put_right_with_one_press(cx: &mut TestAppContext) {
+    const DAY: u64 = 86_400_000;
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let mut waits = sample::built(vec![sample::say("before", "Starting")]);
+    let until = |at_most_ms| WaitStep {
+        id: step("pause"),
+        wait: WaitFor::Until {
+            at: at("2026-12-29T18:00"),
+            at_most_ms,
+        },
+    };
+    // A minute of its own, as a step kept it before.
+    waits.steps.push(Step::Wait(until(60_000)));
+    let stage = Stage::tall(cx, &waits, of("pause"));
+    let look = |stage: &Stage, cx: &mut TestAppContext| {
+        let definition = stage.definition();
+        let mut report = check(&definition, &sample::catalogue());
+        let zone = LocalZone::utc();
+        report.findings.extend(sovra_core::workflows::date_findings(
+            &definition,
+            now(),
+            &zone,
+        ));
+        stage.give(cx, |editor, cx| {
+            editor.set_workflow(&definition, &report, cx);
+        });
+    };
+    look(&stage, cx);
+    stage.with(cx, |window, _| {
+        // A limit of its own is shown, so that it can be changed.
+        assert_eq!(value(window, "workflow-step-wait-limit"), "1");
+        assert!(
+            label(window, "workflow-step-finding-0")
+                .contains("Step 2 waits until 29 December 2026 at 18:00, which is 4 days"),
+            "{}",
+            label(window, "workflow-step-finding-0")
+        );
+        let more = window.find("workflow-step-finding-0-go-0");
+        assert_eq!(more.label(), Some("Give a run 5 days"));
+    });
+    let edits = stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-finding-0-go-0");
+    });
+    let mut limits = Limits::starter();
+    limits.run_time_ms = 5 * DAY;
+    assert_eq!(
+        edits,
+        [
+            Edit::SetLimits { limits },
+            Edit::ReplaceStep {
+                step: step("pause"),
+                with: Step::Wait(until(5 * DAY)),
+            }
+        ]
+    );
+    look(&stage, cx);
+    stage.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-finding-0"));
+        assert!(!there(window, "workflow-step-wait-limit"));
+    });
+    // Another limit on a run takes the wait along.
+    stage.show(cx, EditorSubject::Limits);
+    let edits = stage.change(cx, |window, cx| {
+        fill(window, cx, "workflow-step-limit-run-time", "6");
+    });
+    limits.run_time_ms = 6 * DAY;
+    assert_eq!(edits[0], Edit::SetLimits { limits });
+    assert_eq!(stage.found("pause"), Step::Wait(until(6 * DAY)));
+}
+
 #[gpui_kit::test]
 fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
     const HOUR: u64 = 3_600_000;
@@ -2423,7 +2913,8 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
     assert_eq!(edits, waited(WaitFor::Duration { ms: 3 * HOUR }));
 
     // Until a date and time, on the person's own clock: it starts a day from
-    // now, and never waits longer than the length it had.
+    // now, and waits as long as a run may take. The length it had would end
+    // before the day comes, so it asks for no other.
     let edits = stage.change(cx, |window, cx| {
         press(window, cx, "workflow-step-wait-kind-until");
     });
@@ -2431,56 +2922,83 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
         edits,
         waited(WaitFor::Until {
             at: at("2026-12-26T10:00"),
-            at_most_ms: 3 * HOUR
+            at_most_ms: 24 * HOUR
         })
     );
     stage.with(cx, |window, _| {
         assert_eq!(
             value(window, "workflow-step-wait-until"),
-            "2026-12-26 10:00"
+            "26 December 2026 at 10:00"
         );
-        assert_eq!(value(window, "workflow-step-wait-limit"), "3");
+        assert_eq!(value(window, "workflow-step-at-time"), "10:00");
+        assert!(!there(window, "workflow-step-wait-limit"));
         assert!(label(window, "workflow-step-wait-until-help").contains("Times are in"));
     });
+    // Typed the way it is said: 5 January is the next one there is.
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-wait-until", "2027-01-05 14:30");
+        fill(window, cx, "workflow-step-wait-until", "5 Jan 2:30pm");
     });
     assert_eq!(
         edits,
         waited(WaitFor::Until {
             at: at("2027-01-05T14:30"),
-            at_most_ms: 3 * HOUR
+            at_most_ms: 24 * HOUR
         })
     );
-    stage.rejects(
-        cx,
-        "workflow-step-wait-until",
-        "next week",
-        "Write the date and time like 2026-12-08 09:00.",
-    );
-    stage.rejects(
-        cx,
-        "workflow-step-wait-until",
-        "2027-02-30 09:00",
-        "That is not a date Sovra can use.",
-    );
-    stage.settles(cx, "workflow-step-wait-until", "2027-01-05 14:30");
+    for (typed, why) in [
+        (
+            "after the holidays",
+            "Write the date and the time, like \"8 Dec 9:00\", \"tomorrow 9am\" or \
+             \"2026-12-08 09:00\".",
+        ),
+        ("8 Jan", "Add the time of day too, like \"8 Dec 9:00\"."),
+        ("2027-02-30 09:00", "That is not a date Sovra can use."),
+    ] {
+        stage.rejects(cx, "workflow-step-wait-until", typed, why);
+    }
+    // A day that is chosen after it takes the place of what was typed, and
+    // keeps the time. A time keeps the day.
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-wait-limit", "2");
+        choose_a_day(window, cx, "workflow-step-wait-until", "2027-01-08");
     });
     assert_eq!(
         edits,
         waited(WaitFor::Until {
-            at: at("2027-01-05T14:30"),
-            at_most_ms: 2 * HOUR
+            at: at("2027-01-08T14:30"),
+            at_most_ms: 24 * HOUR
         })
     );
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            value(window, "workflow-step-wait-until"),
+            "8 January 2027 at 14:30"
+        );
+        assert!(!there(window, "workflow-step-wait-until-problem"));
+    });
+    let edits = stage.change(cx, |window, cx| {
+        fill(window, cx, "workflow-step-at-time", "9am");
+    });
+    assert_eq!(
+        edits,
+        waited(WaitFor::Until {
+            at: at("2027-01-08T09:00"),
+            at_most_ms: 24 * HOUR
+        })
+    );
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-at-time"), "9:00");
+        assert_eq!(
+            value(window, "workflow-step-wait-until"),
+            "8 January 2027 at 9:00"
+        );
+    });
+    // Back to a length of time, it is one a new wait has.
     let edits = stage.change(cx, |window, cx| {
         press(window, cx, "workflow-step-wait-kind-for");
     });
-    assert_eq!(edits, waited(WaitFor::Duration { ms: 2 * HOUR }));
+    assert_eq!(edits, waited(WaitFor::Duration { ms: 60_000 }));
     stage.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-step-sentence"), "Wait 2 hours.");
+        assert_eq!(label(window, "workflow-step-sentence"), "Wait 1 minute.");
     });
 
     // A Stop says something, in words that can hold earlier results.
@@ -2662,7 +3180,10 @@ fn the_start_reports_every_form_and_says_its_next_time(cx: &mut TestAppContext) 
         })
     );
     let edits = stage.change(cx, |window, cx| {
-        assert_eq!(value(window, "workflow-step-once-at"), "2026-12-26 09:00");
+        assert_eq!(
+            value(window, "workflow-step-once-at"),
+            "26 December 2026 at 9:00"
+        );
         fill(window, cx, "workflow-step-once-at", "2027-01-05 08:15");
     });
     assert_eq!(
@@ -2719,7 +3240,7 @@ fn the_limits_are_under_more_with_what_each_protects(cx: &mut TestAppContext) {
         assert_eq!(value(window, "workflow-step-limit-run-time"), "1");
         assert!(
             label(window, "workflow-step-limit-run-time-help")
-                .ends_with("A new workflow starts with 1 hour.")
+                .ends_with("A new workflow starts with 1 day.")
         );
         assert!(label(window, "workflow-step-limits-help").contains("Raising a limit"));
         // How many may wait is only asked where runs wait their turn.
@@ -2738,11 +3259,11 @@ fn the_limits_are_under_more_with_what_each_protects(cx: &mut TestAppContext) {
     let edits = stage.change(cx, |window, cx| {
         fill(window, cx, "workflow-step-limit-run-time", "2");
     });
-    expect(&stage, edits, &|limits| limits.run_time_ms = 7_200_000);
-    let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-limit-run-time-unit-days");
-    });
     expect(&stage, edits, &|limits| limits.run_time_ms = 2 * 86_400_000);
+    let edits = stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-limit-run-time-unit-hours");
+    });
+    expect(&stage, edits, &|limits| limits.run_time_ms = 7_200_000);
     for (key, typed, change) in [
         (
             "tries",
@@ -2985,4 +3506,54 @@ fn the_editor_fits_every_size_in_both_themes_and_every_control_is_reached(cx: &m
             }
         }
     }
+}
+
+#[gpui_kit::test]
+fn a_list_starts_with_what_a_step_is_there_for_and_leaves_marks_out(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let mark = || from("mv", "fingerprint");
+    let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
+    stage.with(cx, |window, cx| {
+        press(window, cx, "workflow-step-how-text-text");
+        press(window, cx, "workflow-step-text-text-add");
+        let top = |reference: &Reference| window.find(source_id(reference)).bounds().top();
+        assert!(top(&from("read", "text")) < top(&from("read", "shortened")));
+        assert!(top(&from("sure", "approved")) < top(&from("sure", "answered")));
+        assert!(!there(window, &source_id(&mark())));
+        assert!(there(window, &source_id(&from("mv", "file"))));
+    });
+
+    // A workflow that uses one already goes on as it is, and says what it uses.
+    let used = given("say", "text", Input::From(mark()));
+    let looks = replaced(Step::If(IfStep {
+        id: step("last"),
+        left: mark(),
+        test: Comparison::Equals { value: text("abc") },
+        then: Vec::new(),
+        otherwise: Vec::new(),
+    }));
+    let Some(Edit::ReplaceStep { with, .. }) = looks.into_iter().next() else {
+        panic!("one step");
+    };
+    let mut workflow = sample::after(&sample::pipeline(), &used);
+    let at = Slot::new(SequenceRef::Top, workflow.steps.len());
+    workflow = sample::after(&workflow, &[Edit::AddStep { at, step: with }]);
+    let stage = Stage::tall(cx, &workflow, of("say"));
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-from-text"),
+            "Uses the mark of the file from step 5."
+        );
+    });
+    stage.show(cx, of("last"));
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-look-at"),
+            "It looks at the mark of the file from step 5."
+        );
+        // It is still known to be text, so it is compared as text.
+        assert_eq!(value(window, "workflow-step-compare-value"), "abc");
+        assert!(there(window, "workflow-step-compare-contains"));
+        assert!(!there(window, "workflow-step-compare-more"));
+    });
 }

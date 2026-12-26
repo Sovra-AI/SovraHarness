@@ -24,8 +24,8 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
-    DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot,
-    StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor, WaitStep, Who,
+    DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, RunListing, SequenceRef,
+    Slot, StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor, WaitStep, Who,
     WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
@@ -1183,6 +1183,62 @@ fn a_followed_run_is_told_of_until_it_has_ended_whatever_is_on_screen() {
         matches!(event, WorkflowEvent::Followed { rows, .. } if rows.iter().any(|row| row.run == first))
     });
     assert!(!again, "a run that has ended is not told of again");
+    screen.close();
+}
+
+/// A run asks right after the open questions were read and right before the
+/// run is. Whatever a screen is told then, a run that waits for an answer
+/// needs the person who gives it.
+#[test]
+fn a_run_that_asks_between_two_looks_is_never_waiting_without_needing_anybody() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Asks soon", vec![read_a_file("read"), ask("ask")]);
+    let on = screen.turn_on(&made);
+    let gate = computer.script.hold_reads();
+    let run = screen.started(&on, "press-1");
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: on.id.clone(),
+    });
+    screen.follow(&[&run]);
+    screen.hears_of(&run, "Running.");
+    // All that was marked so far is told: what comes next is this look.
+    computer.disk.hold_the_next_look_at_questions();
+    screen.follow(&[&run]);
+    wait_for("the look at the questions", || computer.disk.is_holding());
+    let heard = screen.told.len();
+    computer.script.hold_nothing();
+    gate.notify_one();
+    let asks = |listing: &RunListing| listing.summary.words() == "Waiting for an answer.";
+    wait_for("the question", || {
+        computer.disk.listed(&on.id).iter().any(asks)
+    });
+    computer.disk.let_go();
+
+    screen.question(&run);
+    screen.hears_of(&run, "Waiting for an answer.");
+    let mut rows: Vec<RunRow> = Vec::new();
+    for event in &screen.told[heard..] {
+        match event {
+            WorkflowEvent::Followed { rows: told, .. } => rows.extend(told.clone()),
+            WorkflowEvent::Runs { runs } => rows.extend(runs.runs.clone()),
+            WorkflowEvent::Latest { rows: told, .. } => {
+                rows.extend(told.iter().map(|row| row.last.clone()));
+                for row in told {
+                    assert_eq!(row.needs_you, row.last.needs_you, "{row:?}");
+                }
+            }
+            _ => {}
+        }
+    }
+    let waiting: Vec<&RunRow> = rows
+        .iter()
+        .filter(|row| row.status == "Waiting for an answer.")
+        .collect();
+    assert_ne!(waiting, [] as [&RunRow; 0]);
+    for row in waiting {
+        assert!(row.needs_you, "{row:?}");
+    }
     screen.close();
 }
 

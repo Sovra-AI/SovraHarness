@@ -347,7 +347,8 @@ pub(super) fn guards_final(
 }
 
 /// The inputs of an action in the order its sentence names them, then any
-/// its sentence does not name.
+/// its sentence does not name. Where one of them is a file, the folder it is in
+/// stands before it: that is how a person looks for one.
 pub(super) fn input_order(spec: &ActionSpec) -> Vec<&String> {
     use sovra_core::workflows::Phrase;
     let mut order: Vec<&String> = Vec::new();
@@ -368,6 +369,15 @@ pub(super) fn input_order(spec: &ActionSpec) -> Vec<&String> {
         if !order.contains(&name) {
             order.push(name);
         }
+    }
+    if let Some((file, folder)) =
+        BuiltinAction::named(&spec.name).and_then(BuiltinAction::file_and_folder)
+        && let Some(file) = order.iter().position(|name| *name == file)
+        && let Some(folder) = order.iter().position(|name| *name == folder)
+        && file < folder
+    {
+        let folder = order.remove(folder);
+        order.insert(file, folder);
     }
     order
 }

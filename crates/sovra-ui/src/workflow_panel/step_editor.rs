@@ -11,10 +11,13 @@
 //! One event is one deliberate change: leaving a field or pressing Enter in
 //! it, pressing a choice, picking from a list. Typing alone reports nothing.
 //! Text that is typed and not saved is kept for each field until the editor
-//! is closed, so opening another step and coming back loses nothing.
+//! is closed, so opening another step and coming back loses nothing. Only a
+//! choice that takes a box away takes along what was typed in it ([`boxes`]).
 
+mod boxes;
 mod edits;
 mod kinds;
+mod moments;
 mod parts;
 mod start;
 
@@ -39,12 +42,12 @@ use gpui_kit::{
 };
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, Edit, Finding, FindingKind, Report, Slot, Step, StepId,
-    apply_edits, sentences,
+    ActionCatalogue, Definition, Edit, Finding, FindingKind, RefusalKind, Report, Slot, Step,
+    StepId, apply_edits, sentences,
 };
 use sovra_core::{LocalZone, Timestamp};
 
-use super::fixes::Fix;
+use super::fixes::{Clock, Fix, GO_AHEAD, with_a_question};
 use super::parts::shown;
 use super::step_words::{
     NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
@@ -72,6 +75,16 @@ pub enum StepEditorEvent {
     /// [`StepEditor::folder_picked`] with where it is, or
     /// [`StepEditor::folder_window_failed`] when no folder window can open.
     PickFolder { step: StepId, input: String },
+    /// The person wants to choose a file, and with it the folder it is in.
+    /// Open the computer's own file window, then call
+    /// [`StepEditor::file_picked`] with both, or answer as for a folder.
+    PickFile {
+        step: StepId,
+        /// The input for the folder.
+        folder: String,
+        /// The input for the file's name.
+        file: String,
+    },
     /// The person typed where a folder is, because the folder window could
     /// not open. Call [`StepEditor::folder_picked`] with the location, as for
     /// a folder that was chosen.
@@ -121,7 +134,6 @@ pub(super) enum FieldId {
     SourceSearch,
     AnswerKind,
     Choice(usize),
-    FormName(usize),
     FormLabel(usize),
     Who,
     WhoName,
@@ -137,6 +149,8 @@ pub(super) enum FieldId {
     WaitFor,
     WaitUntil,
     WaitLimit,
+    /// The time of day of a date and a time, in a box of its own.
+    AtTime,
     StartKind,
     Clock,
     Every,
@@ -164,7 +178,6 @@ impl FieldId {
             Self::SourceSearch => "workflow-step-source-search".to_owned(),
             Self::AnswerKind => "workflow-step-answer".to_owned(),
             Self::Choice(at) => format!("workflow-step-choice-{at}"),
-            Self::FormName(at) => format!("workflow-step-detail-name-{at}"),
             Self::FormLabel(at) => format!("workflow-step-detail-label-{at}"),
             Self::Who => "workflow-step-who".to_owned(),
             Self::WhoName => "workflow-step-who-name".to_owned(),
@@ -180,6 +193,7 @@ impl FieldId {
             Self::WaitFor => "workflow-step-wait-for".to_owned(),
             Self::WaitUntil => "workflow-step-wait-until".to_owned(),
             Self::WaitLimit => "workflow-step-wait-limit".to_owned(),
+            Self::AtTime => "workflow-step-at-time".to_owned(),
             Self::StartKind => "workflow-step-start".to_owned(),
             Self::Clock => "workflow-step-clock".to_owned(),
             Self::Every => "workflow-step-every".to_owned(),
@@ -197,11 +211,7 @@ impl FieldId {
     const fn is_numbered(&self) -> bool {
         matches!(
             self,
-            Self::Words(..)
-                | Self::Choice(_)
-                | Self::FormName(_)
-                | Self::FormLabel(_)
-                | Self::OneOf(_)
+            Self::Words(..) | Self::Choice(_) | Self::FormLabel(_) | Self::OneOf(_)
         )
     }
 }
@@ -281,6 +291,9 @@ struct Refused {
     field: Option<FieldId>,
     reason: SharedString,
     fix: Option<SharedString>,
+    /// The same change with the question it needs before it, when that is all
+    /// it takes.
+    with_a_question: Option<Vec<Edit>>,
 }
 
 type Key = (String, FieldId);
@@ -430,6 +443,8 @@ pub struct StepEditor {
     closing: Closing,
     closes: Closes,
     height: EditorHeight,
+    /// The calendar beside the box for a date.
+    day_picker: Option<moments::DayPicker>,
 }
 
 impl std::fmt::Debug for StepEditor {
@@ -496,6 +511,7 @@ impl StepEditor {
             closing: Closing::No,
             closes: Closes::Part,
             height: EditorHeight::Fills,
+            day_picker: None,
         }
     }
 
@@ -547,10 +563,15 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) {
         self.keep_typed(cx);
-        if let Some(sent) = self.sent.pop_front() {
+        let part = self.sent.pop_front().map(|sent| {
+            let part = sent.from.0.clone();
             self.answered(sent.from, sent.text.as_deref());
-        }
+            part
+        });
         self.set_workflow(definition, report, cx);
+        if let Some(part) = part {
+            self.let_go_with_boxes(&part);
+        }
     }
 
     /// The change made in `from` has its answer, so its box shows what the
@@ -703,6 +724,11 @@ impl StepEditor {
         self.keep_typed(cx);
         let refused = self.sent.pop_front();
         self.look_ahead();
+        let with_a_question = refused.as_ref().and_then(|sent| {
+            let step = refusal.steps.first()?;
+            (refusal.kind == Some(RefusalKind::NeedsAskFirst))
+                .then(|| with_a_question(&self.ahead, &self.catalogue, step, &sent.edits))?
+        });
         let (subject, field) = match refused {
             Some(sent) => {
                 // A new step that was refused is not coming: ask again what
@@ -725,9 +751,26 @@ impl StepEditor {
             field,
             reason: SharedString::from(refusal.reasons.join(" ")),
             fix: refusal.fix.clone().map(SharedString::from),
+            with_a_question,
         });
         self.notice = None;
         cx.notify();
+    }
+
+    /// Makes the change that was refused, with the question it needs before it.
+    fn add_the_question(&mut self, cx: &mut Context<Self>) {
+        let Some(refused) = self.refused.take() else {
+            return;
+        };
+        let Some(edits) = refused.with_a_question else {
+            return;
+        };
+        let from = refused.field.unwrap_or(FieldId::Action);
+        self.send_from((refused.subject, from), None, edits, cx);
+        self.notice = Some(SharedString::from(format!(
+            "An Ask me first was added before this step. It asks \u{201c}{GO_AHEAD}\u{201d} \
+             Open it to write your own words."
+        )));
     }
 
     /// A step that was being added is not coming. The editor asks again what
@@ -751,13 +794,59 @@ impl StepEditor {
         location: &str,
         cx: &mut Context<Self>,
     ) {
+        self.picked(step, (input, location), None, cx);
+    }
+
+    /// The file a person chose after [`StepEditorEvent::PickFile`]: its name
+    /// for the input `file.0`, and the folder it is in for `folder.0`. Both
+    /// are given in one change, so Undo takes both back.
+    pub fn file_picked(
+        &mut self,
+        step: &StepId,
+        folder: (&str, &str),
+        file: (&str, &str),
+        cx: &mut Context<Self>,
+    ) {
+        self.picked(step, folder, Some(file), cx);
+    }
+
+    fn picked(
+        &mut self,
+        step: &StepId,
+        (input, location): (&str, &str),
+        file: Option<(&str, &str)>,
+        cx: &mut Context<Self>,
+    ) {
         let key = folder_key(step, input);
         let typed = match self.looks.remove(&key) {
             Some(Look::Looking { typed } | Look::Refused { typed }) => typed,
             None => None,
         };
-        match edits::folder(&self.ahead, &self.catalogue, step, input, location) {
+        let built = edits::folder(&self.ahead, &self.catalogue, step, input, location).and_then(
+            |mut edits| {
+                if let Some((input, name)) = file {
+                    edits.extend(edits::file(
+                        &self.ahead,
+                        &self.catalogue,
+                        step,
+                        input,
+                        name,
+                    )?);
+                }
+                Ok(edits)
+            },
+        );
+        match built {
             Ok(edits) => {
+                if let Some((input, _)) = file {
+                    // The name that was chosen takes the place of one that was
+                    // typed, or of another way to give it.
+                    let how = FieldId::How(input.to_owned());
+                    self.let_go(&key.0, &FieldId::Typed(input.to_owned()));
+                    self.let_go(&key.0, &how);
+                    self.how.remove(&(key.0.clone(), how.clone()));
+                    self.left.remove(&(key.0.clone(), how));
+                }
                 // A box the location was typed in shows what the workflow
                 // holds from here on, which may be written another way. One
                 // that holds something else by now is left as it is.
@@ -1107,6 +1196,11 @@ impl StepEditor {
         if text == known.accepted || self.is_on_its_way(&key, &text) {
             return true;
         }
+        // A choice that is on its way has no such box any more: what is in it
+        // is not wanted, and saving it could take the choice back.
+        if !self.has_box(&self.ahead, &key) {
+            return true;
+        }
         if let FieldId::Folder(input) = field {
             let of = self.key(&FieldId::How(input.clone()));
             let refused = matches!(
@@ -1199,6 +1293,8 @@ impl StepEditor {
             let subject = self.subject_key();
             self.fields.retain(|field, _| !field.is_numbered());
             self.drafts
+                .retain(|(of, field), _| *of != subject || !field.is_numbered());
+            self.problems
                 .retain(|(of, field), _| *of != subject || !field.is_numbered());
         }
         self.send_or_say(field, built, cx);
@@ -1382,12 +1478,17 @@ impl StepEditor {
     /// Every box with text that is typed and not saved, and not on its way
     /// to being saved, in a steady order. A step that is no longer there has
     /// nowhere to save it to, so it is not asked about; what was typed in it
-    /// is there again if Undo brings the step back.
+    /// is there again if Undo brings the step back. The same goes for a box
+    /// that somebody else's change took away.
     fn unsaved(&self) -> Vec<&Key> {
         let mut keys: Vec<&Key> = self
             .drafts
             .iter()
-            .filter(|(key, draft)| self.is_there(&key.0) && !self.is_on_its_way(key, &draft.text))
+            .filter(|(key, draft)| {
+                self.is_there(&key.0)
+                    && self.has_box(&self.ahead, key)
+                    && !self.is_on_its_way(key, &draft.text)
+            })
             .map(|(key, _)| key)
             .collect();
         keys.sort_by_key(|(subject, field)| (subject.clone(), field.dom()));
@@ -1613,6 +1714,14 @@ impl StepEditor {
             .collect()
     }
 
+    /// Gives a run the time to reach the date `step` waits for.
+    fn give_time(&mut self, step: &StepId, cx: &mut Context<Self>) {
+        let edits = self.ahead.give_time_to_reach(step, self.now, &self.zone);
+        if let Some(edits) = edits {
+            self.send(&FieldId::WaitKind, edits, cx);
+        }
+    }
+
     /// A finding as a line, with a button to each part it can be put right
     /// in that is not the one on screen.
     pub(super) fn finding_line(
@@ -1634,31 +1743,37 @@ impl StepEditor {
             Role::Note,
             cx,
         );
-        let elsewhere = Fix::all(finding, &self.definition)
+        let clock = Clock {
+            now: self.now,
+            zone: &self.zone,
+        };
+        let ways = Fix::all(finding, &self.definition, clock)
             .into_iter()
-            .filter_map(|fix| {
+            .filter(|fix| match fix {
+                Fix::Open(subject) => self.subject.as_ref() != Some(subject),
+                Fix::MoreTime { .. } => true,
+                Fix::Rename => false,
+            })
+            .map(|fix| {
                 let words = fix.words(&self.definition);
-                match fix {
-                    Fix::Open(subject) if self.subject.as_ref() != Some(&subject) => {
-                        Some((subject, words))
-                    }
-                    Fix::Open(_) | Fix::Rename => None,
-                }
+                (fix, words)
             });
         v_flex()
             .w_full()
             .min_w_0()
             .items_start()
             .child(line)
-            .children(elsewhere.enumerate().map(|(at, (subject, words))| {
+            .children(ways.enumerate().map(|(at, (fix, words))| {
                 wrapping_button(
                     SharedString::from(format!("{id}-go-{at}")),
                     IconName::ArrowRight,
                     words,
                     cx,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(StepEditorEvent::GoTo(subject.clone()));
+                .on_click(cx.listener(move |this, _, _, cx| match &fix {
+                    Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
+                    Fix::MoreTime { step, .. } => this.give_time(step, cx),
+                    Fix::Rename => {}
                 }))
                 .map(design::in_sight)
             }))
@@ -1788,7 +1903,7 @@ impl StepEditor {
 
     /// Why a change made in another part was refused, said over the part the
     /// person has gone on to, with what it is about.
-    fn refused_elsewhere(&self, cx: &App) -> Option<AnyElement> {
+    fn refused_elsewhere(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let refused = self
             .refused
             .as_ref()
@@ -1811,14 +1926,14 @@ impl StepEditor {
     }
 
     /// `lead` says what was not done, before the reason.
-    fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &App) -> AnyElement {
+    fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         // A reason can repeat the words that were refused.
         let said = shown(match &refused.fix {
             Some(fix) => format!("{lead} {} {fix}", refused.reason),
             None => format!("{lead} {}", refused.reason),
         });
-        design::announced(
+        let card = design::announced(
             h_flex()
                 .id(SharedString::from(id))
                 .test_support()
@@ -1839,13 +1954,26 @@ impl StepEditor {
                 .flex_shrink_0()
                 .text_color(cx.theme().danger),
         )
-        .child(div().flex_1().min_w_0().whitespace_normal().child(said))
-        .into_any_element()
+        .child(div().flex_1().min_w_0().whitespace_normal().child(said));
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.compact)
+            .child(card)
+            .children(refused.with_a_question.is_some().then(|| {
+                design::button("workflow-step-add-question", "Add the question", cx)
+                    .outline()
+                    .accessibility_label("Add the question before this step, and make the change")
+                    .on_click(cx.listener(|this, _, _, cx| this.add_the_question(cx)))
+                    .map(design::in_sight)
+            }))
+            .into_any_element()
     }
 
     /// What is said under one field: why its text cannot be used, that it is
     /// not saved yet, and why the last change made from it was refused.
-    pub(super) fn field_notes(&self, field: &FieldId, cx: &App) -> Vec<AnyElement> {
+    pub(super) fn field_notes(&self, field: &FieldId, cx: &Context<Self>) -> Vec<AnyElement> {
         let key = self.key(field);
         let dom = field.dom();
         let mut notes = Vec::new();

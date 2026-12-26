@@ -7,6 +7,8 @@
 //! under a button that leads back. A new step is chosen in the editor too,
 //! whichever of the two asked for it.
 
+use std::path::Path;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, button::ButtonVariants as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,7 +20,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::DeskCommand;
 use sovra_core::workflows::StepId;
 
-use super::{FolderLookup, Keyboard, Reveal, Sheet, Tab, WorkflowPane};
+use super::{ChosenFile, FolderLookup, Keyboard, Reveal, Sheet, Tab, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::step_words::wrapping_button;
@@ -39,8 +41,14 @@ const NO_FOLDER_WINDOW: &str =
     "The folder window could not open on this computer. Type where the folder is instead.";
 const NOT_FROM_A_PHONE: &str = "The folder window opens on the computer itself, where a phone \
      cannot see it. Type where the folder is instead.";
+const UNREADABLE_FILE: &str = "The name of that file, or of a folder it is in, has letters Sovra \
+     cannot read. Choose another file, or give it a simpler name.";
 const UNREADABLE_FOLDER: &str = "The name of that folder has letters Sovra cannot read. Choose \
      another folder, or give that one a simpler name.";
+
+fn name_of(path: &Path) -> Option<String> {
+    Some(path.file_name()?.to_str()?.to_owned())
+}
 
 impl Tab {
     const fn title(self) -> &'static str {
@@ -244,13 +252,16 @@ impl WorkflowPane {
                 cx.notify();
             }
             StepEditorEvent::PickFolder { step, input } => {
-                self.pick_folder(step.clone(), input.clone(), cx);
+                self.pick(step.clone(), input.clone(), None, cx);
+            }
+            StepEditorEvent::PickFile { step, folder, file } => {
+                self.pick(step.clone(), folder.clone(), Some(file.clone()), cx);
             }
             StepEditorEvent::FolderTyped {
                 step,
                 input,
                 location,
-            } => self.use_folder(step, input, location, cx),
+            } => self.use_folder(step, input, location, None, cx),
             StepEditorEvent::GoTo(subject) => self.go_to(subject.clone(), cx),
         }
     }
@@ -286,8 +297,9 @@ impl WorkflowPane {
         false
     }
 
-    /// Opens the computer's own folder window for one input of one step.
-    fn pick_folder(&mut self, step: StepId, input: String, cx: &mut Context<Self>) {
+    /// Opens the computer's own folder window for one input of one step, or
+    /// its file window when the name of a `file` in that folder is wanted too.
+    fn pick(&mut self, step: StepId, input: String, file: Option<String>, cx: &mut Context<Self>) {
         if crate::remote_control_view::is_remote_input(cx) {
             // The folder window is a window of the computer's own: a phone
             // can neither see it nor close it. From a phone the location is
@@ -302,10 +314,16 @@ impl WorkflowPane {
             return;
         }
         let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
+            files: file.is_some(),
+            directories: file.is_none(),
             multiple: false,
-            prompt: Some("Choose this folder".into()),
+            prompt: Some(
+                match file {
+                    Some(_) => "Choose this file",
+                    None => "Choose this folder",
+                }
+                .into(),
+            ),
         });
         let wanted = self.wanted.clone();
         self.picking = true;
@@ -324,12 +342,25 @@ impl WorkflowPane {
                     return;
                 }
                 match result {
-                    Ok(Ok(Some(paths))) => match paths.first().map(|path| path.to_str()) {
-                        Some(Some(location)) => pane.use_folder(&step, &input, location, cx),
-                        Some(None) => pane.editor.update(cx, |editor, cx| {
-                            editor.folder_refused(&step, &input, UNREADABLE_FOLDER, cx);
-                        }),
-                        None => {}
+                    Ok(Ok(Some(paths))) => match (paths.first(), file) {
+                        (Some(path), None) => match path.to_str() {
+                            Some(location) => {
+                                pane.use_folder(&step, &input, location, None, cx);
+                            }
+                            None => pane.refuse_folder(&step, &input, UNREADABLE_FOLDER, cx),
+                        },
+                        (Some(path), Some(file)) => {
+                            match (path.parent().and_then(Path::to_str), name_of(path)) {
+                                (Some(location), Some(name)) => {
+                                    let file = ChosenFile { input: file, name };
+                                    pane.use_folder(&step, &input, location, Some(file), cx);
+                                }
+                                (None, _) | (_, None) => {
+                                    pane.refuse_folder(&step, &input, UNREADABLE_FILE, cx);
+                                }
+                            }
+                        }
+                        (None, _) => {}
                     },
                     // Closed without choosing: nothing changes.
                     Ok(Ok(None)) => {}
@@ -343,12 +374,25 @@ impl WorkflowPane {
         cx.notify();
     }
 
+    fn refuse_folder(&self, step: &StepId, input: &str, why: &str, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            editor.folder_refused(step, input, why, cx);
+        });
+    }
+
     /// Gives one input of one step the folder at `location`, chosen in the
     /// folder window or typed. A location the step could never take is
     /// refused at once, beside the input. Any other is looked for on the
     /// disk first, because a step is given the folder's real location: one
     /// reached through a shortcut is refused when the workflow runs.
-    fn use_folder(&mut self, step: &StepId, input: &str, location: &str, cx: &mut Context<Self>) {
+    fn use_folder(
+        &mut self,
+        step: &StepId,
+        input: &str,
+        location: &str,
+        file: Option<ChosenFile>,
+        cx: &mut Context<Self>,
+    ) {
         // A newer choice takes the place of one still being looked for, for
         // the same input. Those for other inputs go on.
         self.looking
@@ -373,6 +417,7 @@ impl WorkflowPane {
                 request_id,
                 step: step.clone(),
                 input: input.to_owned(),
+                file,
             });
             self.editor
                 .update(cx, |editor, cx| editor.folder_looking(step, input, cx));
@@ -401,13 +446,20 @@ impl WorkflowPane {
         else {
             return;
         };
-        let FolderLookup { step, input, .. } = self.looking.remove(at);
+        let FolderLookup {
+            step, input, file, ..
+        } = self.looking.remove(at);
         self.editor.update(cx, |editor, cx| {
             if !editor.awaits_folder(&step, &input) {
                 return;
             }
             match folder {
-                Ok(real) => editor.folder_picked(&step, &input, real, cx),
+                Ok(real) => match &file {
+                    Some(file) => {
+                        editor.file_picked(&step, (&input, real), (&file.input, &file.name), cx);
+                    }
+                    None => editor.folder_picked(&step, &input, real, cx),
+                },
                 Err(why) => editor.folder_refused(&step, &input, why, cx),
             }
         });

@@ -41,6 +41,7 @@ use gpui_kit::{
 };
 use sovra_core::Command;
 use sovra_core::group::ContentHash;
+use sovra_core::shown_words::visible_lines;
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
@@ -1286,8 +1287,21 @@ fn side_by_side(cx: &App) -> Div {
 /// with a line beside it, so that they are never taken for Sovra's.
 fn quoted(id: SharedString, words: &str, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
-    let words = shown(words.to_owned());
-    div()
+    let lines = visible_lines(words);
+    // Who only hears it is told how far it goes: the line beside it says so
+    // to everybody else.
+    let read_out = match lines.len() {
+        1 => format!("In the workflow's words: {}", lines[0]),
+        many => format!(
+            "In the workflow's words, {many} lines: {}",
+            lines.join("\n")
+        ),
+    };
+    v_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Blockquote)
+        .aria_label(read_out)
         .w_full()
         .min_w_0()
         .pl(t.space.small)
@@ -1297,13 +1311,13 @@ fn quoted(id: SharedString, words: &str, cx: &App) -> AnyElement {
         .sovra_surface(Surface::Subtle, cx)
         .sovra_text(TextRole::Body, cx)
         .whitespace_normal()
-        .child(
-            design::paragraph(words.clone())
-                .id(id)
-                .test_support()
-                .role(Role::Blockquote)
-                .aria_label(format!("In the workflow's words: {words}")),
-        )
+        .children(lines.into_iter().enumerate().map(|(n, line)| {
+            if line.is_empty() {
+                div().h(t.space.small).into_any_element()
+            } else {
+                design::paragraph(line).id(("line", n)).into_any_element()
+            }
+        }))
         .into_any_element()
 }
 

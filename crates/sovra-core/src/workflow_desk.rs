@@ -35,8 +35,8 @@ use crate::time_zone::LocalZone;
 use crate::workflows::{
     ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly, FindingKind,
     MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime, StepId,
-    TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check, sentences,
-    that_fit, try_end, widenings,
+    TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check,
+    date_findings, sentences, that_fit, try_end, widenings,
 };
 
 pub use first_try::{MAX_FOLDERS_KNOWN, waits_for_a_yes};
@@ -1296,6 +1296,8 @@ pub struct ViewParts<'a> {
     pub can_redo: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Whether a date the workflow waits for is over depends on it.
+    pub now: Timestamp,
 }
 
 /// Builds what a screen shows about one workflow, in a Sovra that can try
@@ -1316,7 +1318,10 @@ pub fn view_where(
     let definition = parts.definition;
     let record = parts.record;
     let hash = definition.hash();
-    let report = check(definition, catalogue);
+    let mut report = check(definition, catalogue);
+    report
+        .findings
+        .extend(date_findings(definition, parts.now, zone));
     // The version in use, when it is another one than this. One that cannot be
     // read is not compared, and that is said.
     let in_use = record

@@ -26,8 +26,8 @@ use sovra_core::workflow_desk::{
     Asked, DeskCommand, DeskEvent, DeskFailure, DeskRefusal, PersonAt, Proposer,
 };
 use sovra_core::workflows::{
-    BuiltinAction, Comparison, Edit, Input, Reference, SequenceRef, Slot, Step, Template, Value,
-    WaitFor, When,
+    BuiltinAction, Comparison, DoStep, Edit, Input, Reference, SequenceRef, Slot, Step, Template,
+    Value, WaitFor, When,
 };
 use sovra_core::{Command, Event};
 use sovra_ui::design;
@@ -1123,6 +1123,47 @@ fn folder_answer(request_id: u64, folder: Result<&str, &str>) -> DeskEvent {
         request_id,
         folder: folder.map(str::to_owned).map_err(str::to_owned),
     }
+}
+
+#[gpui_kit::test]
+fn a_file_is_chosen_in_the_computers_own_file_window_and_brings_its_folder(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let mut model = lists_a_folder();
+    let reads = Step::Do(DoStep {
+        id: step("read"),
+        action: "files.read_text".into(),
+        connection: None,
+        inputs: std::collections::BTreeMap::new(),
+    });
+    drop(model.edit(&[Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, 0),
+        step: reads,
+    }]));
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "read");
+    desk.with(cx, |window, cx| {
+        window.click("workflow-step-choose-file", cx);
+    });
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|asked| {
+        assert!(asked.files && !asked.directories && !asked.multiple);
+        Some(vec![PathBuf::from("/home/sam/Shortcut to Inbox/list.txt")])
+    });
+    settle(cx);
+    let (request, location) = asked_for_folder(&desk);
+    assert_eq!(location, "/home/sam/Shortcut to Inbox");
+    desk.tell(cx, folder_answer(request, Ok("/home/sam/Inbox")));
+    let chosen = [("folder", "/home/sam/Inbox"), ("file", "list.txt")].map(|(input, given)| {
+        Edit::SetInput {
+            step: step("read"),
+            input: input.to_owned(),
+            give: text(given),
+        }
+    });
+    assert_eq!(sent_edits(&desk, &model), chosen);
 }
 
 #[gpui_kit::test]

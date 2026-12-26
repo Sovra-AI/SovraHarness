@@ -87,6 +87,7 @@ pub(super) fn view_of(
             can_redo: false,
             created_at: Timestamp(1),
             updated_at: Timestamp(2),
+            now: Timestamp(2),
         },
         &catalogue,
         &zone,

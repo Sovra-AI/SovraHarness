@@ -8,10 +8,9 @@
 
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, ClockTime, Comparison, Definition,
-    DoStep, Edit, FieldKind, FormField, IfStep, Input, Number, OnExpiry, Reference, Shape,
-    StartTime, Step, StepId, StopStep, Template, Value, WaitFor, WaitStep, When, Who,
+    DoStep, Edit, IfStep, Input, Number, OnExpiry, Reference, Shape, StartTime, Step, StepId,
+    StopStep, Template, Value, WaitFor, WaitStep, When, Who, typed_clock,
 };
-use sovra_core::{LocalZone, Timestamp};
 
 use super::super::step_words::{SpanUnit, join_span, shape_of, starting_inputs};
 use super::parts::{Owner, Piece, moved, pieces_of, template_of, without};
@@ -41,6 +40,34 @@ pub(super) fn folder(
     };
     if let Some(why) = wanted.refuses(&value) {
         return Err(format!("That folder cannot be used, because {why}."));
+    }
+    Ok(vec![Edit::SetInput {
+        step: step.clone(),
+        input: input.to_owned(),
+        give: Input::Value(value),
+    }])
+}
+
+/// The edit that gives `input` of `step` the name of a file that was chosen,
+/// or why a file of that name cannot be used.
+pub(super) fn file(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    step: &StepId,
+    input: &str,
+    name: &str,
+) -> Result<Vec<Edit>, String> {
+    let Some(Step::Do(found)) = definition.find(step) else {
+        return Err(NOT_HERE.to_owned());
+    };
+    let value = Value::text(name);
+    let refused = catalogue
+        .get(&found.action)
+        .and_then(|spec| spec.inputs.get(input))
+        .ok_or_else(|| "What this step does now has no use for that file.".to_owned())?
+        .refuses(&value);
+    if let Some(why) = refused {
+        return Err(format!("That file cannot be used, because {why}."));
     }
     Ok(vec![Edit::SetInput {
         step: step.clone(),
@@ -88,42 +115,9 @@ pub(super) fn value_text(value: &Value) -> String {
     }
 }
 
-/// "9:00" or "14:30" as an hour and a minute.
+/// "9:00", "14:30" or "9am" as an hour and a minute.
 pub(super) fn clock(text: &str) -> Result<(u8, u8), String> {
-    let wrong = || "Type a time on the clock, such as 9:00 or 14:30.".to_owned();
-    let (hour, minute) = match text.trim().split_once(':') {
-        Some((hour, minute)) => (hour, minute),
-        None => (text.trim(), "0"),
-    };
-    let hour: u8 = hour.trim().parse().map_err(|_| wrong())?;
-    let minute: u8 = minute.trim().parse().map_err(|_| wrong())?;
-    if hour > 23 || minute > 59 {
-        return Err(wrong());
-    }
-    Ok((hour, minute))
-}
-
-/// "2026-12-08 09:00" as a date and a time on the clock.
-pub(super) fn moment(text: &str) -> Result<ClockTime, String> {
-    let wrong = || "Write the date and time like 2026-12-08 09:00.".to_owned();
-    let (date, time) = text.trim().split_once([' ', 'T']).ok_or_else(wrong)?;
-    let (hour, minute) = clock(time).map_err(|_| wrong())?;
-    let found =
-        ClockTime::parse(&format!("{}T{hour:02}:{minute:02}", date.trim())).ok_or_else(wrong)?;
-    if found.local_time().is_none() {
-        return Err("That is not a date Sovra can use.".to_owned());
-    }
-    Ok(found)
-}
-
-/// A date and time as a text box writes it: "2026-12-08 09:00".
-pub(super) fn moment_text(at: ClockTime) -> String {
-    at.words().replace('T', " ")
-}
-
-/// An instant on the person's own clock, as a text box writes it.
-pub(super) fn instant_text(zone: &LocalZone, at: Timestamp) -> String {
-    ClockTime::from_local_time(zone.local(at)).map_or_else(String::new, moment_text)
+    typed_clock(text).ok_or_else(|| "Type a time on the clock, such as 9:00 or 14:30.".to_owned())
 }
 
 /// What the comparison of an **If** is compared with, as kinds of value: the
@@ -459,6 +453,12 @@ impl StepEditor {
         }
     }
 
+    /// The change to start once, `at` a date and a time.
+    pub(super) fn start_at(&self, at: ClockTime) -> Result<Vec<Edit>, String> {
+        self.start_time()?;
+        self.start_edit(StartTime::OnceAt { at })
+    }
+
     fn start_edit(&self, cadence: StartTime) -> Result<Vec<Edit>, String> {
         if let Some(fault) = cadence.fault() {
             return Err(format!("That start time cannot be used: {fault}."));
@@ -531,15 +531,9 @@ impl StepEditor {
                 }
                 Ok(())
             }),
-            FieldId::FormName(at) | FieldId::FormLabel(at) => self.with_ask(|ask| {
-                if let AskKind::Form { fields } = &mut ask.answer
-                    && let Some(detail) = fields.get_mut(*at)
-                {
-                    if matches!(field, FieldId::FormName(_)) {
-                        text.trim().clone_into(&mut detail.name);
-                    } else {
-                        text.trim().clone_into(&mut detail.label);
-                    }
+            FieldId::FormLabel(at) => self.with_ask(|ask| {
+                if let AskKind::Form { fields } = &mut ask.answer {
+                    self.ahead.word_detail(&ask.id, fields, *at, text.trim());
                 }
                 Ok(())
             }),
@@ -607,20 +601,8 @@ impl StepEditor {
                     Ok(())
                 })
             }
-            FieldId::WaitUntil => {
-                let at = moment(text)?
-                    .local_time()
-                    .map(|local| self.zone.instant(local))
-                    .ok_or_else(|| "That is not a date Sovra can use.".to_owned())?;
-                self.with_wait(|wait| {
-                    let at_most_ms = match wait.wait {
-                        WaitFor::Until { at_most_ms, .. } => at_most_ms,
-                        WaitFor::Duration { ms } => ms,
-                    };
-                    wait.wait = WaitFor::Until { at, at_most_ms };
-                    Ok(())
-                })
-            }
+            FieldId::WaitUntil | FieldId::OnceAt => self.set_moment(self.moment(text)?),
+            FieldId::AtTime => self.at_time(text),
             FieldId::WaitLimit => {
                 let ms = span()?;
                 self.with_wait(|wait| {
@@ -660,11 +642,6 @@ impl StepEditor {
                     | StartTime::OnceAt { .. }) => other,
                 })
             }
-            FieldId::OnceAt => {
-                let at = moment(text)?;
-                self.start_time()?;
-                self.start_edit(StartTime::OnceAt { at })
-            }
             FieldId::Limit(limit) => {
                 let mut limits = self.ahead.limits;
                 let unit = limit.ms(&limits).map(|_| self.unit_now(field));
@@ -672,7 +649,7 @@ impl StepEditor {
                 if limits == self.ahead.limits {
                     return Ok(Vec::new());
                 }
-                Ok(vec![Edit::SetLimits { limits }])
+                Ok(self.ahead.set_run_time(limits))
             }
             FieldId::Label | FieldId::Note => {
                 let step = self.step_id().cloned().ok_or_else(|| NOT_HERE.to_owned())?;
@@ -701,21 +678,5 @@ impl StepEditor {
             | FieldId::Overlap
             | FieldId::Remove => Ok(Vec::new()),
         }
-    }
-}
-
-/// A new detail for a question to ask for, with a name no other has.
-pub(super) fn new_detail(fields: &[FormField]) -> FormField {
-    let mut count = fields.len() + 1;
-    loop {
-        let name = format!("detail_{count}");
-        if fields.iter().all(|field| field.name != name) {
-            return FormField {
-                name,
-                label: format!("Detail {count}"),
-                kind: FieldKind::Text,
-            };
-        }
-        count += 1;
     }
 }

@@ -748,6 +748,25 @@ impl<'a> Checker<'a> {
                 None,
                 format!("This workflow's start time cannot be used: {fault}."),
             );
+            return;
+        }
+        let starts = cadence.most_starts_in_a_day();
+        let lets = self.definition.limits.runs_per_day;
+        if starts > u64::from(lets) {
+            let way_out = if starts > u64::from(MAX_RUNS_PER_DAY) {
+                format!("Start it less often. The limit can be {MAX_RUNS_PER_DAY} at the most.")
+            } else {
+                "Start it less often, or raise the limit.".to_owned()
+            };
+            self.warn(
+                FindingKind::StartTime,
+                None,
+                format!(
+                    "This start time comes up to {starts} times a day, and the limit on runs in \
+                     one day is {lets}. After {lets} runs the workflow starts no more until the \
+                     next day. {way_out}"
+                ),
+            );
         }
     }
 
@@ -1459,11 +1478,7 @@ impl<'a> Checker<'a> {
     fn ask_step(&mut self, step: &'a AskStep, number: &str, scope: &Scope<'a>) -> Gives {
         let id = Some(&step.id);
         let mut wrong = Vec::new();
-        let says_nothing = step.question.0.iter().all(|part| match part {
-            Part::Text(words) => words.trim().is_empty(),
-            Part::From(_) => false,
-        });
-        if says_nothing {
+        if step.question.says_nothing() {
             wrong.push(format!("Step {number} asks nothing. Write the question."));
         }
         match &step.answer {
@@ -1503,10 +1518,13 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 for field in fields {
-                    if !is_short_name(&field.name, MAX_FIELD_NAME_CHARS) || field.name == ANSWERED {
+                    if !is_field_name(&field.name) {
+                        // A person is never asked for the name: the step
+                        // editor makes it. A file can hold one like this.
                         wrong.push(format!(
-                            "Step {number} has a box with a name Sovra cannot use ({}). Use \
-                             small letters, digits, \"-\" and \"_\".",
+                            "Step {number} has a box Sovra cannot save an answer under, because \
+                             of its name ({}). Change the words beside that box, and Sovra names \
+                             it again. A name has small letters, digits, \"-\" and \"_\".",
                             in_quotes(&field.name)
                         ));
                     }
@@ -1516,15 +1534,16 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(twice) = first_repeat(fields.iter().map(|field| field.name.as_str())) {
                     wrong.push(format!(
-                        "Step {number} has two boxes with the same name ({}).",
+                        "Step {number} has two boxes with the same name ({}). Change the words \
+                         beside one of them, and Sovra names it again.",
                         in_quotes(twice)
                     ));
                 }
             }
         }
-        wrong.extend(who_faults(&step.who, number));
+        wrong.extend(who_faults(&step.who, number, Asked::First));
         if let OnExpiry::AskSomeoneElse { who, .. } = &step.on_expiry {
-            wrong.extend(who_faults(who, number));
+            wrong.extend(who_faults(who, number, Asked::Instead));
         }
         for message in wrong {
             self.error(FindingKind::Question, id, message);
@@ -1833,23 +1852,43 @@ fn ways(steps: &[Step], depth: usize, cost: &impl Fn(&Step) -> (u64, u64)) -> Wa
     Ways { through, stopped }
 }
 
-fn who_faults(who: &[Who], number: &str) -> Vec<String> {
+/// When the people of one list are asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    First,
+    /// When nobody has answered in time.
+    Instead,
+}
+
+fn who_faults(who: &[Who], number: &str, asked: Asked) -> Vec<String> {
     let mut wrong = Vec::new();
     if who.is_empty() {
-        wrong.push(format!("Step {number} does not say who may answer."));
+        wrong.push(match asked {
+            Asked::First => format!("Step {number} does not say who may answer."),
+            Asked::Instead => format!("Step {number} does not say who to ask instead."),
+        });
     }
     let nameless = who.iter().any(|who| match who {
         Who::Me => false,
         Who::Person { name } => name.trim().is_empty(),
     });
     if nameless {
-        wrong.push(format!(
-            "Step {number} names someone to answer and leaves the name empty."
-        ));
+        wrong.push(match asked {
+            Asked::First => {
+                format!("Step {number} names someone to answer and leaves the name empty.")
+            }
+            Asked::Instead => format!(
+                "Step {number} asks someone else instead and leaves the name of that person empty."
+            ),
+        });
     }
     if let Some(twice) = first_repeat(who.iter().map(Who::words)) {
         wrong.push(format!(
-            "Step {number} names the same person twice ({}).",
+            "Step {number} names the same person twice{} ({}).",
+            match asked {
+                Asked::First => "",
+                Asked::Instead => " to ask instead",
+            },
             in_quotes(twice)
         ));
     }
@@ -1860,6 +1899,11 @@ fn who_faults(who: &[Who], number: &str) -> Vec<String> {
 fn first_repeat<'t>(items: impl Iterator<Item = &'t str>) -> Option<&'t str> {
     let mut seen = BTreeSet::new();
     items.into_iter().find(|item| !seen.insert(*item))
+}
+
+/// Whether a thing a question asks for can be saved as `name`.
+pub(super) fn is_field_name(name: &str) -> bool {
+    is_short_name(name, MAX_FIELD_NAME_CHARS) && name != ANSWERED
 }
 
 /// Small letters, digits, "-" and "_", between one and `most` of them.
@@ -3310,6 +3354,88 @@ mod tests {
         let report = check(&definition, &catalogue());
         assert!(report.is_ready(), "{:#?}", report.findings);
         assert_eq!(report.warnings().count(), 1);
+    }
+
+    /// Seen live: one question and any wait, both as Sovra makes them, and the
+    /// workflow warned about itself.
+    #[test]
+    fn a_new_workflow_has_time_for_a_question_and_a_wait() {
+        let mut definition = Definition::draft(WorkflowId::from("new"), "New");
+        let Step::AskMeFirst(question) = approval("ask") else {
+            panic!("an approval is a question");
+        };
+        definition.steps = vec![
+            // An hour is how long a new question waits.
+            Step::AskMeFirst(AskStep {
+                expires_after_ms: 3_600_000,
+                ..question
+            }),
+            Step::Wait(WaitStep {
+                id: StepId::from("pause"),
+                wait: WaitFor::Duration { ms: 60_000 },
+            }),
+            only_step("notify.show"),
+        ];
+        let report = check(&definition, &catalogue());
+        assert!(report.is_ready(), "{:#?}", report.findings);
+        assert_eq!(report.warnings().count(), 0, "{:#?}", report.findings);
+        // What still ends a workflow that would go on and on.
+        assert_eq!(definition.limits.max_steps, 20);
+        assert_eq!(definition.limits.step_time_ms, 60_000);
+    }
+
+    /// Seen live: "every minute" stopped after 50 minutes every day, and nothing
+    /// said so.
+    #[test]
+    fn a_start_time_that_comes_more_often_than_a_day_lets_it_is_worth_knowing() {
+        let said = |cadence: StartTime, runs_per_day: u32| {
+            let mut definition = one_step("weather.today");
+            definition.when = When::AtATime { cadence };
+            definition.limits.runs_per_day = runs_per_day;
+            let report = check(&definition, &catalogue());
+            assert!(report.is_ready(), "{:#?}", report.findings);
+            report
+                .warnings()
+                .map(|finding| {
+                    assert_eq!(finding.kind, FindingKind::StartTime);
+                    finding.message.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(StartTime::EveryMinutes { minutes: 1 }, 50),
+            [
+                "This start time comes up to 1440 times a day, and the limit on runs in one day is \
+                 50. After 50 runs the workflow starts no more until the next day. Start it less \
+                 often. The limit can be 1000 at the most."
+            ]
+        );
+        assert_eq!(
+            said(StartTime::EveryMinutes { minutes: 15 }, 50),
+            [
+                "This start time comes up to 96 times a day, and the limit on runs in one day is \
+                 50. After 50 runs the workflow starts no more until the next day. Start it less \
+                 often, or raise the limit."
+            ]
+        );
+        let none: [&str; 0] = [];
+        for (cadence, lets) in [
+            (StartTime::EveryMinutes { minutes: 30 }, 48),
+            (StartTime::EveryHours { hours: 1 }, 24),
+            (StartTime::EveryHours { hours: 100 }, 1),
+            (StartTime::Daily { hour: 9, minute: 0 }, 1),
+            // Every ten minutes, for an hour only.
+            (
+                StartTime::EveryFor {
+                    every_ms: 600_000,
+                    window_ms: 3_600_000,
+                },
+                6,
+            ),
+        ] {
+            assert_eq!(said(cadence, lets), none, "{cadence:?}");
+        }
+        assert_eq!(said(StartTime::EveryHours { hours: 1 }, 23).len(), 1);
     }
 
     #[test]

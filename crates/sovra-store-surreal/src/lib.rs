@@ -1372,6 +1372,7 @@ impl ChatThreadRow {
             room: sovra_core::teams::room_from_json(self.room_json.as_deref()),
         };
         thread.restore_legacy_team_title();
+        thread.name_after_its_workflow();
         Ok(thread)
     }
 }

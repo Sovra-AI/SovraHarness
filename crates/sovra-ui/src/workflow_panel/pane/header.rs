@@ -570,7 +570,7 @@ impl WorkflowPane {
                     .report
                     .errors()
                     .find(|one| one.kind == *finding && one.step == *step && one.input == *input)?;
-                Self::ways_to_fix(
+                self.ways_to_fix(
                     &format!("workflow-blocker-go-{at}"),
                     found,
                     &view.definition,

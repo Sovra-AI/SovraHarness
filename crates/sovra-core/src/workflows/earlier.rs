@@ -7,8 +7,9 @@
 //! what the checker accepts, and the names it shows are the words the step's
 //! sentence will use.
 
+use super::builtin::BuiltinAction;
 use super::check::{Standing, class_as_written, own_question, standing_at};
-use super::definition::{Definition, Input, Reference, Shape, Step, StepId};
+use super::definition::{ANSWERED, AskKind, Definition, Input, Reference, Shape, Step, StepId};
 use super::effects::ActionCatalogue;
 use super::summary::{MadeBy, reference_words};
 
@@ -41,6 +42,10 @@ pub struct EarlierResult {
     /// "the text from step 1": what a sentence about a step that uses it
     /// calls it ([`result_words`](super::result_words)).
     pub words: String,
+    /// Whether a list for a person shows it. A mark Sovra puts on a file is
+    /// left out: it may be used, and a workflow that does goes on working,
+    /// but it says nothing to anybody.
+    pub offered: bool,
 }
 
 /// An earlier step, with everything it gives back that fits.
@@ -49,7 +54,9 @@ pub struct EarlierStep {
     pub step: StepId,
     /// "1", "2.1": the number a person sees.
     pub number: String,
-    /// What fits, in the order of the names. Never empty.
+    /// What fits, the thing the step is there for first: the text of a step
+    /// that reads a file, before whether it was cut short. The details of a
+    /// question come in the order they are asked for. Never empty.
     pub fields: Vec<EarlierResult>,
 }
 
@@ -97,6 +104,7 @@ pub fn earlier_results(
         let made_by = MadeBy::step(Some(row.step));
         let mut parts = Vec::new();
         parts_of(whole, &mut Vec::new(), &mut parts);
+        parts.sort_by_key(|field| place_of(made_by, field));
         let fields: Vec<EarlierResult> = parts
             .into_iter()
             .map(|field| Reference {
@@ -108,6 +116,7 @@ pub fn earlier_results(
                 wanted.takes(shape).then(|| EarlierResult {
                     shape: shape.clone(),
                     words: reference_words(&numbers, made_by, &reference),
+                    offered: !is_a_mark(made_by, &reference.field),
                     reference,
                 })
             })
@@ -121,6 +130,37 @@ pub fn earlier_results(
         }
     }
     steps
+}
+
+/// Where `field` stands among what its step gives back. What stands in the
+/// same place keeps the order of the names.
+fn place_of(made_by: MadeBy<'_>, field: &[String]) -> usize {
+    let Some(name) = field.first() else {
+        return 0;
+    };
+    match made_by {
+        MadeBy::Action(action) => {
+            let main = BuiltinAction::named(action).and_then(BuiltinAction::main_output);
+            usize::from(main != Some(name.as_str()))
+        }
+        // The answer itself, and then whether there was one.
+        MadeBy::Question(_) if name == ANSWERED => usize::MAX,
+        MadeBy::Question(AskKind::Form { fields }) => fields
+            .iter()
+            .position(|asked| asked.name == *name)
+            .unwrap_or(fields.len()),
+        MadeBy::Question(AskKind::Approval | AskKind::Choice { .. }) | MadeBy::Nothing => 0,
+    }
+}
+
+/// Whether `field` is a mark Sovra puts on a file.
+fn is_a_mark(made_by: MadeBy<'_>, field: &[String]) -> bool {
+    match (made_by, field) {
+        (MadeBy::Action(action), [name]) => {
+            BuiltinAction::named(action).is_some_and(|action| action.is_a_mark(name))
+        }
+        (MadeBy::Action(_) | MadeBy::Question(_) | MadeBy::Nothing, _) => false,
+    }
 }
 
 /// Whether the input being filled in names a place.

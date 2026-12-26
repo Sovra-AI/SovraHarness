@@ -272,6 +272,41 @@ impl BuiltinAction {
         }
     }
 
+    /// The input that names one file, and the input for the folder it is in,
+    /// when a person can choose both at once by choosing the file.
+    pub const fn file_and_folder(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::FilesReadText => Some(("file", "folder")),
+            Self::FilesCopy | Self::FilesMove => Some(("file", "from")),
+            // The ways back are given what the step before them did.
+            Self::FilesRemoveCopy
+            | Self::FilesMoveBack
+            | Self::NotifyShow
+            | Self::ChatSay
+            | Self::NoteSave
+            | Self::NoteRemove
+            | Self::FilesList
+            | Self::FilesMakeFolder => None,
+        }
+    }
+
+    /// The one thing this action gives back that it is used for. A list of
+    /// what a step gives back starts with it.
+    pub const fn main_output(self) -> Option<&'static str> {
+        match self {
+            Self::NoteSave => Some("note"),
+            Self::FilesList => Some("files"),
+            Self::FilesReadText => Some("text"),
+            Self::FilesCopy | Self::FilesMove => Some("file"),
+            Self::FilesMakeFolder => Some("folder"),
+            Self::NotifyShow
+            | Self::ChatSay
+            | Self::NoteRemove
+            | Self::FilesRemoveCopy
+            | Self::FilesMoveBack => None,
+        }
+    }
+
     /// What this action declares about itself.
     pub fn spec(self) -> ActionSpec {
         match self {
@@ -1278,6 +1313,55 @@ mod tests {
 
     /// Regression: only inputs had labels, so what an action gives back was
     /// called by the name it is saved with: "the made from step 1".
+    #[test]
+    fn a_file_that_can_be_chosen_is_a_name_and_the_folder_beside_it() {
+        for action in BuiltinAction::ALL {
+            let Some((file, folder)) = action.file_and_folder() else {
+                continue;
+            };
+            let spec = action.spec();
+            assert_eq!(
+                spec.inputs[file].rule,
+                Some(TextRule::FileName),
+                "{action:?}"
+            );
+            assert!(spec.inputs[folder].place.is_some(), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn what_an_action_is_used_for_is_one_of_the_things_it_gives_back() {
+        for action in BuiltinAction::ALL {
+            let gives: Vec<String> = action.spec().output.into_keys().collect();
+            match action.main_output() {
+                Some(main) => {
+                    assert!(gives.iter().any(|field| field == main), "{action:?}");
+                    assert!(!action.is_a_mark(main), "{action:?}");
+                }
+                // One that only puts another back is no step, and what it
+                // says is used by nobody.
+                None => assert!(gives.is_empty() || action.pick().is_none(), "{action:?}"),
+            }
+        }
+        // Every mark is a file's, and nothing else is one.
+        let marks: Vec<(BuiltinAction, String)> = BuiltinAction::ALL
+            .into_iter()
+            .flat_map(|action| {
+                action
+                    .spec()
+                    .output
+                    .into_keys()
+                    .map(move |field| (action, field))
+            })
+            .filter(|(action, field)| action.is_a_mark(field))
+            .collect();
+        assert_eq!(
+            marks,
+            [BuiltinAction::FilesCopy, BuiltinAction::FilesMove]
+                .map(|action| (action, "fingerprint".to_owned()))
+        );
+    }
+
     #[test]
     fn everything_an_action_gives_back_has_a_name_that_reads_well() {
         let mut read = Vec::new();

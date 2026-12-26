@@ -1413,6 +1413,7 @@ impl WorkspaceState {
     pub fn interrupt_generation(&mut self) {
         self.is_reconnecting = false;
         self.tries_unanswered = 0;
+        self.note_a_stop();
         self.is_generating = false;
         self.queued_prompts.clear();
         self.queued_schedule_runs
@@ -1867,6 +1868,9 @@ impl WorkspaceState {
             // thread on every token made a long answer quadratic; the thread is
             // synced when the response starts, finishes, fails or is stopped.
             Event::AgentChunk { text, .. } => {
+                if self.stopped_replies.contains(&self.session_id) {
+                    return None;
+                }
                 // Words written before and after a step arrive as one stream, and would
                 // otherwise run together as "board.Let me check".
                 let joined = std::mem::take(&mut self.step_since_text)

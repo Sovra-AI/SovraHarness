@@ -180,6 +180,18 @@ impl RunSummary {
         .to_owned()
     }
 
+    /// Whether the run waits for a person: for the answer to a question, or
+    /// for what to do about a step that went wrong.
+    pub const fn needs_person(&self) -> bool {
+        match self {
+            Self::InProgress { status } => match status {
+                RunProgress::WaitingForAnswer | RunProgress::NeedsPerson => true,
+                RunProgress::Running | RunProgress::WaitingForTime | RunProgress::Stopping => false,
+            },
+            Self::NotStarted | Self::Ended { .. } | Self::Damaged => false,
+        }
+    }
+
     /// Whether the run says more of itself than [`Self::words`].
     pub const fn run_says_more(&self) -> bool {
         match self {

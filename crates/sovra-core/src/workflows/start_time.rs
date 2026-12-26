@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::definition::PLAIN;
 use super::shown::in_quotes;
-use crate::time_zone::{LocalTime, civil_from_days, days_from_civil};
+use crate::time_zone::{LocalTime, civil_from_days, days_from_civil, month_name};
 use crate::{ScheduleCadence, Weekday};
 
 /// The longest a start time may wait or leave between two starts: 366 days.
@@ -135,6 +135,19 @@ impl ClockTime {
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}",
             self.year, self.month, self.day, self.hour, self.minute
+        )
+    }
+
+    /// This moment as a person reads it: "8 December 2026 at 9:00". A box for a
+    /// time takes it back like this ([`typed_moment`](super::typed_moment)).
+    pub fn said(self) -> String {
+        format!(
+            "{} {} {:04} at {}:{:02}",
+            self.day,
+            month_name(i64::from(self.month)),
+            self.year,
+            self.hour,
+            self.minute
         )
     }
 
@@ -275,6 +288,28 @@ impl StartTime {
                 .local_time()
                 .is_none()
                 .then_some("that is not a date Sovra can use"),
+        }
+    }
+
+    /// How often this can start a workflow in one day, at the most. The day the
+    /// clock goes back is an hour longer, and is not counted here.
+    pub fn most_starts_in_a_day(self) -> u64 {
+        const DAY_MS: u64 = 86_400_000;
+        match self {
+            Self::Daily { .. }
+            | Self::Weekdays { .. }
+            | Self::Weekly { .. }
+            | Self::Once { .. }
+            | Self::OnceAt { .. } => 1,
+            Self::EveryHours { hours } => 24_u64.div_ceil(u64::from(hours).max(1)),
+            Self::EveryMinutes { minutes } => 1_440_u64.div_ceil(u64::from(minutes).max(1)),
+            Self::EveryFor {
+                every_ms,
+                window_ms,
+            } => {
+                let every_ms = every_ms.max(1);
+                DAY_MS.div_ceil(every_ms).min(window_ms / every_ms)
+            }
         }
     }
 

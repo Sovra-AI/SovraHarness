@@ -520,7 +520,12 @@ pub(super) fn one_step(action: &str) -> Definition {
         description: String::new(),
         when: When::ByHand,
         steps: vec![only_step(action)],
-        limits: Limits::starter(),
+        limits: Limits {
+            // An hour, so that waits are quick to add up past it, and so that
+            // the saved examples stay what they are.
+            run_time_ms: 3_600_000,
+            ..Limits::starter()
+        },
         editor: EditorOnly::default(),
     }
 }

@@ -700,7 +700,9 @@ impl WorkflowPane {
         match &look.next {
             FirstThing::CarryOn => Some(self.carry_on_button(cx)),
             FirstThing::Finish(finding) => {
-                let fix = Fix::all(finding, &view.definition).into_iter().next()?;
+                let fix = Fix::all(finding, &view.definition, self.clock())
+                    .into_iter()
+                    .next()?;
                 let words = fix.words(&view.definition);
                 let button = if finding.kind == FindingKind::Blank {
                     design::button("workflow-first", "Choose it now", cx)

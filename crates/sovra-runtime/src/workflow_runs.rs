@@ -1308,7 +1308,6 @@ impl Service {
                 return;
             }
         };
-        let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
 
         if let Some(run) = self.watched.run().cloned()
             && (asked(Shown::Run) || marked.everything || marked.runs.contains(&run))
@@ -1347,7 +1346,7 @@ impl Service {
             && let Some(store) = self.store.clone()
             && (asked(Shown::Runs) || marked.everything || marked.workflows.contains(&workflow))
         {
-            match listed(&self.parts, &driver, store.as_ref(), &workflow, &needs_you).await {
+            match listed(&self.parts, &driver, store.as_ref(), &workflow).await {
                 Ok(runs) => {
                     self.parts
                         .tell(WorkflowEvent::Runs {
@@ -1368,7 +1367,7 @@ impl Service {
 
         let followed = self.followed.among(&marked);
         if !followed.is_empty() {
-            let (news, unread) = self.followed.news(&driver, followed, &needs_you).await;
+            let (news, unread) = self.followed.news(&driver, followed).await;
             again.lines = unread;
             if let Some(news) = news {
                 self.parts.tell(news).await;
@@ -1578,12 +1577,11 @@ async fn listed(
     driver: &WorkflowDriver,
     store: &dyn WorkflowStore,
     workflow: &WorkflowId,
-    needs_you: &BTreeSet<&RunId>,
 ) -> Result<ListedRuns, DriverError> {
     let page = store.list_runs(workflow, MAX_RUNS_SHOWN, None).await?;
     let all = store.count_runs(workflow).await?;
     let older = all.saturating_sub(u64::try_from(page.len()).unwrap_or(u64::MAX));
-    let runs = rows(driver, page, needs_you).await;
+    let runs = rows(driver, page).await;
     Ok(ListedRuns {
         workflow: workflow.clone(),
         runs,
@@ -1638,15 +1636,13 @@ async fn runs_page(
         Some(last) => store.count_runs_after(&workflow, last).await?,
         None => 0,
     };
-    let open = driver.open_questions().await?;
-    let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
     let not_run = if after.is_none() {
         did_not_start(parts, driver, &workflow).await?
     } else {
         Vec::new()
     };
     Ok(RunsPage {
-        runs: rows(driver, page, &needs_you).await,
+        runs: rows(driver, page).await,
         workflow,
         next,
         older,
@@ -1671,10 +1667,8 @@ async fn more_runs(
         Ok(mut page) => {
             let last = page.len() <= MAX_RUNS_SHOWN;
             page.truncate(MAX_RUNS_SHOWN);
-            let open = driver.open_questions().await.unwrap_or_default();
-            let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
             WorkflowEvent::MoreRuns {
-                runs: rows(driver, page, &needs_you).await,
+                runs: rows(driver, page).await,
                 workflow,
                 after,
                 last,
@@ -1689,8 +1683,14 @@ async fn more_runs(
 }
 
 /// A run as a row, from what is kept beside it.
-fn row(listing: RunListing, needs_you: bool) -> RunRow {
+///
+/// Where it stands and whether it needs a person come from the same look, as
+/// they do in [`say_as_the_run`]. The open questions are read at another
+/// moment, and a run that asked in between would be waiting for an answer and
+/// need nobody.
+fn row(listing: RunListing) -> RunRow {
     RunRow {
+        needs_you: listing.summary.needs_person(),
         status: listing.summary.words(),
         started_by: listing.started_by,
         started_at: Some(listing.started_at),
@@ -1698,7 +1698,6 @@ fn row(listing: RunListing, needs_you: bool) -> RunRow {
         in_progress: listing.in_progress,
         trial: listing.trial,
         waiting_its_turn: false,
-        needs_you,
         run: listing.run,
     }
 }
@@ -1709,21 +1708,17 @@ fn say_as_the_run(row: &mut RunRow, run: &RunSnapshot) {
     row.status = run.status_words();
     row.waiting_its_turn = run.waiting_its_turn;
     row.in_progress = run.state.is_in_progress();
+    row.needs_you = !run.state.open_waits().is_empty();
     row.ended_at = run.state.ended_at();
 }
 
 /// Runs as rows. Only a run in progress is read: whether it waits its turn
 /// is known to the driver alone, and the driver's own sentence says more
 /// than the list keeps.
-async fn rows(
-    driver: &WorkflowDriver,
-    page: Vec<RunListing>,
-    needs_you: &BTreeSet<&RunId>,
-) -> Vec<RunRow> {
+async fn rows(driver: &WorkflowDriver, page: Vec<RunListing>) -> Vec<RunRow> {
     let mut rows = Vec::with_capacity(page.len());
     for listing in page {
-        let needs_you = needs_you.contains(&listing.run);
-        let mut row = row(listing, needs_you);
+        let mut row = row(listing);
         if row.in_progress
             && let Ok(snapshot) = driver.run(&row.run).await
         {
@@ -1780,8 +1775,7 @@ async fn latest(
     let mut to_read = Vec::new();
     for (workflow, listing) in newest {
         let says_more = listing.summary.run_says_more();
-        let needs_you = open.iter().any(|open| open.run == listing.run);
-        let mut last = row(listing, needs_you);
+        let mut last = row(listing);
         if last.in_progress {
             // The driver says it before the run does, and has told why.
             if let Some(reason) = set_aside.get(&last.run) {
@@ -1795,9 +1789,12 @@ async fn latest(
             }
         }
         let row = LatestRun {
-            last,
             going: going.get(&workflow).copied().unwrap_or(0),
-            needs_you: open.iter().any(|open| open.workflow == workflow),
+            // The newest run is asked itself, once it has been read.
+            needs_you: open
+                .iter()
+                .any(|open| open.workflow == workflow && open.run != last.run),
+            last,
             workflow: workflow.clone(),
         };
         rows.insert(workflow, row);
@@ -1825,6 +1822,9 @@ async fn latest(
         }
     }
     drop(reads);
+    for row in rows.values_mut() {
+        row.needs_you |= row.last.needs_you;
+    }
     Ok((rows, without_run))
 }
 

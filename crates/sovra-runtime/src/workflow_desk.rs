@@ -1284,6 +1284,7 @@ impl Worker {
                 can_redo: entry.history.can_redo(),
                 created_at: artifact.created_at,
                 updated_at: artifact.updated_at,
+                now: crate::now(),
             },
             &self.catalogue,
             &zone,

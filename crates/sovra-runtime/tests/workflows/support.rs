@@ -173,6 +173,9 @@ struct Faults {
     loses: Option<Lost>,
     /// The next start is written, and the store takes its time to say so.
     holds_a_start: bool,
+    /// The next look at the open questions is taken, and the store takes its
+    /// time to say what it saw.
+    holds_a_look: bool,
 }
 
 /// An entry somebody waits to hear of.
@@ -215,7 +218,13 @@ impl Disk {
         lock(&self.faults).holds_a_start = true;
     }
 
-    /// Whether an append or a start is held right now.
+    /// The open questions are read once more, and nobody hears which there
+    /// were before [`Self::let_go`].
+    pub(crate) fn hold_the_next_look_at_questions(&self) {
+        lock(&self.faults).holds_a_look = true;
+    }
+
+    /// Whether an append, a start or a look is held right now.
     pub(crate) fn is_holding(&self) -> bool {
         self.holding.load(Ordering::SeqCst)
     }
@@ -624,8 +633,7 @@ impl WorkflowStore for Store {
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
         self.life.alive().await;
-        let kept = lock(&self.disk.kept);
-        Ok(kept
+        let open = lock(&self.disk.kept)
             .runs
             .iter()
             .flat_map(|(run, kept)| {
@@ -635,7 +643,12 @@ impl WorkflowStore for Store {
                     wait: wait.clone(),
                 })
             })
-            .collect())
+            .collect();
+        let held = std::mem::take(&mut lock(&self.disk.faults).holds_a_look);
+        if held {
+            self.disk.hold().await;
+        }
+        Ok(open)
     }
 
     async fn due_timers(&self, now: Timestamp) -> Result<Vec<DueTimer>, WorkflowError> {

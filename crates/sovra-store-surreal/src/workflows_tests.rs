@@ -890,7 +890,7 @@ async fn the_index_holds_every_moment_the_run_must_be_looked_at() {
     };
 
     // Nothing has happened yet: only the run's own time limit.
-    let run_ends = Timestamp(1_000 + 3_600_000);
+    let run_ends = Timestamp(1_000 + 86_400_000);
     assert_eq!(driver.timers().await, [(TimerRef::RunTime, run_ends)]);
 
     // A question: its limit and the run's.

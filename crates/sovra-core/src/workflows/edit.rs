@@ -1442,6 +1442,25 @@ fn names_in(steps: &[Step]) -> BTreeMap<&StepId, usize> {
 // New things need names
 // ---------------------------------------------------------------------------
 
+/// `words` as a short name: small letters, digits and "_", at most
+/// [`MAX_STEP_NAME_CHARS`] of them, with `between` for whatever else stands
+/// between two of them. Empty when there is nothing in `words` to use.
+pub(super) fn short_name(words: &str, between: char) -> String {
+    let mut name = String::new();
+    for letter in words.chars() {
+        let letter = letter.to_ascii_lowercase();
+        if letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_' {
+            name.push(letter);
+        } else if !name.is_empty() && !name.ends_with(between) {
+            name.push(between);
+        }
+    }
+    // Every letter is one byte, so this never cuts one in two.
+    name.truncate(MAX_STEP_NAME_CHARS);
+    name.truncate(name.trim_end_matches(between).len());
+    name
+}
+
 impl Definition {
     /// An empty workflow to build on: started by hand, with the low limits a
     /// new workflow gets, and no steps yet. The checker says it is not ready,
@@ -1464,19 +1483,11 @@ impl Definition {
     /// that is taken. A name the editor still keeps a place, label or note
     /// for counts as taken, so a new step never picks up an old one's.
     pub fn new_step_id(&self, hint: &str) -> StepId {
-        let mut base = String::new();
-        for letter in hint.chars() {
-            let letter = letter.to_ascii_lowercase();
-            if letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_' {
-                base.push(letter);
-            } else if !base.is_empty() && !base.ends_with('-') {
-                base.push('-');
-            }
-        }
-        base.truncate(MAX_STEP_NAME_CHARS);
-        let base = match base.trim_end_matches('-') {
-            "" => "step",
-            trimmed => trimmed,
+        let base = short_name(hint, '-');
+        let base = if base.is_empty() {
+            "step"
+        } else {
+            base.as_str()
         };
         let steps = names_in(&self.steps);
         let editor = &self.editor;

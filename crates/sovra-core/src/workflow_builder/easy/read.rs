@@ -1467,14 +1467,6 @@ fn fixed(shape: &Shape, text: &str) -> Option<Value> {
 /// "is more than 10" and "contains milk" as the word for the question and
 /// what is looked for. `None` for anything else, and for its opposite.
 fn in_words(rest: &str) -> Option<(&'static str, Json)> {
-    // As a program would write it: ".includes('milk')".
-    let called = rest
-        .strip_prefix('.')
-        .and_then(|rest| rest.strip_suffix(')'))
-        .and_then(|rest| rest.split_once('('))
-        .filter(|(asks, _)| ["includes", "contains"].contains(asks))
-        .map(|(asks, value)| format!("{asks} {value}"));
-    let rest = called.as_deref().unwrap_or(rest);
     const SAID: [(&str, &str); 11] = [
         ("is more than ", "is_more_than"),
         ("is greater than ", "is_more_than"),
@@ -1488,6 +1480,14 @@ fn in_words(rest: &str) -> Option<(&'static str, Json)> {
         ("is empty", "is_empty"),
         ("is ", "equals"),
     ];
+    // As a program would write it: ".includes('milk')".
+    let called = rest
+        .strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|rest| rest.split_once('('))
+        .filter(|(asks, _)| ["includes", "contains"].contains(asks))
+        .map(|(asks, value)| format!("{asks} {value}"));
+    let rest = called.as_deref().unwrap_or(rest);
     let (said, word) = SAID.iter().find(|(said, _)| {
         rest.get(..said.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(said))
@@ -1497,7 +1497,7 @@ fn in_words(rest: &str) -> Option<(&'static str, Json)> {
     }
     let value = rest[said.len()..].trim().trim_matches(['"', '\'']);
     match *word {
-        "is_empty" => value.is_empty().then(|| ("is_empty", json!(true))),
+        "is_empty" => value.is_empty().then_some(("is_empty", json!(true))),
         word => (!value.is_empty()).then(|| (word, json!(value))),
     }
 }

@@ -73,7 +73,9 @@ mod actions;
 mod address;
 mod builtin;
 mod check;
+mod dates;
 mod definition;
+mod details;
 mod earlier;
 mod edit;
 mod effects;
@@ -90,6 +92,7 @@ mod summary;
 mod testing;
 mod timetable;
 mod trial_report;
+mod typed_time;
 mod view;
 
 // What a workflow's own words could do to what Sovra says of it.
@@ -109,6 +112,7 @@ pub use builtin::{
     builtin_actions, pickable_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
+pub use dates::date_findings;
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
     EditorOnly, FieldKind, FormField, IfStep, Input, Limits, MAX_ACTION_CALLS,
@@ -163,6 +167,7 @@ pub(crate) use trial_report::try_end;
 pub use trial_report::{
     EndedEarly, TrialNote, TrialNoteKind, TrialResult, TryEnd, WhyEarly, trial_notes, trial_result,
 };
+pub use typed_time::{MomentFault, typed_clock, typed_moment};
 pub use view::{
     MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView,
     StepState, StepView, WouldInput, WouldKind, WouldView, run_view,

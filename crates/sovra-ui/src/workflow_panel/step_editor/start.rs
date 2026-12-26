@@ -5,13 +5,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
-use sovra_core::Timestamp;
 use sovra_core::workflows::{
     Edit, Limits, Overlap, StartDay, StartTime, When, clock, time_on_the_clock,
 };
 
 use super::super::step_words::{SpanUnit, join_span, split_span};
-use super::edits::{instant_text, moment};
 use super::parts::{Option2, pick};
 use super::{FieldId, FieldNames, StepEditor};
 use crate::design;
@@ -249,10 +247,8 @@ impl StepEditor {
             (4, _) => StartTime::EveryMinutes { minutes: 30 },
             _ => {
                 // Tomorrow at nine, on the person's own clock.
-                let tomorrow = instant_text(&self.zone, Timestamp(self.now.0 + 86_400_000));
-                let day = tomorrow.split_once(' ').map_or("", |(day, _)| day);
                 StartTime::OnceAt {
-                    at: moment(&format!("{day} 09:00")).ok()?,
+                    at: self.moment("tomorrow 9:00").ok()?,
                 }
             }
         })
@@ -311,10 +307,9 @@ impl StepEditor {
                 &pick(|this, at, _, cx| {
                     if let Some(cadence) = this.start_form(at) {
                         let edits = this.set_when(When::AtATime { cadence });
-                        // The boxes under the choice are for another form now.
-                        this.fields.remove(&FieldId::Clock);
-                        this.fields.remove(&FieldId::Every);
-                        this.fields.remove(&FieldId::OnceAt);
+                        // The same box counts hours in one form and minutes in
+                        // another, and a number of one is none of the other.
+                        this.let_go(&this.subject_key(), &FieldId::Every);
                         this.send(&FieldId::StartKind, edits, cx);
                     }
                 }),
@@ -399,15 +394,7 @@ impl StepEditor {
                     ));
                 }
                 StartTime::OnceAt { at } => {
-                    start = start.child(self.text_field(
-                        &FieldId::OnceAt,
-                        "At",
-                        &format!("Write it like 2026-12-08 09:00. Times are in {zone}."),
-                        &super::edits::moment_text(at),
-                        "2026-12-08 09:00",
-                        window,
-                        cx,
-                    ));
+                    start = start.child(self.moment_field(&FieldId::OnceAt, "At", at, window, cx));
                 }
                 StartTime::EveryFor { .. } | StartTime::Once { .. } => {
                     start = start.child(Self::help(
