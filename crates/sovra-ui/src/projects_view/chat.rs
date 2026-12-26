@@ -136,7 +136,6 @@ impl Composer {
                 format!("{draft}\n{text}")
             };
             shell.fill_composer_draft(&message, window, cx);
-            shell.composer_input.read(cx).focus_handle(cx).focus(window, cx);
             self.input.update(cx, |input, cx| input.set_value("", window, cx));
             if review {
                 shell.project_draft_notice(
@@ -146,6 +145,7 @@ impl Composer {
                 shell.skill_menu.dismissed = true;
                 shell.submit_composer(window, cx);
             }
+            shell.return_to_message_box(window, cx);
         });
         cx.notify();
     }

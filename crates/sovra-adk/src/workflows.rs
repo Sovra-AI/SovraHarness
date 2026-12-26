@@ -232,6 +232,16 @@ fn failed(message: &str) -> Value {
     json!({ "result": "failed", "changed": false, "reason": message, "next": FAILED_NEXT })
 }
 
+/// Whether `answer` is one of these tools saying no, or that it could not. Only their own
+/// answers are read so: a connected service may mean something else by the same word.
+pub(crate) fn turned_down(tool: &str, answer: &Value) -> bool {
+    TOOL_NAMES.contains(&tool)
+        && answer
+            .get("result")
+            .and_then(Value::as_str)
+            .is_some_and(|result| matches!(result, "refused" | "failed"))
+}
+
 /// The workflow as it now is, under the result that led to it.
 fn with_reading(result: &str, mut told: Value, extra: Value) -> Value {
     told["result"] = json!(result);
@@ -605,8 +615,10 @@ impl Tool for WorkflowTool {
     }
 
     async fn execute(&self, _ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
-        // A refusal is an answer the model acts on, never a failed tool call:
-        // the person's step list would show a fault that never reached them.
+        // A refusal is an answer the model acts on, never a failed tool call, which
+        // could switch the tool off for the rest of the turn. The person's step list
+        // still says that the step did not work (`turned_down`): the model may claim
+        // that it did.
         Ok(match self.run(&args).await {
             Ok(told) => told,
             Err(refusal) => refused(&refusal),

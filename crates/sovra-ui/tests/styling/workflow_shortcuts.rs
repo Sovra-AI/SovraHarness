@@ -1000,6 +1000,90 @@ fn the_group_and_the_menu_fit_every_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The page says one number of skills, also with workflows on it.
+#[gpui_kit::test]
+fn skills_counts_the_workflows_in_both_places(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);
+    let counts = |cx: &mut TestAppContext| {
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let number = |text: String| -> Option<usize> {
+                text.split(|c: char| !c.is_ascii_digit())
+                    .find(|digits| !digits.is_empty())?
+                    .parse()
+                    .ok()
+            };
+            (
+                number(label(window, "skills-tip")).expect("the tip says how many"),
+                number(label(window, "skill-filter-all")).expect("so does All skills"),
+            )
+        })
+    };
+    show_skills(&desk, cx);
+    let (ready, all) = counts(cx);
+    assert_eq!(ready, all);
+    let two = [("wf-1", "Water the plants"), ("wf-2", "Morning summary")]
+        .map(|(id, title)| shortcut(&model(id, title), id));
+    tell(&desk.events, cx, two.to_vec());
+    assert_eq!(counts(cx), (ready + 2, all + 2));
+}
+
+/// Two workflows are told apart by their titles. So where a line of the menu has no room
+/// for both, the title is there in full and the shortcut goes below it.
+#[gpui_kit::test]
+fn a_line_of_the_menu_shows_the_title_before_the_shortcut(cx: &mut TestAppContext) {
+    for scale in [100, 200] {
+        let mut whole: Vec<gpui_kit::Size<gpui_kit::Pixels>> = Vec::new();
+        for (width, height) in [(2560., 1300.), (1280., 820.), (640., 420.)] {
+            let at = format!("{width}x{height} at {scale} %");
+            let desk = desk(cx, (width, height, scale), ThemeMode::Light);
+            let two =
+                [("wf-1", "Water the plants"), ("wf-2", "Water the garden")].map(|(id, title)| {
+                    shortcut(&model(id, title), &title.to_lowercase().replace(' ', "-"))
+                });
+            tell(&desk.events, cx, two.to_vec());
+            typed(&desk, cx, "/water");
+            desk.with(cx, |window, _| {
+                let menu = window.find("skill-command-menu").bounds();
+                let mut above = menu.top();
+                for index in [0usize, 1] {
+                    let line = window.find(("skill-command", index)).bounds();
+                    let title = window.find(("skill-command-title", index)).bounds();
+                    let name = window.find(("skill-command-name", index)).bounds();
+                    if whole.len() == index {
+                        // The widest window has room for all of it, on one line.
+                        whole.push(title.size);
+                        assert!((name.top() - title.top()).abs() < px(8.), "{at}");
+                    }
+                    let full = whole[index];
+                    let wraps = title.size.height > full.height * 1.5;
+                    assert!(
+                        wraps || title.size.width >= full.width - px(1.),
+                        "{index} at {at}: the title is cut, {title:?} of {full:?}"
+                    );
+                    assert!(
+                        name.top() >= title.bottom() - px(1.)
+                            || name.left() >= title.right() - px(1.),
+                        "{index} at {at}: {name:?} over {title:?}"
+                    );
+                    for part in [title, name] {
+                        assert!(
+                            part.left() >= line.left()
+                                && part.right() <= line.right()
+                                && part.top() >= line.top()
+                                && part.bottom() <= line.bottom(),
+                            "{index} at {at}: {part:?} in {line:?}"
+                        );
+                    }
+                    assert!(line.right() <= menu.right(), "{at}: {line:?} in {menu:?}");
+                    assert!(line.top() >= above, "{at}: a line over the one before");
+                    above = line.bottom();
+                }
+            });
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn the_card_is_worked_with_the_keyboard(cx: &mut TestAppContext) {
     let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);

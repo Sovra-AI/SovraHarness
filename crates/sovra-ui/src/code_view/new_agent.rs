@@ -2,6 +2,7 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
 use sovra_core::code::feature::Feature;
@@ -9,6 +10,8 @@ use sovra_core::code::start_check::{
     NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
 };
 use sovra_core::code::starting_point::StartingPoint;
+
+const PROMPT_LABEL: &str = "What the new session should do";
 
 impl CodeView {
     pub(crate) fn has_agent_draft(&self, cx: &App) -> bool {
@@ -64,11 +67,7 @@ impl CodeView {
         if !self.rail_fits() {
             self.rail_open = None;
         }
-        self.new_agent
-            .prompt
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.keyboard_to_prompt(window, cx);
         // Who is here and signed in may have changed since the page was last open.
         self.look_for_helpers(cx);
         cx.notify();
@@ -550,13 +549,34 @@ impl CodeView {
         }
         self.next_question();
         if self.new_agent.question.is_none() {
-            self.new_agent
-                .prompt
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.keyboard_to_prompt(window, cx);
         }
         cx.notify();
+    }
+
+    /// Gives the box the keyboard after a press somewhere else. Enter in it starts a
+    /// session, and a person may press Enter twice. So with a request in it the area around
+    /// it gets the keyboard then, as in the chat: `Shell::return_to_message_box`.
+    fn keyboard_to_prompt(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.new_agent.prompt.read(cx);
+        let field = prompt.focus_handle(cx);
+        let empty = prompt.value().trim().is_empty() && self.new_agent.give_back.is_none();
+        let was_there = field.is_focused(window);
+        field.focus(window, cx);
+        if empty || was_there {
+            return;
+        }
+        let area = self.new_agent.prompt_area.clone();
+        // The shell may be in the middle of the press itself, as with `/new-agent`.
+        let shell = self.shell.clone();
+        window.defer(cx, move |window, cx| {
+            let by_key = shell
+                .upgrade()
+                .is_some_and(|shell| shell.read(cx).keyboard.by_key());
+            if by_key {
+                area.focus(window, cx);
+            }
+        });
     }
 
     /// The agent opened: go to it, unless the person is already writing the next.
@@ -692,7 +712,7 @@ impl CodeView {
                             .child(hint),
                     )
             }))
-            .child(self.new_agent_box(cx))
+            .child(self.new_agent_box(window, cx))
             // While a question is open it says the reason itself.
             .children(
                 self.new_agent
@@ -782,21 +802,28 @@ impl CodeView {
                         .ghost()
                         .icon(IconName::FolderOpen)
                         .tooltip("Choose a folder on this computer")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if !view.new_agent.elsewhere {
-                                // The folder box stays behind the chooser, so a path
-                                // can be typed if nothing is picked there.
-                                view.new_agent.elsewhere = true;
-                                view.new_agent.reset_project_defaults();
-                                view.new_agent
-                                    .folder
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .focus(window, cx);
-                                cx.notify();
-                            }
-                            view.choose_folder(window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            |view, press: &ClickEvent, window, cx| {
+                                if !view.new_agent.elsewhere {
+                                    // The folder box stays behind the chooser, so a path
+                                    // can be typed if nothing is picked there.
+                                    view.new_agent.elsewhere = true;
+                                    view.new_agent.reset_project_defaults();
+                                    // With all there that a session needs, Enter in the folder
+                                    // box starts it. After a key the button keeps the keyboard.
+                                    let starts = view.missing(cx).is_none();
+                                    if !(starts && matches!(press, ClickEvent::Keyboard(_))) {
+                                        view.new_agent
+                                            .folder
+                                            .read(cx)
+                                            .focus_handle(cx)
+                                            .focus(window, cx);
+                                    }
+                                    cx.notify();
+                                }
+                                view.choose_folder(window, cx);
+                            },
+                        )),
                     )
                     .children(
                         (self.new_agent.elsewhere && self.new_agent.project.is_some()).then(|| {
@@ -984,11 +1011,16 @@ impl CodeView {
         field.into_any_element()
     }
 
-    fn new_agent_box(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn new_agent_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let area = &self.new_agent.prompt_area;
         div()
             .id("code-new-agent-prompt")
             .test_support()
+            .map(|this| {
+                let name = area.is_focused(window).then_some(PROMPT_LABEL);
+                crate::keyboard::around_box(this, area, name, &self.new_agent.prompt)
+            })
             .w_full()
             .min_w_0()
             .px(t.space.medium)
@@ -999,7 +1031,7 @@ impl CodeView {
             .border_color(t.chat.composer_border)
             .child(
                 Textarea::new(&self.new_agent.prompt)
-                    .aria_label("What the new session should do")
+                    .aria_label(PROMPT_LABEL)
                     .appearance(false)
                     .bordered(false)
                     .w_full(),
@@ -1200,6 +1232,9 @@ pub(super) struct NewAgent {
     waiting: std::collections::VecDeque<Asked>,
     /// Where the keyboard goes when a question opens.
     question_focus: gpui_kit::FocusHandle,
+    /// The area around the box, for when the box itself is no safe place for the
+    /// keyboard. It is no tab stop, and Tab goes on from it to the box.
+    prompt_area: gpui_kit::FocusHandle,
     /// Enter was pressed while Start was not available: say why.
     nudged: bool,
     /// Folders Sovra found it cannot copy; a new agent there is not given one.
@@ -1246,6 +1281,7 @@ impl NewAgent {
             question: None,
             waiting: std::collections::VecDeque::new(),
             question_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            prompt_area: cx.focus_handle(),
             nudged: false,
             refused: BTreeSet::new(),
             saved: None,

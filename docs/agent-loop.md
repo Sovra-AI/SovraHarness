@@ -109,6 +109,19 @@ meant for live, replaceable progress.
   through 6 steps with 2 helpers in 14s", or "Stopped after …" when the turn
   ended early. A snapshot keeps at most 60 steps and counts older ones, so
   long turns stay small in memory and in saved chats.
+- **What did not work is said.** A step whose tool reported an error is not
+  one of those worked through: "Worked through 5 steps in 14s · 1 didn’t
+  work", with a warning sign. The green check is only for work in which every
+  step worked, because it stands above the words of an AI that may claim more
+  than it did. In the list such a step has a mark of its own and says
+  "Didn't work". Older failed steps that are only counted stay counted as
+  failed.
+- **The record is always closed.** **Stop**, a failure, and opening Sovra again
+  after it was closed in the middle of a reply all end it. A step they end in the
+  middle of has no finish time and reads "Not finished", never "Didn't work":
+  nobody can tell whether it did its work. The chat is saved at each step, so
+  that the record says what was done. A snapshot that was on its way when the
+  person pressed **Stop** is not taken in.
 
 ## Teams: a kanban board, members side by side
 

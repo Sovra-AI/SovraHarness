@@ -136,6 +136,12 @@ pub struct WorkStep {
 }
 
 impl WorkStep {
+    /// Whether the turn ended in the middle of it. It may have done its work or not, and nobody
+    /// can say which.
+    pub fn was_cut_off(&self) -> bool {
+        self.state == StepState::Failed && self.finished_ms.is_none()
+    }
+
     /// How long the step took, once it finished.
     pub fn duration_ms(&self) -> Option<u64> {
         self.finished_ms
@@ -175,9 +181,20 @@ pub struct WorkActivity {
     /// Finished steps dropped from `steps` to keep the snapshot small.
     #[serde(default)]
     pub hidden_steps: u32,
+    /// Those of `hidden_steps` that did not work.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_failed: u32,
     /// Milliseconds from the start of the turn to the latest change.
     #[serde(default)]
     pub elapsed_ms: u64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a field to this by reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// A tool call the loop just made, as the adapter saw it.
@@ -287,13 +304,14 @@ impl WorkActivity {
     }
 
     /// Ends the log. Anything still running is settled: done when the turn
-    /// succeeded, failed when it stopped early.
+    /// succeeded, cut off when it stopped early.
     pub fn finish(&mut self, ok: bool, at_ms: u64) {
         self.elapsed_ms = self.elapsed_ms.max(at_ms);
         for step in &mut self.steps {
             if step.state == StepState::Running {
                 step.state = settled(ok);
-                step.finished_ms = Some(at_ms);
+                // Without an end it reads as cut off: see `WorkStep::was_cut_off`.
+                step.finished_ms = ok.then_some(at_ms);
             }
         }
         for lane in &mut self.helpers {
@@ -305,6 +323,11 @@ impl WorkActivity {
         self.finished = true;
         self.stopped = !ok;
         self.status = self.summary();
+    }
+
+    /// Ends a log whose turn is over and will send no more, at its latest change.
+    pub fn cut_off(&mut self) {
+        self.finish(false, self.elapsed_ms);
     }
 
     /// Steps running right now; more than one means work is happening in parallel.
@@ -320,15 +343,34 @@ impl WorkActivity {
             .saturating_add(u32::try_from(self.steps.len()).unwrap_or(u32::MAX))
     }
 
-    /// "Worked through 4 steps with 2 helpers in 12s" — the closed log's title.
+    /// The steps that did not work, including ones trimmed from the snapshot.
+    pub fn failed_steps(&self) -> u32 {
+        let failed = |step: &&WorkStep| step.state == StepState::Failed && !step.was_cut_off();
+        let shown = self.steps.iter().filter(failed).count();
+        self.hidden_failed
+            .saturating_add(u32::try_from(shown).unwrap_or(u32::MAX))
+    }
+
+    /// The steps the turn ended in the middle of.
+    pub fn cut_off_steps(&self) -> u32 {
+        let cut_off = self.steps.iter().filter(|step| step.was_cut_off()).count();
+        u32::try_from(cut_off).unwrap_or(u32::MAX)
+    }
+
+    /// "Worked through 4 steps with 2 helpers in 12s · 1 didn’t work" — the closed log's
+    /// title. A step that did not work, or was not finished, is never one of those worked
+    /// through.
     pub fn summary(&self) -> String {
-        let steps = self.total_steps();
-        let noun = if steps == 1 { "step" } else { "steps" };
-        let verb = if self.stopped {
-            "Stopped after"
-        } else {
-            "Worked through"
+        let (failed, cut_off) = (self.failed_steps(), self.cut_off_steps());
+        let tried = failed.saturating_add(cut_off);
+        let worked = self.total_steps().saturating_sub(tried);
+        let (verb, steps) = match (self.stopped, worked) {
+            (true, 0) if tried > 0 => ("Stopped after trying", tried),
+            (true, _) => ("Stopped after", worked),
+            (false, 0) if tried > 0 => ("Tried", tried),
+            (false, _) => ("Worked through", worked),
         };
+        let noun = if steps == 1 { "step" } else { "steps" };
         let mut text = format!("{verb} {steps} {noun}");
         match self.helpers.len() {
             0 => {}
@@ -340,6 +382,12 @@ impl WorkActivity {
         if self.elapsed_ms >= 1_000 {
             text.push_str(" in ");
             text.push_str(&format_duration(self.elapsed_ms));
+        }
+        if failed > 0 {
+            let _ = write!(text, " · {failed} didn’t work");
+        }
+        if cut_off > 0 {
+            let _ = write!(text, " · {cut_off} not finished");
         }
         text
     }
@@ -370,8 +418,11 @@ impl WorkActivity {
             else {
                 return;
             };
-            self.steps.remove(index);
+            let step = self.steps.remove(index);
             self.hidden_steps = self.hidden_steps.saturating_add(1);
+            if step.state == StepState::Failed {
+                self.hidden_failed = self.hidden_failed.saturating_add(1);
+            }
         }
     }
 
@@ -959,7 +1010,62 @@ mod tests {
         log.start(call("c1", "web_search", &args, 0));
         log.finish(false, 5_000);
         assert_eq!(log.steps[0].state, StepState::Failed);
-        assert_eq!(log.status, "Stopped after 1 step in 5.0s");
+        assert_eq!(
+            log.status,
+            "Stopped after trying 1 step in 5.0s · 1 not finished"
+        );
+    }
+
+    #[test]
+    fn a_step_that_did_not_work_is_not_one_worked_through() {
+        let ended = |steps: &[bool], ok: bool| {
+            let mut log = WorkActivity::default();
+            let args = json!({});
+            for (n, worked) in steps.iter().enumerate() {
+                let id = format!("c{n}");
+                log.start(call(&id, "web_search", &args, 0));
+                log.finish_step(&id, *worked, 1);
+            }
+            log.finish(ok, 3_000);
+            log.status
+        };
+        assert_eq!(ended(&[true, true], true), "Worked through 2 steps in 3.0s");
+        assert_eq!(
+            ended(&[true, false], true),
+            "Worked through 1 step in 3.0s · 1 didn’t work"
+        );
+        assert_eq!(
+            ended(&[false], true),
+            "Tried 1 step in 3.0s · 1 didn’t work"
+        );
+        assert_eq!(
+            ended(&[true, true, false, false], false),
+            "Stopped after 2 steps in 3.0s · 2 didn’t work"
+        );
+    }
+
+    #[test]
+    fn a_failed_step_too_old_to_be_kept_is_still_counted() {
+        let mut log = WorkActivity::default();
+        let args = json!({});
+        let many = MAX_SHOWN_STEPS + 2;
+        for n in 0..many {
+            let id = format!("c{n}");
+            log.start(call(&id, "web_search", &args, 0));
+            log.finish_step(&id, n != 0, 1);
+        }
+        log.finish(true, 0);
+        assert!(log.steps.iter().all(|step| step.state == StepState::Done));
+        let through = many - 1;
+        assert_eq!(
+            log.status,
+            format!("Worked through {through} steps · 1 didn’t work")
+        );
+        // Kept with the chat, and nowhere to be seen when there is nothing to count.
+        let saved = serde_json::to_string(&log).unwrap();
+        assert_eq!(serde_json::from_str::<WorkActivity>(&saved).unwrap(), log);
+        let clean = serde_json::to_value(WorkActivity::default()).unwrap();
+        assert!(clean.get("hidden_failed").is_none(), "{clean}");
     }
 
     #[test]

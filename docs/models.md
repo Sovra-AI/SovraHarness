@@ -233,9 +233,10 @@ API references, and version-specific ports and setup requirements.
 
 ### If your internet drops during a reply
 
-Chat shows **Sovra is thinking…** while waiting for the first result, even if
-Sovra needs several attempts. If the connection drops after work has appeared,
-you’ll see **Reconnecting…**. Leave the conversation running. You can switch
+Chat shows **Sovra is thinking…** while waiting for the first result. When two
+attempts have brought no answer, it says **No answer yet. Trying again…** and how
+long it has been. If the connection drops after work has appeared, you’ll see
+**Reconnecting…**. Leave the conversation running. You can switch
 chats or press **Stop** to cancel. A paired phone shows the conversation running
 on your computer. If you see “OpenRouter request failed before the server returned
 a response”, the computer lost contact with the AI service before receiving
@@ -254,6 +255,13 @@ computer reports no route to the service, cannot resolve its name, or loses
 the OpenRouter connection before the response headers arrive, Sovra tries
 for up to an hour with pauses of at most 30 seconds. Check the key or
 account if the service refuses access or reports insufficient credit.
+
+When Sovra gives up, or the reply breaks off, the chat says so in a paragraph of
+its own: the AI stopped before it was finished, or didn’t answer, and your message
+is kept. Try again, or choose another model. The words after **From the AI’s
+service** are the service’s own message, for whoever helps you. A refused key, a
+reply that needs more credit than you have and a lost OpenRouter connection are
+explained instead.
 
 The AI can be working before any words appear. Each attempt allows 30 seconds
 to connect and normally ten minutes between reads. For streaming OpenRouter
@@ -279,6 +287,18 @@ an existing credential. HTTP redirects are disabled to prevent credential
 forwarding. Environment keys `OPENROUTER_API_KEY` and `OLLAMA_API_KEY` apply only to
 their built-in connection identity, protocol and default URL. A saved key takes
 precedence; clearing it can reveal the environment fallback.
+
+### If Sovra is closed during a reply
+
+A reply does not go on while Sovra is closed, and Sovra does not ask again by
+itself when you open it. If the AI had begun, the chat says so: Sovra was closed
+before the reply was finished, or no answer was saved. A step that Sovra was closed
+in the middle of reads **Not finished**, and the list of steps is open. The step may
+have done its work or not. The AI gets the words of the chat with your next message,
+and not those steps. So read them first, then say what is left to do. The steps read
+the same when you press **Stop** in the middle of one. Sovra saves the chat at each
+step, so words written after the last one are not kept. Leaving a chat and coming
+back to it stops nothing.
 
 ## Ollama
 

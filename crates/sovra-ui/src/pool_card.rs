@@ -4,6 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, h_flex, progress::Progress, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -45,13 +46,15 @@ pub(crate) fn render(
                 .value(f32::from(percent)),
         );
     }
-    body.child(h_flex().w_full().min_w_0().flex_wrap().child(
-        design::primary_button(("pool-action", index), follow_up.clone(), cx).on_click(
-            cx.listener(move |shell, _, window, cx| {
-                shell.send_prompt_text(&follow_up, window, cx);
-            }),
+    body.child(
+        h_flex().w_full().min_w_0().flex_wrap().child(
+            design::primary_button(("pool-action", index), follow_up.clone(), cx)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.send_prompt_text(&follow_up, window, cx);
+                }))
+                .map(design::in_sight),
         ),
-    ))
+    )
 }
 
 fn header(index: usize, title: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {

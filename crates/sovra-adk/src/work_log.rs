@@ -110,7 +110,7 @@ impl StepTap {
                     id: scoped_id(scope, id.as_deref(), &function_response.name, index),
                     tool: function_response.name.clone(),
                     args: serde_json::Value::Null,
-                    done: Some(!is_error(&function_response.response)),
+                    done: Some(worked(&function_response.name, &function_response.response)),
                 }),
                 _ => {}
             }
@@ -127,8 +127,11 @@ fn scoped_id(scope: &str, id: Option<&str>, name: &str, index: usize) -> String 
     }
 }
 
-fn is_error(response: &serde_json::Value) -> bool {
-    response.get("error").is_some_and(|error| !error.is_null())
+/// Whether the call to `tool` did what it was for. Every tool can say that it did not with an
+/// `error`. The workflow tools also answer with a refusal, which the model acts on.
+fn worked(tool: &str, response: &serde_json::Value) -> bool {
+    let error = response.get("error").is_some_and(|error| !error.is_null());
+    !error && !crate::workflows::turned_down(tool, response)
 }
 
 #[async_trait::async_trait]
@@ -343,8 +346,11 @@ impl WorkTracker {
                     let id = id
                         .clone()
                         .unwrap_or_else(|| format!("{}#{index}", function_response.name));
-                    self.activity
-                        .finish_step(&id, !is_error(&function_response.response), at_ms);
+                    self.activity.finish_step(
+                        &id,
+                        worked(&function_response.name, &function_response.response),
+                        at_ms,
+                    );
                 }
                 _ => {}
             }
@@ -460,6 +466,42 @@ mod tests {
         let step = &tracker.activity.steps[0];
         assert_eq!(step.label, "Searching the web for “soup”");
         assert_eq!(step.state, StepState::Done);
+    }
+
+    /// Regression: under a green check and "Worked through 2 steps", the helper said "I built it
+    /// and turned it on" of a workflow whose change had been refused.
+    #[test]
+    fn a_refused_workflow_step_did_not_work_and_a_service_means_its_own_words() {
+        let state_after = |tool: &str, answer: serde_json::Value| {
+            let mut tracker = WorkTracker::new("work".into(), Instant::now(), Arc::default());
+            for part in [
+                call(tool, Some("c1"), json!({})),
+                response(tool, Some("c1"), answer),
+            ] {
+                tracker.observe(&event("OrchestratorAgent", vec![part], false));
+            }
+            tracker.activity.steps[0].state
+        };
+        for tool in crate::workflows::TOOL_NAMES {
+            for (result, state) in [
+                ("refused", StepState::Failed),
+                ("failed", StepState::Failed),
+                ("applied", StepState::Done),
+                ("waiting_for_person", StepState::Done),
+            ] {
+                assert_eq!(
+                    state_after(tool, json!({ "result": result })),
+                    state,
+                    "{tool}: {result}"
+                );
+            }
+        }
+        // A bank that lists a payment as refused has answered the question.
+        let service = "connected_bank_payment_status";
+        assert_eq!(
+            state_after(service, json!({"result": "refused"})),
+            StepState::Done
+        );
     }
 
     #[test]

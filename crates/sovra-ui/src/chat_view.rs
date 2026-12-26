@@ -98,6 +98,8 @@ enum Row {
 pub(crate) struct ChatPresentation {
     pub(crate) pi: crate::raspberry_pi_gpio_view::PiChatPresentation,
     pub(crate) list: ListState,
+    /// By the button that goes to the latest message.
+    covered: design::Covered,
     /// Keyed by position: a conversation only grows, and saved history can hold
     /// duplicate message ids from older builds.
     markdown: HashMap<usize, MarkdownMessage>,
@@ -123,7 +125,7 @@ pub(crate) struct ChatPresentation {
     /// timer. By conversation: a turn keeps running while another chat is open.
     pub(crate) turn_started: HashMap<String, Instant>,
     /// Last rendered (generating, reconnecting) pair for the live row's height.
-    last_status: (bool, bool),
+    last_status: (bool, bool, bool),
     pub(crate) composer_focused: bool,
     pub(crate) composer_options_open: bool,
     /// "Share with group" on messages.
@@ -305,6 +307,7 @@ impl ChatPresentation {
         list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh_transcript(cx)));
         Self {
             list,
+            covered: design::Covered::default(),
             markdown: HashMap::new(),
             rows: Vec::new(),
             thinking_open: HashMap::new(),
@@ -316,7 +319,7 @@ impl ChatPresentation {
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
-            last_status: (false, false),
+            last_status: (false, false, false),
             composer_focused: false,
             composer_options_open: false,
             share: crate::chat_share::ChatShare::default(),
@@ -391,7 +394,11 @@ impl ChatPresentation {
         } else {
             self.turn_started.remove(&state.session_id);
         }
-        let status = (state.is_generating, state.is_reconnecting);
+        let status = (
+            state.is_generating,
+            state.is_reconnecting,
+            state.is_trying_again(),
+        );
         let status_changed = status != self.last_status;
         if status_changed {
             self.last_status = status;
@@ -651,6 +658,7 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
                 .bottom(t.space.small)
                 .w_full()
                 .justify_center()
+                .child(chat.covered.probe(&chat.list))
                 .child(
                     design::button("chat-jump-latest", "Jump to latest", cx)
                         .icon(IconName::ChevronDown)
@@ -1056,7 +1064,13 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
     h_flex()
         .w_full()
         .justify_center()
+        .relative()
         .child(column(cx).pt(top).pb(bottom).child(row))
+        .child(design::row_follows_keyboard(
+            &chat.list,
+            index,
+            &chat.covered,
+        ))
 }
 
 fn render_user_message(
@@ -1115,7 +1129,8 @@ fn render_user_message(
                     if let Some(text) = message_words(&shell.state, &copy_id) {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
-                })),
+                }))
+                .map(design::in_sight),
         )
         .child(
             div()
@@ -1267,6 +1282,8 @@ fn waiting_pill(
 ) -> impl IntoElement + use<> {
     let label = if state.is_reconnecting {
         "Reconnecting…"
+    } else if state.is_trying_again() {
+        "No answer yet. Trying again…"
     } else {
         "Sovra is thinking…"
     };
@@ -1366,7 +1383,8 @@ fn render_thinking(
                         // The list is indexed by row, not by message.
                         shell.chat.remeasure_message(index);
                         shell.refresh_transcript(cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             ),
         );
     if open {
@@ -1456,7 +1474,7 @@ fn render_assistant_segment(
                 .mt(t.space.compact)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(format!("{} · {}", speaker.name, speaker.role)),
+                .child(signature(speaker)),
         );
     }
     if first {
@@ -1521,7 +1539,8 @@ fn render_assistant_segment(
                     shell.chat.work_open.insert(index, !raw_open);
                     shell.chat.remeasure_message(index);
                     shell.refresh_transcript(cx);
-                })),
+                }))
+                .map(design::in_sight),
             ),
         );
     }
@@ -1562,7 +1581,8 @@ fn render_assistant_segment(
                             .icon(IconName::Copy)
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("save-code", "Save", cx)
@@ -1576,7 +1596,8 @@ fn render_assistant_segment(
                                         sovra_core::artifacts::ArtifactCommand::Save(save.clone()),
                                     ),
                                 );
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
             });
         let body = div()
@@ -1723,6 +1744,7 @@ fn render_assistant_segment(
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 }
                             }))
+                            .map(design::in_sight)
                     }))
                     .children(answering.then(|| {
                         design::button(
@@ -1759,6 +1781,7 @@ fn render_assistant_segment(
                                 ),
                             );
                         }))
+                        .map(design::in_sight)
                     }))
                     .children(
                         answering
@@ -1791,6 +1814,7 @@ fn render_assistant_segment(
                                 };
                                 shell.record_decision(draft, window, cx);
                             }))
+                            .map(design::in_sight)
                     })),
             );
         }
@@ -1845,6 +1869,17 @@ pub(crate) fn message_words(state: &WorkspaceState, id: &str) -> Option<String> 
     } else {
         sovra_core::hide_memory_citation_tokens(&message.text).into_owned()
     })
+}
+
+/// Who wrote a reply, over it: the name and what the helper does. A workflow is named after
+/// what it does, and says it once.
+fn signature(speaker: &sovra_core::Speaker) -> String {
+    let (name, role) = (speaker.name.trim(), speaker.role.trim());
+    if role.is_empty() || role.eq_ignore_ascii_case(name) {
+        name.to_owned()
+    } else {
+        format!("{name} · {role}")
+    }
 }
 
 fn render_model_pill(
@@ -1910,6 +1945,22 @@ mod tests {
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
     use sovra_runtime::Client;
+
+    #[test]
+    fn a_writer_named_after_what_it_does_is_named_once() {
+        let signed = |name: &str, role: &str| {
+            signature(&sovra_core::Speaker {
+                member_id: String::new(),
+                name: name.into(),
+                icon: String::new(),
+                role: role.into(),
+            })
+        };
+        assert_eq!(signed("Priya", "Plans trips"), "Priya · Plans trips");
+        assert_eq!(signed("Workflow", "Workflow"), "Workflow");
+        assert_eq!(signed("Research", "research "), "Research");
+        assert_eq!(signed("Priya", ""), "Priya");
+    }
 
     #[gpui_kit::test]
     fn old_reviews_do_not_cover_the_next_report(cx: &mut TestAppContext) {
@@ -2529,6 +2580,8 @@ mod tests {
         };
         for (event, expected) in [
             (retry(), Some("Sovra is thinking…")),
+            (retry(), Some("No answer yet. Trying again…")),
+            (retry(), Some("No answer yet. Trying again…")),
             (step, None),
             (retry(), Some("Reconnecting…")),
             (answer, Some("Sovra is writing")),

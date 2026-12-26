@@ -643,6 +643,9 @@ div()
   has a line of its own, and what it cannot show it asks of the area around it.
 - A GPUI `List` follows the keyboard by itself. Where it lies in an area that scrolls, wrap it in
   `design::list_beside_others`, or it forgets what the controls beside it asked for.
+- Where something lies over the lower edge of a GPUI `List`, or the list keeps to its end, as in a
+  conversation, `design::row_follows_keyboard` is the last child of each row instead. What lies
+  over the list tells it with `Covered::probe` how much it takes away. **Jump to latest** does.
 - `design::in_sight` is for a button, and `design::group_in_sight` for whatever holds another kind
   of control. A text box needs neither: GPUI lets it ask by itself.
 - `design::label_in_sight` keeps the words over a field in sight with it, where both fit.
@@ -664,10 +667,19 @@ was. A view does two things for it:
   keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
   an identity of its own.
 
-A message box is no safe place either: Enter there sends. After a key it gets the keyboard only
-while Enter in it does nothing. `Shell::return_to_message_box` decides that for the chat. And
-Enter that put words into the box, such as a line of the menu under `/`, does not send them
-while it stays down: `Shell::enter_in_message_box`.
+A message box is no safe place either: Enter there sends. After a press of Enter or Space it
+gets the keyboard only while Enter in it does nothing. With words in it, the area around it gets
+the keyboard. Tab goes on to the box, and so does a letter: somebody who types on is heard.
+`keyboard::around_box` makes that area. `Shell::return_to_message_box` decides who gets it for the
+chat, and every place that goes to the box by itself uses it: a pane that closes, another page, a
+button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard/tests.rs`. The
+lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,
+such as a line of such a list, does not send them while it stays down:
+`Shell::enter_in_message_box`.
+The box of **New session** in Code starts a session on Enter. It follows the same rule:
+`CodeView::keyboard_to_prompt`. So do the forms of Code that save a checkpoint, or start or change a
+branch: `GitPanel::toggle`. They keep their words when they are put away. Any box that keeps words
+and does something with them on Enter needs this, and a place in that same file of tests.
 
 ### Verification
 

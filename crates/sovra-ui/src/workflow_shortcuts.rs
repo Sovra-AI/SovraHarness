@@ -10,10 +10,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::ChatMessage;
 use sovra_core::skills::{Offered, Standing, WorkflowSkill};
@@ -131,10 +131,7 @@ impl Shell {
         let text = input.value();
         let after = text.get(input.cursor()..).unwrap_or_default();
         self.rewrite_words(&format!("/{name}{after}"), window, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     /// Opens the workflow in its own place and presses **Run** there, for the person whose
@@ -204,15 +201,49 @@ pub(crate) fn menu_line(
     let name = workflow.name.clone();
     let title = in_quotes(&workflow.title);
     let label = format!("/{name}. {MARK} {title}. Runs when you send it");
+    let t = design::tokens(cx);
     design::button(("skill-command", index), "", cx)
         .ghost()
         .selected(selected)
         .w_full()
         .justify_start()
         .icon(IconName::Workflow)
-        .child(mark(cx))
-        .child(div().min_w_0().truncate().child(title))
-        .child(div().min_w_0().truncate().child(format!("/{name}")))
+        // The title tells two workflows apart, so it has the room first. What stands after
+        // it goes below it where both do not fit.
+        .h_auto()
+        .py(t.space.hair)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(t.space.small)
+                .child(
+                    div()
+                        .id(("skill-command-title", index))
+                        .test_support()
+                        .min_w_0()
+                        .max_w_full()
+                        .whitespace_normal()
+                        .line_clamp(3)
+                        .child(title),
+                )
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .max_w_full()
+                        .gap(t.space.small)
+                        .child(mark(cx))
+                        .child(
+                            div()
+                                .id(("skill-command-name", index))
+                                .test_support()
+                                .min_w_0()
+                                .truncate()
+                                .child(format!("/{name}")),
+                        ),
+                ),
+        )
         .accessibility_label(label.clone())
         .tooltip(label)
         .on_click(cx.listener(move |shell, _, window, cx| {
@@ -281,6 +312,7 @@ pub(crate) fn line_about_a_run(
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.open_run(workflow.clone(), run.clone(), false, cx);
                         }))
+                        .map(design::in_sight)
                 })),
         )
         .into_any_element()

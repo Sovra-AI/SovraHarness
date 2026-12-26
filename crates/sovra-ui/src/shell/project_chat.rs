@@ -71,10 +71,7 @@ impl Shell {
                 // The request has been taken. What waits now is only its beginning.
                 let free = crate::remote_control_view::is_remote_input(cx);
                 self.phone_words.put(&self.state.session_id, prefix, free);
-                self.composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                self.return_to_message_box(window, cx);
             }
             Action::StopRecording => {
                 if !crate::remote_control_view::is_remote_input(cx)

@@ -31,8 +31,8 @@ pub use responsive::{
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
 pub use sight::{
-    Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
-    mark_in_sight, scroll_by, scroll_by_key, sight_probe,
+    Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
+    mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,
 };
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{

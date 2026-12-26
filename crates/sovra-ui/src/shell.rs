@@ -447,11 +447,7 @@ impl Shell {
             window,
             |shell, _, _: &crate::models_view::GoToChat, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let pi_navigation = cx.subscribe_in(
@@ -483,11 +479,7 @@ impl Shell {
                 }));
                 shell.persist_active_thread(cx);
                 shell.refresh(cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let open_groups = cx.subscribe(
@@ -1029,15 +1021,21 @@ impl Shell {
                         }
                         if matches!(
                             event,
-                            sovra_core::Event::AgentCompleted { .. }
+                            sovra_core::Event::AgentResponseStarted { .. }
+                                | sovra_core::Event::AgentCompleted { .. }
                                 | sovra_core::Event::AgentError { .. }
                                 | sovra_core::Event::AgUiSurface { .. }
                                 | sovra_core::Event::ChatTitleGenerated { .. }
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
+                                // Each step, too: it is what a person goes by when Sovra is
+                                // closed before the reply is finished.
                                 | sovra_core::Event::AgUi {
-                                    event: sovra_core::AgUiEvent::TextMessageEnd { .. }
+                                    event: sovra_core::AgUiEvent::ActivitySnapshot {
+                                        activity: sovra_core::LiveActivity::Work(_),
+                                        ..
+                                    } | sovra_core::AgUiEvent::TextMessageEnd { .. }
                                         | sovra_core::AgUiEvent::RunFinished { .. }
                                         | sovra_core::AgUiEvent::RunError { .. },
                                     ..
@@ -2250,10 +2248,7 @@ impl Shell {
             self.state
                 .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -3334,10 +3329,7 @@ impl Shell {
             let draft = format!("{}{}", command, typed.trim_start());
             self.offer_words(&draft, window, cx);
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
@@ -3392,10 +3384,7 @@ impl Shell {
         // The chat screen is selected before focus, so the message box exists
         // to receive the next keystroke from any page or field.
         self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -3446,7 +3435,12 @@ impl Shell {
             cx,
         );
         self.keep_text_draft(&previous, cx);
-        let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        // The empty chat may be the one that is open already. Its message is in the box.
+        let draft = if thread.id == previous {
+            self.draft_in_the_box(cx)
+        } else {
+            self.text_drafts.remove(&thread.id).unwrap_or_default()
+        };
         let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
@@ -3457,10 +3451,7 @@ impl Shell {
             self.phone_words.put(&thread.id, &draft, free);
         }
         self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -4216,10 +4207,7 @@ impl Shell {
                 sovra_core::models::ModelCommand::SetOnboardingCompleted { completed: true },
             ));
             self.select_tab(NavTab::Chat, cx);
-            self.composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.return_to_message_box(window, cx);
         }
     }
 

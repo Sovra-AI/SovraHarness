@@ -6,16 +6,18 @@
 //! ([`Window::request_autoscroll`]), and what scrolls around it answers
 //! ([`Window::take_autoscroll`]). Its text boxes ask and its `List` answers.
 //! Here are the two halves it leaves to the app: [`in_sight`] and
-//! [`group_in_sight`] ask, [`follows_keyboard`] answers.
+//! [`group_in_sight`] ask, [`follows_keyboard`] and [`row_follows_keyboard`] answer.
 
+use std::cell::Cell;
 use std::mem;
 use std::panic::Location;
+use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, Entity, FocusHandle, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, Pixels, ScrollHandle,
-    StatefulInteractiveElement, Styled as _, Window, canvas, point, px,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ListOffset, ListState, Pixels,
+    ScrollHandle, StatefulInteractiveElement, Styled as _, Window, canvas, point, px,
 };
 
 use super::tokens;
@@ -139,6 +141,97 @@ pub fn list_beside_others<E: IntoElement>(list: E) -> impl IntoElement + use<E> 
         scroll: None,
         area: list.into_any_element(),
     }
+}
+
+/// How much of a GPUI `List` something that lies over its lower edge takes away, such as
+/// the button that goes to the latest message.
+#[derive(Debug, Clone, Default)]
+pub struct Covered(Rc<Cell<Pixels>>);
+
+impl Covered {
+    /// Notes where what lies over the `list` begins. Place it as a child of that, which is
+    /// `relative()` or `absolute()`.
+    pub fn probe(&self, list: &ListState) -> impl IntoElement + use<> {
+        let (covered, list) = (self.clone(), list.clone());
+        sight_probe(move |sight, _, _| {
+            let below = list.viewport_bounds().bottom() - sight.drawn.top();
+            covered.0.set(below.max(Pixels::ZERO));
+        })
+    }
+}
+
+/// Lets a GPUI `List` follow the keyboard to what is in its row `index`. Place it as the last
+/// child of each row, which is `relative()`.
+///
+/// The list has a way of its own, which knows nothing of what lies over it, and goes back to
+/// its end at once while it keeps to that. This one keeps clear of what has `covered` it, as
+/// long as what has the keyboard fits beside that.
+pub fn row_follows_keyboard(
+    list: &ListState,
+    index: usize,
+    covered: &Covered,
+) -> impl IntoElement + use<> {
+    let (list, covered) = (list.clone(), covered.clone());
+    canvas(
+        move |row, window, cx| {
+            let Some(asked) = window.take_autoscroll() else {
+                return;
+            };
+            // As in every other area: a click moves nothing.
+            if !window.last_input_was_keyboard() {
+                return;
+            }
+            let from_top = asked.top() - row.top();
+            // The list is in the middle of its own layout.
+            window.defer(cx, move |window, _| {
+                if show_in_row(&list, index, from_top, asked, covered.0.get()) {
+                    window.refresh();
+                }
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Scrolls the `list` by as little as shows `asked`, which begins `from_top` below the top of
+/// row `index`. Says whether it had to.
+fn show_in_row(
+    list: &ListState,
+    index: usize,
+    from_top: Pixels,
+    asked: Bounds<Pixels>,
+    covered: Pixels,
+) -> bool {
+    let mut open = list.viewport_bounds();
+    let tall = asked.size.height;
+    // Nothing lies over a list that keeps to its end.
+    if !list.is_following_tail() && tall + covered <= open.size.height {
+        open.size.height -= covered;
+    }
+    // A row far away is drawn as well while it has the keyboard, but not where it belongs.
+    // The list knows no place for it, and what is asked for goes to the top.
+    let lower = match list.bounds_for_item(index) {
+        Some(row) => {
+            let drawn = Bounds::new(point(asked.left(), row.top() + from_top), asked.size);
+            let sight = Sight { drawn, open };
+            let moved = sight.into_view();
+            if moved == Pixels::ZERO {
+                return false;
+            }
+            drawn.top() + moved - open.top()
+        }
+        None => Pixels::ZERO,
+    };
+    list.scroll_to(ListOffset {
+        item_ix: index,
+        offset_in_item: from_top.max(Pixels::ZERO),
+    });
+    list.scroll_by(from_top.min(Pixels::ZERO) - lower);
+    true
 }
 
 /// See [`follows_keyboard`] and [`list_beside_others`]. It is laid out as what

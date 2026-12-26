@@ -894,3 +894,110 @@ fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut T
         })
     );
 }
+
+fn started(desk: &Desk) -> Vec<String> {
+    desk.drain()
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Code(CodeCommand::StartAgent(start)) => Some(start.prompt),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Enter in the box of New agent starts a session. So words that a press put there, or
+/// that were left there, are not started by the same Enter held a little long.
+#[gpui_kit::test]
+fn enter_pressed_twice_starts_no_session_that_nobody_read(cx: &mut TestAppContext) {
+    for at in SIZES {
+        // The shortcut, sent from the chat.
+        let desk = desk(cx, at);
+        desk.draw(cx, |window, cx| {
+            window.click("nav-chat", cx);
+            window.render_frame(cx);
+            window.click("chat-composer-input", cx);
+            window.input("/new-agent Add a photo page", cx);
+        });
+        enter_twice(&desk, cx);
+        assert_eq!(started(&desk), Vec::<String>::new(), "at {at:?}");
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-prompt", cx);
+            assert_eq!(
+                label(window, "code-new-agent-prompt"),
+                "What the new session should do",
+                "a screen reader hears where it is at {at:?}"
+            );
+            // The next Tab goes into the box, and there Enter starts it.
+            window.press("tab", cx);
+        });
+        desk.draw(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(started(&desk), ["Add a photo page"], "at {at:?}");
+
+        // The button, with a request still waiting in the box.
+        open_new_agent(&desk, cx);
+        desk.draw(cx, |window, cx| {
+            window.input("Mend the menu", cx);
+            show_all(window, cx);
+        });
+        tab_to(&desk, "code-agents-new", cx);
+        enter_twice(&desk, cx);
+        assert_eq!(started(&desk), Vec::<String>::new(), "at {at:?}");
+        // Somebody who types on is in the box.
+        desk.draw(cx, |window, cx| window.input(", please", cx));
+        desk.draw(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(started(&desk), ["Mend the menu, please"], "at {at:?}");
+    }
+}
+
+/// The folder's box starts a session as well, and it keeps the folder of before.
+#[gpui_kit::test]
+fn enter_pressed_twice_on_another_folder_starts_nothing(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        open_new_agent(&desk, cx);
+        desk.draw(cx, |window, cx| {
+            window.input("Mend the menu", cx);
+            shown(window, "code-new-agent-folder", cx);
+            window.click("code-new-agent-folder", cx);
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec!["/projects/new".into()]));
+        settle(cx);
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-known", cx);
+            window.click("code-new-agent-known", cx);
+        });
+        tab_to(&desk, "code-new-agent-folder", cx);
+        enter_twice(&desk, cx);
+        assert_eq!(started(&desk), Vec::<String>::new(), "at {at:?}");
+    }
+}
+
+/// **Wait** gives the words back. A second Enter must not ask the same again.
+#[gpui_kit::test]
+fn enter_pressed_twice_on_an_answer_starts_nothing(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        start_beside_a_working_agent(&desk, cx);
+        desk.drain();
+        desk.deliver(
+            CodeEvent::CopyNotPossible {
+                start: start(true, StartingPoint::Ask),
+                reason: "This folder is too large to copy.".into(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question", cx);
+        });
+        tab_to(&desk, "code-new-agent-answer-wait", cx);
+        enter_twice(&desk, cx);
+        assert_eq!(started(&desk), Vec::<String>::new(), "at {at:?}");
+        desk.draw(cx, |window, _| {
+            assert!(
+                window.try_find("code-new-agent-question").is_none(),
+                "the question came again at {at:?}"
+            );
+        });
+    }
+}

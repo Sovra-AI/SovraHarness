@@ -6,9 +6,17 @@
 //! presses Enter twice would set that one off as well. The next Tab goes on from
 //! the place where the button was.
 
-use gpui_kit::{App, Context, FocusHandle, KeystrokeEvent, Subscription, Window};
+use gpui_kit::base::input::{InputBaseState, InputModeKind};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, KeystrokeEvent, MouseButton,
+    Role, StatefulInteractiveElement, Subscription, Window,
+};
 
 use crate::shell::Shell;
+
+#[cfg(test)]
+mod tests;
 
 /// Held by the shell for the window it is in.
 pub(crate) struct KeyboardPlace {
@@ -17,8 +25,9 @@ pub(crate) struct KeyboardPlace {
     order: Vec<FocusHandle>,
     /// Set while the keyboard waits in an area for the next Tab.
     waits: Option<Waits>,
-    /// Whether the last thing the person pressed was a key and not the mouse. GPUI
-    /// counts a mouse that only moved as well, and a hand often lies on it.
+    /// Whether the last thing the person pressed was a key that presses a button, and not
+    /// the mouse, Escape or a shortcut. GPUI counts a mouse that only moved as well, and a
+    /// hand often lies on it.
     by_key: bool,
     enter: Enter,
     _listeners: [Subscription; 3],
@@ -79,7 +88,7 @@ impl KeyboardPlace {
         self.by_key = false;
     }
 
-    /// Whether what happens now comes from a key. The person may press it twice.
+    /// Whether what happens now comes from Enter or Space. The person may press it twice.
     pub(crate) fn by_key(&self) -> bool {
         self.by_key
     }
@@ -103,7 +112,7 @@ impl KeyboardPlace {
     }
 
     fn before_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-        self.by_key = true;
+        self.by_key = matches!(event.keystroke.key.as_str(), "enter" | "space");
         if event.keystroke.key != "enter" {
             self.enter = Enter::Up;
         } else if self.enter == Enter::Up {
@@ -181,6 +190,56 @@ impl Waits {
             cx.stop_propagation();
         }
     }
+}
+
+/// Makes `area` the place for the keyboard when `input`, the box in it, is no safe one: it has
+/// words, and Enter does something with them. `place` is no tab stop, and Tab goes on from it to
+/// the box. So does a press beside the words, and a letter: a person who types on is heard.
+///
+/// `name` is what a screen reader says. Give it only while the area has the keyboard: the box has
+/// a name already, and a phone reads every name on the page.
+pub(crate) fn around_box<A, M>(
+    area: A,
+    place: &FocusHandle,
+    name: Option<&'static str>,
+    input: &Entity<InputBaseState<M>>,
+) -> A
+where
+    A: StatefulInteractiveElement + FluentBuilder,
+    M: InputModeKind,
+{
+    let (place, pressed, typed) = (place.clone(), input.clone(), input.clone());
+    area.track_focus(&place)
+        .when_some(name, |area, name| area.role(Role::Group).aria_label(name))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            pressed.read(cx).focus_handle(cx).focus(window, cx);
+            window.prevent_default();
+        })
+        .on_key_down(move |key, window, cx| {
+            if place.is_focused(window)
+                && let Some(letter) = letter(key)
+            {
+                typed.update(cx, |input, cx| {
+                    input.focus_handle(cx).focus(window, cx);
+                    input.insert(letter.to_owned(), window, cx);
+                });
+                cx.stop_propagation();
+            }
+        })
+}
+
+/// What a key writes, for the area around a box. Enter and Space press things and may come
+/// twice, so there they write nothing.
+fn letter(key: &KeyDownEvent) -> Option<&str> {
+    let pressed = &key.keystroke;
+    let held = &pressed.modifiers;
+    if held.control || held.platform || held.function || pressed.key == "space" {
+        return None;
+    }
+    pressed
+        .key_char
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
 /// Everything the Tab key goes through in the window now. GPUI has a way to go

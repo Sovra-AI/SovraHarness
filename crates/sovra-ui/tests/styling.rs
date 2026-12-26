@@ -12,6 +12,8 @@ mod artifact_source;
 mod chat_ai_on_models;
 #[path = "styling/chat_ai_phone.rs"]
 mod chat_ai_phone;
+#[path = "styling/chat_keyboard.rs"]
+mod chat_keyboard;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
 #[path = "styling/code_console.rs"]

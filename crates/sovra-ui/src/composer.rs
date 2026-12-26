@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnimationExt as _, AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -333,20 +333,14 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     v_flex()
                         .id("chat-composer-input")
                         .test_support()
-                        .track_focus(&shell.composer_area)
-                        // Only then does it need a name. A phone reads every name on the
-                        // page, and the box has one already.
-                        .when(shell.before_message_box, |area| {
-                            area.role(Role::Group).aria_label("Your message")
+                        .map(|area| {
+                            crate::keyboard::around_box(
+                                area,
+                                &shell.composer_area,
+                                shell.before_message_box.then_some("Your message"),
+                                composer_input,
+                            )
                         })
-                        // A press beside the words is a press on the box.
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|shell, _, window, cx| {
-                                shell.focus_message_box(window, cx);
-                                window.prevent_default();
-                            }),
-                        )
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
@@ -439,11 +433,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|shell, _, window, cx| {
-                                        shell
-                                            .composer_input
-                                            .read(cx)
-                                            .focus_handle(cx)
-                                            .focus(window, cx);
+                                        shell.focus_message_box(window, cx);
                                     }),
                                 )
                                 .child(placeholder)
@@ -466,6 +456,14 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
 }
 
 impl Shell {
+    /// Opens the list of models over the chat.
+    pub(crate) fn choose_chat_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat_model_picker = Some(ChatModelPicker::new(window, cx));
+        cx.notify();
+    }
+
+    /// For a press on the box itself, or beside its words. Everything else goes through
+    /// [`Self::return_to_message_box`].
     pub(crate) fn focus_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer_input
             .read(cx)
@@ -476,7 +474,7 @@ impl Shell {
     /// Whether Enter in the message box does something now: words or files are sent,
     /// and an open help card starts what it is about.
     fn enter_acts_in_message_box(&self, cx: &App) -> bool {
-        !self.composer_input.read(cx).value().trim().is_empty()
+        !self.draft_in_the_box(cx).trim().is_empty()
             || self.skill_menu.help.is_some()
             || self
                 .state
@@ -485,11 +483,17 @@ impl Shell {
                 .is_some_and(|draft| !draft.files.is_empty())
     }
 
-    /// Gives the chat the keyboard back after something else had it. A person who put
-    /// that away with Enter may press Enter twice, and must not send a message they
-    /// are still writing. So the area around the box gets it then.
+    /// Gives the chat the keyboard after something else had it: a pane, another page, a
+    /// button beside the box. A person who pressed that with Enter may press Enter twice,
+    /// and must not send a message they are still writing. So the area around the box gets
+    /// it then. A box that has it already keeps it: what was typed there is answered there.
     pub(crate) fn return_to_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.keyboard.by_key() && self.enter_acts_in_message_box(cx) {
+        let there = self
+            .composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        if !there && self.keyboard.by_key() && self.enter_acts_in_message_box(cx) {
             self.composer_area.focus(window, cx);
         } else {
             self.focus_message_box(window, cx);
@@ -531,10 +535,7 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
                 .min_h(t.layout.compact_control_height)
                 .px(t.space.small)
         })
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.chat_model_picker = Some(ChatModelPicker::new(window, cx));
-            cx.notify();
-        }))
+        .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_model(window, cx)))
 }
 
 /// Own the search only while choosing. The draft and the transcript stay in
@@ -570,11 +571,7 @@ impl ChatModelPicker {
 
     fn close(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
         shell.chat_model_picker = None;
-        shell
-            .composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        shell.return_to_message_box(window, cx);
         cx.notify();
     }
 
@@ -700,14 +697,12 @@ impl ChatModelPicker {
             .mx_auto()
             .p(t.space.small)
             .gap(t.space.small)
-            .capture_key_down(
-                cx.listener(|shell, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        Self::close(shell, window, cx);
-                    }
-                }),
-            )
+            .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    Self::close(shell, window, cx);
+                }
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -970,11 +965,7 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                             if shell.composer_input.read(cx).value().is_empty() {
                                 shell.offer_words("@", window, cx);
                             }
-                            shell
-                                .composer_input
-                                .read(cx)
-                                .focus_handle(cx)
-                                .focus(window, cx);
+                            shell.return_to_message_box(window, cx);
                         })),
                 )
             },

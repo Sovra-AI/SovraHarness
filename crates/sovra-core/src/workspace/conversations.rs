@@ -12,6 +12,7 @@ pub(super) struct ConversationRun {
     queued: Vec<String>,
     generating: bool,
     reconnecting: bool,
+    tries_unanswered: u32,
     room: crate::teams::TeamRoom,
     speakers: BTreeMap<String, Speaker>,
     awaiting_setup: Option<(String, String)>,
@@ -23,6 +24,7 @@ impl ConversationRun {
         std::mem::swap(&mut self.queued, &mut workspace.queued_prompts);
         std::mem::swap(&mut self.generating, &mut workspace.is_generating);
         std::mem::swap(&mut self.reconnecting, &mut workspace.is_reconnecting);
+        std::mem::swap(&mut self.tries_unanswered, &mut workspace.tries_unanswered);
         std::mem::swap(&mut self.room, &mut workspace.room);
         std::mem::swap(&mut self.speakers, &mut workspace.team_subagents);
         std::mem::swap(
