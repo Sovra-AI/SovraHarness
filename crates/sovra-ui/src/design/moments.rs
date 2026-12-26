@@ -38,22 +38,34 @@ pub(super) fn step(view: EntityId, period: Duration, steps: u32, cx: &mut App) -
     if cx.reduce_motion() || period.is_zero() || steps == 0 {
         return 0;
     }
-    let step = redraw_at_next(view, period / steps, cx);
+    redraw_at_next(view, period / steps, cx);
+    showing(period, steps, cx)
+}
+
+/// Which step of `period`, cut at `steps`, is showing now, without asking to be
+/// redrawn. For something that rests: ask for the moment it really changes.
+pub(super) fn showing(period: Duration, steps: u32, cx: &mut App) -> u32 {
+    let step = gone(cx) / (period / steps).as_nanos().max(1);
     u32::try_from(step % u128::from(steps)).unwrap_or(0)
 }
 
+/// Nanoseconds since the clock started.
+fn gone(cx: &mut App) -> u128 {
+    let now = cx.background_executor().now();
+    now.duration_since(moments(cx).start).as_nanos()
+}
+
 /// Redraws `view` when the next of the moments `apart` comes, together with whatever
-/// else moves then. Returns how many of them have gone by.
-pub(super) fn redraw_at_next(view: EntityId, apart: Duration, cx: &mut App) -> u128 {
+/// else moves then.
+pub(super) fn redraw_at_next(view: EntityId, apart: Duration, cx: &mut App) {
     let now = cx.background_executor().now();
     let apart = apart.as_nanos().max(1);
-    let gone = now.duration_since(moments(cx).start).as_nanos();
+    let gone = gone(cx);
     let next = u64::try_from(apart - gone % apart).unwrap_or(u64::MAX);
     let at = now + Duration::from_nanos(next);
     let due = moments(cx).due.entry(view).or_insert(at);
     *due = at.min(*due);
     wait(cx);
-    gone / apart
 }
 
 /// Waits for the earliest moment, unless that is being waited for already.

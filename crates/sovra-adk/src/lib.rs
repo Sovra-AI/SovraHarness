@@ -386,7 +386,9 @@ impl AdkHarness {
         }
         let caller: Arc<dyn sovra_core::mcp::RemoteToolCaller> = caller;
         let mut tools = self.base_tools.clone();
-        tools.retain(|tool| !tool.name().starts_with("connected_"));
+        tools.retain(|tool| {
+            !tool.name().starts_with("connected_") && tool.name() != remote_tools::READ_MORE
+        });
         tools.extend(remote_tools::tools(offers, &caller));
         let mut harness = self.rebuild(self.base_instruction.clone(), tools)?;
         harness.tool_titles = Arc::new(
@@ -398,6 +400,10 @@ impl AdkHarness {
                         offer.tool.title.clone(),
                     )
                 })
+                .chain([(
+                    remote_tools::READ_MORE.to_owned(),
+                    "Read more of the answer".to_owned(),
+                )])
                 .collect(),
         );
         Ok(harness)

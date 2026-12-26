@@ -7,6 +7,7 @@
   being read or a model being trained redrew the whole window several times a second,
   whichever page was open.
 - **The start page rests.** The typed **/help** hint redrew the window ten times a
-  second. It now does so only when its next letter is due.
+  second. It now does so only when its next letter is due, and stands still while
+  another program is in front.
 - **Scrolling a long chat is lighter.** Answers that did not change are no longer
   searched again on every step.

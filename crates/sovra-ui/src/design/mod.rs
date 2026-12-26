@@ -42,7 +42,8 @@ pub use tokens::{
 };
 
 /// "help" typed after the skills pill, over and over. The `/` itself is never drawn as
-/// text. The whole word stands still for a person who asked for reduced motion.
+/// text. The whole word stands still for a person who asked for reduced motion, and
+/// while another program is in front: a new chat may stay open all day.
 #[derive(gpui_kit::IntoElement)]
 pub(crate) struct TypedHelp;
 
@@ -52,11 +53,16 @@ impl gpui_kit::RenderOnce for TypedHelp {
         const TYPED: [&str; 10] = [
             "▏", "h▏", "he▏", "hel▏", "help▏", "help", "help", "help", "help", "help",
         ];
+        /// The first tenth that shows the finished word.
+        const RESTS: u32 = 5;
         let period = tokens(cx).motion.help_hint;
-        if cx.reduce_motion() || period.is_zero() {
+        if cx.reduce_motion() || period.is_zero() || !window.is_window_active() {
             return "help";
         }
-        let step = moments::step(window.current_view(), period, 10, cx);
+        let step = moments::showing(period, 10, cx);
+        // Nothing changes while the word rests, so nothing is drawn until it is over.
+        let next = if step < RESTS { period / 10 } else { period };
+        moments::redraw_at_next(window.current_view(), next, cx);
         TYPED[step as usize % TYPED.len()]
     }
 }
@@ -140,4 +146,58 @@ pub(crate) fn init(cx: &mut App) {
         theme.motion.spring_control = Spring::new(theme.motion.duration_normal);
         theme.motion.spring_move = Spring::new(theme.motion.duration_slow);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui_kit::{
+        Context, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
+        Window, div,
+    };
+
+    use super::*;
+
+    struct Host(Rc<Cell<usize>>);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().child(TypedHelp)
+        }
+    }
+
+    /// How often one round of the hint draws the page.
+    fn draws_in_a_round(draws: &Cell<usize>, cx: &mut VisualTestContext) -> usize {
+        let before = draws.get();
+        for _ in 0..80 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        draws.get() - before
+    }
+
+    #[gpui_kit::test]
+    fn the_typed_hint_draws_only_what_changes_and_rests_in_the_background(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(init);
+        let draws = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let draws = draws.clone();
+            |_, _| Host(draws)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        // Four letters, the end of the typing, and the start of the next round.
+        assert_eq!(draws_in_a_round(&draws, cx), 6);
+        cx.deactivate_window();
+        draws_in_a_round(&draws, cx);
+        assert_eq!(draws_in_a_round(&draws, cx), 0);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(draws_in_a_round(&draws, cx), 6);
+    }
 }
