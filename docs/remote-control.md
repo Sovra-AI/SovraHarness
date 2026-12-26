@@ -486,8 +486,9 @@ or with neither. They never come together. Show the words as they are.
   - "Adding the Claude plugin, then setting it up…" for `/coding-helper claude`, and the
     same for another helper that is added as a plugin.
 - `notice` begins "Nothing was sent", or says why Sovra could not carry it out. No part of
-  the message has gone out then, so the app puts back all of it. At most a page was
-  opened: `/knowledge garden` opens Knowledge, and `garden` was not sent.
+  the message has gone out then, so the app puts back all of it. At most a shortcut was
+  carried out without the words after it: `/knowledge garden` opens Knowledge, and
+  `garden` was not sent.
 - "Nothing was sent yet. “/review” is in the message box on Code. Open Code and send it
   there." is a `notice` too, although the computer holds the words. An app that got none
   would take the message for sent, and the person would wait for an answer that never

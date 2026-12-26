@@ -358,6 +358,24 @@ fn words_left_in_the_chat_before_are_told_too(cx: &mut TestAppContext) {
     assert!(took(&desk, cx, OTHER_WORDS));
 }
 
+/// An empty chat is a new chat already. The words that came with the shortcut are neither
+/// sent nor lost, also when the phone sends the same again because it was told so.
+#[gpui_kit::test]
+fn words_after_new_chat_are_kept_in_an_empty_chat(cx: &mut TestAppContext) {
+    const ASKED: &str = "/new-chat plan the party";
+    let mut desk = Desk::open(cx, 1280., 900.);
+    for _ in 0..2 {
+        let reply = chat(&mut desk, cx, ASKED).expect("nobody here typed what is in the box");
+        assert_eq!(
+            was_not_taken(&reply),
+            "Nothing was sent. “plan the party” is still in the message box on your computer. Finish it and send it there."
+        );
+        assert_eq!(held(&desk, cx, "Message Sovra"), "plan the party");
+    }
+    was_taken(&chat(&mut desk, cx, OTHER_WORDS).expect("taken"), None);
+    assert_eq!(held(&desk, cx, "Message Sovra"), "");
+}
+
 /// The two buttons on Workflows that go to chat, pressed on the phone.
 #[gpui_kit::test]
 fn the_buttons_on_workflows_do_not_block_the_phone_either(cx: &mut TestAppContext) {
