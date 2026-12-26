@@ -374,3 +374,21 @@ fn a_line_of_the_menu_leaves_the_keyboard_in_the_box(cx: &mut TestAppContext) {
     assert_eq!(bench.words(cx), "/table ");
     assert_eq!(bench.place(cx), (true, false));
 }
+
+/// **New chat** in a project, pressed in the empty chat it leads to.
+#[gpui_kit::test]
+fn a_message_stays_when_its_own_chat_is_opened_again(cx: &mut TestAppContext) {
+    let bench = Bench::open(cx);
+    bench.act(cx, |shell, window, cx| {
+        shell.start_project_chat(PROJECT, window, cx);
+        shell.fill_composer_draft(WORDS, window, cx);
+    });
+    let chat = cx.update(|cx| bench.shell.read(cx).state.session_id.clone());
+    bench.act(cx, |shell, window, cx| {
+        shell.select_tab(NavTab::Projects, cx);
+        shell.start_project_chat(PROJECT, window, cx);
+    });
+    let now = cx.update(|cx| bench.shell.read(cx).state.session_id.clone());
+    assert_eq!(now, chat, "an empty chat is used again");
+    assert_eq!(bench.words(cx), WORDS);
+}

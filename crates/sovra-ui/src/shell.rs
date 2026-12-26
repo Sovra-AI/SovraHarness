@@ -3368,7 +3368,12 @@ impl Shell {
             cx,
         );
         self.keep_text_draft(&previous, cx);
-        let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        // The empty chat may be the one that is open already. Its message is in the box.
+        let draft = if thread.id == previous {
+            self.draft_in_the_box(cx)
+        } else {
+            self.text_drafts.remove(&thread.id).unwrap_or_default()
+        };
         let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
