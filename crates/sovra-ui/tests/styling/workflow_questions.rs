@@ -1375,6 +1375,13 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
             chat_alone(&desk, cx, &model);
             let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
             ask(&desk, cx, std::slice::from_ref(&asks));
+            let mut waits = stands(&model, row("r1", 1));
+            if let WorkflowEvent::Latest { rows, .. } = &mut waits {
+                rows[0].needs_you = true;
+            }
+            hear(&desk, cx, waits);
+            desk.events.send_blocking(bell(&asks)).unwrap();
+            desk.with(cx, |_, _| ());
             desk.with(cx, |window, cx| {
                 window.click(BOX, cx);
                 window.input(MINE, cx);
@@ -1420,7 +1427,31 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
                     );
                     above = at.bottom();
                 }
+                // Whether the card is there or waits, the bell says that something does.
+                let counted = window.find("notifications-bell");
+                assert_eq!(counted.label(), Some("Notifications, 1 new"), "{where_}");
+                assert!(counted.visible(), "{where_}");
+                let at = counted.bounds();
+                assert!(
+                    at.left() >= px(0.) && at.right() <= px(size.0) && at.bottom() <= px(size.1),
+                    "{where_}: {at:?}"
+                );
             });
+            // So does the workflow in its list.
+            let shell = desk.shell.clone();
+            let show = |cx: &mut TestAppContext, tab: NavTab| {
+                cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(tab, cx)));
+                desk.with(cx, |_, _| ());
+            };
+            show(cx, NavTab::Workflows);
+            desk.with(cx, |window, _| {
+                assert_eq!(
+                    label(window, ("workflows-row-running", 0_usize)),
+                    "Needs you",
+                    "{where_}"
+                );
+            });
+            show(cx, NavTab::Chat);
             // Escape is for the message here, and leaves the card alone.
             desk.with(cx, |window, cx| {
                 window.click(BOX, cx);
