@@ -34,20 +34,40 @@ use crate::workflow_chat_tools::{Chat, Says, edits, folder, persons_draft, top};
 const WORDS: &str = "Every weekday morning, tell me how many invoices I have.";
 
 /// The window: what a person sees, and what it sends for them.
-struct Window {
-    state: WorkspaceState,
+pub(crate) struct Window {
+    pub(crate) state: WorkspaceState,
 }
 
 impl Window {
-    fn new(namespace: u128) -> Self {
+    pub(crate) fn new(namespace: u128) -> Self {
         let mut state = WorkspaceState::new(namespace);
         state.models_loaded = true;
         state.has_active_llm = true;
         Self { state }
     }
 
-    fn session(&self) -> String {
+    pub(crate) fn session(&self) -> String {
         self.state.session_id.clone()
+    }
+
+    /// Sovra is closed and opened again: another window, that has read this
+    /// chat back as it was saved, and shows it.
+    pub(crate) fn opened_again(&self, namespace: u128) -> Self {
+        let session = self.session();
+        let thread = self
+            .state
+            .threads
+            .iter()
+            .find(|thread| thread.id == session)
+            .expect("the chat is kept");
+        let saved = serde_json::to_string(thread).unwrap();
+        let restored: ChatThread = serde_json::from_str(&saved).unwrap();
+        let mut window = Self::new(namespace);
+        window.state.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![restored],
+        });
+        assert!(window.state.select_thread(&session));
+        window
     }
 
     /// Folds events, sending what the window sends back, until the reply that
@@ -121,7 +141,7 @@ impl Window {
     }
 
     /// The person sends a message and the model says its script.
-    async fn says(&mut self, chat: &Chat, words: &str, script: Vec<Says>) {
+    pub(crate) async fn says(&mut self, chat: &Chat, words: &str, script: Vec<Says>) {
         *chat.script.lock().unwrap() = script.into();
         let prompt = self.state.submit_prompt(words).expect("it is sent");
         chat.client
@@ -148,7 +168,7 @@ impl Window {
             .unwrap();
     }
 
-    fn cards(&self) -> Vec<PlanCard> {
+    pub(crate) fn cards(&self) -> Vec<PlanCard> {
         self.state
             .messages
             .iter()
@@ -242,7 +262,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         .await;
     let asked = read_by_the_model(&chat.requests()[before]);
     assert!(asked.contains(WORDS) && !asked.contains("/workflows"));
-    assert!(asked.contains("they chose Automate a task"));
+    assert!(asked.contains("asked for a workflow in this chat"));
     assert_eq!(window.faces(), [PlanFace::Waiting]);
     assert_eq!(chat.workflows().await, Vec::new(), "nothing is made yet");
 
@@ -547,24 +567,11 @@ async fn a_plan_from_before_a_restart_says_so_and_a_press_on_it_builds_nothing()
         .says(&chat, WORDS, vec![plan(), Says::Words("On the card.")])
         .await;
     let session = window.session();
-    let thread = window
-        .state
-        .threads
-        .iter()
-        .find(|thread| thread.id == session)
-        .cloned()
-        .unwrap();
     chat.stop().await;
 
     // Sovra is opened again and reads the chat back as it was saved.
-    let saved = serde_json::to_string(&thread).unwrap();
-    let restored: ChatThread = serde_json::from_str(&saved).unwrap();
     let chat = Chat::start().await;
-    let mut window = Window::new(8);
-    window.state.apply_event(&Event::ChatHistoryLoaded {
-        threads: vec![restored],
-    });
-    assert!(window.state.select_thread(&session));
+    let mut window = window.opened_again(8);
     assert_eq!(window.faces(), [PlanFace::FromBefore]);
 
     // A press that arrives all the same (the card offers none) is answered,

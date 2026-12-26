@@ -999,16 +999,22 @@ Three of these only put another back and cannot be steps.
   `after_a_newer_plan_the_earlier_yes_builds_nothing`,
   `the_card_says_what_was_built_once_the_helper_is_done`.
 - **A turn that plans or builds has six tools.** For a message sent with the shortcut of
-  **Automate a task**, and for the one **Build it** or **Carry on** sends, the helper is given
-  the workflow tools and no others: no commands, files, web, messages, saved work or connected
+  **Automate a task**, for **Change the plan** and **Ask for it again**, and for the one
+  **Build it** or **Carry on** sends, the helper is given the workflow tools and no others: no commands, files, web, messages, saved work or connected
   services, no skills and no specialist to hand over to. This is not asked of the model. Every
   harness of a turn is put together in one place, and that place leaves the others out,
   whatever was added before or after ([`Given`](../crates/sovra-adk/src/workflows.rs)). When
   the helper cannot be equipped this way, the turn ends with the error. Passages from the
   person's folders are not sent either. The earlier chat, saved details about the person and
-  the description of the chat's project still reach the model. **Limit:** every other message
-  is an ordinary one with all tools, also the person's answer to a question the helper asked
-  and **Change the plan**. Tests:
+  the description of the chat's project still reach the model. The person's answer to a
+  question the helper asked is such a turn too, until there is a plan, **Not now** on the plan
+  to be changed, another shortcut or a new chat. That is worked out from the saved chat
+  ([`talk.rs`](../crates/sovra-core/src/workflow_builder/talk.rs)), so closing Sovra between
+  the question and the answer does not hand the tools back. **Limit:** after that, and for a
+  message that only sounds like a workflow, the helper has all its tools. Tests:
+  `a_chat_plans_a_workflow_until_there_is_a_plan_or_the_person_leaves_it`,
+  `the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_plan`,
+  `a_change_of_the_plan_has_the_workflow_tools_alone_until_there_is_another`,
   `a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_alone`,
   `a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone`,
   `a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_after`.

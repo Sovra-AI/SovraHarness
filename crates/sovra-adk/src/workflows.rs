@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::workflow_builder::{
     BuilderAnswer, BuilderRequest, MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS,
-    MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder,
-    listing, parse_edits, reading,
+    MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts,
+    WorkflowBuilder, listing, parse_edits, reading,
 };
 use sovra_core::workflow_desk::MAX_EDITS_PER_CHANGE;
 use sovra_core::workflows::{StepId, WorkflowId, in_quotes};
@@ -107,9 +107,10 @@ pub(crate) enum Given {
     /// The workflow tools: no other tool, no specialist to hand over to, no
     /// web search and no passages from the person's folders.
     OnlyWorkflows {
-        /// A first reply that calls no tool is made up for with a look at what
-        /// a workflow can do.
-        looks_first: bool,
+        /// The plan the turn is to end with, when it is not there to build. A
+        /// first reply that calls no tool is then made up for with a look at
+        /// what a workflow can do, and an end without one is told.
+        planning: Option<PlanAsk>,
     },
 }
 
@@ -117,7 +118,7 @@ impl Given {
     fn on(facts: &TurnFacts) -> Self {
         if facts.only_workflows() {
             Self::OnlyWorkflows {
-                looks_first: facts.looks_first(),
+                planning: facts.planning(),
             }
         } else {
             Self::Everything
@@ -139,11 +140,19 @@ impl Given {
     /// The call Sovra makes when the helper opens such a turn without one.
     pub(crate) fn first_call(self) -> Option<FirstCall> {
         match self {
-            Self::OnlyWorkflows { looks_first: true } => Some(FirstCall::Tool {
+            Self::OnlyWorkflows { planning: Some(_) } => Some(FirstCall::Tool {
                 name: ACTIONS,
                 args: |_| json!({}),
             }),
-            Self::OnlyWorkflows { looks_first: false } | Self::Everything => None,
+            Self::OnlyWorkflows { planning: None } | Self::Everything => None,
+        }
+    }
+
+    /// The plan this turn is to end with.
+    pub(crate) fn planning(self) -> Option<PlanAsk> {
+        match self {
+            Self::OnlyWorkflows { planning } => planning,
+            Self::Everything => None,
         }
     }
 }

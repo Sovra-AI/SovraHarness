@@ -30,6 +30,9 @@
 - **A try asks before it looks into a folder Sovra's helper chose.** It names each
   folder in full, once. A folder you chose yourself is not asked about.
 - **Asked for a workflow, the helper plans it and does not do the task itself.** After
-  `/workflows`, **Build it** and **Carry on** it has only the tools for workflows. It cannot run
-  a command, open your files or search the web then. A helper that starts to talk first is
-  shown what a workflow can do.
+  `/workflows`, **Change the plan**, **Build it** and **Carry on** it has only the tools for
+  workflows. It cannot run a command, open your files or search the web then. When it asks you
+  something first, that holds for your answers too, until you see the plan. Another shortcut
+  or a new chat leaves it. A helper that starts to talk first is shown what a workflow can do.
+- **A reply without a plan says so.** When the helper was asked for a plan, and shows none and
+  asks you nothing, Sovra adds a line that says what you can do.

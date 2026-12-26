@@ -83,6 +83,7 @@ use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionServ
 use async_channel::Sender;
 use futures::StreamExt as _;
 use sovra_core::models::{Authentication, ModelConnection, ModelInfo, ModelSecret, ProviderKind};
+use sovra_core::workflow_builder::note_without_a_plan;
 use sovra_core::{AgentConfig, Event, ResponseModel};
 
 const DEFAULT_USER_ID: &str = "local-user";
@@ -1176,6 +1177,9 @@ impl AdkHarness {
             }
         };
         let content = build();
+        let planning = self.given.planning();
+        // The words are read again at the end by what checks them there.
+        let reads_again = self.references.is_some() || planning.is_some();
         let mut answer = document_references::Answer::default();
         let mut stream = match self
             .runner
@@ -1219,7 +1223,7 @@ impl AdkHarness {
                     }
                     let delta = deltas.push(&adk_event);
                     if let (_, Some(text)) = extract_output(&delta) {
-                        if self.references.is_some() {
+                        if reads_again {
                             answer.append(&text);
                         }
                         closing.text(&text);
@@ -1294,6 +1298,9 @@ impl AdkHarness {
                 .save_completed(session_id, saver, events)
                 .await;
         }
+        let no_plan = planning
+            .filter(|_| !answer.overflow && !work.activity().planned_or_built_a_workflow())
+            .and_then(|ask| note_without_a_plan(ask, &answer.text));
         let footer = match &self.references {
             Some(refs) => {
                 refs.footer(
@@ -1329,13 +1336,15 @@ impl AdkHarness {
                     text,
                 })
                 .await;
-        } else if let Some(text) = footer {
-            let _ = events
-                .send(Event::AgentChunk {
-                    session_id: session_id.to_owned(),
-                    text,
-                })
-                .await;
+        } else {
+            for text in footer.into_iter().chain(no_plan) {
+                let _ = events
+                    .send(Event::AgentChunk {
+                        session_id: session_id.to_owned(),
+                        text,
+                    })
+                    .await;
+            }
         }
         let _ = events
             .send(Event::AgentCompleted {
@@ -1375,9 +1384,7 @@ impl AdkHarness {
                 break;
             };
             let delta = deltas.push(&adk_event);
-            if self.references.is_some()
-                && let (_, Some(text)) = extract_output(&delta)
-            {
+            if let (_, Some(text)) = extract_output(&delta) {
                 answer.append(&text);
             }
             if !self.documents_only

@@ -14,12 +14,12 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use sovra_core::workflow_builder::{AssumptionAnswer, BUILD_IT, PlanStanding};
+use sovra_core::workflow_builder::{AssumptionAnswer, BUILD_IT, PlanCommand, PlanStanding};
 use sovra_core::{Command, Event};
 
 use crate::http::Request;
 use crate::workflow_chat_tools::{Chat, Says, TOOLS, edits, offered_in, top};
-use crate::workflow_plan_card::{create, plan, read_by_the_model, say_step};
+use crate::workflow_plan_card::{Window, create, plan, read_by_the_model, say_step};
 
 const CHAT: &str = "chat-1";
 const COMMAND: &str = "run_terminal_command";
@@ -52,6 +52,47 @@ fn look() -> Says {
 
 fn asked_since(chat: &Chat, before: usize) -> Vec<Request> {
     chat.requests()[before..].to_vec()
+}
+
+fn actions() -> Says {
+    Says::Call("workflow_actions", json!({}))
+}
+
+/// The person says `words`, and the helper tries the command tool and then
+/// says `script`. It has the workflow tools and no others, and sees nothing of
+/// the folder.
+async fn with_the_six(window: &mut Window, chat: &Chat, words: &str, script: Vec<Says>) {
+    let before = chat.requests().len();
+    let script = std::iter::once(look()).chain(script).collect();
+    window.says(chat, words, script).await;
+    for request in asked_since(chat, before) {
+        assert_eq!(offered_in(&request), the_six(), "{words}");
+        let read = read_by_the_model(&request);
+        assert!(!read.contains("rhubarb"), "{words}: it saw the folder");
+    }
+}
+
+/// The same with every tool, and it does see the folder.
+async fn with_every_tool(window: &mut Window, chat: &Chat, words: &str) {
+    let before = chat.requests().len();
+    window
+        .says(chat, words, vec![look(), Says::Words("There is 1.")])
+        .await;
+    let asked = asked_since(chat, before);
+    for request in &asked {
+        let offered = offered_in(request);
+        assert!(offered.is_superset(&the_six()), "{words}: {offered:?}");
+        assert!(offered.contains(COMMAND), "{words}: {offered:?}");
+    }
+    if cfg!(unix) {
+        let last = asked.last().unwrap().body["messages"].to_string();
+        assert!(last.contains("rhubarb"), "{words}: {last}");
+    }
+}
+
+/// The last reply, as the person reads it.
+fn read_last(window: &Window) -> &str {
+    &window.state.messages.last().unwrap().text
 }
 
 #[tokio::test]
@@ -216,5 +257,132 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     chat.person_says(CHAT, "Thank you.", vec![Says::Words("You're welcome.")])
         .await;
     assert!(offered_in(&asked_since(&chat, before)[0]).contains(COMMAND));
+    chat.stop().await;
+}
+
+#[tokio::test]
+async fn the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_plan() {
+    // Also when Sovra was closed between the question and the answer.
+    for closed in [false, true] {
+        let (mut chat, mut folder) = beside_a_folder().await;
+        let mut window = Window::new(21);
+        window
+            .says(
+                &chat,
+                "/workflows Count my invoices",
+                vec![actions(), Says::Words("Which folder holds them?")],
+            )
+            .await;
+        if closed {
+            chat.stop().await;
+            (chat, folder) = beside_a_folder().await;
+            window = window.opened_again(22);
+        }
+        // The full location of a folder begins as a shortcut does.
+        let place = folder.path().display().to_string();
+        let asks_again = vec![Says::Words("Only the PDF files?")];
+        with_the_six(&mut window, &chat, &place, asks_again).await;
+        let plans = vec![plan(), Says::Words("The plan is on the card.")];
+        with_the_six(&mut window, &chat, "Yes, only those", plans).await;
+        assert_eq!(window.cards().len(), 1);
+
+        // The plan is there, and the next message is an ordinary one.
+        with_every_tool(&mut window, &chat, "What is in that folder now?").await;
+        with_every_tool(&mut window, &chat, "And now?").await;
+        chat.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_the_plan_has_the_workflow_tools_alone_until_there_is_another() {
+    let (chat, _folder) = beside_a_folder().await;
+    let mut window = Window::new(23);
+    // The plan came from an ordinary message.
+    window
+        .says(
+            &chat,
+            "Every weekday morning, tell me how many invoices I have.",
+            vec![plan(), Says::Words("The plan is on the card.")],
+        )
+        .await;
+    with_every_tool(&mut window, &chat, "How many are there now?").await;
+
+    let asks = || vec![Says::Words("At ten in the morning?")];
+    with_the_six(&mut window, &chat, "Change the plan: at ten", asks()).await;
+    let plans = vec![plan(), Says::Words("The new plan is on the card.")];
+    with_the_six(&mut window, &chat, "In the morning, yes", plans).await;
+    assert_eq!(window.cards().len(), 2);
+    with_every_tool(&mut window, &chat, "How many are there now?").await;
+
+    // Not now leaves it, between the question and an answer to it.
+    with_the_six(&mut window, &chat, "Change the plan: at ten", asks()).await;
+    let told = chat
+        .answers_plan(PlanCommand::NotNow {
+            session_id: window.session(),
+            plan: window.cards().pop().unwrap().plan,
+        })
+        .await;
+    assert_eq!(told.standing, PlanStanding::Declined);
+    window.state.apply_event(&Event::WorkflowPlan(told));
+    with_every_tool(&mut window, &chat, "How many are there now?").await;
+    chat.stop().await;
+}
+
+#[tokio::test]
+async fn another_shortcut_and_a_new_chat_leave_the_planning() {
+    let (chat, _folder) = beside_a_folder().await;
+    let mut window = Window::new(24);
+    let asks = || vec![actions(), Says::Words("Which folder holds them?")];
+    let asked = "/workflows Count my invoices";
+    window.says(&chat, asked, asks()).await;
+    with_every_tool(&mut window, &chat, "/terminal count my invoices").await;
+    with_every_tool(&mut window, &chat, "How many are there now?").await;
+
+    window.says(&chat, asked, asks()).await;
+    let _ = window.state.start_new_chat();
+    with_every_tool(&mut window, &chat, "How many are there now?").await;
+    chat.stop().await;
+}
+
+#[tokio::test]
+async fn a_reply_with_neither_a_plan_nor_a_question_says_that_there_is_no_plan() {
+    const NO_PLAN: &str = "Note: No plan was made yet. Say more about what the workflow should \
+                           do, or start a new chat for something else.";
+    const NO_CHANGE: &str = "Note: The plan was not changed. Say more about what should be \
+                             different, or start a new chat for something else.";
+    let (chat, _folder) = beside_a_folder().await;
+    let mut window = Window::new(25);
+    let says = |words| vec![actions(), Says::Words(words)];
+    let asked = "/workflows Count my invoices";
+    window.says(&chat, asked, says("I can count them.")).await;
+    assert_eq!(
+        read_last(&window),
+        format!("I can count them.\n\n{NO_PLAN}")
+    );
+    // A question is a reply to go on from, and so is a plan.
+    let which = "Which folder holds them?";
+    window.says(&chat, "My invoices, please", says(which)).await;
+    assert_eq!(read_last(&window), which);
+    window
+        .says(&chat, "The usual one", says("All right."))
+        .await;
+    assert_eq!(read_last(&window), format!("All right.\n\n{NO_PLAN}"));
+    let on_the_card = "The plan is on the card.";
+    window
+        .says(&chat, "~/Invoices", vec![plan(), Says::Words(on_the_card)])
+        .await;
+    assert_eq!(read_last(&window), on_the_card);
+
+    window
+        .says(&chat, "Change the plan: at ten", says("All right."))
+        .await;
+    assert_eq!(read_last(&window), format!("All right.\n\n{NO_CHANGE}"));
+
+    // Nobody waits for a plan after an ordinary message.
+    let _ = window.state.start_new_chat();
+    window
+        .says(&chat, "Good morning", vec![Says::Words("Good morning.")])
+        .await;
+    assert_eq!(read_last(&window), "Good morning.");
     chat.stop().await;
 }

@@ -1173,7 +1173,7 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
     let six: BTreeSet<String> = TOOL_NAMES.iter().map(|name| (*name).to_owned()).collect();
     let ordinary = TurnFacts::default();
     let asked = TurnFacts {
-        asked_for_one: true,
+        plans: Some(PlanAsk::New),
         ..TurnFacts::default()
     };
     let builds = TurnFacts {
@@ -1232,5 +1232,46 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
         for word in ["save_artifact", "Native UI tools", "specialist"] {
             assert_eq!(read.contains(word), !only, "{word}: {facts:?}");
         }
+    }
+}
+
+/// A turn that plans says so when it ends with no plan. What it says about one
+/// that did something else would be false.
+#[tokio::test]
+async fn a_turn_without_a_plan_says_so_unless_it_asked_or_changed_a_workflow() {
+    let edit = json!({"workflow": "art-1-0", "edits": ["tidy"]});
+    for (script, note) in [
+        (
+            vec![calls(ACTIONS, json!({})), says("I can do that.")],
+            true,
+        ),
+        (
+            vec![calls(ACTIONS, json!({})), says("Which folder?")],
+            false,
+        ),
+        (vec![calls(EDIT, edit), says("It says hello now.")], false),
+        // Turned down, so there is nothing yet.
+        (vec![calls(EDIT, json!({})), says("I can do that.")], true),
+    ] {
+        let model: Arc<ScriptedModel> = Arc::default();
+        model.will(script);
+        let facts = TurnFacts {
+            plans: Some(PlanAsk::New),
+            ..TurnFacts::default()
+        };
+        let builder: Arc<FakeBuilder> = Arc::default();
+        let turn = harness(&model)
+            .with_workflow_builder(&(builder as Arc<dyn WorkflowBuilder>), &facts)
+            .unwrap();
+        let (events, heard) = async_channel::unbounded();
+        assert!(turn.run_prompt("chat-1", "Do it", &events).await);
+        drop(events);
+        let mut said = String::new();
+        while let Ok(event) = heard.recv().await {
+            if let sovra_core::Event::AgentChunk { text, .. } = event {
+                said.push_str(&text);
+            }
+        }
+        assert_eq!(said.contains("No plan was made yet."), note, "{said}");
     }
 }

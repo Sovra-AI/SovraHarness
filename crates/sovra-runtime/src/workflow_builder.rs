@@ -36,16 +36,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::Sender;
 use async_trait::async_trait;
-use sovra_core::Event;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
     ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, MAX_PLANS_KEPT, NamedWorkflow,
-    PlaceCheck, Plan, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, TurnFacts,
-    WorkflowBuilder, guide, place_faults,
+    PlaceCheck, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning,
+    TurnFacts, WorkflowBuilder, asks_for_a_plan, guide, place_faults,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowRow};
 use sovra_core::workflows::{Edit, WorkflowId, pickable_actions};
+use sovra_core::{ConversationContext, Event};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -288,7 +288,8 @@ impl ChatBuilders {
 
     /// What this message means for workflows, with the port for the turn it
     /// starts, or `None` when the helper in this chat is not given the
-    /// workflow tools.
+    /// workflow tools. `context` is the chat as it was when the message was
+    /// sent.
     ///
     /// It is given them in the person's own chat on this computer or a
     /// paired phone, while the built-in **Automate a task** skill is on. A
@@ -301,11 +302,21 @@ impl ChatBuilders {
         skills: &SkillCatalog,
         unattended: bool,
         prompt: &str,
+        context: Option<&ConversationContext>,
     ) -> Option<WorkflowTurn> {
-        offered(session_id, skills, unattended).then(|| WorkflowTurn {
-            builder: Arc::new(self.port(session_id)),
-            words: asked_for(skills, prompt),
-            goes_on: prompt.trim() == BUILD_IT,
+        offered(session_id, skills, unattended).then(|| {
+            // An answer on the way to a plan is one more message of that turn.
+            let open = context
+                .and_then(ConversationContext::open_ask)
+                .filter(|_| asks_for_a_plan(prompt, None).is_none());
+            WorkflowTurn {
+                builder: Arc::new(self.port(session_id)),
+                words: asked_for(skills, prompt),
+                plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
+                before: open.map(|open| open.said.clone()),
+                message: prompt.to_owned(),
+                goes_on: prompt.trim() == BUILD_IT,
+            }
         })
     }
 
@@ -317,8 +328,9 @@ impl ChatBuilders {
         skills: &SkillCatalog,
         unattended: bool,
         prompt: &str,
+        context: Option<&ConversationContext>,
     ) -> bool {
-        self.for_turn(session_id, skills, unattended, prompt)
+        self.for_turn(session_id, skills, unattended, prompt, context)
             .is_some_and(|turn| turn.builds())
     }
 
@@ -459,6 +471,11 @@ pub(crate) struct WorkflowTurn {
     builder: Arc<ChatPort>,
     /// What the person asked for, when they used the shortcut.
     words: Option<String>,
+    /// The plan this message asks for, by itself or as an answer on the way.
+    plans: Option<PlanAsk>,
+    /// What the person wrote since they asked, when this is such an answer.
+    before: Option<String>,
+    message: String,
     /// Whether this is the message a press on **Build it** or **Carry on**
     /// sends. It approves nothing: it says which message an approval is for.
     goes_on: bool,
@@ -475,11 +492,11 @@ impl WorkflowTurn {
     }
 
     /// Whether this turn is there to plan or build a workflow: the person
-    /// asked for one, or approved a plan and this is the message that sends
-    /// the helper on. It goes to the helper's workflow tools, whatever else its
-    /// words could be taken for.
+    /// asked for a plan or answers a question on the way to one, or approved a
+    /// plan and this is the message that sends the helper on. It goes to the
+    /// helper's workflow tools, whatever else its words could be taken for.
     pub(crate) fn builds(&self) -> bool {
-        self.words.is_some() || self.to_build().is_some()
+        self.plans.is_some() || self.to_build().is_some()
     }
 
     /// What is said when the chosen AI can use no tools. The press on **Build
@@ -510,9 +527,31 @@ impl WorkflowTurn {
 
     /// What the difficulty of this turn is judged by, when it is not the
     /// message itself. "Build it" is two easy words, and the work is the plan.
+    /// So it is with a change of the plan, and with an answer on the way to one.
     pub(crate) fn judged_by(&self) -> Option<String> {
-        self.to_build()
-            .map(|plan| [plan.lines, plan.assumptions].concat().join("\n"))
+        if let Some(plan) = self.to_build() {
+            return Some([plan.lines, plan.assumptions].concat().join("\n"));
+        }
+        let mut work = match self.plans? {
+            PlanAsk::New => Vec::new(),
+            PlanAsk::Changed => self
+                .waiting()
+                .map_or_else(Vec::new, |plan| [plan.lines, plan.assumptions].concat()),
+        };
+        work.extend(self.before.clone());
+        if work.is_empty() {
+            return None;
+        }
+        work.push(self.message.clone());
+        Some(work.join("\n"))
+    }
+
+    /// The plan on this chat's card, when the person has not answered it.
+    fn waiting(&self) -> Option<Plan> {
+        match self.builder.fact()? {
+            PlanFact::Waiting(plan) => Some(plan),
+            PlanFact::Approved(_) | PlanFact::Built { .. } | PlanFact::Declined(_) => None,
+        }
     }
 
     /// The reply to this message begins. It is over when what this gives back
@@ -552,7 +591,7 @@ impl WorkflowTurn {
         let ChatPort {
             shared, session, ..
         } = &*self.builder;
-        let plan = shared.plans().get(session).and_then(Planning::fact);
+        let plan = self.builder.fact();
         let made = if let Some(PlanFact::Built { workflow, .. }) = &plan {
             Some(workflow.clone())
         } else {
@@ -576,7 +615,7 @@ impl WorkflowTurn {
         let made_here = named(&|row| Some(&row.id) == made.as_ref())
             .filter(|made| belongs_to.as_ref() != Some(made));
         TurnFacts {
-            asked_for_one: self.words.is_some(),
+            plans: self.plans,
             build_now: self.to_build().is_some(),
             plan,
             belongs_to,
@@ -602,6 +641,14 @@ impl fmt::Debug for ChatPort {
 }
 
 impl ChatPort {
+    /// The latest plan of this chat, as it stands.
+    fn fact(&self) -> Option<PlanFact> {
+        self.shared
+            .plans()
+            .get(&self.session)
+            .and_then(Planning::fact)
+    }
+
     /// This turn goes on building the workflow of this chat's plan, because
     /// the person `asked` for that or because it changes it.
     async fn worked_on(&self, asked: bool) {

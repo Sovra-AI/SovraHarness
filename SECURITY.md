@@ -408,10 +408,12 @@ refused before it is carried out. What a workflow holds can still leave in other
 **Only a person can have a workflow made, or turn one on.** Sovra's helper shows a plan
 first, and can make the workflow only after you press **Build it** on the card with that
 plan. One press makes one workflow. Words in a chat are not that press, because they can
-come from an email or a page you pasted. For a message that begins with `/workflows`, and
-after **Build it** or **Carry on**, the helper has the tools for workflows and no others: it
-cannot run a command, open a file, search the web or send anything then. In other messages
-about a workflow it has all its tools. What the helper makes is a draft that is off.
+come from an email or a page you pasted. For a message that begins with `/workflows`, for
+**Change the plan**, and after **Build it** or **Carry on**, the helper has the tools for
+workflows and no others: it cannot run a command, open a file, search the web or send
+anything then. The same holds for your answers to its questions, until there is a plan.
+Once you see the plan, press **Not now**, send another shortcut or start a new chat, it has
+all its tools again. What the helper makes is a draft that is off.
 Sovra does not check whether its steps match the plan, and the card says so when the helper
 is done, with the number of steps read from the workflow itself. The
 helper can suggest changes. It has no way to turn a workflow on, accept its own suggestion,

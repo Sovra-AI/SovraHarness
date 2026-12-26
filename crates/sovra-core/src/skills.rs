@@ -434,40 +434,21 @@ impl SkillCatalog {
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
         let text = text.trim_start();
         let Some(tail) = text.strip_prefix('/') else {
-            // Only a direct request starts the research team. Mentioning the
-            // feature in a question or in pasted text stays ordinary chat.
-            for prefix in [
-                "deep research on ",
-                "deep research: ",
-                "do deep research on ",
-                "please do deep research on ",
-                "can you do deep research on ",
-            ] {
-                if let Some(head) = text.get(..prefix.len())
-                    && head.eq_ignore_ascii_case(prefix)
-                    && let Some(skill) = self.find(crate::DEEP_RESEARCH_SKILL)
-                    && skill.enabled
-                    && skill.builtin
-                {
-                    let arguments = text[prefix.len()..].trim();
-                    if !arguments.is_empty() {
-                        return Ok(Some(SkillInvocation {
-                            skill: skill.clone(),
-                            arguments,
-                        }));
-                    }
-                }
-            }
-            return Ok(None);
+            return Ok(research_words(text).and_then(|arguments| {
+                self.find(crate::DEEP_RESEARCH_SKILL)
+                    .filter(|skill| skill.enabled && skill.builtin)
+                    .map(|skill| SkillInvocation {
+                        skill: skill.clone(),
+                        arguments,
+                    })
+            }));
         };
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        let token = &tail[..end];
-        if token.is_empty() {
+        if tail.is_empty() || tail.starts_with(char::is_whitespace) {
             return Err(SkillError("Choose a skill from the / menu.".into()));
         }
-        if !valid_name(&token.to_ascii_lowercase()) {
+        let Some((token, arguments)) = leading_shortcut(text) else {
             return Ok(None);
-        }
+        };
         let skill = self.find(token).ok_or_else(|| {
             if let Some(refusal) = self.not_a_skill(token) {
                 return refusal;
@@ -487,7 +468,6 @@ impl SkillCatalog {
                 skill.name
             )));
         }
-        let arguments = tail[end..].trim();
         if skill.requires_input && arguments.is_empty() {
             return Err(SkillError(format!(
                 "Usage: /{} {}",
@@ -695,6 +675,35 @@ pub fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// The shortcut `text` begins with, and what stands after it. The location of a
+/// folder begins the same way, and is no shortcut.
+pub(crate) fn leading_shortcut(text: &str) -> Option<(&str, &str)> {
+    let tail = text.trim_start().strip_prefix('/')?;
+    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+    let (name, after) = tail.split_at(end);
+    valid_name(&name.to_ascii_lowercase()).then(|| (name, after.trim()))
+}
+
+/// What `text` asks the research team to look into. Only a direct request
+/// starts them. Mentioning the feature in a question or in pasted text stays
+/// ordinary chat.
+pub(crate) fn research_words(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    [
+        "deep research on ",
+        "deep research: ",
+        "do deep research on ",
+        "please do deep research on ",
+        "can you do deep research on ",
+    ]
+    .into_iter()
+    .find_map(|prefix| {
+        let (head, about) = text.split_at_checked(prefix.len())?;
+        head.eq_ignore_ascii_case(prefix).then(|| about.trim())
+    })
+    .filter(|about| !about.is_empty())
 }
 
 /// A menu opens only while the caret is completing the leading command, never in paths/code.

@@ -738,6 +738,42 @@ fn change_the_plan_starts_a_message_and_loses_nothing_that_was_written(cx: &mut 
     )));
 }
 
+/// The helper asked what the workflow is to make. The answer names a program to
+/// write, and it still goes to the helper that asked.
+#[gpui_kit::test]
+fn an_answer_on_the_way_to_a_plan_is_not_carried_off_to_code(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
+    let shell = desk.shell.clone();
+    let says = |cx: &mut TestAppContext, words: &'static str| {
+        desk.with(cx, |window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft(words, window, cx);
+                shell.submit_composer(window, cx);
+            });
+        });
+    };
+    says(cx, "/workflows make a page of my numbers every Monday");
+    let session = desk.session(cx);
+    for event in [
+        Event::AgentChunk {
+            session_id: session.clone(),
+            text: "What is it to make?".into(),
+        },
+        Event::AgentCompleted {
+            session_id: session,
+        },
+    ] {
+        desk.tell(cx, event);
+    }
+    says(cx, "build a website in HTML with the numbers");
+    assert_eq!(desk.tab(cx), NavTab::Chat);
+    assert!(desk.sent().iter().any(|command| matches!(
+        command,
+        Command::RunPrompt { prompt, context: Some(context), .. }
+            if prompt.starts_with("build a website") && context.open_ask().is_some()
+    )));
+}
+
 #[gpui_kit::test]
 fn a_card_that_can_no_longer_be_answered_says_why_and_has_no_buttons_for_it(
     cx: &mut TestAppContext,

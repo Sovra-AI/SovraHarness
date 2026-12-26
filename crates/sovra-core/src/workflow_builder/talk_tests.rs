@@ -1,0 +1,325 @@
+use super::*;
+use crate::skills::{SkillAction, SkillCatalog, SkillKind};
+use crate::work::{StepCall, WorkActivity};
+use crate::workflow_builder::{BUILD_IT, BuildReply, Plan, PlanId};
+use crate::workflow_chat::workflow_chat_line;
+use crate::workflows::WorkflowId;
+use crate::{Speaker, Timestamp};
+use serde_json::json;
+
+const ASKED: &str = "/workflows Count my invoices";
+const CHANGE: &str = "Change the plan: at ten";
+
+fn person(text: &str) -> ChatMessage {
+    ChatMessage::user("u", text, "")
+}
+
+fn helper(text: &str) -> ChatMessage {
+    ChatMessage::assistant("a", text, "", Vec::new())
+}
+
+fn maya(text: &str) -> ChatMessage {
+    let mut line = helper(text);
+    line.speaker = Some(Speaker {
+        member_id: "helper-1".into(),
+        name: "Maya".into(),
+        icon: String::new(),
+        role: String::new(),
+    });
+    line
+}
+
+/// A reply with a plan on a card, and where that plan stands by now.
+fn plan(standing: PlanStanding) -> ChatMessage {
+    let lines = ["Look", "Count", "Tell you"].map(str::to_owned);
+    let mut card = PlanCard::new(PlanId::new("a"), Plan::checked(&lines, &[]).unwrap());
+    card.standing = standing;
+    let mut reply = helper("The plan is on the card.");
+    reply.widgets.push(AgUiWidget::WorkflowPlan(card));
+    reply
+}
+
+/// A reply in which `tool` was used, and whether it did what it was for.
+fn used(tool: &str, worked: bool) -> ChatMessage {
+    let args = json!({"name": "Count my invoices"});
+    let mut work = WorkActivity::default();
+    work.start(StepCall {
+        id: "c1",
+        tool,
+        args: &args,
+        helper: "",
+        helper_name: "",
+        asks_helper: None,
+        title: None,
+        at_ms: 1,
+    });
+    work.finish_step("c1", worked, 2);
+    work.finish(true, 3);
+    let mut reply = helper("I looked.");
+    reply.widgets.push(AgUiWidget::WorkLog(work));
+    reply
+}
+
+fn built() -> PlanStanding {
+    PlanStanding::Built {
+        workflow: WorkflowId::from("art-1"),
+        reply: BuildReply::Ended,
+    }
+}
+
+#[test]
+fn a_chat_plans_a_workflow_until_there_is_a_plan_or_the_person_leaves_it() {
+    let which = || helper("Which folder?");
+    let waiting = || plan(PlanStanding::Waiting);
+    let new = Some(PlanAsk::New);
+    let changed = Some(PlanAsk::Changed);
+    let table: Vec<(&str, Vec<ChatMessage>, Option<PlanAsk>)> = vec![
+        ("nothing said", vec![], None),
+        (
+            "words that sound like a workflow",
+            vec![person("Count my invoices every day"), which()],
+            None,
+        ),
+        ("asked, and asked back", vec![person(ASKED), which()], new),
+        (
+            "answered, and asked back again",
+            vec![person(ASKED), which(), person("~/Invoices"), which()],
+            new,
+        ),
+        (
+            "the location of a folder is no shortcut",
+            vec![person(ASKED), which(), person("/home/me/Invoices"), which()],
+            new,
+        ),
+        ("no answer came", vec![person(ASKED)], new),
+        (
+            "the reply broke off",
+            vec![person(ASKED), helper("Note: The AI stopped.")],
+            new,
+        ),
+        (
+            "Build it is typed, and there is no plan to build",
+            vec![person(ASKED), which(), person(BUILD_IT), which()],
+            new,
+        ),
+        (
+            "a workflow wrote in the chat meanwhile",
+            vec![
+                person(ASKED),
+                which(),
+                workflow_chat_line(&WorkflowId::from("w"), "l", "Moved 1 file.", Timestamp(1)),
+            ],
+            new,
+        ),
+        ("a plan is shown", vec![person(ASKED), waiting()], None),
+        (
+            "an ordinary message after the plan",
+            vec![person(ASKED), waiting(), person("Thanks"), helper("Yes.")],
+            None,
+        ),
+        (
+            "only the look at what there is",
+            vec![person(ASKED), used("workflow_actions", true)],
+            new,
+        ),
+        (
+            "a plan that was turned down",
+            vec![person(ASKED), used("workflow_plan", false)],
+            new,
+        ),
+        (
+            "a change that was turned down",
+            vec![person(ASKED), used("workflow_edit", false)],
+            new,
+        ),
+        (
+            "a workflow there already was changed",
+            vec![person(ASKED), used("workflow_edit", true)],
+            None,
+        ),
+        (
+            "a workflow was made",
+            vec![person(ASKED), used("workflow_create", true)],
+            None,
+        ),
+        (
+            "another shortcut",
+            vec![person(ASKED), which(), person("/terminal ls"), helper("1")],
+            None,
+        ),
+        (
+            "the research team",
+            vec![
+                person(ASKED),
+                which(),
+                person("Deep research on invoices"),
+                helper("Done."),
+            ],
+            None,
+        ),
+        (
+            "a message for somebody else",
+            vec![person(ASKED), which(), person("@Maya hello"), maya("Hi.")],
+            None,
+        ),
+        (
+            "the page was opened, and nothing asked for",
+            vec![person("/workflows"), helper("Here it is.")],
+            None,
+        ),
+        (
+            "asked for the plan of before a restart",
+            vec![
+                plan(PlanStanding::Forgotten),
+                person("Show me the plan for this again. At ten."),
+                which(),
+            ],
+            new,
+        ),
+        (
+            "a change, and asked back",
+            vec![person("Hello"), waiting(), person(CHANGE), which()],
+            changed,
+        ),
+        (
+            "a change that was answered",
+            vec![
+                waiting(),
+                person(CHANGE),
+                which(),
+                person("In the morning"),
+                which(),
+            ],
+            changed,
+        ),
+        (
+            "a change of a plan of before a restart",
+            vec![plan(PlanStanding::Forgotten), person(CHANGE), which()],
+            changed,
+        ),
+        (
+            "the changed plan is shown",
+            vec![plan(PlanStanding::Replaced), person(CHANGE), waiting()],
+            None,
+        ),
+        (
+            "Not now",
+            vec![plan(PlanStanding::Declined), person(CHANGE), which()],
+            None,
+        ),
+        (
+            "Build it after all",
+            vec![plan(PlanStanding::Approved), person(CHANGE), which()],
+            None,
+        ),
+        (
+            "built after all",
+            vec![plan(built()), person(CHANGE), which(), person(BUILD_IT)],
+            None,
+        ),
+        (
+            "another workflow, after a plan nobody wanted",
+            vec![plan(PlanStanding::Declined), person(ASKED), which()],
+            new,
+        ),
+    ];
+    for (what, chat, ask) in table {
+        assert_eq!(still_planning(&chat).map(|open| open.ask), ask, "{what}");
+        // Sovra was closed, and has read the chat back.
+        let saved = serde_json::to_string(&chat).unwrap();
+        let chat: Vec<ChatMessage> = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            still_planning(&chat).map(|open| open.ask),
+            ask,
+            "{what}, read back"
+        );
+    }
+}
+
+#[test]
+fn a_message_asks_for_a_plan_by_itself_or_by_the_chat_before_it() {
+    let (new, changed) = (Some(PlanAsk::New), Some(PlanAsk::Changed));
+    for (message, alone, after_new, after_change) in [
+        (ASKED, new, new, new),
+        ("  /Automate my invoices", new, new, new),
+        ("/workflow my invoices", new, new, new),
+        (CHANGE, changed, changed, changed),
+        ("change the plan: at ten", changed, changed, changed),
+        ("Show me the plan for this again.", new, new, new),
+        ("~/Invoices", None, new, changed),
+        ("/home/me/Invoices", None, new, changed),
+        ("I would change the plan: ten is late", None, new, changed),
+        (BUILD_IT, None, new, changed),
+        ("/workflows", None, None, None),
+        ("/terminal ls", None, None, None),
+        ("please do deep research on invoices", None, None, None),
+    ] {
+        for (open, ask) in [(None, alone), (new, after_new), (changed, after_change)] {
+            assert_eq!(asks_for_a_plan(message, open), ask, "{message:?}, {open:?}");
+        }
+    }
+}
+
+/// The chat is read without the list of skills, so the two must not drift.
+#[test]
+fn the_shortcuts_are_those_of_automate_a_task_and_no_other_skill_is_missed() {
+    let catalog = SkillCatalog::default();
+    let own = catalog.find("workflows").unwrap();
+    let names: Vec<&str> = std::iter::once(&own.name)
+        .chain(&own.aliases)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(names, SHORTCUTS);
+    for skill in catalog.skills() {
+        for name in std::iter::once(&skill.name).chain(&skill.aliases) {
+            let message = format!("/{name} my invoices");
+            let found = catalog.resolve(&message).unwrap().unwrap().skill.kind;
+            let ours = found == SkillKind::Action(SkillAction::Workflows);
+            let open = Some(PlanAsk::Changed);
+            let expected = ours.then_some(PlanAsk::New);
+            assert_eq!(asks_for_a_plan(&message, open), expected, "{message}");
+        }
+    }
+}
+
+#[test]
+fn what_the_person_wrote_on_the_way_is_given_back_in_order() {
+    let chat = [
+        person("Good morning"),
+        helper("Good morning."),
+        person(ASKED),
+        helper("Which folder?"),
+        person("~/Invoices"),
+        helper("Only PDF files?"),
+    ];
+    let open = still_planning(&chat).unwrap();
+    assert_eq!(open.said, format!("{ASKED}\n~/Invoices"));
+    let long = [person(&format!("{ASKED} {}", "茶".repeat(9_000)))];
+    let said = still_planning(&long).unwrap().said;
+    assert_eq!(said.chars().count(), MAX_SAID_CHARS);
+}
+
+#[test]
+fn a_reply_that_asks_nothing_and_shows_no_plan_is_followed_by_what_to_do() {
+    for (reply, before) in [
+        ("I can count them.", "I can count them.\n\n"),
+        ("", ""),
+        ("All right.\n\n", "All right.\n\n"),
+        // The line is never one of a piece of code.
+        ("```sh\nls", "```sh\nls\n```\n\n"),
+    ] {
+        for (ask, note) in [(PlanAsk::New, NO_PLAN), (PlanAsk::Changed, NO_CHANGE)] {
+            let said = note_without_a_plan(ask, reply).unwrap();
+            assert_eq!(format!("{reply}{said}"), format!("{before}{note}"));
+        }
+    }
+    for asks in [
+        "Which folder?",
+        "Which folder? Tell me its name.",
+        "どのフォルダーですか？",
+        "أي مجلد؟",
+    ] {
+        assert_eq!(note_without_a_plan(PlanAsk::New, asks), None, "{asks}");
+        assert_eq!(note_without_a_plan(PlanAsk::Changed, asks), None, "{asks}");
+    }
+}

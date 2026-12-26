@@ -857,6 +857,39 @@ mod tests {
         );
     }
 
+    /// The answer to "Which folder?" can sound like a program to write, and the
+    /// message that carries it says what the chat is still to have.
+    #[test]
+    fn a_chat_is_about_a_workflow_from_the_message_that_asks_for_one_to_its_plan() {
+        use crate::workflow_builder::PlanAsk;
+        let mut state = WorkspaceState::new(1);
+        let session = state.session_id.clone();
+        let asks = |state: &WorkspaceState, prompt: &str| match state.prompt_command(prompt) {
+            Command::RunPrompt { context, .. } => context.unwrap().open_ask().map(|open| open.ask),
+            other => panic!("{other:?}"),
+        };
+        assert!(!state.talks_about_a_workflow());
+        let prompt = state.submit_prompt("/workflows count my invoices").unwrap();
+        assert_eq!(asks(&state, &prompt), None, "it asks by itself");
+        for event in [
+            Event::AgentChunk {
+                session_id: session.clone(),
+                text: "What is it to make?".into(),
+            },
+            Event::AgentCompleted {
+                session_id: session.clone(),
+            },
+        ] {
+            assert_eq!(state.apply_event(&event), None);
+        }
+        assert!(state.talks_about_a_workflow());
+        let prompt = state.submit_prompt("build a website in HTML").unwrap();
+        assert_eq!(asks(&state, &prompt), Some(PlanAsk::New));
+        shows_plan(&mut state, &session, "a");
+        let prompt = state.submit_prompt("Thank you").unwrap();
+        assert_eq!(asks(&state, &prompt), None);
+    }
+
     #[test]
     fn an_approval_waits_behind_a_reply_and_goes_to_sovra_in_a_chat_with_helpers() {
         use crate::workflow_builder::{BUILD_IT, PlanStanding};
