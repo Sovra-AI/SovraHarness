@@ -11,13 +11,19 @@ use sovra_core::plugins::{
     repository_skill, workspace_data_file,
 };
 use sovra_core::skills::SkillError;
+use sovra_core::vault::is_encrypted_blob;
+use sovra_core::{SharedVaultCipher, VaultError};
 
 use crate::{NEXT_WRITE, io_error, private_directory, private_write, read_bytes};
+
+const PLUGINS_VAULT_DOMAIN: &str = "plugins/store";
+const VAULT_ENVELOPE_OVERHEAD: usize = 1024;
 
 #[derive(Debug)]
 pub struct LocalPluginStore {
     directory: PathBuf,
     writes: Mutex<()>,
+    vault: SharedVaultCipher,
 }
 
 impl LocalPluginStore {
@@ -25,7 +31,70 @@ impl LocalPluginStore {
         Self {
             directory,
             writes: Mutex::new(()),
+            vault: SharedVaultCipher::plaintext(),
         }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`)
+    /// `plugins.json` and plugin workspace data files under the configured vault cipher.
+    pub fn migrate_vault(&self, encrypt: bool) -> Result<(), SkillError> {
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| SkillError("Plugin storage is unavailable.".into()))?;
+        self.vault
+            .cipher()
+            .map_err(|error| vault_skill_error(&error))?;
+        if encrypt && !self.vault.is_unlocked() {
+            return Err(SkillError(
+                "Local encryption must be unlocked before encrypting plugin data.".into(),
+            ));
+        }
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io_error(&error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| io_error(&error))?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let limit = if name == "plugins.json" {
+                MAX_PLUGIN_LIBRARY_BYTES.saturating_add(VAULT_ENVELOPE_OVERHEAD)
+            } else if is_workspace_data_file(&name) {
+                MAX_WORKSPACE_STATE_BYTES
+                    .saturating_add(128)
+                    .saturating_add(VAULT_ENVELOPE_OVERHEAD)
+            } else {
+                continue;
+            };
+            let path = entry.path();
+            let raw = read_bytes(&path, limit)?;
+            let transformed = if encrypt {
+                if is_encrypted_blob(&raw) {
+                    continue;
+                }
+                self.vault
+                    .encrypt_for(PLUGINS_VAULT_DOMAIN, name.as_bytes(), &raw)
+                    .map_err(|error| vault_skill_error(&error))?
+            } else {
+                if !is_encrypted_blob(&raw) {
+                    continue;
+                }
+                self.vault
+                    .decrypt_for(PLUGINS_VAULT_DOMAIN, name.as_bytes(), &raw)
+                    .map_err(|error| vault_skill_error(&error))?
+            };
+            self.write(&path, &transformed)?;
+        }
+        Ok(())
     }
 }
 
@@ -35,9 +104,12 @@ impl PluginStore for LocalPluginStore {
         plugin_id: &str,
         state_version: u32,
     ) -> Result<WorkspaceData, SkillError> {
+        self.vault
+            .cipher()
+            .map_err(|error| vault_skill_error(&error))?;
         let name = workspace_data_file(plugin_id, state_version)?;
         private_directory(&self.directory)?;
-        let path = self.directory.join(name);
+        let path = self.directory.join(&name);
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(WorkspaceData::default());
@@ -45,7 +117,21 @@ impl PluginStore for LocalPluginStore {
             Err(error) => return Err(io_error(&error)),
             Ok(_) => {}
         }
-        let bytes = read_bytes(&path, MAX_WORKSPACE_STATE_BYTES + 128)?;
+        let raw = read_bytes(
+            &path,
+            MAX_WORKSPACE_STATE_BYTES
+                .saturating_add(128)
+                .saturating_add(VAULT_ENVELOPE_OVERHEAD),
+        )?;
+        let bytes = self
+            .vault
+            .decrypt_for(PLUGINS_VAULT_DOMAIN, name.as_bytes(), &raw)
+            .map_err(|error| vault_skill_error(&error))?;
+        if bytes.len() > MAX_WORKSPACE_STATE_BYTES + 128 {
+            return Err(SkillError(
+                "Saved workspace data exceeds the size limit.".into(),
+            ));
+        }
         let data: WorkspaceData = serde_json::from_slice(&bytes)
             .map_err(|_| SkillError("Saved workspace data could not be read. The file has been kept; no changes were made.".into()))?;
         check_workspace_state(&data.value)?;
@@ -63,6 +149,9 @@ impl PluginStore for LocalPluginStore {
             .writes
             .lock()
             .map_err(|_| SkillError("Plugin storage is unavailable.".into()))?;
+        self.vault
+            .cipher()
+            .map_err(|error| vault_skill_error(&error))?;
         let data = self
             .workspace_data(plugin_id, state_version)?
             .save(expected_revision, value)?;
@@ -72,16 +161,19 @@ impl PluginStore for LocalPluginStore {
                     .into(),
             )
         })?;
-        self.write(
-            &self
-                .directory
-                .join(workspace_data_file(plugin_id, state_version)?),
-            &bytes,
-        )?;
+        let name = workspace_data_file(plugin_id, state_version)?;
+        let stored = self
+            .vault
+            .encrypt_for(PLUGINS_VAULT_DOMAIN, name.as_bytes(), &bytes)
+            .map_err(|error| vault_skill_error(&error))?;
+        self.write(&self.directory.join(name), &stored)?;
         Ok(data)
     }
 
     fn load(&self) -> Result<PluginLibrary, SkillError> {
+        self.vault
+            .cipher()
+            .map_err(|error| vault_skill_error(&error))?;
         private_directory(&self.directory)?;
         let path = self.directory.join("plugins.json");
         match fs::symlink_metadata(&path) {
@@ -91,7 +183,19 @@ impl PluginStore for LocalPluginStore {
             Err(error) => return Err(io_error(&error)),
             Ok(_) => {}
         }
-        let bytes = read_bytes(&path, MAX_PLUGIN_LIBRARY_BYTES)?;
+        let raw = read_bytes(
+            &path,
+            MAX_PLUGIN_LIBRARY_BYTES.saturating_add(VAULT_ENVELOPE_OVERHEAD),
+        )?;
+        let bytes = self
+            .vault
+            .decrypt_for(PLUGINS_VAULT_DOMAIN, b"plugins.json", &raw)
+            .map_err(|error| vault_skill_error(&error))?;
+        if bytes.len() > MAX_PLUGIN_LIBRARY_BYTES {
+            return Err(SkillError(
+                "The installed plugin library exceeds 8 MB.".into(),
+            ));
+        }
         let library: PluginLibrary = serde_json::from_slice(&bytes).map_err(|_| {
             SkillError(
                 "The saved plugin library could not be read. Its contents have been preserved."
@@ -201,6 +305,9 @@ impl PluginStore for LocalPluginStore {
             .writes
             .lock()
             .map_err(|_| SkillError("Plugin storage is unavailable.".into()))?;
+        self.vault
+            .cipher()
+            .map_err(|error| vault_skill_error(&error))?;
         library.validate()?;
         let bytes = serde_json::to_vec(library)
             .map_err(|_| SkillError("The plugin library could not be saved.".into()))?;
@@ -209,6 +316,10 @@ impl PluginStore for LocalPluginStore {
                 "The installed plugin library exceeds 8 MB.".into(),
             ));
         }
+        let stored = self
+            .vault
+            .encrypt_for(PLUGINS_VAULT_DOMAIN, b"plugins.json", &bytes)
+            .map_err(|error| vault_skill_error(&error))?;
         private_directory(&self.directory)?;
         let target = self.directory.join("plugins.json");
         if target
@@ -219,8 +330,27 @@ impl PluginStore for LocalPluginStore {
                 "The plugin library cannot be a symbolic link.".into(),
             ));
         }
-        self.write(&target, &bytes)
+        self.write(&target, &stored)
     }
+}
+
+fn vault_skill_error(error: &VaultError) -> SkillError {
+    SkillError(error.to_string())
+}
+
+fn is_workspace_data_file(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix("workspace-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    let Some((hash, version)) = rest.split_once('-') else {
+        return false;
+    };
+    hash.len() == 64
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && version.parse::<u32>().is_ok_and(|v| v > 0)
 }
 
 impl LocalPluginStore {

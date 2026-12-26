@@ -104,6 +104,8 @@ pub(crate) struct CodeServices {
     /// Sovra has a window, so agents that were interrupted are told about at once
     /// rather than when the Code page is first opened. Never in a headless run.
     pub(crate) show_unfinished: bool,
+    /// Shared local-encryption cipher protecting persisted Code sessions & transcripts.
+    pub(crate) vault: sovra_core::SharedVaultCipher,
 }
 
 pub(crate) struct CodeRuntime {
@@ -1280,9 +1282,11 @@ impl Actor {
             .clone();
         let approvals_directory = directory.clone();
         let projects_directory = directory.clone();
-        let (store, mut book) = tokio::task::spawn_blocking(move || Store::open(directory))
-            .await
-            .map_err(|_| "Could not start Code session storage.")??;
+        let vault = self.services.vault.clone();
+        let (store, mut book) =
+            tokio::task::spawn_blocking(move || Store::open_with_vault(directory, vault))
+                .await
+                .map_err(|_| "Could not start Code session storage.")??;
         // Never restore an elevation before the session's real sandbox is active.
         for session in &mut book.sessions {
             session.mode = session.mode.effective(false);

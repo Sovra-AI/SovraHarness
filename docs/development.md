@@ -246,7 +246,9 @@ client to the existing native window.
 
 A debug development launch stores connection keys in separate plaintext files
 under `<app data>/dev-credentials/`, with owner-only permissions on Unix. Release
-builds use the OS keychain. Keys are not copied between stores.
+builds use the OS keychain. Keys are not copied between stores. `SOVRA_DEV=1`
+also disables the OS-keychain auto-unlock option for opt-in local data
+encryption so plaintext `dev-credentials/` is never used for vault keys.
 
 Other workspace data normally shares the same app-data root. A development launch
 is not automatically an isolated test workspace. To use one:
@@ -370,21 +372,34 @@ profiles can produce additional dependency artifacts; do not clean after every e
 
 ## Sign-in integration status
 
-Local account creation accepts a name, optionally paired email/password, and
-Google sign-in with a configured desktop OAuth client. **Continue as guest**
-stores a session only, with no account. That visit cannot accept or end a
-company decision. The runtime persists account/session records through
-`MemoryStore`; passwords use Argon2id hashes.
-Signing out clears the session without deleting the account or workspace data.
-Local accounts are not separate encrypted data stores or company SSO.
+Local account creation accepts a name, optionally paired email/password (with
+live password-strength feedback and confirmation), optional opt-in local data
+encryption (`SVE1`), and Google sign-in with a configured desktop OAuth client.
+**Continue as guest** stores a session only, with no account. That visit cannot
+accept or end a company decision. The runtime persists account/session records
+through `MemoryStore`; passwords use Argon2id hashes, and local password
+sign-in, password changes, account deletion, and vault unlock enforce
+exponential backoff after 3 consecutive failed attempts
+(`1s → 2s → 4s → 8s → 15s`). Native Google sign-in refuses to silently merge
+into an existing local password account with the same email.
+
+Signing out (explicitly from **Settings → Account & security**, replacing
+one-click sidebar logout) clears the session and sensitive UI state without
+deleting the account or workspace data. Startup does not load workspace data or
+allow paired-phone remote control while locked or signed out. Local accounts
+share one workspace profile per OS user and are not company SSO; opt-in local
+data encryption (`SVE1`) encrypts the profile's covered stores at rest (see
+[Login and local encryption](login-and-server-alpha.md)).
 
 Google client precedence is saved setup, startup environment, then build-time
-values. See [Google](google.md). Sign-in persistence errors are logged rather
-than propagated as failed sign-in events, so a successful visible sign-in does
-not by itself guarantee the session survives restart.
+values. See [Google](google.md). Sign-in persistence errors are propagated as
+failed sign-in events (only the guest fallback can continue for the current run
+without persisting an account), and failed sign-ins do not wipe an active Alpha
+stats server session.
 
-Implementation: `sovra-core::auth`, `sovra-providers::auth`,
-`sovra-runtime::auth`, and the store's auth-record adapter.
+Implementation: `sovra-core::auth`, `sovra-core::vault`, `sovra-providers::auth`,
+`sovra-providers::vault`, `sovra-runtime::auth`, `sovra-runtime::vault`,
+`sovra-store-surreal::encrypted`, and the store's auth-record adapter.
 
 ## Two Sovra computers on one machine
 

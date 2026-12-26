@@ -173,6 +173,187 @@ pub(crate) async fn read_private_bounded(
     .map_err(|_| "Private file task failed.".to_owned())?
 }
 
+/// Atomically writes `bytes` to `path` with owner-only permissions (0600 on Unix,
+/// owner-only DACL on Windows), without requiring the parent directory to be 0700.
+pub(crate) fn write_atomic_owner_only(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        std::fs::create_dir_all(parent).map_err(|error| io_error(&error))?;
+    }
+    let temporary = parent.join(format!(".{}", random_secret()?));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut file = options.open(&temporary).map_err(|error| io_error(&error))?;
+        file.write_all(bytes).map_err(|error| io_error(&error))?;
+        file.sync_all().map_err(|error| io_error(&error))?;
+        std::fs::rename(&temporary, path).map_err(|error| io_error(&error))?;
+        #[cfg(windows)]
+        sovra_providers::apply_owner_only_dacl(path)?;
+        #[cfg(unix)]
+        File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| io_error(&error))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+/// Encrypts `bytes` through `vault` (when active) and writes `root/name` atomically
+/// with owner-only permissions. Blocking.
+pub(crate) fn write_private_vault_now(
+    root: &Path,
+    name: &str,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let encoded = vault
+        .encrypt_for(domain, name.as_bytes(), bytes)
+        .map_err(|error| error.to_string())?;
+    write_private_now(root, name, &encoded)
+}
+
+/// Encrypts `bytes` through `vault` and writes `directory/name` atomically on a
+/// blocking worker.
+pub(crate) async fn write_private_vault(
+    directory: &Path,
+    name: &str,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    write_private_vault_owned(directory, name, domain, vault, bytes, ()).await
+}
+
+/// Like [`write_private_vault`], retaining `owner` until blocking IO completes.
+pub(crate) async fn write_private_vault_owned<T: Send + 'static>(
+    directory: &Path,
+    name: &str,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    bytes: Vec<u8>,
+    owner: T,
+) -> Result<(), String> {
+    let root = directory.to_owned();
+    let name = name.to_owned();
+    let domain = domain.to_owned();
+    let vault = vault.clone();
+    tokio::task::spawn_blocking(move || {
+        let _owner = owner;
+        write_private_vault_now(&root, &name, &domain, &vault, &bytes)
+    })
+    .await
+    .map_err(|_| "Private file task failed.".to_owned())?
+}
+
+/// Reads `directory/name` with bounded overhead for `SVE1` envelopes and decrypts
+/// through `vault`. Blocking.
+pub(crate) fn read_private_vault_now(
+    directory: &Path,
+    name: &str,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    private_directory(directory)?;
+    let path = directory.join(name);
+    private_file(&path)?;
+    // Allow bounded envelope overhead (magic, nonces, per-64 KiB tags) while still
+    // bounding disk reads before decryption.
+    let disk_limit = limit.saturating_add(limit / 1024).saturating_add(4096);
+    let file = File::open(path).map_err(|error| io_error(&error))?;
+    let mut raw = Vec::new();
+    file.take(disk_limit.saturating_add(1))
+        .read_to_end(&mut raw)
+        .map_err(|error| io_error(&error))?;
+    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > disk_limit {
+        return Err("Private file exceeds its limit.".into());
+    }
+    let plaintext = vault
+        .decrypt_for(domain, name.as_bytes(), &raw)
+        .map_err(|error| error.to_string())?;
+    if u64::try_from(plaintext.len()).unwrap_or(u64::MAX) > limit {
+        return Err("Private file exceeds its limit.".into());
+    }
+    Ok(plaintext)
+}
+
+/// Async wrapper over [`read_private_vault_now`].
+pub(crate) async fn read_private_vault(
+    directory: &Path,
+    name: &str,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    let directory = directory.to_owned();
+    let name = name.to_owned();
+    let domain = domain.to_owned();
+    let vault = vault.clone();
+    tokio::task::spawn_blocking(move || {
+        read_private_vault_now(&directory, &name, &domain, &vault, limit)
+    })
+    .await
+    .map_err(|_| "Private file task failed.".to_owned())?
+}
+
+/// Atomically migrates a single file between plaintext and `SVE1` encrypted format.
+///
+/// Missing files are a no-op (`Ok(())`). Already-migrated files are left untouched
+/// so interrupted migrations can be resumed safely. Blocking.
+pub(crate) fn migrate_private_file(
+    path: &Path,
+    domain: &str,
+    vault: &sovra_core::SharedVaultCipher,
+    encrypt: bool,
+) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_error(&error)),
+        Ok(metadata) => {
+            if !metadata.is_file() || metadata.file_type().is_symlink() {
+                return Err("Migrated private file must be a real file, not a link.".into());
+            }
+        }
+    }
+    let aad = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Migrated private file has an invalid name.".to_owned())?
+        .as_bytes();
+    let raw = std::fs::read(path).map_err(|error| io_error(&error))?;
+    let transformed = if encrypt {
+        if sovra_core::vault::is_encrypted_blob(&raw) {
+            return Ok(());
+        }
+        vault
+            .encrypt_for(domain, aad, &raw)
+            .map_err(|error| error.to_string())?
+    } else {
+        if !sovra_core::vault::is_encrypted_blob(&raw) {
+            return Ok(());
+        }
+        vault
+            .decrypt_strict(domain, aad, &raw)
+            .map_err(|error| error.to_string())?
+    };
+    write_atomic_owner_only(path, &transformed)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs::File, sync::Arc, time::Duration};

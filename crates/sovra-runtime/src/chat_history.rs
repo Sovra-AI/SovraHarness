@@ -187,6 +187,13 @@ impl ChatHistoryRuntime {
         let _ = self.commands.try_send(Action::Load);
     }
 
+    pub(crate) fn loader(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let commands = self.commands.clone();
+        Arc::new(move || {
+            let _ = commands.try_send(Action::Load);
+        })
+    }
+
     pub(crate) fn save(&self, thread: Box<ChatThread>) {
         let _ = self.commands.try_send(Action::Save(thread));
     }

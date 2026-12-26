@@ -171,6 +171,10 @@ pub(crate) struct RemoteData {
     /// Waiting terminal cards. `None` when this session has no terminal.
     pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
     pub(crate) connectors: Option<connectors::ConnectorHub>,
+    /// Shared local-encryption cipher protecting `phones.json`.
+    pub(crate) vault: sovra_core::SharedVaultCipher,
+    /// Set to `true` whenever local encryption is locked or the user is signed out.
+    pub(crate) workspace_locked_or_signed_out: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RemoteData {
@@ -194,6 +198,8 @@ impl RemoteData {
             approvals: None,
             messaging: None,
             connectors: None,
+            vault: sovra_core::SharedVaultCipher::plaintext(),
+            workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -559,8 +565,13 @@ const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(2);
 /// Follow-up relay probes after waking from sleep, giving Wi-Fi/DHCP/DNS time to settle.
 const WAKE_FOLLOW_UPS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 
+enum ControlMessage {
+    Command(RemoteCommand),
+    PauseForLock,
+}
+
 pub(crate) struct RemoteRuntime {
-    commands: Sender<RemoteCommand>,
+    commands: Sender<ControlMessage>,
     events: Sender<Event>,
     task: JoinHandle<()>,
 }
@@ -585,13 +596,24 @@ impl RemoteRuntime {
     }
 
     pub(crate) fn send(&self, command: RemoteCommand) {
-        if self.commands.try_send(command).is_err() {
+        if self
+            .commands
+            .try_send(ControlMessage::Command(command))
+            .is_err()
+        {
             let _ = self
                 .events
                 .try_send(Event::RemoteControl(Box::new(RemoteEvent::Error(
                     "Phone control is busy. Wait briefly and try again.".into(),
                 ))));
         }
+    }
+
+    pub(crate) fn clone_lock_notifier(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let commands = self.commands.clone();
+        Arc::new(move || {
+            let _ = commands.try_send(ControlMessage::PauseForLock);
+        })
     }
 
     pub(crate) async fn stop(self) {
@@ -675,7 +697,7 @@ struct Actor {
 impl Actor {
     async fn new(config: Option<RemoteConfig>, events: Sender<Event>, data: RemoteData) -> Self {
         let loaded = match &config {
-            Some(config) => storage::open(&config.directory)
+            Some(config) => storage::open(&config.directory, &data.vault)
                 .await
                 .map(|(lock, policy)| (Some(lock), policy)),
             None => Ok((None, RemoteAccess::default())),
@@ -735,13 +757,19 @@ impl Actor {
         }
     }
 
-    async fn run(mut self, commands: Receiver<RemoteCommand>) {
+    fn workspace_blocked(&self) -> bool {
+        self.data
+            .workspace_locked_or_signed_out
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    async fn run(mut self, commands: Receiver<ControlMessage>) {
         if self.config.is_some() {
             // A paired computer that was not stopped listens from launch, so a phone
             // away from home reaches it without anyone at the keyboard. This runs on
             // the runtime, after the window is up, so a slow keychain delays only
-            // phone access.
-            if self.policy.starts_at_launch() {
+            // phone access. Do not auto-start while local encryption is locked.
+            if self.policy.starts_at_launch() && !self.workspace_blocked() {
                 if let Some(config) = &self.config {
                     self.preserve_address = storage::restart_hint(&config.directory).await;
                 }
@@ -764,9 +792,17 @@ impl Actor {
         loop {
             tokio::select! {
                 biased;
-                command = commands.recv() => {
-                    let Ok(command) = command else { break };
-                    self.command(command).await;
+                message = commands.recv() => {
+                    let Ok(message) = message else { break };
+                    match message {
+                        ControlMessage::Command(command) => self.command(command).await,
+                        ControlMessage::PauseForLock => {
+                            self.clear_invitation();
+                            self.clear_controller();
+                            self.queries.abort_all();
+                            self.publish().await;
+                        }
+                    }
                 }
                 _ = tick.tick() => {
                     admissions = 0;
@@ -1430,10 +1466,14 @@ impl Actor {
             .config
             .as_ref()
             .ok_or("Phone control is unavailable.")?;
-        crate::private_storage::write_private(
+        let phones_bytes = serde_json::to_vec(&candidate.phones())
+            .map_err(|_| "Could not encode paired phones.".to_owned())?;
+        crate::private_storage::write_private_vault(
             &config.directory,
             "phones.json",
-            &candidate.phones(),
+            crate::vault::DOMAIN_REMOTE_CONTROL,
+            &self.data.vault,
+            phones_bytes,
         )
         .await?;
         crate::private_storage::write_private(
@@ -1502,6 +1542,14 @@ impl Actor {
             let _ = reply.send(failure(
                 ErrorCode::UnsupportedVersion,
                 "Update Sovra and the phone app to compatible versions.",
+            ));
+            return;
+        }
+        if self.workspace_blocked() && !matches!(request.operation, RemoteOperation::Disconnect {})
+        {
+            let _ = reply.send(failure(
+                ErrorCode::Disabled,
+                "Sovra is locked on this computer.",
             ));
             return;
         }

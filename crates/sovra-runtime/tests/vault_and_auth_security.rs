@@ -1,0 +1,1061 @@
+//! Integration tests for login security fixes and local data encryption (`VaultRuntime`).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use sovra_core::auth::{AuthCommand, AuthEvent, AuthField, AuthProvider, AuthRecords};
+use sovra_core::records::{RecordCommand, RecordEvent, RecordKind, RecordRow};
+use sovra_core::server::{ServerCommand, ServerStats};
+use sovra_core::vault::{
+    AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCommand, VaultEvent, is_encrypted_blob,
+};
+use sovra_core::{
+    AgentConfig, Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim,
+    MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore,
+    NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
+};
+use sovra_providers::vault::VaultManager;
+use sovra_runtime::{Client, JsonScheduleStore, RuntimeServices, TerminalConfig, VaultConfig};
+
+const WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct TestMemoryState {
+    auth: Option<AuthRecords>,
+    records: BTreeMap<(String, String), String>,
+}
+
+struct TestMemory {
+    state: Arc<Mutex<TestMemoryState>>,
+}
+
+impl TestMemory {
+    fn new() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(TestMemoryState::default())),
+        }
+    }
+
+    fn sharing(state: Arc<Mutex<TestMemoryState>>) -> Self {
+        Self { state }
+    }
+
+    fn records_snapshot(&self) -> Option<AuthRecords> {
+        self.state.lock().expect("memory lock").auth.clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl MemoryStore for TestMemory {
+    async fn health(&self) -> Result<(), MemoryError> {
+        Ok(())
+    }
+    async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
+        Ok(MemoryPolicy {
+            enabled: false,
+            generation: 0,
+        })
+    }
+    async fn set_memory_enabled(&self, _: bool) -> Result<MemoryPolicy, MemoryError> {
+        self.memory_policy().await
+    }
+    async fn enqueue_memory(&self, _: MemoryInput) -> Result<EpisodeId, MemoryError> {
+        Err(MemoryError::Backend("unused".into()))
+    }
+    async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
+        Ok(None)
+    }
+    async fn save_memory_extraction(
+        &self,
+        _: &MemoryClaim,
+        _: &MemoryExtractedChunk,
+        _: Timestamp,
+    ) -> Result<(), MemoryError> {
+        Ok(())
+    }
+    async fn complete_memory(
+        &self,
+        _: &MemoryClaim,
+        _: Vec<MemoryCandidate>,
+        _: &str,
+        _: Timestamp,
+    ) -> Result<Vec<FactId>, MemoryError> {
+        Ok(Vec::new())
+    }
+    async fn fail_memory(&self, _: &MemoryClaim, _: &str, _: Timestamp) -> Result<(), MemoryError> {
+        Ok(())
+    }
+    async fn memory_job(&self, _: &EpisodeId) -> Result<MemoryJob, MemoryError> {
+        Err(MemoryError::Backend("unused".into()))
+    }
+    async fn record_episode(&self, _: NewEpisode) -> Result<EpisodeId, MemoryError> {
+        Err(MemoryError::Backend("unused".into()))
+    }
+    async fn episode(&self, _: &EpisodeId) -> Result<Episode, MemoryError> {
+        Err(MemoryError::Backend("unused".into()))
+    }
+    async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
+        Ok(Vec::new())
+    }
+    async fn save_fact(&self, _: NewFact) -> Result<FactId, MemoryError> {
+        Err(MemoryError::Backend("unused".into()))
+    }
+    async fn invalidate_fact(&self, _: &FactId, _: Timestamp) -> Result<(), MemoryError> {
+        Ok(())
+    }
+    async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
+        Ok(Vec::new())
+    }
+    async fn load_auth(&self) -> Result<Option<AuthRecords>, MemoryError> {
+        Ok(self.state.lock().expect("memory lock").auth.clone())
+    }
+    async fn save_auth(&self, records: &AuthRecords) -> Result<(), MemoryError> {
+        self.state.lock().expect("memory lock").auth = Some(records.clone());
+        Ok(())
+    }
+    async fn list_decisions(
+        &self,
+        _: usize,
+    ) -> Result<Vec<sovra_core::decisions::DecisionSummary>, MemoryError> {
+        Ok(Vec::new())
+    }
+    async fn list_records(
+        &self,
+        kind: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<String>, MemoryError> {
+        let guard = self.state.lock().expect("memory lock");
+        Ok(guard
+            .records
+            .iter()
+            .filter(|((k, _), _)| k == kind)
+            .skip(offset)
+            .take(limit)
+            .map(|(_, v)| v.clone())
+            .collect())
+    }
+    async fn record(&self, kind: &str, id: &str) -> Result<Option<String>, MemoryError> {
+        Ok(self
+            .state
+            .lock()
+            .expect("memory lock")
+            .records
+            .get(&(kind.to_owned(), id.to_owned()))
+            .cloned())
+    }
+    async fn save_record(&self, row: &RecordRow, _: u64) -> Result<(), MemoryError> {
+        self.state
+            .lock()
+            .expect("memory lock")
+            .records
+            .insert((row.kind.clone(), row.id.clone()), row.record_json.clone());
+        Ok(())
+    }
+}
+
+struct Harness {
+    client: Option<Client>,
+    events: mpsc::Receiver<Event>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Harness {
+    fn start(services: RuntimeServices) -> Self {
+        let client =
+            sovra_runtime::start_with_services("sec-test", AgentConfig::default(), services)
+                .expect("runtime starts");
+        let incoming = client.events();
+        let (tx, events) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            while let Ok(event) = incoming.recv_blocking() {
+                if tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            client: Some(client),
+            events,
+            reader: Some(reader),
+        }
+    }
+
+    fn send(&self, command: Command) {
+        self.client
+            .as_ref()
+            .expect("client alive")
+            .send(command)
+            .expect("send command");
+    }
+
+    fn wait_for<T>(&self, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "timed out waiting for expected event");
+            match self.events.recv_timeout(remaining) {
+                Ok(event) => {
+                    if let Some(found) = pick(&event) {
+                        return found;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("timed out waiting for expected event");
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("runtime event stream closed");
+                }
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(client) = self.client.take() {
+            client.shutdown_blocking().expect("clean shutdown");
+        }
+        if let Some(reader) = self.reader.take() {
+            reader.join().expect("reader stops");
+        }
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take() {
+            let _ = client.shutdown_blocking();
+        }
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+#[test]
+fn password_brute_force_throttles_after_three_failures_and_resets_on_success() {
+    let store = Arc::new(TestMemory::new());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new(move || {
+            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: "alice@example.com".into(),
+        password: "correct horse battery staple".into(),
+        full_name: "Alice".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::SignOut));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+
+    // Three wrong attempts are checked without throttling.
+    for _ in 0..3 {
+        harness.send(Command::Auth(AuthCommand::SignIn {
+            email: "alice@example.com".into(),
+            password: "wrong password attempt".into(),
+        }));
+        let msg = harness.wait_for(|e| match e {
+            Event::Auth(AuthEvent::Failed {
+                field: AuthField::Password,
+                message,
+            }) => Some(message.clone()),
+            _ => None,
+        });
+        assert!(
+            msg.contains("isn't right"),
+            "expected wrong-password message: {msg}"
+        );
+    }
+
+    // Fourth attempt immediately hits backoff throttle.
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "alice@example.com".into(),
+        password: "correct horse battery staple".into(),
+    }));
+    let throttled = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Failed {
+            field: AuthField::Password,
+            message,
+        }) => Some(message.clone()),
+        _ => None,
+    });
+    assert!(
+        throttled.contains("Too many attempts"),
+        "expected throttle message: {throttled}"
+    );
+
+    // Wait out the 1s backoff window using a tokio timer, then sign in successfully.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        tokio::time::sleep(Duration::from_millis(1_150)).await;
+    });
+
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "alice@example.com".into(),
+        password: "correct horse battery staple".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    // After success, the throttle counter resets (a single wrong attempt does not throttle).
+    harness.send(Command::Auth(AuthCommand::SignOut));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "alice@example.com".into(),
+        password: "wrong password again".into(),
+    }));
+    let after_reset = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Failed {
+            field: AuthField::Password,
+            message,
+        }) => Some(message.clone()),
+        _ => None,
+    });
+    assert!(
+        after_reset.contains("isn't right"),
+        "throttle should have reset on success: {after_reset}"
+    );
+
+    harness.shutdown();
+}
+
+#[test]
+fn failed_signin_preserves_alpha_server_state_while_account_switch_clears_it() {
+    let store = Arc::new(TestMemory::new());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new(move || {
+            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    // Create Bob first, then Alice (Alice stays signed in).
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: "bob@example.com".into(),
+        password: "bob secret passphrase one".into(),
+        full_name: "Bob".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: "alice@example.com".into(),
+        password: "alice secret passphrase one".into(),
+        full_name: "Alice".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    // Prepare Alpha Server stats under Alice's session.
+    let stats = ServerStats {
+        counters: [("tasks_completed".into(), 3)].into(),
+    };
+    harness.send(Command::Auth(AuthCommand::Server(
+        ServerCommand::PrepareStats {
+            address: None,
+            source: "tracker-plugin".into(),
+            stats,
+        },
+    )));
+    harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Server(state))
+            if state.source.as_deref() == Some("tracker-plugin") =>
+        {
+            Some(())
+        }
+        _ => None,
+    });
+
+    // A failed sign-in attempt for Bob must NOT trigger ServerCommand::SignOut.
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "bob@example.com".into(),
+        password: "wrong bob password!".into(),
+    }));
+    let mut saw_server_signout = false;
+    harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Failed { .. }) => Some(()),
+        Event::Auth(AuthEvent::Server(state)) if state.source.is_none() => {
+            saw_server_signout = true;
+            None
+        }
+        _ => None,
+    });
+    // Send a barrier Ping after Failed to catch any queued Server SignOut event.
+    harness.send(Command::Ping);
+    harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Server(state)) if state.source.is_none() => {
+            saw_server_signout = true;
+            None
+        }
+        Event::Pong => Some(()),
+        _ => None,
+    });
+    assert!(
+        !saw_server_signout,
+        "failed sign-in must not clear Alpha Server state"
+    );
+
+    // Succeeding in signing in as a DIFFERENT account (Bob) DOES clear Alpha Server state.
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "bob@example.com".into(),
+        password: "bob secret passphrase one".into(),
+    }));
+    let mut saw_bob = false;
+    let mut cleared_server = false;
+    harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::SignedIn { session, .. }) if session.email == "bob@example.com" => {
+            saw_bob = true;
+            (saw_bob && cleared_server).then_some(())
+        }
+        Event::Auth(AuthEvent::Server(state))
+            if state.source.is_none() && state.stats.counters.is_empty() =>
+        {
+            cleared_server = true;
+            (saw_bob && cleared_server).then_some(())
+        }
+        _ => None,
+    });
+
+    harness.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn federated_account_appears_in_walled_company_records_people_list() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = dir.path().join("sovra-auth-fixture");
+    let fed_id = "b".repeat(64);
+    std::fs::write(
+        &plugin,
+        format!(
+            r#"#!/bin/sh
+IFS= read -r request
+case "$request" in
+  *saved*) echo '{{"version":1,"event":"saved_setup","setup":null}}' ;;
+  *login*) echo '{{"version":1,"event":"signed_in","principal":{{"account_id":"{fed_id}","issuer":"https://id.example.com","display_name":"Morgan Fed","email":"morgan@corp.example","expires_at":3153600000}}}}' ;;
+  *) echo '{{"version":1,"event":"signed_out","signed_out":true,"message":"Removed"}}' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let store = Arc::new(TestMemory::new());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new(move || {
+            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        auth_plugin: Some(plugin),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    let setup = sovra_core::advanced_signin::SignInSetup {
+        provider: sovra_core::advanced_signin::SignInProvider::Google,
+        client_id: "corp-client-id".into(),
+        ..Default::default()
+    };
+    harness.send(Command::Auth(AuthCommand::StartAdvancedSignIn(setup)));
+    let session = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::SignedIn { session, .. }) => Some(session.clone()),
+        Event::Auth(AuthEvent::Failed { message, .. }) => panic!("unexpected failure: {message}"),
+        _ => None,
+    });
+    assert_eq!(session.provider, AuthProvider::Federated);
+    assert_eq!(session.account_id, fed_id);
+
+    // Company Records `Prepare` for walled `Work` must list the federated account in `people`.
+    harness.send(Command::Records(RecordCommand::Prepare {
+        kind: RecordKind::Work,
+    }));
+    let prepared = harness.wait_for(|e| match e {
+        Event::Records(RecordEvent::Prepared(prepared)) => Some(prepared.clone()),
+        Event::Records(RecordEvent::Error(message)) => panic!("records error: {message}"),
+        _ => None,
+    });
+    assert!(
+        prepared
+            .people
+            .iter()
+            .any(|person| person.account_id == fed_id && person.name == "Morgan Fed"),
+        "federated user missing from walled people list: {:?}",
+        prepared.people
+    );
+
+    harness.shutdown();
+}
+
+#[test]
+fn account_management_commands_work_end_to_end() {
+    let store = Arc::new(TestMemory::new());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new({
+            let store = store.clone();
+            move || Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    // 1. Create name-only local profile.
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: String::new(),
+        password: String::new(),
+        full_name: "Pat".into(),
+    }));
+    let session = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::SignedIn { session, .. }) => Some(session.clone()),
+        _ => None,
+    });
+    let account_id = session.account_id;
+    assert!(
+        account_id.starts_with("account-") && account_id.len() == "account-".len() + 16,
+        "expected CSPRNG account id, got {account_id}"
+    );
+
+    // 2. RenameAccount.
+    harness.send(Command::Auth(AuthCommand::RenameAccount {
+        full_name: "Pat Rivera".into(),
+    }));
+    let updated = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::AccountUpdated {
+            session: Some(session),
+            ..
+        }) => Some(session.clone()),
+        _ => None,
+    });
+    assert_eq!(updated.full_name, "Pat Rivera");
+
+    // 3. SetPassword on name-only account.
+    harness.send(Command::Auth(AuthCommand::SetPassword {
+        email: "pat@example.com".into(),
+        new_password: "initial strong passphrase".into(),
+    }));
+    let updated = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::AccountUpdated {
+            session: Some(session),
+            ..
+        }) => Some(session.clone()),
+        _ => None,
+    });
+    assert_eq!(updated.email, "pat@example.com");
+    let profiles = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::LocalProfiles(profiles)) => Some(profiles.clone()),
+        _ => None,
+    });
+    assert!(
+        profiles.is_empty(),
+        "upgraded account must no longer appear as a passwordless local profile"
+    );
+
+    // 4. ChangePassword (wrong current fails, right current succeeds).
+    harness.send(Command::Auth(AuthCommand::ChangePassword {
+        current_password: "wrong current password".into(),
+        new_password: "rotated strong passphrase".into(),
+    }));
+    harness.wait_for(|e| {
+        matches!(
+            e,
+            Event::Auth(AuthEvent::Failed {
+                field: AuthField::Password,
+                ..
+            })
+        )
+        .then_some(())
+    });
+
+    harness.send(Command::Auth(AuthCommand::ChangePassword {
+        current_password: "initial strong passphrase".into(),
+        new_password: "rotated strong passphrase".into(),
+    }));
+    let msg = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::AccountUpdated { message, .. }) => Some(message.clone()),
+        _ => None,
+    });
+    assert_eq!(msg, "Password updated.");
+
+    // Sign out and verify old password fails while new password signs in.
+    harness.send(Command::Auth(AuthCommand::SignOut));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "pat@example.com".into(),
+        password: "initial strong passphrase".into(),
+    }));
+    harness.wait_for(|e| {
+        matches!(
+            e,
+            Event::Auth(AuthEvent::Failed {
+                field: AuthField::Password,
+                ..
+            })
+        )
+        .then_some(())
+    });
+
+    harness.send(Command::Auth(AuthCommand::SignIn {
+        email: "pat@example.com".into(),
+        password: "rotated strong passphrase".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    // 5. DeleteAccount (wrong password fails, right password deletes and signs out).
+    harness.send(Command::Auth(AuthCommand::DeleteAccount {
+        account_id: account_id.clone(),
+        password: Some("not the password".into()),
+    }));
+    harness.wait_for(|e| {
+        matches!(
+            e,
+            Event::Auth(AuthEvent::Failed {
+                field: AuthField::Password,
+                ..
+            })
+        )
+        .then_some(())
+    });
+
+    harness.send(Command::Auth(AuthCommand::DeleteAccount {
+        account_id,
+        password: Some("rotated strong passphrase".into()),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+    let saved = store.records_snapshot().expect("saved records");
+    assert_eq!(saved.accounts, Vec::new());
+    assert!(saved.session.is_none());
+
+    harness.shutdown();
+}
+
+#[test]
+fn full_vault_lifecycle_enable_lock_throttle_unlock_recovery_and_disable() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().to_path_buf();
+
+    // Seed plaintext runtime files to verify full migration to SVE1 and back.
+    let schedules_path = data_dir.join("schedules.json");
+    let schedule_store = Arc::new(JsonScheduleStore::new(&schedules_path));
+    std::fs::write(&schedules_path, b"{\"schedules\":[]}").unwrap();
+
+    let terminal_dir = data_dir.join("terminal");
+    std::fs::create_dir_all(&terminal_dir).unwrap();
+    let terminal_settings = terminal_dir.join("settings.json");
+    std::fs::write(
+        &terminal_settings,
+        b"{\"version\":1,\"policy\":{\"enabled\":false,\"rules\":[]}}",
+    )
+    .unwrap();
+
+    let shared_state = Arc::new(Mutex::new(TestMemoryState::default()));
+    let cipher = SharedVaultCipher::plaintext();
+    let manager = VaultManager::new(data_dir.clone(), None).with_kdf_params(19_456, 2, 1);
+    let adapters_encrypted = Arc::new(AtomicBool::new(false));
+    let flush_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let make_store =
+        move || Arc::new(TestMemory::sharing(shared_state.clone())) as Arc<dyn MemoryStore>;
+
+    let vault_config = VaultConfig {
+        data_dir,
+        manager: manager.clone(),
+        cipher: cipher.clone(),
+        open_encrypted_memory: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
+        migrate_memory_to_encrypted: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
+        migrate_memory_to_plaintext: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
+        flush_encrypted_memory: Arc::new({
+            let flush_count = flush_count.clone();
+            move |_store| {
+                let flush_count = flush_count.clone();
+                Box::pin(async move {
+                    flush_count.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            }
+        }),
+        migrate_adapters: Arc::new({
+            let adapters_encrypted = adapters_encrypted.clone();
+            move |encrypt| {
+                adapters_encrypted.store(encrypt, Ordering::SeqCst);
+                Ok(())
+            }
+        }),
+    };
+
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        })),
+        schedules: Some(schedule_store),
+        terminal: Some(TerminalConfig {
+            settings_path: terminal_settings.clone(),
+            working_dir: PathBuf::from(dir.path()),
+            login_shell: None,
+            search_path: None,
+            use_login_env: false,
+        }),
+        vault: Some(vault_config),
+        ..RuntimeServices::default()
+    });
+
+    // Startup status reports encryption off before Ready.
+    let initial = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status)) => Some(status.clone()),
+        _ => None,
+    });
+    assert!(initial.loaded);
+    assert!(!initial.enabled);
+    assert!(!initial.locked);
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    // Create a local account before enabling encryption.
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: "vault@example.com".into(),
+        password: "account login passphrase".into(),
+        full_name: "Vault User".into(),
+    }));
+    harness.wait_for(|e| matches!(e, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+
+    // 1. Enable local encryption.
+    let passphrase_1 = "first vault secret passphrase";
+    harness.send(Command::Vault(VaultCommand::Enable {
+        passphrase: passphrase_1.into(),
+        unlock_mode: UnlockMode::PassphraseEveryLaunch,
+        auto_lock: AutoLockDuration::Off,
+    }));
+    let recovery_key = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::RecoveryKeyReady { recovery_key }) => Some(recovery_key.clone()),
+        Event::Vault(VaultEvent::Failed { message }) => panic!("enable failed: {message}"),
+        _ => None,
+    });
+    let enabled_status = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status)) if status.enabled && !status.busy => {
+            Some(status.clone())
+        }
+        _ => None,
+    });
+    assert!(!enabled_status.locked);
+    assert_eq!(
+        enabled_status.pending_recovery_key.as_deref(),
+        Some(recovery_key.as_str())
+    );
+    assert!(adapters_encrypted.load(Ordering::SeqCst));
+    assert!(cipher.is_unlocked());
+    assert!(is_encrypted_blob(&std::fs::read(&schedules_path).unwrap()));
+    assert!(is_encrypted_blob(
+        &std::fs::read(&terminal_settings).unwrap()
+    ));
+
+    // 2. AcknowledgeRecoveryKey clears the one-time key from status.
+    harness.send(Command::Vault(VaultCommand::AcknowledgeRecoveryKey));
+    let acked = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status)) if status.pending_recovery_key.is_none() => {
+            Some(status.clone())
+        }
+        _ => None,
+    });
+    assert!(acked.enabled);
+    assert!(acked.has_recovery_key);
+
+    // 3. Lock flushes encrypted memory, zeroizes DEK, and fails closed on MemoryStore!
+    harness.send(Command::Vault(VaultCommand::Lock));
+    harness.wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+    let locked_status = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status)) if status.locked => Some(status.clone()),
+        _ => None,
+    });
+    assert!(locked_status.locked);
+    assert!(cipher.is_locked());
+    assert!(flush_count.load(Ordering::SeqCst) >= 1);
+
+    // Verify MemoryStore fails closed while locked (creating an account fails to save).
+    harness.send(Command::Auth(AuthCommand::CreateAccount {
+        email: String::new(),
+        password: String::new(),
+        full_name: "Blocked While Locked".into(),
+    }));
+    let lock_fail = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Failed { message, .. }) => Some(message.clone()),
+        Event::Auth(AuthEvent::SignedIn { .. }) => {
+            panic!("memory store must fail closed while vault is locked")
+        }
+        _ => None,
+    });
+    assert!(
+        lock_fail.contains("could not be saved") || lock_fail.contains("could not be opened"),
+        "unexpected error while locked: {lock_fail}"
+    );
+
+    // 4. Wrong passphrases fail and trigger brute-force throttling after 3 tries.
+    for _ in 0..3 {
+        harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+            passphrase: "definitely wrong passphrase".into(),
+        }));
+        let msg = harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::Failed { message }) => Some(message.clone()),
+            _ => None,
+        });
+        assert!(msg.contains("isn't right"), "{msg}");
+    }
+    harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+        passphrase: passphrase_1.into(),
+    }));
+    let throttled = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Failed { message }) => Some(message.clone()),
+        _ => None,
+    });
+    assert!(throttled.contains("Too many attempts"), "{throttled}");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        tokio::time::sleep(Duration::from_millis(1_150)).await;
+    });
+
+    // 5. UnlockWithPassphrase restores access and triggers auth + chat history reload.
+    harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+        passphrase: passphrase_1.into(),
+    }));
+    let mut saw_unlocked = false;
+    let mut saw_auth_reload = false;
+    let mut saw_chat_reload = false;
+    harness.wait_for(|e| {
+        match e {
+            Event::Vault(VaultEvent::Unlocked) => saw_unlocked = true,
+            Event::Auth(AuthEvent::Loaded { .. }) => saw_auth_reload = true,
+            Event::ChatHistoryLoaded { .. } => saw_chat_reload = true,
+            Event::Vault(VaultEvent::Failed { message }) => panic!("unlock failed: {message}"),
+            _ => {}
+        }
+        (saw_unlocked && saw_auth_reload && saw_chat_reload).then_some(())
+    });
+    assert!(cipher.is_unlocked());
+
+    // 6. ChangePassphrase.
+    let passphrase_2 = "second rotated vault passphrase";
+    harness.send(Command::Vault(VaultCommand::ChangePassphrase {
+        current_passphrase: passphrase_1.into(),
+        new_passphrase: passphrase_2.into(),
+    }));
+    harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status))
+            if status
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("updated")) =>
+        {
+            Some(())
+        }
+        Event::Vault(VaultEvent::Failed { message }) => {
+            panic!("change passphrase failed: {message}")
+        }
+        _ => None,
+    });
+
+    // 7. Lock, then UnlockWithRecoveryKey sets a third passphrase.
+    harness.send(Command::Vault(VaultCommand::Lock));
+    harness.wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+
+    let passphrase_3 = "third recovery vault passphrase";
+    harness.send(Command::Vault(VaultCommand::UnlockWithRecoveryKey {
+        recovery_key,
+        new_passphrase: passphrase_3.into(),
+    }));
+    harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Unlocked) => Some(()),
+        Event::Vault(VaultEvent::Failed { message }) => {
+            panic!("recovery unlock failed: {message}")
+        }
+        _ => None,
+    });
+
+    // 8. Disable decrypts runtime files + adapters back to plaintext and removes vault.json.
+    harness.send(Command::Vault(VaultCommand::Disable {
+        current_passphrase: passphrase_3.into(),
+    }));
+    let disabled = harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Status(status)) if !status.enabled && !status.busy => {
+            Some(status.clone())
+        }
+        Event::Vault(VaultEvent::Failed { message }) => panic!("disable failed: {message}"),
+        _ => None,
+    });
+    assert!(!disabled.enabled);
+    assert!(!disabled.locked);
+    assert!(!cipher.is_encrypted());
+    assert!(!manager.exists());
+    assert!(!adapters_encrypted.load(Ordering::SeqCst));
+    assert!(!is_encrypted_blob(&std::fs::read(&schedules_path).unwrap()));
+    assert!(!is_encrypted_blob(
+        &std::fs::read(&terminal_settings).unwrap()
+    ));
+
+    harness.shutdown();
+}
+
+#[derive(Debug, Default)]
+struct StubGoogleConnector {
+    client: Mutex<Option<sovra_core::google::DesktopClient>>,
+}
+
+#[async_trait::async_trait]
+impl sovra_core::google::GoogleConnector for StubGoogleConnector {
+    fn unavailable_reason(&self) -> Option<String> {
+        self.client
+            .lock()
+            .expect("google lock")
+            .is_none()
+            .then(|| "No Google desktop client configured.".into())
+    }
+
+    fn desktop_client(&self) -> Option<sovra_core::google::DesktopClient> {
+        self.client.lock().expect("google lock").clone()
+    }
+
+    fn save_desktop_client(
+        &self,
+        client_id: &str,
+        client_secret: Option<String>,
+    ) -> Result<(), sovra_core::google::GoogleError> {
+        let id = client_id.trim();
+        if id.is_empty() {
+            return Err(sovra_core::google::GoogleError::Failed(
+                "Enter a Google desktop client ID.".into(),
+            ));
+        }
+        *self.client.lock().expect("google lock") = Some(sovra_core::google::DesktopClient {
+            client_id: id.to_owned(),
+            client_secret: client_secret
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+        });
+        Ok(())
+    }
+
+    fn restore(
+        &self,
+    ) -> Result<Option<sovra_core::google::GoogleAccount>, sovra_core::google::GoogleError> {
+        Ok(None)
+    }
+
+    fn begin_sign_in(
+        &self,
+        _services: &std::collections::BTreeSet<sovra_core::google::GoogleService>,
+        _login_hint: Option<&str>,
+    ) -> Result<Box<dyn sovra_core::google::GoogleSignIn>, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+
+    async fn complete_sign_in(
+        &self,
+        _grant: sovra_core::google::AuthorizationGrant,
+    ) -> Result<sovra_core::google::GoogleAccount, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+
+    fn save(
+        &self,
+        _account: &sovra_core::google::GoogleAccount,
+    ) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    async fn revoke(&self) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    fn forget(&self) -> Result<(), sovra_core::google::GoogleError> {
+        Ok(())
+    }
+
+    async fn call(
+        &self,
+        _request: sovra_core::google::GoogleRequest,
+    ) -> Result<serde_json::Value, sovra_core::google::GoogleError> {
+        Err(sovra_core::google::GoogleError::Failed("unused".into()))
+    }
+}
+
+#[test]
+fn saving_google_client_refreshes_auth_google_ready_without_restart() {
+    let store = Arc::new(TestMemory::new());
+    let connector = Arc::new(StubGoogleConnector::default());
+    let mut harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new(move || {
+            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+        })),
+        google: Some(connector),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+
+    harness.send(Command::Auth(AuthCommand::Load));
+    let initial_ready = harness.wait_for(|e| match e {
+        Event::Auth(AuthEvent::Loaded { google_ready, .. }) => Some(*google_ready),
+        _ => None,
+    });
+    assert!(
+        !initial_ready,
+        "google_ready must start false before a desktop client is saved"
+    );
+
+    harness.send(Command::Google(
+        sovra_core::google::GoogleCommand::SaveClient {
+            client_id: "saved-desktop.apps.googleusercontent.com".into(),
+            client_secret: Some(sovra_core::google::ClientSecret::new("fixture-secret")),
+        },
+    ));
+
+    let mut saw_google_ready = false;
+    let mut saw_not_connected = false;
+    harness.wait_for(|e| {
+        match e {
+            Event::Auth(AuthEvent::Loaded { google_ready, .. }) if *google_ready => {
+                saw_google_ready = true;
+            }
+            Event::Google(sovra_core::google::GoogleEvent::Changed(
+                sovra_core::google::GoogleState::NotConnected,
+            )) => {
+                saw_not_connected = true;
+            }
+            _ => {}
+        }
+        (saw_google_ready && saw_not_connected).then_some(())
+    });
+
+    harness.shutdown();
+}

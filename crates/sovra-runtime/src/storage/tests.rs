@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use crate::private_storage::write_private;
 use sovra_core::storage::{StorageEntry, StorageService};
 
 use super::*;
@@ -264,6 +265,7 @@ fn worker(directory: &std::path::Path) -> (Worker, Receiver<Event>, Arc<RwLock<V
             connector: Arc::new(Memory::default()),
         },
         directory: directory.to_owned(),
+        vault: sovra_core::SharedVaultCipher::plaintext(),
         events,
         messages,
         tasks: tokio::task::JoinSet::new(),

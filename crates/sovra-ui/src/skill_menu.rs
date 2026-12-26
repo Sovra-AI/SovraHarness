@@ -454,6 +454,8 @@ impl Shell {
                 | SkillAction::ConfirmHelper
                 | SkillAction::TryHelperFirst
                 | SkillAction::LabelTeaching
+                | SkillAction::LockSovra
+                | SkillAction::SecuritySettings
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -828,6 +830,24 @@ impl Shell {
                 }
             }
             SkillAction::AdvancedSignIn => self.open_advanced_signin(cx),
+            SkillAction::LockSovra => {
+                self.clear_composer(window, cx);
+                if self.state.vault.enabled {
+                    self.lock_vault(cx);
+                } else {
+                    self.open_security_settings(
+                        Some(
+                            "Turn on local data encryption below so you can lock Sovra with a passphrase."
+                                .into(),
+                        ),
+                        cx,
+                    );
+                }
+            }
+            SkillAction::SecuritySettings => {
+                self.clear_composer(window, cx);
+                self.open_security_settings(None, cx);
+            }
             SkillAction::ReportBug => {
                 self.clear_composer(window, cx);
                 self.navigate_to_tab(NavTab::Settings, window, cx);

@@ -60,6 +60,7 @@ pub(crate) struct TerminalRuntime {
 struct Shared {
     host: HostSystem,
     settings_path: PathBuf,
+    vault: sovra_core::SharedVaultCipher,
     working_dir: PathBuf,
     /// The app's own `PATH`, used when the login shell gave none.
     search_path: Option<OsString>,
@@ -147,10 +148,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl TerminalRuntime {
+    #[cfg(test)]
     pub(crate) async fn start(
         config: Option<TerminalConfig>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
+    ) -> Self {
+        Self::start_with_vault(
+            config,
+            events,
+            handle,
+            sovra_core::SharedVaultCipher::plaintext(),
+        )
+        .await
+    }
+
+    pub(crate) async fn start_with_vault(
+        config: Option<TerminalConfig>,
+        events: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+        vault: sovra_core::SharedVaultCipher,
     ) -> Self {
         let Some(config) = config else {
             return Self {
@@ -159,7 +176,7 @@ impl TerminalRuntime {
             };
         };
         let host = host::detect(&config).await;
-        let (policy, problem) = load_policy(&config.settings_path).await;
+        let (policy, problem) = load_policy(&config.settings_path, &vault).await;
         tracing::info!(
             os = %host.os_version,
             shell = %host.shell_path,
@@ -170,6 +187,7 @@ impl TerminalRuntime {
         let shared = Arc::new(Shared {
             host: host.clone(),
             settings_path: config.settings_path,
+            vault,
             working_dir: config.working_dir,
             search_path: config.search_path.clone(),
             policy: Mutex::new(policy.clone()),
@@ -319,7 +337,7 @@ impl Shared {
             version: SETTINGS_VERSION,
             policy: lock(&self.policy).clone(),
         };
-        if let Err(error) = write_settings(&self.settings_path, &file).await {
+        if let Err(error) = write_settings(&self.settings_path, &self.vault, &file).await {
             tracing::warn!(%error, path = %self.settings_path.display(), "could not save terminal settings");
         }
     }
@@ -354,26 +372,47 @@ const RULES_UNREADABLE_TEXT: &str = "Sovra couldn't read your saved terminal rul
 const RULES_NEWER_TEXT: &str = "Your saved terminal rules were written by a newer version of Sovra, so this version started with the standard ones. The saved rules are kept beside the new ones, in a file whose name ends in “unreadable”.";
 
 /// The saved rules, and what to tell the person when they could not be used.
-async fn load_policy(path: &Path) -> (TerminalPolicy, Option<&'static str>) {
+async fn load_policy(
+    path: &Path,
+    vault: &sovra_core::SharedVaultCipher,
+) -> (TerminalPolicy, Option<&'static str>) {
+    let aad = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("settings.json")
+        .as_bytes();
     match tokio::fs::read(path).await {
-        Ok(bytes) => match serde_json::from_slice::<SettingsFile>(&bytes) {
-            Ok(file) if file.version == SETTINGS_VERSION => (file.policy, None),
-            // The next save replaces the file. Rules written by a newer Sovra, or
-            // a damaged file, are moved aside first so they are not lost for good.
-            Ok(file) => {
-                tracing::warn!(
-                    version = file.version,
-                    "unknown terminal settings version; kept aside, using defaults"
-                );
-                keep_aside(path).await;
-                (TerminalPolicy::default(), Some(RULES_NEWER_TEXT))
+        Ok(raw) => {
+            let bytes = match vault.decrypt_for(crate::vault::DOMAIN_TERMINAL, aad, &raw) {
+                Ok(bytes) => bytes,
+                Err(sovra_core::VaultError::Locked) => {
+                    // Preserve the encrypted settings file while the vault is locked.
+                    return (TerminalPolicy::default(), None);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not decrypt terminal settings; using defaults");
+                    return (TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT));
+                }
+            };
+            match serde_json::from_slice::<SettingsFile>(&bytes) {
+                Ok(file) if file.version == SETTINGS_VERSION => (file.policy, None),
+                // The next save replaces the file. Rules written by a newer Sovra, or
+                // a damaged file, are moved aside first so they are not lost for good.
+                Ok(file) => {
+                    tracing::warn!(
+                        version = file.version,
+                        "unknown terminal settings version; kept aside, using defaults"
+                    );
+                    keep_aside(path).await;
+                    (TerminalPolicy::default(), Some(RULES_NEWER_TEXT))
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "unreadable terminal settings; kept aside, using defaults");
+                    keep_aside(path).await;
+                    (TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT))
+                }
             }
-            Err(error) => {
-                tracing::warn!(%error, "unreadable terminal settings; kept aside, using defaults");
-                keep_aside(path).await;
-                (TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT))
-            }
-        },
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             (TerminalPolicy::default(), None)
         }
@@ -389,10 +428,22 @@ async fn keep_aside(path: &Path) {
     let _ = tokio::task::spawn_blocking(move || set_file_aside(&path)).await;
 }
 
-async fn write_settings(path: &Path, file: &SettingsFile) -> std::io::Result<()> {
+async fn write_settings(
+    path: &Path,
+    vault: &sovra_core::SharedVaultCipher,
+    file: &SettingsFile,
+) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(file).map_err(std::io::Error::other)?;
+    let aad = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("settings.json")
+        .as_bytes();
+    let encoded = vault
+        .encrypt_for(crate::vault::DOMAIN_TERMINAL, aad, &json)
+        .map_err(std::io::Error::other)?;
     let path = path.to_owned();
-    tokio::task::spawn_blocking(move || replace_file(&path, &json))
+    tokio::task::spawn_blocking(move || replace_file(&path, &encoded))
         .await
         .map_err(std::io::Error::other)?
 }

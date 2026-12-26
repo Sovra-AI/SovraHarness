@@ -162,9 +162,14 @@ stale activation generation returns `stale_session` instead of `disabled` so the
 phone reconnects quietly instead of showing that phone control is off.
 
 Phone control uses its own device key, endpoints, and authorization. It does not
-grant access through group membership or Development MCP. The ALPN is
-`sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables Internet discovery
-and relay use; the default allows encrypted relay fallback. See [Network access](network.md).
+grant access through group membership or Development MCP. While Sovra is locked
+(with [opt-in local data encryption](login-and-server-alpha.md#opt-in-local-data-encryption)
+enabled) or signed out, paired-phone remote control is paused (`"Sovra is locked
+on this computer."` / requires unlocking and signing in locally first), and
+startup does not accept phone control until Sovra is unlocked and signed in.
+The ALPN is `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables
+Internet discovery and relay use; the default allows encrypted relay fallback.
+See [Network access](network.md).
 
 ## More on your phone
 

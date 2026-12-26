@@ -23,6 +23,17 @@ enum Input {
     },
 }
 
+#[derive(Clone)]
+pub(crate) struct ServerHandle {
+    inbox: Sender<Input>,
+}
+
+impl ServerHandle {
+    pub(crate) fn handle(&self, command: ServerCommand) {
+        let _ = self.inbox.try_send(Input::Command(command));
+    }
+}
+
 pub(crate) struct ServerRuntime {
     inbox: Sender<Input>,
     task: tokio::task::JoinHandle<()>,
@@ -54,6 +65,12 @@ impl ServerRuntime {
 
     pub(crate) fn handle(&self, command: ServerCommand) {
         let _ = self.inbox.try_send(Input::Command(command));
+    }
+
+    pub(crate) fn sender(&self) -> ServerHandle {
+        ServerHandle {
+            inbox: self.inbox.clone(),
+        }
     }
 
     pub(crate) async fn stop(&mut self) {

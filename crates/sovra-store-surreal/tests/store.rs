@@ -2153,3 +2153,455 @@ async fn source_capture_cannot_cross_pause_resume_even_when_admission_runs_later
     store.set_memory_enabled(false).await.unwrap();
     assert!(store.admit_memory_source(source).await.is_err());
 }
+
+struct TestVaultCipher {
+    key: u8,
+}
+
+impl sovra_core::VaultCipher for TestVaultCipher {
+    fn encrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let mut out = sovra_core::vault::SVE1_MAGIC.to_vec();
+        let tag = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.key, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        out.push(tag);
+        out.extend(plaintext.iter().enumerate().map(|(i, b)| {
+            let mask = self.key ^ tag ^ u8::try_from(i % 251).expect("mod 251 fits in u8");
+            b ^ mask
+        }));
+        Ok(out)
+    }
+
+    fn decrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let rest = ciphertext
+            .strip_prefix(sovra_core::vault::SVE1_MAGIC)
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let (&tag, body) = rest
+            .split_first()
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let expected_tag = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.key, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        if tag != expected_tag {
+            return Err(sovra_core::VaultError::InvalidCiphertext);
+        }
+        Ok(body
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let mask = self.key ^ tag ^ u8::try_from(i % 251).expect("mod 251 fits in u8");
+                b ^ mask
+            })
+            .collect())
+    }
+}
+
+fn test_vault(key: u8) -> sovra_core::SharedVaultCipher {
+    sovra_core::SharedVaultCipher::unlocked(std::sync::Arc::new(TestVaultCipher { key }))
+}
+
+fn temp_store_dir(label: &str) -> std::path::PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "sovra-surreal-enc-{label}-{}-{n}",
+        std::process::id()
+    ))
+}
+
+async fn populate_full_dataset(store: &SurrealStore) {
+    use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+    use sovra_core::auth::{AuthAccount, AuthProvider, AuthRecords, AuthSession};
+    use sovra_core::connections::ConnectionsState;
+    use sovra_core::decisions::{DecisionDraft, DecisionEvidence, DecisionPerson, DecisionRecord};
+    use sovra_core::records::{CompanyRecord, RecordDraft, RecordKind, Section, Stamp};
+    use sovra_core::teams::TeamMember;
+    use sovra_core::{ChatMessage, ChatThread};
+
+    let auth = AuthRecords {
+        accounts: vec![AuthAccount {
+            id: "acct-1".into(),
+            email: "alice@example.com".into(),
+            full_name: "Alice Secret".into(),
+            provider: AuthProvider::Password,
+            password_phc: Some("$argon2id$top-secret-hash".into()),
+            created_at: Timestamp(10),
+        }],
+        session: Some(AuthSession {
+            account_id: "acct-1".into(),
+            email: "alice@example.com".into(),
+            full_name: "Alice Secret".into(),
+            provider: AuthProvider::Password,
+            signed_in_at: Timestamp(11),
+        }),
+    };
+    store.save_auth(&auth).await.expect("save auth");
+
+    let mut thread = ChatThread::new("chat-secret-1", Timestamp(20));
+    thread.title = "Confidential Launch".into();
+    thread.messages.push(ChatMessage::user(
+        "msg-1",
+        "top-secret-chat-text about Project Nebula",
+        "2026-01-01T00:00:00Z",
+    ));
+    store.save_chat_thread(&thread).await.expect("save chat");
+
+    let ep_id = store
+        .record_episode(NewEpisode {
+            session_id: "chat-secret-1".into(),
+            kind: EpisodeKind::UserMessage,
+            content: "top-secret-episode-text mentioning Aurora".into(),
+            occurred_at: Timestamp(30),
+        })
+        .await
+        .expect("record episode");
+
+    let _fact_id = store
+        .save_fact(NewFact {
+            content: "top-secret-fact-text: Aurora launches in October".into(),
+            entities: vec!["Aurora".into()],
+            source: Some(ep_id),
+            embedding: Some(Embedding {
+                model: "test-embed".into(),
+                vector: vec![0.9, 0.1, 0.0, 0.0],
+            }),
+            valid_at: Some(Timestamp(31)),
+            replaces: None,
+        })
+        .await
+        .expect("save fact");
+
+    let artifact = Artifact::from_draft(
+        "art-secret-1".into(),
+        ArtifactDraft {
+            title: "Secret Blueprint".into(),
+            kind: ArtifactKind::Note,
+            language: String::new(),
+            content: "top-secret-artifact-text quartz".into(),
+            source: ArtifactSource::default(),
+        },
+        Timestamp(40),
+    );
+    store.save_artifact(&artifact).await.expect("save artifact");
+
+    let decision = DecisionRecord::create(
+        "dec-secret-1".into(),
+        DecisionDraft {
+            question: "Approve top-secret-decision-text?".into(),
+            decision: "Approved.".into(),
+            criteria: "Safe and verified.".into(),
+            review_on: "2099-01-01".into(),
+            ends_when: "Replaced.".into(),
+            evidence: vec![DecisionEvidence {
+                reference: "Memo 1".into(),
+                passage: "Key evidence.".into(),
+            }],
+            ..DecisionDraft::default()
+        },
+        DecisionPerson {
+            account_id: "acct-1".into(),
+            name: "Alice".into(),
+        },
+        Timestamp(50),
+    )
+    .expect("create decision");
+    store
+        .save_decision(&decision, 0)
+        .await
+        .expect("save decision");
+
+    let spec = RecordKind::Party.spec();
+    let company_record = CompanyRecord::create(
+        RecordKind::Party,
+        "rec-secret-1".into(),
+        RecordDraft {
+            title: "top-secret-record-text".into(),
+            type_label: spec.types[0].into(),
+            sections: spec
+                .headings
+                .iter()
+                .map(|h| Section {
+                    heading: (*h).into(),
+                    text: "Private notes.".into(),
+                    beside: String::new(),
+                })
+                .collect(),
+            lists: spec.lists.iter().map(|_| vec![]).collect(),
+            ..RecordDraft::default()
+        },
+        DecisionPerson {
+            account_id: "acct-1".into(),
+            name: "Alice".into(),
+        },
+        Timestamp(60),
+        Stamp::default(),
+    )
+    .expect("create record");
+    let row = company_record.row().expect("record row");
+    store.save_record(&row, 0).await.expect("save record");
+
+    let roster = vec![TeamMember {
+        id: "member-1".into(),
+        name: "Secret Strategist".into(),
+        icon: "🧭".into(),
+        role: "Strategist".into(),
+        tagline: "Plans quietly".into(),
+        instructions: "Be concise.".into(),
+        expertise: vec!["planning".into()],
+        conductor: false,
+        active: true,
+        builtin: false,
+        personality: None,
+    }];
+    store.save_team(&roster).await.expect("save team");
+
+    let connections = ConnectionsState::default();
+    store
+        .save_connections(&connections)
+        .await
+        .expect("save connections");
+}
+
+async fn assert_full_dataset_present(store: &SurrealStore) {
+    let auth = store
+        .load_auth()
+        .await
+        .expect("load auth")
+        .expect("auth preserved");
+    assert_eq!(auth.accounts.len(), 1);
+    assert_eq!(auth.accounts[0].email, "alice@example.com");
+
+    let thread = store
+        .chat_thread("chat-secret-1")
+        .await
+        .expect("load chat")
+        .expect("chat thread preserved");
+    assert_eq!(thread.title, "Confidential Launch");
+    assert!(
+        thread.messages[0]
+            .text
+            .contains("top-secret-chat-text about Project Nebula")
+    );
+
+    let episodes = store
+        .recent_episodes("chat-secret-1", 10)
+        .await
+        .expect("recent episodes");
+    assert_eq!(episodes.len(), 1);
+    assert!(episodes[0].content.contains("top-secret-episode-text"));
+
+    // BM25 text recall on facts
+    let mut text_query = RecallQuery::recent(5);
+    text_query.text = Some("October".into());
+    let bm25_hits = store.recall(text_query).await.expect("BM25 recall");
+    assert_eq!(bm25_hits.len(), 1, "BM25 fact recall works after reopen");
+    assert!(bm25_hits[0].fact.content.contains("top-secret-fact-text"));
+
+    // HNSW vector search on facts
+    let mut vec_query = RecallQuery::recent(5);
+    vec_query.embedding = Some(Embedding {
+        model: "test-embed".into(),
+        vector: vec![0.9, 0.1, 0.0, 0.0],
+    });
+    let vec_hits = store.recall(vec_query).await.expect("HNSW recall");
+    assert_eq!(vec_hits.len(), 1, "HNSW vector recall works after reopen");
+    assert!(vec_hits[0].fact.content.contains("Aurora"));
+
+    let artifacts = store.list_artifacts().await.expect("list artifacts");
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0].title, "Secret Blueprint");
+    let excerpts = store
+        .search_artifact_contents("quartz", sovra_core::knowledge_analysis::Language::English)
+        .await
+        .expect("artifact search")
+        .expect("artifact excerpts supported");
+    assert_eq!(excerpts.len(), 1, "BM25 artifact search works after reopen");
+
+    let decision = store
+        .decision("dec-secret-1")
+        .await
+        .expect("load decision")
+        .expect("decision preserved");
+    assert!(
+        decision
+            .current()
+            .expect("current decision")
+            .draft
+            .question
+            .contains("top-secret-decision-text")
+    );
+
+    let record_json = store
+        .record(
+            sovra_core::records::RecordKind::Party.spec().slug,
+            "rec-secret-1",
+        )
+        .await
+        .expect("load record")
+        .expect("company record preserved");
+    assert!(record_json.contains("top-secret-record-text"));
+
+    let roster = store
+        .load_team()
+        .await
+        .expect("load team")
+        .expect("roster preserved");
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].name, "Secret Strategist");
+
+    assert!(
+        store
+            .load_connections()
+            .await
+            .expect("load connections")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn encrypted_on_disk_round_trips_all_tables_indexes_and_hides_plaintext() {
+    let dir = temp_store_dir("roundtrip");
+    let vault = test_vault(0x5A);
+    let mut config = StoreConfig::encrypted_on_disk(&dir, vault.clone());
+    config.embedding_dimension = DIM;
+
+    let store = SurrealStore::open(config.clone()).await.unwrap();
+    populate_full_dataset(&store).await;
+    drop(store);
+
+    // Inspect memory.sve1 on disk: must start with SVE1 and contain zero plaintext substrings.
+    let snapshot_path = dir.join("memory.sve1");
+    let raw = std::fs::read(&snapshot_path).expect("memory.sve1 written");
+    assert!(sovra_core::vault::is_encrypted_blob(&raw));
+    for secret in [
+        "top-secret-chat-text",
+        "top-secret-episode-text",
+        "top-secret-fact-text",
+        "top-secret-artifact-text",
+        "top-secret-decision-text",
+        "top-secret-record-text",
+        "alice@example.com",
+    ] {
+        assert!(
+            !raw.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "plaintext substring `{secret}` leaked into memory.sve1"
+        );
+    }
+
+    // Locked vault fails closed.
+    let mut locked_config =
+        StoreConfig::encrypted_on_disk(&dir, sovra_core::SharedVaultCipher::locked());
+    locked_config.embedding_dimension = DIM;
+    assert!(matches!(
+        SurrealStore::open(locked_config).await,
+        Err(MemoryError::Unavailable(_))
+    ));
+
+    // Wrong cipher fails closed.
+    let mut wrong_config = StoreConfig::encrypted_on_disk(&dir, test_vault(0x99));
+    wrong_config.embedding_dimension = DIM;
+    assert!(SurrealStore::open(wrong_config).await.is_err());
+
+    // Reopen with the right vault and verify every table + BM25 + HNSW.
+    let reopened = SurrealStore::open(config).await.unwrap();
+    assert_full_dataset_present(&reopened).await;
+
+    // Locking the shared vault fails closed on subsequent calls immediately.
+    vault.lock();
+    assert!(matches!(
+        reopened.load_auth().await,
+        Err(MemoryError::Unavailable(_))
+    ));
+    assert!(matches!(
+        reopened.flush_encrypted().await,
+        Err(MemoryError::Unavailable(_))
+    ));
+
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn migrate_plaintext_to_encrypted_and_back_preserves_all_data() {
+    let dir = temp_store_dir("migrate");
+    let mut plain_config = StoreConfig::on_disk(&dir);
+    plain_config.embedding_dimension = DIM;
+
+    let plain_store = SurrealStore::open(plain_config.clone()).await.unwrap();
+    populate_full_dataset(&plain_store).await;
+    drop(plain_store);
+
+    // Wait briefly if SurrealKV hasn't released its lock yet, then migrate to encrypted.
+    let vault = test_vault(0x3C);
+    let encrypted_store = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            match SurrealStore::migrate_plaintext_to_encrypted(&dir, &vault).await {
+                Ok(store) => return store,
+                Err(MemoryError::Unavailable(_)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("migrate_plaintext_to_encrypted failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("migration to encrypted completes");
+    assert_full_dataset_present(&encrypted_store).await;
+    drop(encrypted_store);
+
+    // Only memory.sve1 should remain in dir; no leftover plaintext SurrealKV files.
+    let entries: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["memory.sve1".to_owned()]);
+
+    // Reopen encrypted store and verify again.
+    let mut enc_config = StoreConfig::encrypted_on_disk(&dir, vault.clone());
+    enc_config.embedding_dimension = DIM;
+    let reopened_enc = SurrealStore::open(enc_config).await.unwrap();
+    assert_full_dataset_present(&reopened_enc).await;
+    drop(reopened_enc);
+
+    // Migrate back to plaintext SurrealKV.
+    let restored_plain = SurrealStore::migrate_encrypted_to_plaintext(&dir, &vault)
+        .await
+        .expect("migrate_encrypted_to_plaintext succeeds");
+    assert!(
+        !dir.join("memory.sve1").exists(),
+        "memory.sve1 removed after plaintext migration"
+    );
+    assert_full_dataset_present(&restored_plain).await;
+    drop(restored_plain);
+
+    // Reopen plaintext SurrealKV store and verify everything is intact.
+    let reopened_plain = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            match SurrealStore::open(plain_config.clone()).await {
+                Ok(store) => return store,
+                Err(MemoryError::Unavailable(_)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("reopen plaintext failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("reopen plaintext completes");
+    assert_full_dataset_present(&reopened_plain).await;
+    drop(reopened_plain);
+
+    let _ = std::fs::remove_dir_all(dir);
+}

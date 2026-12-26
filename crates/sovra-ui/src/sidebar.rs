@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::InputState,
@@ -292,18 +292,38 @@ fn render_collapsed_sidebar(
     )
     .child(Icon::new(IconName::Plus).small().text_color(link))
     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx)));
-    let profile = rail_btn("sidebar-user-profile", "Sign out", "Sign out", cx)
-        .child(
-            h_flex()
-                .size(t.layout.icon_medium)
-                .items_center()
-                .justify_center()
-                .rounded(t.radius.pill)
-                .bg(t.nav_active_background)
-                .sovra_text(TextRole::Caption, cx)
-                .child(state.user.initials.clone()),
-        )
-        .on_click(cx.listener(|shell, _, _, cx| shell.logout(cx)));
+    let profile_label = if state.user.full_name.is_empty() {
+        "Account & security".to_owned()
+    } else {
+        format!("{} — Account & security", state.user.full_name)
+    };
+    let profile = rail_btn(
+        "sidebar-user-profile",
+        profile_label.clone(),
+        profile_label,
+        cx,
+    )
+    .child(
+        h_flex()
+            .size(t.layout.icon_medium)
+            .items_center()
+            .justify_center()
+            .rounded(t.radius.pill)
+            .bg(t.nav_active_background)
+            .sovra_text(TextRole::Caption, cx)
+            .child(state.user.initials.clone()),
+    )
+    .on_click(cx.listener(|shell, _, _, cx| shell.open_security_settings(None, cx)));
+    let lock_btn = state.vault.enabled.then(|| {
+        rail_btn("sidebar-lock-btn", "Lock Sovra", "Lock Sovra", cx)
+            .disabled(state.vault.busy)
+            .child(
+                Icon::new(IconName::Lock)
+                    .small()
+                    .text_color(t.text_secondary),
+            )
+            .on_click(cx.listener(|shell, _, _, cx| shell.lock_vault(cx)))
+    });
 
     let mut collapsed_sidebar = v_flex()
         .id("sovra-sidebar")
@@ -360,7 +380,13 @@ fn render_collapsed_sidebar(
                     }))
                 })),
         )
-        .child(profile)
+        .child(
+            v_flex()
+                .items_center()
+                .gap(t.space.hair)
+                .children(lock_btn)
+                .child(profile),
+        )
 }
 
 fn render_brand_header(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -645,6 +671,17 @@ fn render_user_profile(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let subtitle = if state
+        .auth
+        .session()
+        .is_some_and(sovra_core::auth::AuthSession::is_guest)
+    {
+        "Guest"
+    } else if state.vault.enabled {
+        "Encrypted · Account"
+    } else {
+        "Account & security"
+    };
     let avatar = h_flex()
         .size(t.layout.profile_avatar)
         .flex_shrink_0()
@@ -669,27 +706,53 @@ fn render_user_profile(
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
                 .truncate()
-                .child("Sign out"),
+                .child(subtitle),
         );
 
-    design::button("sidebar-user-profile", "", cx)
-        .tooltip("Sign out")
-        .accessibility_label("Sign out")
-        .ghost()
-        .h_auto()
+    h_flex()
         .w_full()
+        .min_w_0()
         .items_center()
-        .justify_between()
-        .p(t.space.compact)
-        .rounded(t.radius.input)
+        .gap(t.space.compact)
         .child(
-            h_flex()
-                .items_center()
-                .min_w_0()
+            design::button("sidebar-user-profile", "", cx)
+                .tooltip("Account & security")
+                .accessibility_label("Account & security")
+                .ghost()
+                .h_auto()
                 .flex_1()
-                .gap(t.space.small)
-                .child(avatar)
-                .child(labels),
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .p(t.space.compact)
+                .rounded(t.radius.input)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(t.space.small)
+                        .child(avatar)
+                        .child(labels),
+                )
+                .on_click(cx.listener(|shell, _, _, cx| shell.open_security_settings(None, cx))),
         )
-        .on_click(cx.listener(|shell, _, _, cx| shell.logout(cx)))
+        .when(state.vault.enabled, |row| {
+            row.child(
+                design::button("sidebar-lock-btn", "", cx)
+                    .tooltip("Lock Sovra")
+                    .accessibility_label("Lock Sovra")
+                    .disabled(state.vault.busy)
+                    .ghost()
+                    .small()
+                    .min_h(t.layout.compact_control_height)
+                    .px(t.space.compact)
+                    .child(
+                        Icon::new(IconName::Lock)
+                            .small()
+                            .text_color(t.text_secondary),
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| shell.lock_vault(cx))),
+            )
+        })
 }

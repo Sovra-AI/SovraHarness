@@ -248,6 +248,159 @@ async fn further_groups_each_get_a_file_of_their_own_that_goes_when_the_group_is
     std::fs::remove_dir_all(dir).expect("cleans up");
 }
 
+struct XorGroupCipher(u8);
+
+impl sovra_core::VaultCipher for XorGroupCipher {
+    fn encrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let mut out = sovra_core::vault::SVE1_MAGIC.to_vec();
+        let tag = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        out.push(tag);
+        out.extend(plaintext.iter().map(|b| b ^ tag ^ self.0));
+        Ok(out)
+    }
+
+    fn decrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let rest = ciphertext
+            .strip_prefix(sovra_core::vault::SVE1_MAGIC)
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let (&tag, body) = rest
+            .split_first()
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let expected = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        if tag != expected {
+            return Err(sovra_core::VaultError::InvalidCiphertext);
+        }
+        Ok(body.iter().map(|b| b ^ tag ^ self.0).collect())
+    }
+}
+
+#[tokio::test]
+async fn group_stores_encrypt_records_fail_closed_when_locked_and_migrate() {
+    use sovra_core::group::GroupStores as _;
+    let dir = std::env::temp_dir().join(format!(
+        "sovra-mesh-vault-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let vault = sovra_core::SharedVaultCipher::unlocked(Arc::new(XorGroupCipher(0x2F)));
+    let first = FileGroupStore::new(&dir).with_vault(vault.clone());
+    let stores = FileGroupStores::new(&dir).with_vault(vault.clone());
+
+    let primary_record = GroupRecord {
+        person_name: "Secret Primary Person".into(),
+        computer_name: "Secret Laptop".into(),
+        group: Some(GroupId([10; 32])),
+        ..GroupRecord::default()
+    };
+    first.save(&primary_record).await.expect("saves primary");
+
+    let extra = stores.fresh().expect("creates further store");
+    let extra_record = GroupRecord {
+        person_name: "Secret Secondary Person".into(),
+        computer_name: "Secret Desktop".into(),
+        group: Some(GroupId([20; 32])),
+        ..GroupRecord::default()
+    };
+    extra.save(&extra_record).await.expect("saves extra");
+
+    // Inspect all group*.json files on disk: must start with SVE1 and hide plaintext.
+    let mut group_files = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("reads dir") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let raw = std::fs::read(&path).expect("reads raw");
+            assert!(
+                sovra_core::vault::is_encrypted_blob(&raw),
+                "{path:?} must be SVE1"
+            );
+            assert!(
+                !raw.windows("Secret".len()).any(|w| w == b"Secret"),
+                "{path:?} leaked plaintext"
+            );
+            group_files.push(path);
+        }
+    }
+    assert_eq!(group_files.len(), 2);
+
+    assert_eq!(first.load().await.expect("loads primary"), primary_record);
+    let existing = stores.existing().await;
+    assert_eq!(existing.len(), 1);
+    assert_eq!(existing[0].load().await.expect("loads extra"), extra_record);
+
+    // Locked vault fails closed.
+    vault.lock();
+    assert!(first.load().await.is_err());
+    assert!(first.save(&primary_record).await.is_err());
+    assert!(existing[0].load().await.is_err());
+    assert!(stores.migrate_vault(false).is_err());
+    // Plaintext store refuses encrypted files.
+    assert!(FileGroupStore::new(&dir).load().await.is_err());
+
+    // Unlock and migrate all group files back to plaintext.
+    vault.unlock(Arc::new(XorGroupCipher(0x2F)));
+    stores
+        .migrate_vault(false)
+        .expect("decrypt migration succeeds");
+    for path in &group_files {
+        assert!(
+            !sovra_core::vault::is_encrypted_blob(&std::fs::read(path).unwrap()),
+            "{path:?} should be plaintext"
+        );
+    }
+    assert_eq!(
+        FileGroupStore::new(&dir)
+            .load()
+            .await
+            .expect("plain primary"),
+        primary_record
+    );
+    let plain_existing = FileGroupStores::new(&dir).existing().await;
+    assert_eq!(
+        plain_existing[0].load().await.expect("plain extra"),
+        extra_record
+    );
+
+    // Migrate forward to encrypted again (idempotent).
+    stores
+        .migrate_vault(true)
+        .expect("encrypt migration succeeds");
+    stores
+        .migrate_vault(true)
+        .expect("idempotent encrypt migration");
+    for path in &group_files {
+        assert!(
+            sovra_core::vault::is_encrypted_blob(&std::fs::read(path).unwrap()),
+            "{path:?} should be encrypted again"
+        );
+    }
+    assert_eq!(first.load().await.expect("loads primary"), primary_record);
+    assert_eq!(
+        stores.existing().await[0]
+            .load()
+            .await
+            .expect("loads extra"),
+        extra_record
+    );
+
+    std::fs::remove_dir_all(dir).expect("cleans up");
+}
+
 /// Answers a sync with a full, budget-sized batch of shared artifacts.
 struct BigLibrary(Vec<sovra_core::group::KnowledgeOp>);
 

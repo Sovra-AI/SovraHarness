@@ -10,7 +10,6 @@ pub(super) use unfinished::any_unfinished;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{File, OpenOptions},
-    io::Read as _,
     path::PathBuf,
     sync::Arc,
 };
@@ -18,7 +17,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sovra_core::code::CodeSessionSummary;
 
-use crate::private_storage::{private_directory, private_file, write_private_bytes_owned};
+use crate::private_storage::{
+    private_directory, private_file, read_private_vault_now, write_private_vault_owned,
+};
+use crate::vault::DOMAIN_CODE;
+use sovra_core::SharedVaultCipher;
 
 pub(super) const MAX_SESSIONS: usize = 512;
 /// What every start says once [`MAX_SESSIONS`] are kept. Archived agents count
@@ -60,10 +63,19 @@ impl Default for Book {
 pub(super) struct Store {
     directory: PathBuf,
     lock: Arc<File>,
+    vault: SharedVaultCipher,
 }
 
 impl Store {
+    #[cfg(test)]
     pub(super) fn open(directory: PathBuf) -> Result<(Self, Book), String> {
+        Self::open_with_vault(directory, SharedVaultCipher::plaintext())
+    }
+
+    pub(super) fn open_with_vault(
+        directory: PathBuf,
+        vault: SharedVaultCipher,
+    ) -> Result<(Self, Book), String> {
         private_directory(&directory)?;
         let path = directory.join("sessions.lock");
         match std::fs::symlink_metadata(&path) {
@@ -95,6 +107,7 @@ impl Store {
         let store = Self {
             directory,
             lock: Arc::new(lock),
+            vault,
         };
         let book = store.read()?;
         Ok((store, book))
@@ -114,16 +127,20 @@ impl Store {
             }
             Ok(_) => private_file(&path)?,
         }
-        let file = File::open(path).map_err(|_| "Could not open saved Code sessions.")?;
-        let mut bytes = Vec::new();
-        file.take(MAX_BOOK_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Could not read saved Code sessions.")?;
-        if bytes.len() as u64 > MAX_BOOK_BYTES {
-            return Err(
-                "Saved Code sessions exceed the storage limit. The file has been preserved.".into(),
-            );
-        }
+        let bytes = read_private_vault_now(
+            &self.directory,
+            "sessions.json",
+            DOMAIN_CODE,
+            &self.vault,
+            MAX_BOOK_BYTES,
+        )
+        .map_err(|error| {
+            if error.contains("exceeds its limit") {
+                "Saved Code sessions exceed the storage limit. The file has been preserved.".into()
+            } else {
+                error
+            }
+        })?;
         let book: Book = serde_json::from_slice(&bytes).map_err(
             |_| "Saved Code sessions could not be decoded. The file has been preserved.",
         )?;
@@ -139,9 +156,16 @@ impl Store {
                 "Code sessions exceed the storage limit. The previous save is unchanged.".into(),
             );
         }
-        write_private_bytes_owned(&self.directory, "sessions.json", bytes, self.lock.clone())
-            .await
-            .map_err(|message| format!("Could not save Code sessions. {message}"))
+        write_private_vault_owned(
+            &self.directory,
+            "sessions.json",
+            DOMAIN_CODE,
+            &self.vault,
+            bytes,
+            self.lock.clone(),
+        )
+        .await
+        .map_err(|message| format!("Could not save Code sessions. {message}"))
     }
 }
 

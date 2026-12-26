@@ -22,6 +22,7 @@ mod groups;
 mod knowledge;
 mod knowledge_files_surface;
 mod knowledge_patterns;
+mod login_and_encryption;
 mod mcp;
 mod mcp_manage;
 mod models;

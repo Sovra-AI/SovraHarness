@@ -2,15 +2,20 @@
 
 This branch builds on the alpha login implementation at `b15765d0`. Authentication
 remains in the public template-derived `Sovra-AI/sovra-auth-plugin` repository.
-The companion uses native protocol version 1; its pinned revision is recorded below.
+The companion uses native protocol version 1; its current pinned revision in
+`scripts/build-auth-plugin.py` is `d0f9c11b3a83d34efef9401a1f3c609087a34c62`.
 
 ## Using Advanced sign-in
 
-Open **Advanced sign-in** on the first screen or from **Skills**. Select the
+Open **Advanced sign-in** on the first screen or from **Skills**. When a saved
+organization sign-in exists after a restart, the Login screen also surfaces a
+notice (**Saved organization sign-in available — open Advanced sign-in**) with
+a direct button to open it. Select the
 service that manages your account. With a configured Google desktop client,
 choose **Continue with Google** to sign in in the system browser. This uses the
 same desktop flow as the first-screen Google button in v0.10.0. Sovra asks for
-identity, email and profile. Connections shows the signed-in Google account. Connecting Google services in the workspace has
+identity, email and profile. Connections shows the signed-in Google account as
+**Signed in (identity only)** until Workspace services are connected, which has
 its own consent step. **Use my own Google Cloud client** opens the custom form.
 
 For a project account, copy the project's public connection details and use
@@ -35,8 +40,12 @@ OS. These startup checks do not sign a person into a cloud account.
   plugin or creating an account. Skills and `/sign-in` open the same form.
 - Public setup types and validation live in `sovra-core::advanced_signin`.
 - The runtime launches only the companion path selected by the composition root,
-  with a fixed `host` argument and bounded JSON over private stdio. The plugin owns
-  discovery, browser callback, signature verification and OS credential storage.
+  with a fixed `host` argument and bounded JSON over private stdio. Companion
+  subprocess calls are serialized, `active_setup` is cleaned up cleanly across
+  method switches and Sign Out, and federated sign-in users are added to
+  `accounts` so they appear in walled Company Records people pickers. The
+  plugin owns discovery, browser callback, signature verification and OS
+  credential storage.
 - The host accepts only HTTPS browser destinations and bounded public identities;
   old attempt results are ignored after cancellation or switching login methods.
 - Provider forms cover Supabase project accounts and OAuth server, Firebase /
@@ -170,9 +179,11 @@ The same stack passed the native login and sign-out lifecycle.
 See [the control report](supabase-login-control-test.md) for evidence and teardown.
 No hosted Supabase project was used.
 
-The original control run used companion revision `1856122`. The updated pin
-`82c30a4` recognizes the error fields returned by Supabase Auth v2.199.0.
-All 130 companion tests passed for that revision. Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
+The original control run used companion revision `1856122`. An earlier update
+pinned `82c30a4` to recognize the error fields returned by Supabase Auth
+v2.199.0 (all 130 companion tests passed for that revision). The current
+`scripts/build-auth-plugin.py` pin is `d0f9c11b3a83d34efef9401a1f3c609087a34c62`.
+Supabase project accounts accept HTTP only at literal `127.0.0.1` or `::1`
 addresses so the plugin's normal local Docker deployment needs no custom TLS
 certificate. Remote projects still require HTTPS; redirects remain disabled.
 
@@ -200,7 +211,9 @@ out kept the person on the form and asked them to sign in again.
 
 The **Connect my account** card and the typed `/sign-in` shortcut both opened
 the form. The configured Google button started browser sign-in and cancelling
-returned to the form. A later Linux Development MCP check followed the configured
-welcome-screen button into Chrome. The tester completed Google sign-in, Sovra
-opened the workspace, and reopening the saved session showed **Linked** in
-Connections and **Connected** with the account email on the Google card.
+returned to the form. A later Linux Development MCP check on that revision
+followed the configured welcome-screen button into Chrome; the tester completed
+Google sign-in and Sovra opened the workspace. In the current checkout, the
+Google card shows **Signed in (identity only)** until Workspace services are
+connected under **Choose Google services**, and the Login screen surfaces any
+saved organization sign-in after a restart.

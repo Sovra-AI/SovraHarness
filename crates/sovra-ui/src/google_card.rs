@@ -207,11 +207,16 @@ fn paragraph(text: impl Into<gpui_kit::SharedString>, cx: &Context<GoogleCard>) 
 fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let account_only = google.signed_in_without_services().is_some();
-    let connected = account_only || matches!(google.state, GoogleState::Connected(_));
+    let connected = matches!(google.state, GoogleState::Connected(_));
     let status = if account_only {
-        "Connected"
+        "Signed in (identity only)"
     } else {
         google.state.status_label()
+    };
+    let (pill_bg, pill_fg) = if account_only {
+        (t.tiles.neutral.background, t.tiles.neutral.foreground)
+    } else {
+        (t.status_pill_background, cx.theme().foreground)
     };
     h_flex()
         .w_full()
@@ -235,7 +240,8 @@ fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoEleme
                 .items_center()
                 .px(t.space.small)
                 .rounded(t.radius.pill)
-                .bg(t.status_pill_background)
+                .bg(pill_bg)
+                .text_color(pill_fg)
                 .sovra_text(TextRole::Caption, cx)
                 .children(connected.then(|| {
                     Icon::new(IconName::CircleCheck)
