@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _,
+    ActiveTheme as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
 };
@@ -176,8 +176,8 @@ pub fn primary_button(
         .shadow(vec![t.button_shadow])
 }
 
-/// The `/` that opens the skills, drawn like the key it is on. The lines with it say what to
-/// type, so it shows what is typed. Callers keep the `/` in the accessible name as well.
+/// The skills shortcut, drawn as a book in a pill. Callers keep the `/` character
+/// in the accessible name; this only replaces the glyph people see.
 pub(crate) fn slash_pill(id: SharedString, cx: &App) -> impl IntoElement + use<> {
     let t = tokens(cx);
     h_flex()
@@ -191,8 +191,11 @@ pub(crate) fn slash_pill(id: SharedString, cx: &App) -> impl IntoElement + use<>
         .bg(t.subtle)
         .border_1()
         .border_color(t.material_border)
-        .text_color(cx.theme().foreground)
-        .child("/")
+        .child(
+            Icon::new(IconName::BookOpen)
+                .size(t.space.medium)
+                .text_color(cx.theme().foreground),
+        )
 }
 
 /// Inline text with every `/` drawn as [`slash_pill`]. The spoken sentence stays

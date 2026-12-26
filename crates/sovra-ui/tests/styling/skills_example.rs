@@ -106,7 +106,7 @@ fn skill_examples_stay_inside_their_cards(cx: &mut TestAppContext) {
                     window
                         .try_find(format!("skill-example-{address_index}-slash-pill-1"))
                         .is_none(),
-                    "a web address in the example was drawn as a key at {where_}"
+                    "a web address in the example was drawn as a book pill at {where_}"
                 );
                 window.remove_window();
             })

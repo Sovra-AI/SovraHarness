@@ -64,8 +64,8 @@ Workflows that are on stand in a group of their own, **Your workflows**, each ma
 Press **New Chat** or send `/new` and choose **Start fresh chat**.
 The cursor goes to the empty message box. Send `/help` and choose
 **Browse all skills**. Every new chat also shows an animated reminder
-to try `/help`, even before you connect an AI. In
-such lines the `/` is drawn like a key, because it is what you type.
+to try `/help`, even before you connect an AI. That
+shortcut is drawn as a book icon in a pill.
 The reminder types `/help` three times and then stands still. It also goes when you
 start a draft; reduced-motion settings show the complete reminder without animation.
 
