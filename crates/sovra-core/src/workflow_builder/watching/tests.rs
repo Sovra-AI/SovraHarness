@@ -151,7 +151,7 @@ fn what_only_the_person_knows_comes_first_and_only_that_is_counted() {
     definition.limits.run_time_ms = 0;
     let view = from_the_helper(&definition);
     assert!(view.report.errors().count() > 1, "{:?}", view.report);
-    let look = first_look(&view, None, false).unwrap();
+    let look = first_look(&view, None, None, false).unwrap();
     assert_eq!(
         look.says,
         "It is off until you turn it on. One thing is left for you to choose."
@@ -166,7 +166,7 @@ fn what_only_the_person_knows_comes_first_and_only_that_is_counted() {
         add(0, wants_a_folder("one")),
         add(1, wants_a_folder("two")),
     ]));
-    let look = first_look(&two, None, false).unwrap();
+    let look = first_look(&two, None, None, false).unwrap();
     assert!(look.says.ends_with("2 things are left for you to choose."));
 }
 
@@ -175,7 +175,7 @@ fn what_is_wrong_is_never_called_something_to_choose() {
     let mut definition = built(&[add(0, tell("say"))]);
     definition.limits.run_time_ms = 0;
     let view = from_the_helper(&definition);
-    let look = first_look(&view, None, false).unwrap();
+    let look = first_look(&view, None, None, false).unwrap();
     assert!(!look.says.contains("choose"), "{}", look.says);
     assert!(matches!(look.next, FirstThing::Finish(_)));
 }
@@ -183,7 +183,7 @@ fn what_is_wrong_is_never_called_something_to_choose() {
 #[test]
 fn a_finished_draft_is_tried_and_after_that_turned_on() {
     let mut view = from_the_helper(&built(&[add(0, tell("say"))]));
-    let look = first_look(&view, None, false).unwrap();
+    let look = first_look(&view, None, None, false).unwrap();
     assert_eq!(look.next, FirstThing::Try);
     assert!(
         look.says.ends_with("A try changes nothing."),
@@ -197,7 +197,7 @@ fn a_finished_draft_is_tried_and_after_that_turned_on() {
         text: "The last try stopped at step 1.".to_owned(),
     }];
     assert!(
-        first_look(&view, None, false)
+        first_look(&view, None, None, false)
             .unwrap()
             .says
             .ends_with("The last try stopped at step 1.")
@@ -205,14 +205,14 @@ fn a_finished_draft_is_tried_and_after_that_turned_on() {
 
     view.turn_on_blockers.clear();
     view.next = Some(NextStep::TurnOn);
-    let look = first_look(&view, None, false).unwrap();
+    let look = first_look(&view, None, None, false).unwrap();
     assert_eq!(look.next, FirstThing::TurnOn);
 
     // On, or built by the person alone: the workflow speaks for itself.
     view.on = true;
-    assert_eq!(first_look(&view, None, false), None);
+    assert_eq!(first_look(&view, None, None, false), None);
     let own = seen(&built(&[add(0, tell("say"))]));
-    assert_eq!(first_look(&own, None, false), None);
+    assert_eq!(first_look(&own, None, None, false), None);
 }
 
 /// The card in the chat and the pane beside it never give two answers.
@@ -224,7 +224,7 @@ fn the_pane_offers_to_carry_on_exactly_when_the_card_does() {
         for view in [&some, &none] {
             let steps = view.definition.outline().len();
             let carry_on = face.can_carry_on(Some(steps));
-            let look = first_look(view, Some(&face), carry_on).unwrap();
+            let look = first_look(view, Some(&face), None, carry_on).unwrap();
             assert_eq!(look.next == FirstThing::CarryOn, carry_on, "{face:?}");
         }
     }
@@ -232,10 +232,10 @@ fn the_pane_offers_to_carry_on_exactly_when_the_card_does() {
         workflow: made(),
         known,
     };
-    let look = first_look(&some, Some(&stopped(true)), true).unwrap();
+    let look = first_look(&some, Some(&stopped(true)), None, true).unwrap();
     assert_eq!(look.says, "Building stopped. What was made is kept.");
     // After Sovra was closed the helper cannot be sent on by a button.
-    let look = first_look(&some, Some(&stopped(false)), false).unwrap();
+    let look = first_look(&some, Some(&stopped(false)), None, false).unwrap();
     assert!(
         look.says
             .starts_with("Building stopped. What was made is kept. To go on, tell Sovra's helper"),
@@ -243,6 +243,76 @@ fn the_pane_offers_to_carry_on_exactly_when_the_card_does() {
         look.says
     );
     assert!(matches!(look.next, FirstThing::Finish(_)));
+}
+
+/// Seen live: a plan of four lines came to one step, and the card had a tick.
+#[test]
+fn a_build_that_ended_far_from_its_plan_says_so_and_offers_to_go_on() {
+    let face = |known| PlanFace::Built {
+        workflow: made(),
+        known,
+    };
+    let view = from_the_helper(&built(&[add(0, wants_a_folder("list"))]));
+    let row = WorkflowRow::of(&view);
+    let short = FallsShort::of(&face(true), 4, Some(&row)).unwrap();
+    assert!(short.can_carry_on());
+    let said = short.said_of(&row);
+    assert!(
+        said.contains("it may not be finished. The plan has 4 lines and this has 1 step so far."),
+        "{said}"
+    );
+    assert!(said.contains("Press Carry on"), "{said}");
+    let look = first_look(&view, Some(&face(true)), Some(short), true).unwrap();
+    assert_eq!(
+        look.says,
+        "It may not be finished. The plan has 4 lines and this has 1 step so far."
+    );
+    assert_eq!(look.next, FirstThing::CarryOn);
+
+    // After Sovra was closed no button sends the helper on: nothing speaks of one.
+    let closed = FallsShort::of(&face(false), 4, Some(&row)).unwrap();
+    assert!(!closed.can_carry_on());
+    assert!(!closed.said_of(&row).contains("Carry on"));
+    let look = first_look(&view, Some(&face(false)), Some(closed), false).unwrap();
+    assert!(
+        look.says
+            .starts_with("It may not be finished. The plan has 4 lines")
+    );
+    assert!(matches!(look.next, FirstThing::Finish(_)));
+
+    // One line can be about when it starts, and one step less is no sign.
+    for (lines, steps, says) in [(2, 1, false), (3, 1, true), (4, 3, false), (6, 4, true)] {
+        let row = WorkflowRow {
+            steps: Some(steps),
+            ..row.clone()
+        };
+        let short = FallsShort::of(&face(true), lines, Some(&row));
+        assert_eq!(short.is_some(), says, "{lines} lines, {steps} steps");
+    }
+    // Not without a step, not of what is on, and of nothing the list does not have.
+    for row in [
+        WorkflowRow {
+            steps: Some(0),
+            ..row.clone()
+        },
+        WorkflowRow {
+            steps: None,
+            ..row.clone()
+        },
+        WorkflowRow {
+            on: true,
+            ..row.clone()
+        },
+    ] {
+        assert_eq!(FallsShort::of(&face(true), 6, Some(&row)), None);
+    }
+    assert_eq!(FallsShort::of(&face(true), 6, None), None);
+    // And only of a build that ended by itself.
+    for face in every_face() {
+        let ended = matches!(face, PlanFace::Built { .. });
+        let short = FallsShort::of(&face, 6, Some(&row));
+        assert_eq!(short.is_some(), ended, "{face:?}");
+    }
 }
 
 #[test]

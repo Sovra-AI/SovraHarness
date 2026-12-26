@@ -515,7 +515,7 @@ telling a model what the input is.
   workflow until it is renamed.
 - **A sentence names a folder as a person does**, by its last name in quotes:
   `into "Paid"`. The card lists every place in full under what is done there
-  (`Files in a folder you choose: "/home/sam/Paid". There is a way back, but
+  (`Files in a folder: "/home/sam/Paid". There is a way back, but
   Sovra cannot do it for you yet`), and so does `Covered::places` beside a
   question.
 - **A run records what each input must be, and not the words for it.** The
@@ -599,7 +599,9 @@ reached" once it is over. "Refused" is only for what Sovra did not allow. A
 person's no is "Said no", with who said it and from where under the step (a trial
 says that once, for the whole of it), and silence that counts as a no is "Nobody
 answered". Each step also has its number
-of tries and its times, and the run has its status in a sentence. A run that
+of tries and its times, and the run has its status in a sentence. A question is
+one try, however many people it asked: the step says in words that nobody
+answered at first and whom it asked then, or that the run carried on. A run that
 waits for a time says which, on the person's own clock: "Waiting until 25
 December 2026 at 9:05." `run_view` is given their time zone for that; the driver
 takes it from `WorkflowClock`, where the runtime puts this computer's zone.
@@ -2745,6 +2747,11 @@ plan.
   for each step. `first_look` gives the sentence and the one next thing for a
   workflow the helper made that was never turned on. `chat_now` gives the helper's
   last words for a pane that covers the chat.
+- **A build that ended far from its plan says so.** `FallsShort` counts the lines of
+  the plan and the steps of the workflow, once the helper has ended by itself. Which
+  line is which step is not known, and one line often says only when it starts, so a
+  workflow is called unfinished only when at least two are missing. Card and pane
+  use the same words and both offer **Carry on**.
 - **A line of the plan is never shown as done**, or as a step. Which step does what
   a line says is not known.
 - **Beside the chat the pane takes no keyboard.** Where it covers the chat it does,

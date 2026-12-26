@@ -152,7 +152,7 @@ impl WorkflowPane {
     /// The open workflow is there, or has changed: what is newest in it.
     pub(super) fn note_progress(&mut self, view: &WorkflowView, cx: &mut Context<Self>) {
         let building = self.is_being_built();
-        if building || self.watch.is_some() || first_look(view, None, false).is_some() {
+        if building || self.watch.is_some() || first_look(view, None, None, false).is_some() {
             self.reading.calm = true;
         }
         let Some(watch) = &mut self.watch else {
@@ -204,6 +204,7 @@ impl WorkflowPane {
         self.running.start_over();
         self.leave_runs_tab();
         self.reading.tab_chosen = false;
+        self.happened = None;
     }
 
     // -----------------------------------------------------------------------
@@ -288,11 +289,13 @@ impl WorkflowPane {
         }
         let shell = self.shell.upgrade()?;
         let state = shell.read(cx).workspace();
-        let face = self.plan(state).map(|card| plan_card::face_of(state, card));
-        let carry_on = face
-            .as_ref()
-            .is_some_and(|face| plan_card::can_carry_on(face, state));
-        first_look(view, face.as_ref(), carry_on)
+        let Some(card) = self.plan(state) else {
+            return first_look(view, None, None, false);
+        };
+        let face = plan_card::face_of(state, card);
+        let short = plan_card::falls_short(card, &face, state);
+        let carry_on = plan_card::can_carry_on(card, &face, state);
+        first_look(view, Some(&face), short, carry_on)
     }
 
     /// Whether the pane covers the chat.
@@ -531,7 +534,7 @@ impl WorkflowPane {
                         .rounded(t.radius.card)
                         .border_1()
                         .border_dashed()
-                        .border_color(cx.theme().border)
+                        .border_color(t.workflow.plan_border)
                         .child(parts::words(
                             ("workflow-build-plan-line", at),
                             within_bounds(line),
@@ -589,12 +592,15 @@ impl WorkflowPane {
     }
 
     /// One line at the foot of a pane that covers the chat: what the helper
-    /// says there now.
-    pub(super) fn foot(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// says there now. `building` is whether the building is what the pane
+    /// shows, and not yet the workflow with what is next for it.
+    pub(super) fn foot(&self, building: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let now = self.chat_says(cx)?;
-        // With hardly room for one step, that step comes first until the person
-        // is asked something.
-        if self.is_tight() && !now.asks && self.is_being_built() {
+        // The line takes its room from the picture. It is worth that when the
+        // person is asked something, and else only while there is no other word
+        // of how it goes. With hardly room for one step, that step comes first.
+        let steps_come_first = self.is_tight() && self.is_being_built();
+        if !now.asks && (!building || steps_come_first) {
             return None;
         }
         let t = design::tokens(cx);

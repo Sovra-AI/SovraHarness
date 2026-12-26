@@ -11,8 +11,8 @@
 
 use super::{MAX_LINE_CHARS, PlanFace};
 use crate::agui::{ChatMessage, MessageRole};
-use crate::workflow_desk::{NextStep, StaysOff, WorkflowView};
-use crate::workflows::{Definition, Finding, FindingKind, Input, Step, StepId};
+use crate::workflow_desk::{NextStep, StaysOff, WorkflowRow, WorkflowView};
+use crate::workflows::{Definition, Finding, FindingKind, Input, Step, StepId, in_quotes};
 
 /// How long nothing new comes before the pane says that this can take a while.
 pub const QUIET_AFTER_SECONDS: u64 = 20;
@@ -131,6 +131,69 @@ pub fn to_choose(definition: &Definition) -> Vec<ToChoose> {
     found
 }
 
+/// A workflow the helper ended its work on with clearly less in it than its plan
+/// says.
+///
+/// Nobody can tell whether the steps do what the lines of a plan say, so this only
+/// counts, and is said as what it is: a reason to look. One line is often about
+/// when it starts or about what it leaves alone, so one step less is no sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FallsShort {
+    lines: usize,
+    steps: usize,
+    /// Whether the helper can be sent on with a button.
+    known: bool,
+}
+
+impl FallsShort {
+    /// `lines` is how many lines the plan has, and `made` is the workflow as the
+    /// list has it. `None` while it is being built or once it was turned on, and
+    /// for one without a single step, which is said by itself.
+    pub fn of(face: &PlanFace, lines: usize, made: Option<&WorkflowRow>) -> Option<Self> {
+        let PlanFace::Built { known, .. } = face else {
+            return None;
+        };
+        let made = made.filter(|made| !made.on)?;
+        let steps = made.steps.filter(|steps| *steps > 0)?;
+        (steps + 1 < lines).then_some(Self {
+            lines,
+            steps,
+            known: *known,
+        })
+    }
+
+    /// Whether **Carry on** goes with it.
+    pub const fn can_carry_on(self) -> bool {
+        self.known
+    }
+
+    fn counts(self) -> String {
+        let steps = match self.steps {
+            1 => "1 step".to_owned(),
+            more => format!("{more} steps"),
+        };
+        format!(
+            "The plan has {} lines and this has {steps} so far.",
+            self.lines
+        )
+    }
+
+    /// What the card of the plan says of it.
+    pub fn said_of(self, made: &WorkflowRow) -> String {
+        let way_on = if self.known {
+            "Press Carry on to have the rest added, or read its steps before you turn it on."
+        } else {
+            "To go on, open it and tell Sovra's helper in the chat beside it what is missing."
+        };
+        format!(
+            "Sovra's helper ended its work on {}, and it may not be finished. {} It is off. \
+             {way_on}",
+            in_quotes(&made.shown_as),
+            self.counts()
+        )
+    }
+}
+
 /// The one thing to do next with a workflow the helper made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstThing<'a> {
@@ -158,16 +221,25 @@ const OFF: &str = "It is off until you turn it on.";
 /// speaks for itself: it was turned on before, or the helper had no part in it.
 ///
 /// `face` is what the plan's card says, where the workflow stands beside the chat
-/// it was built in. `carry_on` is whether that card offers **Carry on**.
+/// it was built in. `short` is what [`FallsShort`] says there, and `carry_on` is
+/// whether that card offers **Carry on**.
 pub fn first_look<'a>(
     view: &'a WorkflowView,
     face: Option<&PlanFace>,
+    short: Option<FallsShort>,
     carry_on: bool,
 ) -> Option<FirstLook<'a>> {
     let stopped = matches!(face, Some(PlanFace::StoppedShort { .. }));
     if stopped && carry_on {
         return Some(FirstLook {
             says: "Building stopped. What was made is kept.".to_owned(),
+            next: FirstThing::CarryOn,
+        });
+    }
+    let short = short.map(|short| format!("It may not be finished. {}", short.counts()));
+    if let Some(says) = short.as_ref().filter(|_| carry_on) {
+        return Some(FirstLook {
+            says: says.clone(),
             next: FirstThing::CarryOn,
         });
     }
@@ -184,7 +256,7 @@ pub fn first_look<'a>(
         "Building stopped. What was made is kept. To go on, tell Sovra's helper in the chat what \
          is missing."
     } else {
-        OFF
+        short.as_deref().unwrap_or(OFF)
     };
     let (rest, next) = match view.next {
         Some(NextStep::Finish) => {
@@ -219,7 +291,7 @@ pub fn first_look<'a>(
             (rest, FirstThing::Try)
         }
         Some(NextStep::TurnOn) => (
-            "The try worked. Read what it can do before you turn it on.".to_owned(),
+            "The try worked. You can turn it on now.".to_owned(),
             FirstThing::TurnOn,
         ),
         None => return None,

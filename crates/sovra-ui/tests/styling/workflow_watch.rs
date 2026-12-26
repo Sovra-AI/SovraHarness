@@ -21,7 +21,9 @@ use sovra_core::models::{
     InterfaceScale, ModelConnection, ModelEvent, ModelInfo, ModelPreferences, ProviderKind,
 };
 use sovra_core::workflow_builder::{BUILD_IT, BuildReply, PlanEvent, PlanId, PlanStanding};
-use sovra_core::workflow_desk::{ChangeKind, DeskCommand, DeskEvent, PersonAt, Proposer};
+use sovra_core::workflow_desk::{
+    ChangeKind, DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowRow,
+};
 use sovra_core::workflows::{
     BuiltinAction, Edit, FLOW_BOX_WIDTH, Reference, SequenceRef, Slot, Step, StepId, WorkflowId,
     apply_edits, builtin_actions,
@@ -430,6 +432,9 @@ fn the_pane_opens_when_build_it_is_pressed_and_draws_each_step_as_it_comes(
             );
             assert!(there(window, "workflow-picture"), "{where_}");
             assert!(there(window, "workflow-tabs"), "{where_}");
+            // The person watched it being made: what the helper changed last is
+            // no news to them.
+            assert!(!there(window, "workflow-happened"), "{where_}");
             for missing in [
                 "workflow-build-stop",
                 "workflow-flow-coming",
@@ -666,6 +671,98 @@ fn stop_is_the_chats_own_stop_and_the_way_on_is_the_cards(cx: &mut TestAppContex
     }
 }
 
+/// Seen live: the helper gave up after refused changes and said it was done. The
+/// pane offered to try the one step there was.
+#[gpui_kit::test]
+fn a_build_that_ended_far_from_its_plan_offers_to_go_on(cx: &mut TestAppContext) {
+    for size in [(1600., 1000., 100), (640., 420., 100)] {
+        let where_ = format!("{size:?}");
+        let mut build = Build::approved(cx, size, ThemeMode::Dark);
+        build.draft(cx);
+        let mut steps = steps().into_iter();
+        build.helper(cx, steps.next().unwrap());
+        build.ends(cx, BuildReply::Ended);
+        build.desk.with(cx, |window, _| {
+            assert_eq!(
+                label(window, "workflow-status"),
+                "It may not be finished. The plan has 3 lines and this has 1 step so far.",
+                "{where_}"
+            );
+            assert!(!there(window, "workflow-first"), "{where_}");
+            // What there is can be read all the same.
+            assert!(there(window, "workflow-tabs"), "{where_}");
+            // This one has a question to answer before it can be tried.
+            assert!(!there(window, "workflow-try"), "{where_}");
+        });
+        let _ = build.desk.sent();
+        build
+            .desk
+            .with(cx, |window, cx| window.click("workflow-carry-on", cx));
+        assert_eq!(prompts(build.desk.sent()), [BUILD_IT], "{where_}");
+        // With as much as the plan says, nothing speaks of it any more.
+        build.stands(cx, BuildReply::Going);
+        build.helper(cx, steps.next().unwrap());
+        build.ends(cx, BuildReply::Ended);
+        build.desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-carry-on"), "{where_}");
+            assert!(there(window, "workflow-first"), "{where_}");
+        });
+        build.close(cx);
+    }
+}
+
+/// A short workflow may be all there is to do. **Carry on** is then not the only
+/// way out of the sentence that it may not be finished.
+#[gpui_kit::test]
+fn a_short_workflow_that_lacks_nothing_can_be_tried(cx: &mut TestAppContext) {
+    let mut build = Build::approved(cx, (1600., 1000., 100), ThemeMode::Light);
+    build.draft(cx);
+    build.helper(cx, add(0, notify("end")));
+    build.ends(cx, BuildReply::Ended);
+    build.desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-carry-on"));
+        window.click("workflow-try", cx);
+    });
+    assert!(
+        build
+            .desk
+            .sent()
+            .iter()
+            .any(|command| matches!(command, Command::Workflow(_))),
+        "the try is asked for"
+    );
+    build.close(cx);
+}
+
+/// Seen live: the page said "Ready to try" of a workflow in the middle of being
+/// built.
+#[gpui_kit::test]
+fn the_list_says_that_a_workflow_is_being_built(cx: &mut TestAppContext) {
+    let mut build = Build::approved(cx, (1280., 820., 100), ThemeMode::Light);
+    build.draft(cx);
+    build.helper(cx, add(0, wait("pause")));
+    build.helper(cx, add(1, notify("end")));
+    let shell = build.desk.shell.clone();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx)));
+    let listed = |build: &Build, cx: &mut TestAppContext| {
+        build.desk.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Listed {
+                workflows: vec![WorkflowRow::of(&build.model.view())],
+            }),
+        );
+        build
+            .desk
+            .with(cx, |window, _| label(window, ("workflows-row", 0usize)))
+    };
+    let row = listed(&build, cx);
+    assert!(row.contains("Off. Being built."), "{row}");
+    assert!(!row.contains("Ready to"), "{row}");
+    build.ends(cx, BuildReply::Ended);
+    let row = listed(&build, cx);
+    assert!(row.contains("Off. Ready to try."), "{row}");
+}
+
 #[gpui_kit::test]
 fn a_helper_that_makes_nothing_is_said_and_can_be_sent_on(cx: &mut TestAppContext) {
     let build = Build::approved(cx, (640., 420., 100), ThemeMode::Light);
@@ -733,6 +830,23 @@ fn a_pane_over_the_chat_says_what_the_helper_says_and_asks(cx: &mut TestAppConte
             );
             let foot = window.find("workflow-chat-says").bounds();
             assert!(within(foot, window.find("side-pane").bounds()), "{where_}");
+        });
+        build.close(cx);
+    }
+    // Once it is done and asks nothing, the sentence with the marked button says
+    // what is next, and the picture has the room of the line.
+    for size in [(640., 420., 100), (800., 600., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let mut build = Build::approved(cx, size, ThemeMode::Light);
+        build.draft(cx);
+        for edit in steps() {
+            build.helper(cx, edit);
+        }
+        build.writes(cx, "I have added the steps. It is ready for you.");
+        build.ends(cx, BuildReply::Ended);
+        build.desk.with(cx, |window, _| {
+            assert!(there(window, "workflow-first"), "{where_}");
+            assert!(!there(window, "workflow-chat-says"), "{where_}");
         });
         build.close(cx);
     }

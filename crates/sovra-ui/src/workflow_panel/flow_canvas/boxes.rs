@@ -347,7 +347,11 @@ impl FlowCanvas {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.press_box(at, event.position, window, cx);
+                        // The second press of a double click means what was here
+                        // at the first, such as Close on the step editor.
+                        if event.click_count == 1 {
+                            this.press_box(at, event.position, window, cx);
+                        }
                     }),
                 )
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))

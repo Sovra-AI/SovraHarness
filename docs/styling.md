@@ -289,7 +289,15 @@ from `cx.theme()`.
   zoom and fit. The line under the picture says what is happening and is read
   out when it changes. With the keyboard on a box, its whole sentence is shown
   in a card above or below it, because a box cuts its sentence short. The
-  card is left out where there is no room for it clear of the box.
+  card is left out where there is no room for it clear of the box, and for the
+  chosen step of a run, which is in full beside the picture or under it.
+- **One order for the places.** `FlowScene::moves` says where a step can go, in
+  the order the steps are read, and which place comes first. The picture and the
+  step list both ask it. The two places that would leave the step where it is are
+  never offered.
+- **A double click is one press.** A box or a row opens its step at the first press
+  only. The second lands on whatever came to be there, such as a box where the
+  open step had its **Close**.
 - **Zoom with the wheel needs Alt.** The wheel moves the picture. With Alt (or
   ⌘) held it zooms, as on the knowledge map. Ctrl and the wheel changes the
   text size everywhere in Sovra before any page sees it.
@@ -389,9 +397,10 @@ screen, it shows only for the chat it was opened beside.
   A sheet is drawn from the fields of what it shows, never by splitting text.
   A text box is one line: it shows line breaks as spaces, says so under it,
   and does not count that as a change.
-- **Lists inside a band scroll in place.** The steps of a suggestion, before
-  and after, each scroll inside `workflow.pane_list_max_height` (12rem), so a
-  long workflow never pushes the answers out of reach.
+- **Lists inside a band are shown whole.** The steps of a suggestion, before and
+  after, and those of the version in use beside the ones here, scroll with the
+  pane. A box with a scroll of its own cut its last line in half and hid that
+  there was more to read before the answer.
 - **Reading widths are capped.** Sheets and the editor's form keep to
   `layout.reading_width` in a pane made full size on a large monitor.
 

@@ -70,7 +70,7 @@ impl WorkflowPane {
             ),
             Sheet::HelperBuilt { read } => self.frame(
                 "workflow-first-sheet",
-                "Read what this can do before you turn it on",
+                "Turn it on?",
                 self.helper_built(view, *read, cx),
                 cx,
             ),
@@ -636,7 +636,7 @@ impl WorkflowPane {
             .gap(t.space.small)
             .child(parts::said(
                 "workflow-first-why",
-                HELPER_BUILT,
+                "Sovra's helper built parts of this. Read what it can do once it is on:",
                 Role::Note,
                 Tone::Plain,
                 cx,

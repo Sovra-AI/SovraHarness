@@ -1512,7 +1512,8 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
     );
     desk.tell(cx, model.turned_on());
     desk.with(cx, |window, cx| {
-        assert_eq!(label(window, "workflow-status"), "On");
+        // The switch says that it is on, and the line what starts it.
+        assert_eq!(label(window, "workflow-status"), "Runs when you press Run");
         let switch = window.find("workflow-on");
         assert_eq!(switch.checked(), Some(true));
         assert_eq!(switch.label(), Some("This workflow is on. Turn it off"));
@@ -1527,7 +1528,7 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
     );
     desk.tell(cx, model.turned_off());
     desk.with(cx, |window, cx| {
-        assert_eq!(label(window, "workflow-status"), "Off");
+        assert_eq!(label(window, "workflow-status"), "Ready to turn on");
         assert_eq!(label(window, "workflow-happened"), "Off.");
         // Close puts the pane away and sends nothing: all of it was saved.
         window.click("workflow-close", cx);
@@ -1640,7 +1641,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
     model.turned_on();
     desk.open(cx, &model);
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-status"), "On");
+        assert_eq!(label(window, "workflow-status"), "Runs when you press Run");
         assert!(!there(window, "workflow-changes"));
     });
 
@@ -1649,10 +1650,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
     desk.tell(cx, model.edit(&[add(1, wait("again"))]));
     let seen = model.view().hash;
     desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-status"),
-            "On. Changes not in use yet"
-        );
+        assert_eq!(label(window, "workflow-status"), "Changes not in use yet");
         let band = window.find("workflow-changes");
         assert_eq!(band.role(), Some(Role::Group));
         assert_eq!(band.label(), Some("Changes not in use yet"));
@@ -1768,8 +1766,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
 fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
     cx: &mut TestAppContext,
 ) {
-    const SAYS: &str =
-        "Sovra's helper built parts of this. Read what it can do before you turn it on.";
+    const SAYS: &str = "Sovra's helper built parts of this. Read what it can do once it is on:";
     for size in [(1600., 1000., 100), (640., 420., 200)] {
         let where_ = format!("{size:?}");
         let desk = desk(cx, size, ThemeMode::Light);
@@ -1790,12 +1787,12 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         assert_eq!(desk.sent(), [], "the button asks first at {where_}");
         desk.with(cx, |window, cx| {
             let sheet = window.find("workflow-first-sheet");
-            assert_eq!(
-                sheet.label(),
-                Some("Read what this can do before you turn it on"),
-                "{where_}"
-            );
+            assert_eq!(sheet.label(), Some("Turn it on?"), "{where_}");
             assert_eq!(label(window, "workflow-first-why"), SAYS, "{where_}");
+            // Said once: neither the line under the name nor a note says it too.
+            assert!(!there(window, "workflow-helper-built"), "{where_}");
+            let state = label(window, "workflow-status");
+            assert!(!state.contains("ead what it can do"), "{where_}: {state}");
             // Everything it can do is on the sheet, in the card's own words.
             let card = model.view().card.text();
             let mut parts = card
@@ -2807,10 +2804,7 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
             label(window, "workflow-happened"),
             "Version 1 is the working copy again. What is in use has not changed."
         );
-        assert_eq!(
-            label(window, "workflow-status"),
-            "On. Changes not in use yet"
-        );
+        assert_eq!(label(window, "workflow-status"), "Changes not in use yet");
         // The version that is the working copy offers nothing to restore.
         assert_eq!(
             label(window, ("workflow-version-same", 2usize)),
@@ -3100,6 +3094,8 @@ fn a_double_click_that_closes_a_step_leaves_the_workflow_open(cx: &mut TestAppCo
         desk.with(cx, |window, cx| press_at(window, close, 2, cx));
         desk.with(cx, |window, cx| {
             assert!(there(window, "workflow-pane"), "{where_}");
+            // Nor does it open a step again that lies there now.
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
 
             // Wherever a hand was when it pressed twice, the second press of
             // the two closes no workflow.
@@ -3116,6 +3112,52 @@ fn a_double_click_that_closes_a_step_leaves_the_workflow_open(cx: &mut TestAppCo
         desk.with(cx, |window, cx| {
             assert!(!there(window, "workflow-pane"), "{where_}");
             window.render_frame(cx);
+            window.remove_window();
+        });
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// The two lists beside each other had a height of their own and cut a line in
+/// half, with nothing to say that there was more.
+#[gpui_kit::test]
+fn every_line_of_the_version_in_use_is_shown_whole(cx: &mut TestAppContext) {
+    let steps = 14_usize;
+    let made: Vec<_> = (0..steps)
+        .map(|at| add(at, wait(&format!("pause{at}"))))
+        .collect();
+    for size in [(1600., 1000., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Light);
+        let mut model = Model::new("w1", "Morning summary", &made);
+        model.turned_on();
+        model.edit(&[add(steps, wait("again"))]);
+        desk.open(cx, &model);
+        desk.with(cx, |window, cx| {
+            // The When and every step.
+            for (list, lines) in [
+                ("workflow-changes-in-use", steps + 1),
+                ("workflow-changes-here", steps + 2),
+            ] {
+                let around = window.find(list).bounds();
+                let mut under = around.top();
+                for at in 0..lines {
+                    let line = window.find(format!("{list}-line-{at}")).bounds();
+                    assert!(
+                        line.top() >= under && line.bottom() <= around.bottom(),
+                        "line {at} of {list} is cut at {where_}: {line:?} in {around:?}"
+                    );
+                    under = line.bottom();
+                }
+                assert!(!there(window, format!("{list}-line-{lines}")), "{where_}");
+                // However long it is, the answer is not under it.
+                assert!(
+                    window.find("workflow-use-version").bounds().bottom() <= around.top(),
+                    "{where_}"
+                );
+            }
+            reveal(window, "workflow-pane", "workflow-use-version", cx);
+            assert!(window.find("workflow-use-version").visible(), "{where_}");
             window.remove_window();
         });
     }

@@ -21,7 +21,7 @@ use super::shown::{in_quotes, on_one_line};
 use super::store::RunSummary;
 use super::summary::{
     REMOVED_STEP, all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
-    no_way_back_words, span_words, value_words,
+    no_way_back_words, people_words, span_words, value_words,
 };
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -107,8 +107,9 @@ pub struct StepView {
     /// How many **If** steps are around it.
     pub depth: usize,
     pub state: StepState,
-    /// How many times it was tried: tries of an action, or rounds of a
-    /// question. 0 for a step that has not started and for an **If**.
+    /// How many times an action was tried. 1 for a question that was asked,
+    /// also when somebody else was asked after the first: `why` says that. 0
+    /// for a step that has not started and for an **If**.
     pub tries: u32,
     /// When it first started.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,8 +121,9 @@ pub struct StepView {
     /// sentence or two on one line, at most [`MAX_WHY_BYTES`]. There only for
     /// a step that ended so or waits for a person to decide about it, for one
     /// that is about to be tried again because of it, for one the run was
-    /// waiting at when it stopped, and for one that is done because a person
-    /// said so: Sovra did not see it.
+    /// waiting at when it stopped, for one that is done because a person said
+    /// so (Sovra did not see it), and for a question that nobody answered at
+    /// first: what the workflow then did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// What the step would do, when a trial run showed it and did not do it:
@@ -296,8 +298,9 @@ fn goes_on(state: &RunState) -> bool {
     }
 }
 
-/// Why `step` stands where it does, when that is not where it should, or when
-/// Sovra has it only from a person.
+/// Why `step` stands where it does, when that is not where it should, when
+/// Sovra has it only from a person, or when a question went another way than to
+/// be answered by whoever was asked first.
 fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     match stands {
         StepState::Failed
@@ -309,7 +312,9 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
         | StepState::Waiting => {}
         StepState::NotReached => return stopped_while_waiting(state, step).map(str::to_owned),
         StepState::Done => {
-            let (by, from) = state.said_done(step.id())?;
+            let Some((by, from)) = state.said_done(step.id()) else {
+                return passed_on(state, step.id());
+            };
             let said = said_done_words(by, Some(from), "this was");
             return Some(cut_to(
                 format!("{said} Sovra did not see it happen itself."),
@@ -331,9 +336,14 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     let said = match step {
         Step::Do(_) => tried_in_vain(state, id),
         Step::AskMeFirst(_) if matches!(stands, StepState::SaidNo | StepState::NobodyAnswered) => {
-            not_let_through(state, id)
+            let ended = not_let_through(state, id);
+            match (passed_on(state, id), ended) {
+                (Some(first), Some(ended)) => Some(format!("{first} {ended}")),
+                (first, ended) => first.or(ended),
+            }
         }
-        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+        Step::AskMeFirst(_) => passed_on(state, id),
+        Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
     }
     // A step that could not even be started, and a wait that would last too
     // long, are only in how the run ended.
@@ -386,6 +396,25 @@ fn tried_in_vain(state: &RunState, id: &StepId) -> Option<String> {
         None => (last.owner < state.owner())
             .then(|| "It was started, and Sovra stopped before it heard back.".to_owned()),
     }
+}
+
+/// What the workflow did when nobody answered the question `id` at first: it
+/// asked somebody else as well, or it carried on. `None` for a question whose
+/// first round was answered, is open, or let nothing through, and for a step
+/// that asks nothing.
+fn passed_on(state: &RunState, id: &StepId) -> Option<String> {
+    let first = state.wait(&WaitId::question(id, 1))?;
+    if !matches!(first.end, Some(WaitEnd::Expired)) {
+        return None;
+    }
+    if let Some(second) = state.wait(&WaitId::question(id, 2)) {
+        return Some(format!(
+            "Nobody answered at first, so it also asked {}.",
+            people_words(&second.opened.who)
+        ));
+    }
+    let then = first.opened.expiry.map(|expiry| expiry.then);
+    (then == Some(WhenExpired::CarryOn)).then(|| "Nobody answered, so it carried on.".to_owned())
 }
 
 /// Why the question `id` let nothing through: the no, or the silence.
@@ -915,7 +944,7 @@ impl<'a> Reader<'a> {
         };
         let seen = Seen {
             state,
-            tries: u32::try_from(rounds.len()).unwrap_or(u32::MAX),
+            tries: 1,
             started_at: Some(first.at),
             ended_at: latest.ended_at,
         };
@@ -1558,11 +1587,68 @@ mod tests {
             answer: Answer::No,
             content: second.content,
         });
-        assert_eq!(states(&trial)[0], row("1", StepState::SaidNo, 2));
+        // Two were asked, once each. Nothing was tried twice.
+        assert_eq!(states(&trial)[0], row("1", StepState::SaidNo, 1));
         assert_eq!(
             whys(&trial)[0].as_deref(),
-            Some("\"Sam\" said no, from \"Sam's phone\".")
+            Some(
+                "Nobody answered at first, so it also asked \"Sam\". \"Sam\" said no, from \
+                 \"Sam's phone\"."
+            )
         );
+    }
+
+    /// Regression: a question nobody answered said only "Done", and one that was
+    /// passed on said that it was tried twice.
+    #[test]
+    fn a_question_nobody_answered_at_first_says_what_happened_then() {
+        use crate::workflows::definition::OnExpiry;
+
+        let expires = |then: OnExpiry| {
+            let mut definition = asked_first("notify.show");
+            let Step::AskMeFirst(ask) = &mut definition.steps[0] else {
+                panic!("expected the question first");
+            };
+            ask.on_expiry = then;
+            let mut trial = Trial::new(definition);
+            trial.open_wait();
+            trial.now += 700_000;
+            assert!(matches!(
+                trial.act().as_slice(),
+                [Effect::ExpireWait { .. }]
+            ));
+            trial
+        };
+        let carried_on = expires(OnExpiry::Skip);
+        assert_eq!(states(&carried_on)[0], row("1", StepState::Done, 1));
+        assert_eq!(
+            whys(&carried_on)[0].as_deref(),
+            Some("Nobody answered, so it carried on.")
+        );
+
+        let people = vec![
+            Who::Me,
+            Who::Person {
+                name: "Sam".to_owned(),
+            },
+        ];
+        let mut passed = expires(OnExpiry::AskSomeoneElse {
+            who: people,
+            expires_after_ms: 600_000,
+        });
+        let second = passed.open_wait();
+        let said = "Nobody answered at first, so it also asked you or \"Sam\".";
+        assert_eq!(states(&passed)[0], row("1", StepState::NeedsYou, 1));
+        assert_eq!(whys(&passed)[0].as_deref(), Some(said));
+        passed.write(RunEvent::WaitAnswered {
+            wait: second.wait,
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+            answer: Answer::Yes,
+            content: second.content,
+        });
+        assert_eq!(states(&passed)[0], row("1", StepState::Done, 1));
+        assert_eq!(whys(&passed)[0].as_deref(), Some(said));
     }
 
     #[test]

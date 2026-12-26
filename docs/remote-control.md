@@ -1032,10 +1032,10 @@ computer's clock, so never work it out on the phone.
     ],
     "more_notes": 0,
     "can_do": {
-      "reads": ["Files in a folder you choose: \"/home/sam/Invoices\""],
+      "reads": ["Files in a folder: \"/home/sam/Invoices\""],
       "changes": [
-        "Files in a folder you choose: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
-        "Files in a folder you choose: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet"
+        "Files in a folder: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
+        "Files in a folder: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet"
       ],
       "sends": [],
       "asks": []
@@ -1203,7 +1203,9 @@ it. Show `words`, for a state that is not in the table too.
 `needs_you`, `cannot_tell`, `refused`, `said_no` and `nobody_answered`, for a `waiting`
 step that is about to be tried again, and for a `not_reached` step the run was waiting
 at when it stopped. It is there for a `done` step when a person said that it was done:
-"You said that this was done. Sovra did not see it happen itself." A try that ended because of an answer, or for want of one, says why
+"You said that this was done. Sovra did not see it happen itself." It is there
+too for a question nobody answered in time, which still counts as one of `tries`: it
+says that the run carried on, or who else was asked. A try that ended because of an answer, or for want of one, says why
 in `try_result`, and its step does not. Show it whenever it is there, for any state.
 `trouble` says why Sovra does nothing more with the run, or is null.
 
@@ -1865,7 +1867,7 @@ a workflow yet; this is what the desktop reports.
 | The pane, scrolled as one | `ScrollView` | `Workflow` |
 | Its name | `Button` | `<name>. Press to rename this workflow`. Pressing it puts a `TextInput` named `Name of this workflow` in its place, with `Save the new name` |
 | Full size and close | `Button` | `Make the workflow fill the window` or `Make the workflow smaller and show the chat beside it`, only where the pane sits beside the chat; `Close this workflow` there, and `Back to chat` where it covers the chat |
-| While Sovra's helper builds it | `Heading`, `Status`, `Button`, `List`, `ListItem`, `Group`, `Blockquote`, `Note` | `Building your workflow` and `Sovra's helper is building it. <n> steps so far.` take the place of the name and everything under it down to the tabs. `Stop building. What was made is kept` is the chat's own Stop. `Your plan` lists the lines that were approved until there is a step. `You choose this next` holds a question the helper leaves for the person. `Sovra's helper: <its last words>` is there where the pane covers the chat. `Carry on building this workflow` is there when the helper ended before there was a workflow |
+| While Sovra's helper builds it | `Heading`, `Status`, `Button`, `List`, `ListItem`, `Group`, `Blockquote`, `Note` | `Building your workflow` and `Sovra's helper is building it. <n> steps so far.` take the place of the name and everything under it down to the tabs. `Stop building. What was made is kept` is the chat's own Stop. `Your plan` lists the lines that were approved until there is a step. `You choose this next` holds a question the helper leaves for the person. `Sovra's helper: <its last words>` is there where the pane covers the chat, and afterwards only while they ask something. `Carry on building this workflow` is there when the helper ended before there was a workflow |
 | The first look at what the helper made | `Status`, `Button` | Until it is turned on, the state is a sentence such as `It is off until you turn it on. One thing is left for you to choose.`, followed by one button for that: `Choose it now. Open step <n>`, `Open step <n>`, `Carry on building this workflow`, `Try it. Nothing is changed or sent` or `Turn on this workflow`. The switch and the reasons it cannot be turned on are not there then. In a narrow pane `Undo`, `Redo` and `Versions` are under `More`, and `Its limits` always is |
 | Its state | `Status` | Otherwise one of `Draft: <n> things to fill in`, `Ready to try`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
 | What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
@@ -1878,7 +1880,7 @@ a workflow yet; this is what the desktop reports.
 | A step of a run | in the step's description, `Label` | Its state first: `Would do`, `Not reached`, `Waiting`, `Running`, `Done`, `Did not work`, `Needs you`, `Put back`, `Cannot tell`, `Refused` or `Skipped`, then what it would do or why it did not work |
 | A question | `Group`, `Heading`, `Blockquote`, `Note`, `Button` | `“<name>” asks you`, `“<name>” needs you` or `Trying “<name>”`. `In the workflow's words: <question>` is not Sovra's; the notes under it are. `Yes` and `No`, or one button for each choice and `None of these: stop`, or a form with `Send this as your answer` and `Do not answer: stop`, or what a step that did not work offers. A try has `See what happens if nobody answers`. In the workflow's chat it stands over the message box, with `Show the run`. What has to be read is the `Group` named `What you are asked`. Until its start and its end have both been in sight on the computer, every answer that lets the run go on is `disabled` and the note under the buttons is `Read to the end first`, or `Read it from the start first` when only the end was: scroll `Workflow`, or `Questions from this workflow` in the chat. `No` and what only stops the run are never `disabled` for this |
 | Everything is stopped | `Note`, `Button` | `Worth knowing: <who stopped them>`, `Let workflows run again` |
-| Sovra's helper built parts of it | `Note`, `Group`, `Button` | Until the first turn-on, `Turn on this workflow` opens the sheet `Read what this can do before you turn it on`, which says `Sovra's helper built parts of this. Read what it can do before you turn it on.`, with `Turn it on` and `Not now`. While the first look has nothing of its own to say, the sentence stands over the picture as `Worth knowing: …` |
+| Sovra's helper built parts of it | `Note`, `Group`, `Button` | Until the first turn-on, `Turn on this workflow` opens the sheet `Turn it on?`, which says `Sovra's helper built parts of this. Read what it can do once it is on:`, with `Turn it on` and `Not now`. While the first look has nothing of its own to say, `Sovra's helper built parts of this. Read what it can do before you turn it on.` stands over the picture as `Worth knowing: …` |
 | Sovra's helper chose folders a try reads | `Group`, `List`, `ListItem`, `Note`, `Button` | Pressing `Try it` opens the sheet `May a try read this folder?` or `May a try read these folders?`. `What a try would read` lists each folder in full, and a note says that a try reads there and changes nothing. `Try it, and let it read this folder` or `Try it, and let it read these folders`, and `Not now` |
 | Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
 | The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |

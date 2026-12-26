@@ -43,6 +43,7 @@ impl WorkflowPane {
         let look = view.and_then(|view| self.first_look(view, cx));
         let look = look.as_ref();
         let settled = look.is_none();
+        let asks = matches!(self.sheet, Sheet::HelperBuilt { .. });
         v_flex()
             .id("workflow-header")
             .test_support()
@@ -64,15 +65,19 @@ impl WorkflowPane {
             )
             // Sovra's helper built parts of it, and nobody was asked about
             // those one by one. It is said here, beside the switch, until the
-            // person has turned the workflow on for the first time.
-            .children(view.filter(|view| settled && view.helper_built).map(|_| {
-                parts::signed(
-                    "workflow-helper-built",
-                    Sign::WorthKnowing,
-                    super::sheets::HELPER_BUILT,
-                    cx,
-                )
-            }))
+            // person has turned the workflow on for the first time. The question
+            // before that has it too, and then it is said there.
+            .children(
+                view.filter(|view| settled && !asks && view.helper_built)
+                    .map(|_| {
+                        parts::signed(
+                            "workflow-helper-built",
+                            Sign::WorthKnowing,
+                            super::sheets::HELPER_BUILT,
+                            cx,
+                        )
+                    }),
+            )
             // What was refused that is not about a step in the picture: turning
             // on, a version, deleting. It stays until the next thing that is done.
             .children(
@@ -258,29 +263,25 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut status = if let Some(look) = look {
-            look.says.clone()
+        let status = if let Some(look) = look {
+            Some(look.says.clone())
         } else if self.is_being_tried(cx) && running::next(view) == Next::Try {
-            "Being tried now".to_owned()
+            Some("Being tried now".to_owned())
         } else {
             words::status_line(view)
         };
-        if view.on
-            && let Some(next) = self.next_start(&view.id, cx)
-        {
-            status = format!("{status}. {next}");
-        }
+        let next = self.next_start(&view.id, cx).filter(|_| view.on);
+        let status = match (status, next) {
+            (Some(status), Some(next)) => Some(format!("{status}. {next}")),
+            (status, next) => status.or(next),
+        };
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.hair)
-            .child(parts::said(
-                "workflow-status",
-                status,
-                Role::Status,
-                Tone::Plain,
-                cx,
-            ))
+            .children(status.map(|status| {
+                parts::said("workflow-status", status, Role::Status, Tone::Plain, cx)
+            }))
             .children(self.happened.as_ref().map(|happened| {
                 parts::said(
                     "workflow-happened",
@@ -346,9 +347,16 @@ impl WorkflowPane {
             }))
             .children(look.and_then(|look| self.first_button(look, view, cx)))
             .children(match look.map(|look| &look.next) {
+                // Only the person knows whether something is missing. When
+                // nothing is, they go on without the helper.
+                Some(FirstThing::CarryOn)
+                    if matches!(running::next(view), Next::Try | Next::TurnOn) =>
+                {
+                    self.run_buttons(view, false, cx)
+                }
                 Some(FirstThing::CarryOn | FirstThing::Finish(_)) => Vec::new(),
                 Some(FirstThing::Try | FirstThing::TurnOn | FirstThing::Nothing) | None => {
-                    self.run_buttons(view, cx)
+                    self.run_buttons(view, true, cx)
                 }
             })
             .children(

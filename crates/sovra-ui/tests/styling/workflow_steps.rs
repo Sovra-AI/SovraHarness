@@ -20,8 +20,9 @@ use sovra_core::models::InterfaceScale;
 use sovra_core::workflows::{Definition, Edit, SequenceRef, Slot, Step};
 use sovra_runtime::Client;
 use sovra_ui::design;
-use sovra_ui::workflow_panel::{StepsList, StepsListEvent};
+use sovra_ui::workflow_panel::{FlowCanvas, StepsList, StepsListEvent};
 
+use super::workflow_building::press_at;
 use super::workflow_sample::{self as sample, Shown, step};
 
 /// The runtime the views were given. Kept so that nothing sent to it fails.
@@ -380,6 +381,182 @@ fn blanks_findings_and_marks_are_said_in_words(cx: &mut TestAppContext) {
         assert!(inside(moved.bounds(), marks.bounds()));
         assert!(window.try_find("workflow-steps-marks-list").is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_press_anywhere_in_a_row_opens_its_step_and_its_buttons_keep_their_own(
+    cx: &mut TestAppContext,
+) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let family = sample::after(
+        &sample::family(),
+        &[Edit::SetLabel {
+            step: step("move"),
+            label: "Into Paid".to_owned(),
+        }],
+    );
+    let shown = sample::shown(&family);
+    let stage = Stage::open(cx, &shown, 1280., 1400.);
+    let opens = |stage: &Stage| {
+        let opened: Vec<_> = stage
+            .reported()
+            .into_iter()
+            .filter_map(|event| match event {
+                StepsListEvent::OpenStep { step } => Some(step.to_string()),
+                StepsListEvent::OpenWhen => Some("when".to_owned()),
+                StepsListEvent::SelectStep { .. } => None,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        opened
+    };
+    // The middle of every row, which is where a screen reader presses, with
+    // marks, a name of the person's own, a blank, a finding or none of them.
+    for name in order(&family) {
+        stage.with(cx, |window, cx| {
+            window.click(id("workflow-steps-step", &name), cx);
+            frames(window, cx);
+        });
+        assert_eq!(opens(&stage), [name]);
+    }
+    stage.with(cx, |window, cx| window.click("workflow-steps-when", cx));
+    assert_eq!(opens(&stage), ["when"]);
+    // What is under the sentence, and the edge of the row.
+    stage.with(cx, |window, cx| {
+        let marks = window.find("workflow-steps-marks-move");
+        assert!(marks.visible(), "the row has marks");
+        window.click("workflow-steps-marks-move", cx);
+    });
+    assert_eq!(opens(&stage), ["move"]);
+    stage.with(cx, |window, cx| {
+        window.click("workflow-steps-label-move", cx);
+    });
+    assert_eq!(opens(&stage), ["move"]);
+    stage.with(cx, |window, cx| {
+        let row = window.find("workflow-steps-step-move").bounds().size;
+        let corner = point(row.width - px(3.), row.height - px(3.));
+        window.click_at("workflow-steps-step-move", corner, cx);
+    });
+    assert_eq!(opens(&stage), ["move"]);
+    // The second press of a double click means what was there at the first.
+    stage.with(cx, |window, cx| {
+        let row = window.find("workflow-steps-step-move").bounds().center();
+        press_at(window, row, 2, cx);
+    });
+    assert_eq!(opens(&stage), [""; 0]);
+    // A blank opens its step once, and not once more for the row it is in.
+    stage.with(cx, |window, cx| {
+        window.click("workflow-steps-blank-tell-0", cx);
+    });
+    assert_eq!(opens(&stage), ["tell"]);
+    // The buttons of the row do what they say and nothing else.
+    stage.with(cx, |window, cx| {
+        go_to(&stage, "list", window, cx);
+        window.click("workflow-steps-edit-list", cx);
+    });
+    assert_eq!(opens(&stage), ["list"]);
+    stage.with(cx, |window, cx| {
+        window.click("workflow-steps-handle-list", cx);
+        window.click("workflow-steps-move-list", cx);
+        frames(window, cx);
+        assert!(window.try_find("workflow-steps-target-name").is_some());
+        window.press("escape", cx);
+        frames(window, cx);
+    });
+    assert_eq!(opens(&stage), [""; 0], "Move opens nothing");
+    stage.with(cx, |window, cx| {
+        go_to(&stage, "check", window, cx);
+        window.click("workflow-steps-remove-check", cx);
+        frames(window, cx);
+        window.click("workflow-steps-remove-no-check", cx);
+    });
+    assert_eq!(opens(&stage), [""; 0], "Remove opens nothing");
+    stage.with(cx, |window, cx| {
+        go_to(&stage, "list", window, cx);
+        window.click("workflow-steps-remove-list", cx);
+    });
+    assert_eq!(
+        stage
+            .reported()
+            .into_iter()
+            .filter(|event| !matches!(event, StepsListEvent::SelectStep { .. }))
+            .collect::<Vec<_>>(),
+        [StepsListEvent::Edits(vec![Edit::RemoveStep {
+            step: step("list")
+        }])]
+    );
+}
+
+/// The names a key leads through: the first place that is offered, and then
+/// every place from the first to the last.
+fn places(window: &mut Window, cx: &mut App, name: &str) -> (String, Vec<String>) {
+    let offered = |window: &mut Window, cx: &mut App| {
+        frames(window, cx);
+        window.find(name.to_owned()).label().unwrap().to_owned()
+    };
+    let first = offered(window, cx);
+    window.press("home", cx);
+    let mut names = vec![offered(window, cx)];
+    for _ in 0..40 {
+        window.press("down", cx);
+        let next = offered(window, cx);
+        if names.last() == Some(&next) {
+            break;
+        }
+        names.push(next);
+    }
+    (first, names)
+}
+
+#[gpui_kit::test]
+fn m_and_a_lead_to_the_same_places_in_the_picture_and_in_the_list(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    for definition in [sample::family(), sample::with_an_empty_branch()] {
+        let shown = sample::shown(&definition);
+        for name in order(&definition) {
+            let stage = Stage::open(cx, &shown, 1280., 1000.);
+            let mut canvas = None;
+            let scene = shown.scene.clone();
+            let picture = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+                let view = cx.new(|cx| FlowCanvas::new(scene, cx));
+                canvas = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let canvas = canvas.unwrap();
+            cx.update(|cx| {
+                canvas.update(cx, |canvas, cx| canvas.set_selected(Some(step(&name)), cx));
+            });
+            cx.run_until_parked();
+            for key in ["m", "a"] {
+                let in_the_list = stage.with(cx, |window, cx| {
+                    go_to(&stage, &name, window, cx);
+                    window.press(key, cx);
+                    let found = places(window, cx, "workflow-steps-target-name");
+                    window.press("escape", cx);
+                    found
+                });
+                let in_the_picture = cx
+                    .update_window(picture.into(), |_, window, cx| {
+                        frames(window, cx);
+                        if key == "m" {
+                            window.click_at("workflow-flow-canvas", point(px(2.), px(2.)), cx);
+                            // The first key only lands on the chosen step.
+                            window.press(key, cx);
+                        }
+                        window.press(key, cx);
+                        let found = places(window, cx, "workflow-flow-target-name");
+                        window.press("escape", cx);
+                        found
+                    })
+                    .unwrap();
+                assert_eq!(in_the_picture, in_the_list, "{key} on {name}");
+            }
+            for window in [picture.into(), stage.window] {
+                cx.update_window(window, |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        }
+    }
 }
 
 #[gpui_kit::test]

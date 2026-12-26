@@ -11,7 +11,7 @@
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
 use sovra_core::workflow_runs::LatestRun;
-use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes, time_on_the_clock};
+use sovra_core::workflows::{Sentence, StartedBy, StepId, When, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
 /// What is gone for good when the workflow called `title` is deleted. Said
@@ -36,21 +36,25 @@ fn things(count: usize) -> String {
     }
 }
 
-/// The state of an open workflow in one line, under its name.
-pub(crate) fn status_line(view: &WorkflowView) -> String {
+/// The state of an open workflow in one line, under its name. The switch beside
+/// it says **On** or **Off**, so this says what that does not. `None` when there is
+/// nothing to add: a workflow with a set time has its next start to say.
+pub(crate) fn status_line(view: &WorkflowView) -> Option<String> {
     let to_fill = view.report.errors().count();
     let waiting = view.proposals.len();
     // Whether it has ever been in use decides between a draft and "Off".
     let was_on = view.in_use.is_some();
-    match (view.on, view.changes_not_in_use) {
-        (true, true) => "On. Changes not in use yet".to_owned(),
-        (true, false) => "On".to_owned(),
+    Some(match (view.on, view.changes_not_in_use) {
+        (true, true) => "Changes not in use yet".to_owned(),
+        (true, false) => match view.definition.when {
+            When::ByHand => "Runs when you press Run".to_owned(),
+            When::AtATime { .. } => return None,
+        },
         (false, _) if to_fill > 0 && was_on => format!("Off: {} to fill in", things(to_fill)),
         (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
         (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
-        (false, _) if was_on => "Off".to_owned(),
-        (false, _) => view.next.map_or("Off", NextStep::words).to_owned(),
-    }
+        (false, _) => view.next?.words().to_owned(),
+    })
 }
 
 /// "On" or "Off", in a word.
@@ -58,11 +62,15 @@ pub(crate) const fn on_word(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
 }
 
-/// What a list row says after "On" or "Off".
-pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
+/// What a list row says after "On" or "Off". What is left to do with a workflow is
+/// not said while Sovra's helper is still building it.
+pub(crate) fn row_marks(row: &WorkflowRow, being_built: bool) -> Vec<&'static str> {
     let mut marks = Vec::new();
     if row.problem.is_some() {
         return marks;
+    }
+    if being_built {
+        return vec!["Being built"];
     }
     if row.changes_not_in_use {
         marks.push("Changes not in use yet");
@@ -130,9 +138,9 @@ pub(crate) fn run_words(
 }
 
 /// Everything a list row says, as one sentence for a screen reader and a phone.
-pub(crate) fn row_name(row: &WorkflowRow) -> String {
+pub(crate) fn row_name(row: &WorkflowRow, being_built: bool) -> String {
     let mut name = format!("{}. {}.", visible(&row.shown_as), on_word(row.on));
-    for mark in row_marks(row) {
+    for mark in row_marks(row, being_built) {
         name.push(' ');
         name.push_str(mark);
         name.push('.');
@@ -340,13 +348,17 @@ mod tests {
     #[test]
     fn the_state_line_and_the_list_row_say_where_a_workflow_stands() {
         use sovra_core::workflow_desk::{DeskRecord, PersonAt};
+        let says = |view: &WorkflowView| status_line(view).unwrap();
         let never_on = DeskRecord::default();
         // Nothing in it yet: a draft, with what is missing counted.
         let empty = seen(0, &never_on);
-        assert_eq!(status_line(&empty), "Draft: 1 thing to fill in");
+        assert_eq!(says(&empty), "Draft: 1 thing to fill in");
         let row = WorkflowRow::of(&empty);
-        assert_eq!(row_marks(&row), ["Not ready yet"]);
-        assert_eq!(row_name(&row), "Mine. Off. Not ready yet.");
+        assert_eq!(row_marks(&row, false), ["Not ready yet"]);
+        assert_eq!(row_name(&row, false), "Mine. Off. Not ready yet.");
+        // Not while Sovra's helper is still at it.
+        assert_eq!(row_marks(&row, true), ["Being built"]);
+        assert_eq!(row_name(&row, true), "Mine. Off. Being built.");
 
         // Finished, tried as it is, and the try worked.
         let mut tried = DeskRecord::default();
@@ -357,29 +369,35 @@ mod tests {
             None,
         ));
         let ready = seen(1, &tried);
-        assert_eq!(status_line(&ready), "Ready to turn on");
-        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready to turn on"]);
+        assert_eq!(says(&ready), "Ready to turn on");
+        assert_eq!(
+            row_marks(&WorkflowRow::of(&ready), false),
+            ["Ready to turn on"]
+        );
 
         // Finished and not tried: nothing is wrong with it, and that is not
         // what the list says.
         let untried = seen(1, &never_on);
-        assert_eq!(status_line(&untried), "Ready to try");
-        assert_eq!(row_marks(&WorkflowRow::of(&untried)), ["Ready to try"]);
+        assert_eq!(says(&untried), "Ready to try");
+        assert_eq!(
+            row_marks(&WorkflowRow::of(&untried), false),
+            ["Ready to try"]
+        );
 
-        // On as it is: "On" says it all, and "Ready" would only repeat it.
+        // On as it is. The switch says "On", and the line says how it starts.
         let mut on = DeskRecord::default();
         on.turn_on(ready.hash, 0, PersonAt::ThisComputer, Timestamp(1));
         let in_use = seen(1, &on);
-        assert_eq!(status_line(&in_use), "On");
-        assert_eq!(row_marks(&WorkflowRow::of(&in_use)), [""; 0]);
-        assert_eq!(row_name(&WorkflowRow::of(&in_use)), "Mine. On.");
+        assert_eq!(says(&in_use), "Runs when you press Run");
+        assert_eq!(row_marks(&WorkflowRow::of(&in_use), false), [""; 0]);
+        assert_eq!(row_name(&WorkflowRow::of(&in_use), false), "Mine. On.");
 
         // On, and changed since. The changes have to be tried before they
         // are put into use.
         let changed = seen(2, &on);
-        assert_eq!(status_line(&changed), "On. Changes not in use yet");
+        assert_eq!(says(&changed), "Changes not in use yet");
         assert_eq!(
-            row_marks(&WorkflowRow::of(&changed)),
+            row_marks(&WorkflowRow::of(&changed), false),
             ["Changes not in use yet", "Ready to try"]
         );
         on.note_try(sovra_core::workflow_desk::Tried::new(
@@ -389,22 +407,22 @@ mod tests {
             None,
         ));
         assert_eq!(
-            row_marks(&WorkflowRow::of(&seen(2, &on))),
+            row_marks(&WorkflowRow::of(&seen(2, &on)), false),
             ["Changes not in use yet"]
         );
 
-        // Turned off again: it is "Off", not a draft, whatever is missing.
+        // Turned off again: it is no draft any more, whatever is missing.
         on.turn_off(PersonAt::ThisComputer, Timestamp(3));
-        assert_eq!(status_line(&seen(1, &on)), "Off");
-        assert_eq!(status_line(&seen(0, &on)), "Off: 1 thing to fill in");
+        assert_eq!(says(&seen(1, &on)), "Ready to turn on");
+        assert_eq!(says(&seen(0, &on)), "Off: 1 thing to fill in");
 
         // A file that cannot be read says its problem and nothing else.
         let broken = WorkflowRow {
             problem: Some("Sovra cannot read it.".to_owned()),
             ..row
         };
-        assert_eq!(row_marks(&broken), [""; 0]);
-        assert_eq!(row_name(&broken), "Mine. Off. Sovra cannot read it.");
+        assert_eq!(row_marks(&broken, false), [""; 0]);
+        assert_eq!(row_name(&broken, false), "Mine. Off. Sovra cannot read it.");
     }
 
     #[test]

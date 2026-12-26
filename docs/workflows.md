@@ -39,6 +39,7 @@ The page lists your workflows under **Your workflows**, by name. Each row
 says:
 
 - **On** or **Off**;
+- **Being built** while Sovra's helper is still making it;
 - **Not ready yet** while something is still to fill in or fix, **Ready to
   try** once it is finished, and **Ready to turn on** after a try of it has
   worked;
@@ -133,9 +134,9 @@ Sovra's helper made has been turned on, it is a sentence with what to do next
 | Draft: 2 things to fill in | It has never been on, and two things stop it being turned on |
 | Ready to try | It is finished: nothing is left to fill in, and it has to be tried once before it is turned on |
 | Ready to turn on | It is finished, and a try of it as it is now worked |
-| On | It is on, as you see it |
-| On. Changes not in use yet | It is on, and you have changed it since |
-| Off | It was on before and is off now |
+| Runs when you press Run | It is on, as you see it |
+| Next: … | It is on and has a set time, and this is when it starts next |
+| Changes not in use yet | It is on, and you have changed it since |
 | A change is waiting for your answer | Sovra's helper suggested a change that waits |
 
 ### Turn it on and off
@@ -163,9 +164,9 @@ stopped it, has nothing wrong with it. It did not show the rest, so it says:
 "Try it again and answer, to see the rest."
 
 When Sovra's helper built any part of a workflow that has never been on,
-**Turn on** first shows everything the workflow can do, and says "Sovra's helper
-built parts of this. Read what it can do before you turn it on." It asks once:
-**Turn it on** or **Not now**.
+**Turn on** first asks "Turn it on?", says that the helper built parts of it, and
+shows everything the workflow can do once it is on. It asks once: **Turn it on**
+or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
 Turning one on does not start it: press [**Run**](#run-it), or wait for its
@@ -216,7 +217,9 @@ anywhere else, [run it by its name](#run-a-workflow-by-its-name).
 
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
-undo them. After a try of them has worked, **See your changes** stands out: it
+undo them. Where there is nothing left to undo, such as after Sovra was closed or
+a version was brought back, the line beside **Run** names the version to restore
+under **Versions**. After a try of them has worked, **See your changes** stands out: it
 takes you to the band with **Use this version**. If the run cannot start, a line
 under the buttons says why. When one of the workflow's limits is the reason,
 **Open its limits** is under it.
@@ -277,6 +280,10 @@ comes.
 A step that did not work asks you too, when it could be tried again. The card
 names the step, says what went wrong, and says what trying again does.
 
+When nobody answers a question in time and the workflow goes on all the same, the
+step says so: "Nobody answered, so it carried on." When it asked somebody else, it
+says whom.
+
 If Sovra or the computer stopped in the middle of a step, Sovra may not be able
 to tell whether the step was done. The card then says so. Look first, for
 example whether the file is in the folder. If it was done, press **It did
@@ -312,8 +319,8 @@ changes into use.
 When the changed workflow can do more, Sovra shows what and asks once:
 **Use this version** or **Not now**. Otherwise the band says that nothing here
 lets it do more. That is not the same as no change: a question may have other
-words, or a step may be gone. The band puts **The version in use** beside **The
-version here**, and marks each line that is new, changed or taken out.
+words, or a step may be gone. Under the button the band puts **The version in
+use** beside **The version here**, and marks each line that is new, changed or taken out.
 
 If the version in use can no longer be read, the band says so, and Sovra does
 not run it. **Use this version** then shows everything the workflow can do
@@ -358,7 +365,8 @@ each step. The two sides of an **If** are side by side.
 
 With the keyboard, Tab to the picture, then use the arrow keys to go from box
 to box. Enter opens a step, **M** moves it, and **A** adds a step: choose the
-gap with the arrow keys and press Enter. Escape cancels.
+gap with the arrow keys and press Enter. Escape cancels. The same keys lead to the
+same places in the step list.
 
 ### The step list
 
@@ -370,7 +378,7 @@ and **Otherwise**. Under a step you see:
 - anything that needs fixing or is worth knowing;
 - marks such as **Cannot be undone** and **Asks you first**.
 
-Press a step to open it. The step you are on then shows **Open**, **Move
+Press a step anywhere in its row to open it. The step you are on then shows **Open**, **Move
 up**, **Move down**, **Move to…** and **Remove**. **Move up** and **Move
 down** say where the step will land before you press. You can also drag a
 step by the handle at its left. Press a **+** between two steps, or **Add a
@@ -797,6 +805,10 @@ Afterwards the card says what became of the plan:
   steps it has and whether it is on. Sovra reads that from the workflow, and not
   from what the helper wrote. Sovra does not check whether the workflow matches
   the plan. Read its steps before you turn it on.
+- **It may not be finished.** The helper ended by itself, and there are clearly
+  fewer steps than the plan has lines. The card and the pane say how many of each,
+  and **Carry on** sends the helper on. If nothing is missing, press
+  **Try it** in the pane instead.
 - **Stopped before it was finished.** The AI's service failed, you pressed Stop,
   or Sovra was closed. The card says how many steps there are so far. **Carry
   on** sends the helper on with the same workflow. After Sovra was closed, or
@@ -847,7 +859,8 @@ You stay in the same chat and on the same page:
 - In a smaller window, or with large text, it covers the chat. **Back to chat** or
   Escape leads back. A line at the bottom shows what the helper says in the chat,
   and tells you when it asks you something. With very large text in a small window
-  that line comes only when you are asked.
+  that line comes only when you are asked. Once the workflow is there to look at,
+  the line stays only while the helper waits for an answer.
 - If you put the pane away, it stays away. **Show it being built** on the card
   brings it back.
 - In another chat nothing opens. The pane is there when you come back to the chat

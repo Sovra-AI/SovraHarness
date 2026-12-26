@@ -861,7 +861,8 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         ));
     }
     for (at, one) in desk.workflows.iter().enumerate() {
-        let runs = RunLines::of(one, &shell.state);
+        let being_built = shell.workflow_pane.read(cx).knows_as_being_built(&one.id);
+        let runs = RunLines::of(one, being_built, &shell.state);
         list = list.child(row(at, one, &runs, cx));
     }
     list.into_any_element()
@@ -986,8 +987,10 @@ fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     )
 }
 
-/// What a row says about the runs of its workflow.
+/// What a row says about what is going on with its workflow, and about its runs.
 struct RunLines {
+    /// Sovra's helper is still building it.
+    being_built: bool,
     /// "Running", while one is.
     going: Option<&'static str>,
     /// When it starts next by itself, how it ran last, and the newest set time
@@ -997,7 +1000,7 @@ struct RunLines {
 }
 
 impl RunLines {
-    fn of(one: &WorkflowRow, state: &WorkspaceState) -> Self {
+    fn of(one: &WorkflowRow, being_built: bool, state: &WorkspaceState) -> Self {
         let (runs, zone, now) = (&state.workflow_runs, state.local_zone_or_utc(), state.now());
         let latest = runs.latest.get(&one.id);
         // The desk says whether it is on before the times are worked out anew.
@@ -1022,6 +1025,7 @@ impl RunLines {
             ),
         ];
         Self {
+            being_built,
             going: latest.and_then(words::going_word),
             lines: lines
                 .into_iter()
@@ -1036,10 +1040,10 @@ impl RunLines {
 /// offers the two things that still work.
 fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    let marks = words::row_marks(one);
+    let marks = words::row_marks(one, runs.being_built);
     let going = runs.going;
     let called = words::visible(&one.shown_as);
-    let mut read = words::row_name(one);
+    let mut read = words::row_name(one, runs.being_built);
     if let Some(going) = going {
         read = format!("{read} {going}.");
     }

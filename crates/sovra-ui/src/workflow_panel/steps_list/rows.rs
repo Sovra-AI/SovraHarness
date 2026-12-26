@@ -40,8 +40,6 @@ pub(super) struct StepRow {
     /// The question of each blank still to be filled in.
     pub(super) blanks: Vec<SharedString>,
     pub(super) findings: Vec<Found>,
-    /// Where the step is: its list, and its place in that list.
-    pub(super) slot: Slot,
     /// How many steps sit under it. Zero unless it is an **If**.
     pub(super) inside: usize,
 }
@@ -180,20 +178,6 @@ impl Rows {
         builder.out
     }
 
-    /// The rows under the step at `row`: everything up to the next row that is
-    /// no deeper than it.
-    pub(super) fn under(&self, row: usize) -> std::ops::Range<usize> {
-        let depth = self.all.get(row).map_or(0, |row| row.depth);
-        let end = self
-            .all
-            .iter()
-            .enumerate()
-            .skip(row + 1)
-            .find(|(_, later)| later.depth <= depth)
-            .map_or(self.all.len(), |(at, _)| at);
-        row + 1..end
-    }
-
     pub(super) fn step(&self, row: usize) -> Option<&StepRow> {
         match &self.all.get(row)?.kind {
             RowKind::Step(step) => Some(step),
@@ -289,7 +273,6 @@ impl<'a> Builder<'a> {
                     marks,
                     blanks: blanks_of(step).into_iter().map(shown).collect(),
                     findings,
-                    slot,
                     inside: steps_inside(step),
                 })),
             );

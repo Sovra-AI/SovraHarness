@@ -12,7 +12,7 @@
 //! a line of its own, and never inside a sentence or a button of Sovra's.
 //!
 //! The pane that shows the building asks this file where the plan stands
-//! ([`face_of`], [`can_carry_on`]), so that the card and the pane say the same.
+//! ([`face_of`], [`falls_short`], [`can_carry_on`]), so that the card and the pane say the same.
 
 use std::rc::Rc;
 
@@ -26,9 +26,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_builder::{
-    ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, PlanCard, PlanCommand, PlanFace,
-    PlanId, PlanStanding, within_bounds,
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, FallsShort, PlanCard, PlanCommand,
+    PlanFace, PlanId, PlanStanding, within_bounds,
 };
+use sovra_core::workflow_desk::WorkflowRow;
 use sovra_core::{AgUiWidget, Command, WorkspaceState};
 
 use crate::RuntimeClient;
@@ -394,12 +395,27 @@ pub(crate) fn card_of<'a>(state: &'a WorkspaceState, plan: &PlanId) -> Option<&'
 
 /// Whether the helper can be sent on. What was made can be gone on with only
 /// while it is there.
-pub(crate) fn can_carry_on(face: &PlanFace, state: &WorkspaceState) -> bool {
+pub(crate) fn can_carry_on(card: &PlanCard, face: &PlanFace, state: &WorkspaceState) -> bool {
     let made = face.workflow().filter(|_| !gone(face, state));
     let steps = made
         .and_then(|made| state.workflow_desk.row(made))
         .and_then(|row| row.steps);
-    face.can_carry_on(steps) && (made.is_some() || face.workflow().is_none())
+    let short = falls_short(card, face, state).is_some_and(FallsShort::can_carry_on);
+    (face.can_carry_on(steps) || short) && (made.is_some() || face.workflow().is_none())
+}
+
+/// Whether what the helper made has clearly less in it than `card` says.
+pub(crate) fn falls_short(
+    card: &PlanCard,
+    face: &PlanFace,
+    state: &WorkspaceState,
+) -> Option<FallsShort> {
+    FallsShort::of(face, card.lines.len(), made_row(face, state))
+}
+
+/// The workflow this plan made, as the list has it.
+fn made_row<'a>(face: &PlanFace, state: &'a WorkspaceState) -> Option<&'a WorkflowRow> {
+    state.workflow_desk.row(face.workflow()?)
 }
 
 /// The card as the chat draws it.
@@ -509,20 +525,23 @@ pub(crate) fn render(
     if let Some(actions) = actions(&card, &face, place, state, edits, cx) {
         body = body.child(actions);
     }
-    body.child(standing(&face, place, state, cx))
+    body.child(standing(&card, &face, place, state, cx))
         .into_any_element()
 }
 
 /// Under the plan, in Sovra's own words: what pressing does, or what became of
 /// it. An icon goes with each, and the words say it by themselves.
 fn standing(
+    card: &PlanCard,
     face: &PlanFace,
     place: Place,
     state: &WorkspaceState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
+    let short = falls_short(card, face, state);
     let icon = match face {
+        PlanFace::Built { .. } if short.is_some() => IconName::TriangleAlert,
         PlanFace::Waiting => IconName::Info,
         PlanFace::Building { .. } => IconName::LoaderCircle,
         PlanFace::Built { .. } => IconName::Check,
@@ -536,10 +555,11 @@ fn standing(
     let said = if gone(face, state) {
         "You pressed Build it, and Sovra's helper made a workflow. It is no longer here.".to_owned()
     } else {
-        face.said_of(
-            face.workflow()
-                .and_then(|made| state.workflow_desk.row(made)),
-        )
+        let made = made_row(face, state);
+        match short.zip(made) {
+            Some((short, made)) => short.said_of(made),
+            None => face.said_of(made),
+        }
     };
     h_flex()
         .w_full()
@@ -641,7 +661,7 @@ fn actions(
             .into_any_element(),
         );
     }
-    let carry_on = can_carry_on(face, state);
+    let carry_on = can_carry_on(card, face, state);
     let again = face.can_ask_again();
     if !carry_on && made.is_none() && !again {
         return None;

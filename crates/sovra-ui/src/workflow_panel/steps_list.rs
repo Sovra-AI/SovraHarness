@@ -20,11 +20,13 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, button::ButtonVariants as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
@@ -32,8 +34,8 @@ use gpui_kit::{
 };
 use sovra_core::LocalZone;
 use sovra_core::workflows::{
-    BoxKind, Definition, Edit, FlowScene, Report, Sentence, SequenceRef, Severity, Slot, StepId,
-    StepView, WouldKind,
+    BoxKind, Definition, Edit, FlowScene, Moves, Report, Sentence, SequenceRef, Severity, Slot,
+    StepId, StepView, WouldKind,
 };
 
 use super::run_step;
@@ -168,6 +170,15 @@ impl Focusable for StepsList {
 
 fn named(prefix: &str, step: &StepId) -> SharedString {
     SharedString::from(format!("{prefix}-{step}"))
+}
+
+/// A button inside a row that takes a press itself. A press on the button is the
+/// button's alone, also while the button can do nothing.
+fn apart(button: Button) -> Div {
+    div()
+        .flex_shrink_0()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(design::in_sight(button))
 }
 
 /// "in Otherwise of step 2" from "In Otherwise of step 2": a place's name set
@@ -375,46 +386,41 @@ impl StepsList {
             .unwrap_or_default()
     }
 
-    /// Every gap the step at `row` could move to, in reading order: its row,
-    /// then its drop target. A gap under the step itself is left out, and so
-    /// are the two beside it, which would leave it where it is.
-    fn places_for(&self, row: usize) -> Vec<(usize, usize)> {
-        let Some(step) = self.rows.step(row) else {
-            return Vec::new();
-        };
-        let under = self.rows.under(row);
-        let own = &step.slot;
-        self.rows
-            .gaps
-            .iter()
-            .copied()
-            .filter(|(gap_row, target)| {
-                if under.contains(gap_row) {
-                    return false;
-                }
-                self.slot_of(*target).is_some_and(|slot| {
-                    slot.sequence != own.sequence
-                        || (slot.index != own.index && slot.index != own.index + 1)
-                })
-            })
-            .collect()
+    /// A press on a row opens its step. The second press of a double click means
+    /// what was there at the first, such as **Close** on the step editor.
+    fn pressed(
+        &mut self,
+        row: usize,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.click_count() > 1 {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        self.put_cursor(row, cx);
+        self.open(row, cx);
     }
 
-    /// Where **Move up** and **Move down** would put the step at `row`: the
-    /// nearest place before it and the nearest after it, in reading order.
-    /// These go into and out of the branches of an **If** as they come.
-    fn up_and_down(&self, row: usize) -> (Option<usize>, Option<usize>) {
-        let places = self.places_for(row);
-        let up = places
+    /// Where the step at `row` can be put. The picture asks the same rule, so
+    /// the same keys lead to the same place in both.
+    fn moves(&self, row: usize) -> Moves {
+        self.scene
+            .as_deref()
+            .zip(self.rows.step(row))
+            .map(|(scene, step)| scene.moves(&step.step))
+            .unwrap_or_default()
+    }
+
+    /// Every gap the step at `row` could move to, in reading order: its row,
+    /// then its drop target.
+    fn places_for(&self, row: usize) -> Vec<(usize, usize)> {
+        self.moves(row)
+            .places()
             .iter()
-            .rev()
-            .find(|(gap_row, _)| *gap_row < row)
-            .map(|(_, target)| *target);
-        let down = places
-            .iter()
-            .find(|(gap_row, _)| *gap_row > row)
-            .map(|(_, target)| *target);
-        (up, down)
+            .filter_map(|target| Some((*self.rows.gap_row.get(target)?, *target)))
+            .collect()
     }
 
     /// The places the keyboard walks through in the current mode.
@@ -518,8 +524,7 @@ impl StepsList {
         let Some(step) = self.rows.step(row).map(|step| step.step.clone()) else {
             return;
         };
-        let (up, down) = self.up_and_down(row);
-        if let Some(target) = down.or(up) {
+        if let Some(target) = self.moves(row).first() {
             self.removing = None;
             self.choose(Mode::Moving { step, target }, cx);
         }
@@ -618,18 +623,11 @@ impl StepsList {
             "enter" | "space" => self.open(row, cx),
             "m" if self.editable && self.rows.step(row).is_some() => self.start_moving(row, cx),
             "a" if self.editable => {
-                // The gap under this row: the first of all for the When.
-                let under = match self.rows.step(row) {
-                    Some(step) => Slot::new(step.slot.sequence.clone(), step.slot.index + 1),
-                    None => Slot::new(SequenceRef::Top, 0),
-                };
+                let after = self.rows.step(row).map(|step| &step.step);
                 let target = self
-                    .rows
-                    .gaps
-                    .iter()
-                    .find(|(_, target)| self.slot_of(*target).as_ref() == Some(&under))
-                    .or_else(|| self.rows.gaps.first())
-                    .map(|(_, target)| *target);
+                    .scene
+                    .as_deref()
+                    .and_then(|scene| scene.place_after(after));
                 if let Some(target) = target {
                     self.choose(Mode::Adding { target }, cx);
                 }
@@ -894,6 +892,10 @@ impl StepsList {
             .aria_selected(false)
             .w_full()
             .min_w_0()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.pressed(at, event, window, cx);
+            }))
             .gap(t.space.compact)
             .p(t.space.small)
             .rounded(t.radius.small)
@@ -913,7 +915,6 @@ impl StepsList {
                     .min_w_0()
                     .items_start()
                     .gap(t.space.small)
-                    .cursor_pointer()
                     .sovra_text(TextRole::Body, cx)
                     .child(
                         Icon::new(kind_icon(BoxKind::When))
@@ -927,12 +928,7 @@ impl StepsList {
                             .min_w_0()
                             .whitespace_normal()
                             .child(sentence.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        this.put_cursor(at, cx);
-                        this.open(at, cx);
-                    })),
+                    ),
             )
             .children(Self::found_lines(
                 "workflow-steps-when-finding",
@@ -1108,7 +1104,8 @@ impl StepsList {
     fn step_actions(&self, at: usize, row: &StepRow, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let id = &row.step;
-        let (up, down) = self.up_and_down(at);
+        let moves = self.moves(at);
+        let (up, down) = (moves.up(), moves.down());
         let lands = |target: Option<usize>, way: &str| match target {
             Some(target) => SharedString::from(format!(
                 "Move {way}. It will go here: {}",
@@ -1119,10 +1116,7 @@ impl StepsList {
         let step = id.clone();
         let mover = |target: Option<usize>| {
             let step = step.clone();
-            move |this: &mut Self,
-                  _: &gpui_kit::ClickEvent,
-                  _: &mut Window,
-                  cx: &mut Context<Self>| {
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 if let Some(target) = target {
                     this.move_to(&step, target, cx);
                 }
@@ -1140,7 +1134,7 @@ impl StepsList {
                     .icon(IconName::PenLine)
                     .accessibility_label(SharedString::from(format!("Open {}", row.short)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx)))
-                    .map(design::in_sight),
+                    .map(apart),
             )
             .when(self.editable, |actions| {
                 actions
@@ -1152,7 +1146,7 @@ impl StepsList {
                             .accessibility_label(lands(up, "up"))
                             .tooltip(lands(up, "up"))
                             .on_click(cx.listener(mover(up)))
-                            .map(design::in_sight),
+                            .map(apart),
                     )
                     .child(
                         design::button(named("workflow-steps-down", id), "Move down", cx)
@@ -1162,7 +1156,7 @@ impl StepsList {
                             .accessibility_label(lands(down, "down"))
                             .tooltip(lands(down, "down"))
                             .on_click(cx.listener(mover(down)))
-                            .map(design::in_sight),
+                            .map(apart),
                     )
                     .child(
                         design::button(named("workflow-steps-move", id), "Move to…", cx)
@@ -1179,7 +1173,7 @@ impl StepsList {
                                 window.focus(&this.focus, cx);
                                 this.start_moving(at, cx);
                             }))
-                            .map(design::in_sight),
+                            .map(apart),
                     )
                     .child(
                         design::button(named("workflow-steps-remove", id), "Remove", cx)
@@ -1192,7 +1186,7 @@ impl StepsList {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remove(at, false, cx);
                             }))
-                            .map(design::in_sight),
+                            .map(apart),
                     )
             })
             .into_any_element()
@@ -1213,6 +1207,7 @@ impl StepsList {
             .test_support()
             .role(Role::Alert)
             .aria_label(asked.clone())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
@@ -1345,7 +1340,6 @@ impl StepsList {
             .min_w_0()
             .items_start()
             .gap(t.space.small)
-            .cursor_pointer()
             .sovra_text(TextRole::Body, cx)
             .child(
                 div()
@@ -1371,12 +1365,7 @@ impl StepsList {
                     .min_w_0()
                     .whitespace_normal()
                     .child(row.sentence.clone()),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                window.focus(&this.focus, cx);
-                this.put_cursor(at, cx);
-                this.open(at, cx);
-            }));
+            );
 
         let marks = (!marks_of.is_empty()).then(|| {
             h_flex()
@@ -1433,7 +1422,11 @@ impl StepsList {
                                 .flex_shrink_0(),
                         )
                         .child(div().min_w_0().whitespace_normal().child(blank.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx)))
+                        // One press, one step opened: the row it is in takes one too.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            this.pressed(at, event, window, cx);
+                        }))
                 }))
         });
 
@@ -1446,6 +1439,12 @@ impl StepsList {
             .aria_selected(selected)
             .w_full()
             .min_w_0()
+            .cursor_pointer()
+            // It is drawn as one thing, so a press anywhere in it opens it. What
+            // has a press of its own keeps that.
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.pressed(at, event, window, cx);
+            }))
             .pl(self.inset(depth, cx))
             .when(lifted, |row| row.opacity(w.drag_origin_opacity))
             .child(

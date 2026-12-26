@@ -59,8 +59,8 @@ pub use plan::{
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{OpenAsk, PlanAsk, asks_for_a_plan, note_without_a_plan, still_planning};
 pub use watching::{
-    BUILDING_TITLE, BuildView, Building, ChatNow, FirstLook, FirstThing, QUIET_AFTER_SECONDS,
-    ToChoose, Watched, chat_now, first_look, to_choose, watching,
+    BUILDING_TITLE, BuildView, Building, ChatNow, FallsShort, FirstLook, FirstThing,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, chat_now, first_look, to_choose, watching,
 };
 
 // ---------------------------------------------------------------------------

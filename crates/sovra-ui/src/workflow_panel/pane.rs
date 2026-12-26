@@ -616,7 +616,11 @@ impl WorkflowPane {
                     said.push(' ');
                     said.push_str(gone);
                 }
-                self.happened = Some(said);
+                // Whoever watches it being made sees every step as it comes. What
+                // was new in the last of them would be all that is left of it
+                // afterwards, and says nothing about the workflow.
+                let watched = *by == Proposer::Helper && self.is_being_built();
+                self.happened = (!watched).then_some(said);
                 if let Some(step) = answered.and_then(|sent| sent.adds)
                     && self.editor.read(cx).subject() == Some(&EditorSubject::Step(step.clone()))
                 {
@@ -904,7 +908,12 @@ impl WorkflowPane {
     fn is_being_built(&self) -> bool {
         self.wanted
             .as_ref()
-            .is_some_and(|workflow| self.building.contains(workflow))
+            .is_some_and(|workflow| self.knows_as_being_built(workflow))
+    }
+
+    /// The same of any workflow, for the list of them.
+    pub(crate) fn knows_as_being_built(&self, workflow: &WorkflowId) -> bool {
+        self.building.contains(workflow)
     }
 
     /// Whether the helper is at it, as the plan `workflow` was made from says
@@ -1561,7 +1570,7 @@ impl Render for WorkflowPane {
             // is scrolled.
             .children(build.is_none().then(|| this.run_bar(cx)).flatten())
             .child(pane)
-            .children(this.foot(cx))
+            .children(this.foot(build.is_some(), cx))
     }
 }
 

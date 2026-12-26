@@ -1915,12 +1915,16 @@ fn new_actions(
             .get(action)
             .filter(|spec| spec.declared_class.is_some());
         let words = match told {
-            Some(spec) => format!(
-                "{} {} something this workflow did not do before: {}.",
-                now.steps_words(&steps),
-                verb(&steps, "does", "do"),
-                action_outline(&spec.sentence)
-            ),
+            Some(spec) => {
+                let does = action_outline(&spec.sentence);
+                // What is left open at the end closes the sentence as well.
+                let end = if does.ends_with('…') { "" } else { "." };
+                format!(
+                    "{} {} something this workflow did not do before: {does}{end}",
+                    now.steps_words(&steps),
+                    verb(&steps, "does", "do"),
+                )
+            }
             None => format!(
                 "{} {} {}, and Sovra has not been told what it does.",
                 now.steps_words(&steps),

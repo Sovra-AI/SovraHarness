@@ -1104,6 +1104,18 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
              not check whether it matches the plan.",
             "{where_}"
         );
+        // Clearly less than the plan has lines: no tick, and a way to go on.
+        assert_eq!(
+            says(cx, false, Some(1)),
+            "Sovra's helper ended its work on \"Count my invoices\", and it may not be finished. \
+             The plan has 3 lines and this has 1 step so far. It is off. Press Carry on to have \
+             the rest added, or read its steps before you turn it on.",
+            "{where_}"
+        );
+        desk.with(cx, |window, _| {
+            assert!(there(window, whole("workflow-plan-carry-on")), "{where_}");
+            assert!(there(window, whole("workflow-plan-open")), "{where_}");
+        });
         // It ended and left nothing in it: the helper can go on with it.
         assert!(says(cx, false, Some(0)).contains("It has no steps yet, and it is off."));
         desk.with(cx, |window, _| {

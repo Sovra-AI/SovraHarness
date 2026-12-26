@@ -42,8 +42,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, point, relative, size,
 };
 use sovra_core::workflows::{
-    BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, FlowShape, Mark, Newest, SequenceRef, Slot,
-    StepId, slot_at,
+    BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, FlowShape, Mark, Moves, Newest, SequenceRef,
+    Slot, StepId, slot_at,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -680,12 +680,13 @@ impl FlowCanvas {
             "end" => self.put_cursor(count - 1, cx),
             "enter" | "space" => self.open(at, cx),
             "m" if self.editable && self.scene.boxes[at].step.is_some() => {
-                if let Some(target) = self.target_beside(at) {
+                if let Some(target) = self.moves(at).first() {
                     self.choose(Mode::Moving { step: at, target }, cx);
                 }
             }
             "a" if self.editable => {
-                if let Some(target) = self.target_beside(at) {
+                let after = self.scene.boxes[at].step.as_ref();
+                if let Some(target) = self.scene.place_after(after) {
                     self.choose(Mode::Adding { target }, cx);
                 }
             }
@@ -700,7 +701,11 @@ impl FlowCanvas {
             Mode::Adding { target } => (target, None),
             Mode::Idle => return false,
         };
-        let order = &self.index.target_order;
+        // The same places in the same order as in the list of steps.
+        let order = match moving {
+            Some(step) => self.moves(step).places().to_vec(),
+            None => self.scene.places(),
+        };
         let place = order.iter().position(|at| *at == target).unwrap_or(0);
         let chosen = match key {
             "up" | "left" => place.checked_sub(1).and_then(|at| order.get(at)).copied(),
@@ -774,22 +779,14 @@ impl FlowCanvas {
         cx.notify();
     }
 
-    /// The gap nearest under a box: where a keyboard move or a new step starts.
-    fn target_beside(&self, at: usize) -> Option<usize> {
-        let rect = self.scene.boxes.get(at)?.rect;
-        let (x, y) = (rect.x + rect.width / 2, rect.bottom());
+    /// Where the step in a box can be put with the keyboard.
+    fn moves(&self, at: usize) -> Moves {
         self.scene
-            .drop_targets
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, target)| {
-                let middle_x = target.rect.x + target.rect.width / 2;
-                let middle_y = target.rect.y + target.rect.height / 2;
-                // A gap above the box is further than the same distance below it.
-                let above = if middle_y < y { 4 } else { 1 };
-                i64::from((middle_x - x).abs()) + i64::from((middle_y - y).abs()) * above
-            })
-            .map(|(index, _)| index)
+            .boxes
+            .get(at)
+            .and_then(|one| one.step.as_ref())
+            .map(|step| self.scene.moves(step))
+            .unwrap_or_default()
     }
 
     // -----------------------------------------------------------------------
@@ -1547,6 +1544,10 @@ impl FlowCanvas {
             return None;
         }
         let at = self.cursor?;
+        // A run has the chosen step in full beside the picture or under it.
+        if !self.states.is_empty() && self.selected_box() == Some(at) {
+            return None;
+        }
         let (one, words) = (self.scene.boxes.get(at)?, self.index.words.get(at)?);
         let t = design::tokens(cx);
         let pane = frame.pane.bounds.size;

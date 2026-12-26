@@ -46,6 +46,7 @@
 //! it, under a new [`SequenceRef`] and a new [`BoxKind`].
 
 mod column;
+mod places;
 
 use std::collections::BTreeSet;
 
@@ -56,6 +57,8 @@ use super::definition::{AskKind, Branch, Definition, IfStep, OnExpiry, OutlineRo
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration};
 use super::summary::{Writer, when_without_kind};
 use crate::time_zone::LocalZone;
+
+pub use places::Moves;
 
 /// How wide every box is, in grid units.
 pub const FLOW_BOX_WIDTH: i32 = 24;

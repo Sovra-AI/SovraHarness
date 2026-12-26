@@ -1,4 +1,5 @@
 mod column;
+mod places;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

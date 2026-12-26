@@ -130,7 +130,7 @@ pub use effects::{
 };
 pub use flow::{
     BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
-    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark,
+    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
     Neighbours, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
