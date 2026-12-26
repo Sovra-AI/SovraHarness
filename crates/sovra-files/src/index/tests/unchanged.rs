@@ -1,0 +1,287 @@
+//! Looking again at a folder that did not change: the same result, and nothing written
+//! about its files.
+
+use super::*;
+use sovra_core::file_index::{NoticeKind, NoticePage, NoticeQuery};
+
+fn report(store: &LocalFileIndex, root: &IndexedRoot) -> NoticePage {
+    store
+        .report(&NoticeQuery {
+            root_id: root.id.clone(),
+            kind: None,
+            contains: None,
+            match_case: false,
+            cursor: None,
+            limit: 40,
+        })
+        .unwrap()
+}
+
+/// A file last changed an hour ago.
+fn settled(fixture: &Fixture, path: &str, text: &str) {
+    fixture.write(path, text);
+    std::fs::File::options()
+        .write(true)
+        .open(fixture.source().join(path))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3_600))
+        .unwrap();
+}
+
+/// Every saved fact about the files and the notices, with their place in the table.
+fn rows(store: &LocalFileIndex) -> Vec<String> {
+    let db = store.connect().unwrap();
+    [
+        "SELECT rowid||'|'||path||'|'||generation||'|'||observed||'|'||extraction||'|'||available FROM index_files ORDER BY rowid",
+        "SELECT sequence||'|'||kind||'|'||path||'|'||message FROM index_scan_notices ORDER BY sequence",
+        "SELECT sequence||'|'||path FROM index_observations ORDER BY sequence",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    })
+    .collect()
+}
+
+#[test]
+fn a_second_look_at_an_unchanged_folder_writes_nothing_about_its_files() {
+    let fixture = Fixture::new();
+    for n in 0..150 {
+        settled(&fixture, &format!("notes/{n}.txt"), &format!("Note {n}."));
+    }
+    settled(&fixture, "blank.txt", " \n");
+    settled(&fixture, ".hidden", "left out");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        settled(&fixture, "closed.txt", "Nobody may read this.");
+        let closed = fixture.source().join("closed.txt");
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let first = store.scan(&root.id, &Observer::default()).unwrap();
+    // As if all of it had been read long ago.
+    store
+        .connect()
+        .unwrap()
+        .execute("UPDATE index_files SET observed=modified+1", [])
+        .unwrap();
+    let (before, first_report) = (rows(&store), report(&store, &root));
+
+    let second = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(rows(&store), before);
+    let (one, two) = (&first.progress, &second.progress);
+    assert_eq!((two.bytes_read, two.indexed, two.reused), (0, 0, 151));
+    assert_eq!(two.removed, 0);
+    assert_eq!(
+        (two.discovered, two.handled, two.failed, two.skipped),
+        (one.discovered, one.handled, one.failed, one.skipped)
+    );
+    assert_eq!((&two.kinds, &two.areas), (&one.kinds, &one.areas));
+    // Files are read side by side, so the examples come in any order.
+    let sorted = |issues: &[String]| {
+        issues
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(sorted(&second.issues), sorted(&first.issues));
+    let second_report = report(&store, &root);
+    assert_eq!(second_report.notices, first_report.notices);
+    assert_ne!(second_report.scan_id, first_report.scan_id);
+}
+
+#[test]
+fn a_notice_goes_when_its_cause_is_gone_and_the_others_stay_in_place() {
+    let fixture = Fixture::new();
+    for name in [".one", ".two", ".three"] {
+        settled(&fixture, name, "left out");
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let before = report(&store, &root);
+    std::fs::remove_file(fixture.source().join(".two")).unwrap();
+    settled(&fixture, ".four", "left out");
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let after = report(&store, &root);
+    assert_eq!(after.total, 3);
+    for notice in before.notices.iter().filter(|n| n.path != ".two") {
+        assert!(after.notices.contains(notice), "{notice:?}");
+    }
+    assert_eq!(after.notices.last().unwrap().path, ".four");
+
+    // A scan that ends early has only what it found itself.
+    std::fs::rename(fixture.source(), fixture.0.join("elsewhere")).unwrap();
+    std::fs::create_dir(fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let failed = report(&store, &root);
+    assert_eq!(failed.total, 1);
+    assert_eq!(failed.notices[0].kind, NoticeKind::Failed);
+}
+
+/// Taking away the right to read a file changes neither its size nor its time.
+#[cfg(unix)]
+#[test]
+fn a_file_that_may_not_be_read_any_more_leaves_the_search() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = Fixture::new();
+    settled(&fixture, "diary.txt", "Diaryneedle.");
+    let path = fixture.source().join("diary.txt");
+    let allow = |mode| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(search(&store, "Diaryneedle").len(), 1);
+    allow(0o000);
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!((scanned.progress.failed, scanned.progress.reused), (1, 0));
+    assert_eq!(search(&store, "Diaryneedle"), [] as [IndexPassage; 0]);
+    allow(0o600);
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!((scanned.progress.failed, scanned.progress.reused), (0, 1));
+    assert_eq!(search(&store, "Diaryneedle").len(), 1);
+}
+
+#[test]
+fn a_file_read_again_to_be_sure_is_not_read_every_time() {
+    let fixture = Fixture::new();
+    settled(&fixture, "a.txt", "Read in the second it was written.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute("UPDATE index_files SET observed=modified", [])
+        .unwrap();
+    let bytes = || {
+        let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+        assert_eq!(scanned.progress.reused, 1);
+        scanned.progress.bytes_read
+    };
+    assert!(bytes() > 0);
+    assert_eq!(bytes(), 0);
+}
+
+#[test]
+fn the_last_total_is_shown_from_the_start_unless_the_settings_changed() {
+    struct Totals(Mutex<Vec<(u64, bool)>>);
+    impl ScanObserver for Totals {
+        fn cancellation(&self) -> Option<ScanCancellation> {
+            None
+        }
+        fn progress(&self, root: &IndexedRoot) {
+            let progress = &root.progress;
+            if root.status == IndexStatus::Scanning && progress.visited > 0 {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((progress.discovered, progress.walk_complete));
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    for n in 0..300 {
+        fixture.write(&format!("{n:03}.txt"), &format!("Page {n}."));
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    // Read again, so that there is something to see on the way.
+    let read_again = || {
+        store
+            .connect()
+            .unwrap()
+            .execute("UPDATE index_files SET observed=0", [])
+            .unwrap();
+    };
+    read_again();
+    let totals = Totals(Mutex::default());
+    store.scan(&root.id, &totals).unwrap();
+    let totals = totals.0.into_inner().unwrap();
+    assert!(
+        totals.iter().all(|total| *total == (300, true)),
+        "{totals:?}"
+    );
+
+    let mut options = root.scan_options;
+    options.include_hidden = true;
+    store.set_scan_options(&root.id, options).unwrap();
+    for n in 0..300 {
+        std::fs::remove_file(fixture.source().join(format!("{n:03}.txt"))).unwrap();
+    }
+    fixture.write(".only", "The only file now.");
+    let totals = Totals(Mutex::default());
+    let scanned = store.scan(&root.id, &totals).unwrap();
+    assert_eq!(scanned.progress.discovered, 1);
+    let totals = totals.0.into_inner().unwrap();
+    assert!(totals.iter().all(|(total, _)| *total <= 1), "{totals:?}");
+}
+
+/// A document that is over the reading limits is decoded up to them before it fails.
+/// Doing that in every scan would keep the computer busy.
+#[test]
+fn contents_that_could_not_be_decoded_are_tried_again_once_a_day_or_when_they_change() {
+    const DAY: u64 = 24 * 60 * 60;
+    let fixture = Fixture::new();
+    let path = fixture.source().join("layers.zip");
+    let write = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3 * DAY))
+            .unwrap();
+    };
+    // Archives in archives, more than are read.
+    let mut layers = b"The innermost text.".to_vec();
+    for name in ["text.txt", "4.zip", "3.zip", "2.zip", "1.zip"] {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, &layers).unwrap();
+        layers = archive.finish().unwrap().into_inner();
+    }
+    write(&layers);
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let db = store.connect().unwrap();
+    let scan = || {
+        let progress = store.scan(&root.id, &Observer::default()).unwrap().progress;
+        (progress.failed, progress.handled, progress.bytes_read > 0)
+    };
+    assert_eq!(scan(), (1, 1, true));
+    let (saved, said) = (rows(&store), report(&store, &root).notices);
+    assert_eq!(said[0].kind, NoticeKind::Failed);
+    assert_eq!(scan(), (1, 1, false), "the same contents fail the same way");
+    assert_eq!(rows(&store), saved);
+    assert_eq!(report(&store, &root).notices, said);
+
+    // A day later, as something else may have been in the way.
+    db.execute("UPDATE index_undecoded SET tried=tried-86401", [])
+        .unwrap();
+    assert_eq!(scan(), (1, 1, true));
+    assert_eq!(scan(), (1, 1, false));
+    // A larger document budget is another way to read it.
+    let mut options = root.scan_options;
+    options.documents = sovra_core::file_index::DocumentBudget::Large;
+    store.set_scan_options(&root.id, options).unwrap();
+    assert_eq!(scan(), (1, 1, true));
+    assert_eq!(scan(), (1, 1, false));
+    // And so are other contents.
+    write(b"Repairedneedle, as plain text.");
+    assert_eq!(scan(), (0, 1, true));
+    assert_eq!(search(&store, "Repairedneedle").len(), 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM index_undecoded"), 0);
+}

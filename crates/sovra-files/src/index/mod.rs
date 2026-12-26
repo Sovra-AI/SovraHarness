@@ -55,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -215,6 +215,7 @@ fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError>
             20 => include_str!("tidy_v20.sql"),
             21 => include_str!("semantic_v21.sql"),
             22 => include_str!("mounts_v22.sql"),
+            23 => include_str!("undecoded_v23.sql"),
             _ => unreachable!("every version up to the current one has a step"),
         };
         tx.execute_batch(sql).map_err(|e| db_error(&e))?;
@@ -416,17 +417,26 @@ impl FileIndex for LocalFileIndex {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut db = self.connect()?;
         let mut root = get_root(&db, root_id)?;
+        // The last walk's total, unless the settings changed what belongs to the folder.
+        let expected = (matches!(root.status, IndexStatus::Ready | IndexStatus::Failed)
+            && root.progress.walk_complete)
+            .then_some(root.progress.discovered);
         root.status = IndexStatus::Scanning;
         root.progress = IndexProgress::default();
         root.issues.clear();
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         save_root(&tx, &root)?;
         let activity = history::begin(&tx, root_id)?;
-        report::begin(&tx, root_id, activity)?;
+        let mut report = report::Report::begin(&tx, root_id, activity)?;
         tx.commit().map_err(|e| db_error(&e))?;
         let started = std::time::Instant::now();
         observer.progress(&root);
-        let result = scan::run(&mut db, &mut root, &self.directory, observer, activity);
+        let start = scan::Start {
+            activity,
+            report: &mut report,
+            expected,
+        };
+        let result = scan::run(&mut db, &mut root, &self.directory, observer, start);
         // One slow final file may finish between progress samples.
         root.progress.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match (observer.cancellation(), result) {
@@ -443,9 +453,8 @@ impl FileIndex for LocalFileIndex {
             (None, Err(error)) => {
                 root.status = IndexStatus::Failed;
                 root.progress.failed += 1;
-                report::append(
+                report.append(
                     &mut db,
-                    root_id,
                     &[report::PendingNotice {
                         kind: sovra_core::file_index::NoticeKind::Failed,
                         path: ".".into(),
@@ -457,6 +466,7 @@ impl FileIndex for LocalFileIndex {
         }
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         save_root(&tx, &root)?;
+        report.finish(&tx)?;
         history::finish(&tx, activity, root.status)?;
         tx.commit().map_err(|e| db_error(&e))?;
         observer.progress(&root);

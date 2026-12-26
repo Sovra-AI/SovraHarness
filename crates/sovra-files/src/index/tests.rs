@@ -18,6 +18,7 @@ mod semantic;
 mod structured;
 mod summary;
 mod training;
+mod unchanged;
 mod unwanted;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -187,12 +188,17 @@ fn former_scan_budget_thresholds_do_not_prevent_the_next_file() {
     root.progress.bytes_read = 1024 * 1024 * 1024;
     let mut db = store.connect().unwrap();
     let activity = super::history::begin(&db, &root.id).unwrap();
+    let mut report = super::report::Report::begin(&db, &root.id, activity).unwrap();
     scan::run(
         &mut db,
         &mut root,
         &store.directory,
         &Observer::default(),
-        activity,
+        scan::Start {
+            activity,
+            report: &mut report,
+            expected: None,
+        },
     )
     .unwrap();
     assert_eq!(root.progress.indexed, 1);

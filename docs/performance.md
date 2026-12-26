@@ -123,6 +123,11 @@ SOVRA_SCAN_BENCH_FILES=10000 cargo test -p sovra-files --lib \
   end_to_end_folder_indexing -- --ignored --nocapture
 ```
 
+With 10,000 files on one Linux machine, the scan of an unchanged folder took 411 ms while it
+opened every file and wrote about each one, and takes 128 ms since it does neither (medians
+of three runs, optimised builds). The scan after a change to 1% of the files went from 464
+to 177 ms, and the first scan did not change.
+
 Set the count to 200000 for the larger run. For native file-change notifications,
 run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with

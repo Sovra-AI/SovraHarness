@@ -6,14 +6,14 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use sovra_core::file_index::{IndexError, NoticeKind, ScanObserver as _};
 
 use super::{Completion, Scan, ScanPhase, Tally, count, note};
 use crate::index::{BatchWrites as _, db_error, now, writing};
 
-/// Rows looked at, and at most changed, in one transaction.
-const ROWS: i64 = 256;
+/// Rows changed in one transaction, at most.
+const ROWS: usize = 256;
 
 const NOT_CONNECTED: &str = "The disk that was here is not connected. What Sovra read from it before is kept and can still be found. Connect it and refresh to check it for changes.";
 
@@ -49,32 +49,12 @@ impl Scan<'_> {
             if self.observer.cancelled() {
                 return Ok(Completion::Incomplete);
             }
-            let unseen: Vec<(String, String)> = self
-                .db
-                .prepare_cached(
-                    "SELECT id,path FROM index_files WHERE root_id=?1 AND path>?2 AND available=1 AND generation<>?3 ORDER BY path LIMIT ?4",
-                )
-                .and_then(|mut statement| {
-                    statement
-                        .query_map(params![self.root.id, after, self.generation, ROWS], |row| {
-                            Ok((row.get(0)?, row.get(1)?))
-                        })?
-                        .collect::<rusqlite::Result<_>>()
-                })
-                .map_err(|e| db_error(&e))?;
-            let Some((_, last)) = unseen.last() else {
-                break;
-            };
-            after.clone_from(last);
-            let gone: Vec<_> = unseen
-                .iter()
-                .filter(|(_, path)| !kept.covers(path))
-                .collect();
+            let (gone, reached) = self.unseen(&after, &kept)?;
             if gone.is_empty() {
-                continue;
+                break;
             }
             let tx = writing(self.db)?;
-            for (id, _) in &gone {
+            for id in &gone {
                 tx.execute_cached(
                     "UPDATE index_files SET available=0,observed=?2 WHERE id=?1",
                     params![id, i64::try_from(now()).expect("Unix seconds fit i64")],
@@ -84,12 +64,59 @@ impl Scan<'_> {
             }
             tx.commit().map_err(|e| db_error(&e))?;
             self.root.progress.removed += gone.len() as u64;
+            after = reached;
         }
         Ok(if complete {
             Completion::Complete
         } else {
             Completion::Incomplete
         })
+    }
+
+    /// The next files after a path that this scan did not meet, and the path it came to.
+    fn unseen(&self, after: &str, kept: &Kept) -> Result<(Vec<String>, String), IndexError> {
+        let mut gone = Vec::new();
+        let mut reached = String::new();
+        // Nearly every row was seen. The index over the paths is enough to pass those.
+        let mut files = self
+            .db
+            .prepare_cached(
+                "SELECT rowid,path FROM index_files WHERE root_id=?1 AND path>?2 ORDER BY path",
+            )
+            .map_err(|e| db_error(&e))?;
+        let mut current = self
+            .db
+            .prepare_cached(
+                "SELECT id FROM index_files WHERE rowid=?1 AND available=1 AND generation<>?2",
+            )
+            .map_err(|e| db_error(&e))?;
+        let mut rows = files
+            .query(params![self.root.id, after])
+            .map_err(|e| db_error(&e))?;
+        while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+            let number: i64 = row.get(0).map_err(|e| db_error(&e))?;
+            if self.seen.contains(number) {
+                continue;
+            }
+            // Written by this scan, or gone already since an earlier one.
+            let Some(id) = current
+                .query_row(params![number, self.generation], |row| row.get(0))
+                .optional()
+                .map_err(|e| db_error(&e))?
+            else {
+                continue;
+            };
+            let path: String = row.get(1).map_err(|e| db_error(&e))?;
+            if kept.covers(&path) {
+                continue;
+            }
+            gone.push(id);
+            reached = path;
+            if gone.len() == ROWS || self.observer.cancelled() {
+                break;
+            }
+        }
+        Ok((gone, reached))
     }
 
     /// Remembers the disks inside the listed folder, and keeps the files of those that

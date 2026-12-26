@@ -81,12 +81,14 @@ indexing" when nothing is. Automatic checks rotate among due folders after each 
 
 ```
 walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) ──bounded outcomes──▶ writer (SQLite)
-  finds + opens files                           read, hash, extract                      batched transactions,
+  finds files, opens changed ones               read, hash, extract                      batched transactions,
   counts "discovered"                           skip known versions                      bounded batches and live progress
+       └────────────────── unchanged files and notices ──────────────────────────────────▶
 ```
 
-- **An early count.** A listing-only pass (no files opened) finds the total while reading is
-  under way, so the determinate "1,204 of 5,000" bar appears almost at once instead of after
+- **An early count.** A folder that was walked to its end before starts with that total.
+  Otherwise, or after its settings changed, a listing-only pass (no files opened) finds the
+  total while reading is under way, so the determinate "1,204 of 5,000" bar appears almost at once instead of after
   the reading walk — which waits on the readers — reaches the end. The reading walk stays
   the authority for notices and completeness; both share one exclusion rule.
 - **One walker.** Directory iteration is cheap next to extraction. Capability-relative,
@@ -98,9 +100,10 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
 - **A size that is not true** ends the read after one extra byte, because the memory set aside
   for a file relies on that size. The file is reported as not read.
 - **N readers** = available cores − 1, between 1 and 8. When the folder already has saved
-  files, each reader opens a read-only SQLite connection (WAL allows concurrent readers),
-  so unchanged files can skip extraction. A first scan does not open those connections.
-  If a connection cannot be opened, that reader extracts and the writer still checks.
+  files, the walker and each reader open a read-only SQLite connection (WAL allows
+  concurrent readers): the walker to recognise unchanged files, a reader to skip extraction
+  when it finds contents that were saved before. A first scan does not open those
+  connections. Without one, files are read and extracted, and the writer still checks.
 - **Memory is bounded by bytes, not file count.** A reservation (the larger of source and
   extracted text) travels with each result until the writer has saved it, so readers, the
   channel and the batch share one budget: 512 MiB or the folder's document reading budget,
@@ -111,7 +114,9 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   that, up to 256. The writer also flushes when newly read source data in the batch reaches
   256 KiB, or when 100 ms has passed since the last progress update. Each file has a
   SQLite savepoint so a damaged file cannot roll back its neighbours. Notices are flushed
-  before each progress event, so the Scan report matches the counts on screen.
+  before each progress event. In a first scan the Scan report therefore matches the counts on
+  screen. In a later one a notice that is found again stays where it is, and those of the
+  last scan that were not found again are removed when the scan ends.
 - **Large text files** (at least one third of the 4 MiB chat document cap, sniffed from the
   first 8 KiB) go to the streaming reader on the writer thread, which writes as it reads.
   Plain text, unknown bytes and formatted text take that path. Large PDFs, office files,
@@ -134,12 +139,20 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
 - **Progress** is shared atomics sampled by the writer, never one event per file.
 
 - **Unchanged files are not read again.** A file with the same path, filesystem identity,
-  size and modification second as its saved, non-failed reading is confirmed from the index
+  size and modification second as its saved, non-failed reading is recognised by the walker
   when that reading still uses the current extractor. Ordinary extracts must also match the
   folder's document budget. Streamed text uses its own revision and does not depend on that
   budget. As in git's "racy timestamp" rule, this only applies when the file was last
-  modified strictly before the second it was last observed, so an edit made in the same
-  second as a scan is always caught.
+  modified strictly before the second it was last read, so an edit made in the same second
+  as a scan is always caught.
+- **An unchanged file costs a listing and a lookup.** On macOS and Linux it is not opened
+  when its listed permissions show that it can be read; otherwise it is opened to find out
+  whether that right was taken away. Nothing is written about it: the scan keeps one bit for
+  each row it met, and retires the rows without one. A file that could not be read is tried
+  again each time and written about only when something about it changed. A file whose
+  contents went over the reading limits is an exception, because finding that out costs the
+  most: unless it or the folder's document budget changes, it is tried again after a day. The time a file
+  was observed is therefore the time it was last read or changed, not the last scan.
 - **A writer failure stops extraction too**: extractors watch a combined stop signal, so a
   failed scan does not keep decoding files nobody will save.
 
