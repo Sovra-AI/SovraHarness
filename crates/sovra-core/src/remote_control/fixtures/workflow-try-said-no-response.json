@@ -1,0 +1,156 @@
+{
+  "gone": null,
+  "run": {
+    "ended_at_ms": 1765350002500,
+    "in_progress": false,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "questions": [],
+    "run": "run-8",
+    "same_as_now": true,
+    "simulated": true,
+    "started": "You started it, from \"Sam's phone\".",
+    "started_at_ms": 1765350000000,
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350001000,
+        "number": "1",
+        "started_at_ms": 1765350000500,
+        "state": "done",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "tries": 1,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "2",
+        "started_at_ms": null,
+        "state": "done",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350002000,
+        "number": "2.1",
+        "started_at_ms": 1765350001500,
+        "state": "said_no",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "tries": 1,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Said no",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.2",
+        "started_at_ms": null,
+        "state": "not_reached",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Not reached",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.3",
+        "started_at_ms": null,
+        "state": "skipped",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "tries": 0,
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        },
+        "why": null,
+        "words": "Skipped",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "3",
+        "started_at_ms": null,
+        "state": "not_reached",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Not reached",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "4",
+        "started_at_ms": null,
+        "state": "not_reached",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Not reached",
+        "would": null
+      }
+    ],
+    "trouble": null,
+    "try_result": {
+      "kind": "said_no",
+      "not_checked": [
+        {
+          "kind": "really_done",
+          "text": "Step 1 was really done: it only reads, and it stays on this computer."
+        },
+        {
+          "kind": "answered_for_the_try",
+          "text": "What was answered at step 2.1 counted only for this try. A real run asks again, and nothing was allowed by it."
+        }
+      ],
+      "problems": [],
+      "words": "The try ended early, because you said no to \"Is this invoice paid?\", from \"Sam's phone\". Try it again and answer yes, to see the rest.",
+      "worked": false
+    },
+    "waiting_its_turn": false,
+    "words": "Ended early. Nothing was changed.",
+    "workflow": "art-1765350000000-4"
+  },
+  "view": "95d1e4a56421feba"
+}

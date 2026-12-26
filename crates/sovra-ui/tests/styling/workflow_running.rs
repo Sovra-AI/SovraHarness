@@ -20,9 +20,9 @@ use sovra_core::workflow_runs::{
     TryAnswer, WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns, may_try_now,
 };
 use sovra_core::workflows::{
-    BuiltinAction, DefinitionHash, Edit, Mark, RunId, StartTime, StartedBy, StepState, StepView,
-    TrialNote, TrialNoteKind, TrialResult, When, WouldInput, WouldKind, WouldView, builtin_actions,
-    check,
+    BuiltinAction, DefinitionHash, Edit, EndedEarly, Mark, RunId, StartTime, StartedBy, StepState,
+    StepView, TrialNote, TrialNoteKind, TrialResult, When, WhyEarly, WouldInput, WouldKind,
+    WouldView, builtin_actions, check,
 };
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
@@ -1082,6 +1082,7 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
     ended.trial_result = Some(TrialResult {
         definition: model.definition.hash(),
         worked: false,
+        ended_early: None,
         problems: vec!["Step 3 could not be shown.".to_owned()],
     });
     ended.trial_notes = vec![TrialNote {
@@ -1105,13 +1106,49 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
     ended.trial_result = Some(TrialResult {
         definition: model.definition.hash(),
         worked: true,
+        ended_early: None,
         problems: Vec::new(),
     });
-    news(&desk, cx, ended);
+    news(&desk, cx, ended.clone());
     desk.with(cx, |window, _| {
         assert_eq!(label(window, "workflow-run-result"), "The try worked");
         assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+        assert!(!there(window, "workflow-run-ended-early"));
     });
+    // What a person did, or did not do, is no fault: the heading is calm, and
+    // the one line under it says why it ended and what to do.
+    for (why, words) in [
+        (
+            WhyEarly::NobodyAnswered,
+            "The try ended early, because nobody answered \"Move it?\". Try it again and answer, \
+             to see the rest.",
+        ),
+        (
+            WhyEarly::SaidNo,
+            "The try ended early, because you said no to \"Move it?\". Try it again and answer \
+             yes, to see the rest.",
+        ),
+        (
+            WhyEarly::Stopped,
+            "The try ended early, because you stopped it. Try it again, to see the rest.",
+        ),
+    ] {
+        ended.trial_result = Some(TrialResult {
+            definition: model.definition.hash(),
+            worked: false,
+            ended_early: Some(EndedEarly {
+                why,
+                words: words.to_owned(),
+            }),
+            problems: Vec::new(),
+        });
+        news(&desk, cx, ended.clone());
+        desk.with(cx, |window, _| {
+            assert_eq!(label(window, "workflow-run-result"), "The try ended early");
+            assert_eq!(label(window, "workflow-run-ended-early"), words);
+            assert!(!there(window, ("workflow-run-problem", 0usize)));
+        });
+    }
 }
 
 #[gpui_kit::test]

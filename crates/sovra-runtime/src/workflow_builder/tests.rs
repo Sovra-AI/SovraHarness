@@ -31,6 +31,7 @@ impl Fixture {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (sender, events) = async_channel::unbounded();
+        let plans = sender.clone();
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
         let (turned_off, _nobody_listens) = async_channel::unbounded();
         let desk = WorkflowDesk::start(
@@ -43,9 +44,9 @@ impl Fixture {
                 turned_off,
                 shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
             },
-            &tokio::runtime::Handle::current(),
+            &Handle::current(),
         );
-        let builders = ChatBuilders::new(desk.reader());
+        let builders = ChatBuilders::new(desk.reader(), plans, &Handle::current());
         Self {
             desk,
             builders,
@@ -54,9 +55,53 @@ impl Fixture {
         }
     }
 
-    /// The person sends a message in the chat: a new turn.
+    /// The port of a chat, as every message in it gets one.
+    fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
+        Arc::new(self.builders.port(chat))
+    }
+
+    /// The person sends a message in the chat.
     fn person_writes(&self) -> Arc<dyn WorkflowBuilder> {
-        self.builders.turn(CHAT)
+        self.port(CHAT)
+    }
+
+    /// The helper notes a plan in `chat`.
+    async fn planned(&self, chat: &str) -> PlanId {
+        match self.port(chat).ask(plan()).await {
+            BuilderAnswer::PlanNoted { plan } => plan,
+            other => panic!("noted: {other:?}"),
+        }
+    }
+
+    /// The person answers a plan on its card, and the screens are told where
+    /// it stands.
+    async fn answer(&self, command: PlanCommand) -> PlanStanding {
+        let _ = self.plans_told();
+        let _ = self.builders.answer(command).await;
+        let told = self.plans_told();
+        let [(_, standing)] = told.as_slice() else {
+            panic!("one answer: {told:?}");
+        };
+        standing.clone()
+    }
+
+    async fn press_build(&self, chat: &str, plan: &PlanId) -> PlanStanding {
+        self.answer(PlanCommand::Build {
+            session_id: chat.to_owned(),
+            plan: plan.clone(),
+            assumptions: Vec::new(),
+        })
+        .await
+    }
+
+    /// Where the screens were told each plan stands since last asked.
+    fn plans_told(&self) -> Vec<(PlanId, PlanStanding)> {
+        std::iter::from_fn(|| self.events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::WorkflowPlan(told) => Some((told.plan, told.standing)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The person does something on the Workflows page, and the screens are
@@ -130,17 +175,23 @@ fn create(name: &str) -> BuilderRequest {
     }
 }
 
-/// Plans in one turn and makes the workflow in the next, as a helper must.
+/// Plans, has the person press **Build it**, and makes the workflow.
 async fn made(fixture: &Fixture) -> (Arc<dyn WorkflowBuilder>, Box<WorkflowView>) {
-    assert_eq!(
-        fixture.person_writes().ask(plan()).await,
-        BuilderAnswer::PlanNoted
-    );
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
     let turn = fixture.person_writes();
-    let BuilderAnswer::Created { view } = turn.ask(create("Count my invoices")).await else {
-        panic!("a planned workflow is made once the person has answered");
+    let BuilderAnswer::Created { view, .. } = turn.ask(create("Count my invoices")).await else {
+        panic!("a planned workflow is made once the person has pressed Build it");
     };
     (turn, view)
+}
+
+/// Why no workflow was made.
+async fn refused(port: &Arc<dyn WorkflowBuilder>) -> String {
+    match port.ask(create("Mine")).await {
+        BuilderAnswer::Refused(refused) => refused.reasons[0].clone(),
+        other => panic!("nothing may be made here: {other:?}"),
+    }
 }
 
 fn text(words: &str) -> Input {
@@ -230,56 +281,85 @@ fn edit(view: &WorkflowView, edits: Vec<Edit>) -> BuilderRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Plan before build
+// Approved before built
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_workflow_is_made_only_in_a_turn_after_its_plan() {
+async fn a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once() {
     let fixture = Fixture::new();
+    let here = fixture.person_writes();
+    assert!(refused(&here).await.contains("has not been shown a plan"));
 
-    // No plan: nothing is made.
-    let first = fixture.person_writes();
-    let BuilderAnswer::Refused(refused) = first.ask(create("Too soon")).await else {
-        panic!("there is no plan yet");
-    };
-    assert!(refused.reasons[0].contains("has not been shown a plan"));
-    assert!(refused.fix.is_some_and(|fix| fix.contains("workflow_plan")));
+    // Planned, and however often the person writes, not approved.
+    let first = fixture.planned(CHAT).await;
+    assert_eq!(
+        fixture.plans_told(),
+        [(first.clone(), PlanStanding::Waiting)]
+    );
+    for port in [&here, &fixture.person_writes(), &fixture.person_writes()] {
+        assert!(refused(port).await.contains("has not pressed Build it"));
+    }
 
-    // A plan, and a try in the same turn: the person has not answered.
-    assert_eq!(first.ask(plan()).await, BuilderAnswer::PlanNoted);
-    let BuilderAnswer::Refused(refused) = first.ask(create("Too soon")).await else {
-        panic!("the person has not answered the plan");
-    };
-    assert!(refused.reasons[0].contains("has not answered since"));
+    // Another chat has a plan of its own, and approving it allows nothing
+    // here. Nor does naming this chat's plan from there, or that one's here.
+    let elsewhere = fixture.planned("chat-2").await;
+    assert_ne!(elsewhere, first);
+    assert_eq!(
+        fixture.press_build("chat-2", &first).await,
+        PlanStanding::Replaced
+    );
+    assert_eq!(
+        fixture.press_build(CHAT, &elsewhere).await,
+        PlanStanding::Replaced
+    );
+    assert_eq!(
+        fixture.press_build("chat-3", &first).await,
+        PlanStanding::Forgotten
+    );
+    assert_eq!(
+        fixture.press_build("chat-2", &elsewhere).await,
+        PlanStanding::Approved
+    );
+    assert!(refused(&here).await.contains("has not pressed Build it"));
 
-    // A message in another chat is not an answer in this one.
-    let elsewhere = fixture.builders.turn("chat-2");
-    assert!(matches!(
-        elsewhere.ask(create("Too soon")).await,
-        BuilderAnswer::Refused(_)
-    ));
-    let BuilderAnswer::Listed { workflows } = first.ask(BuilderRequest::List).await else {
-        panic!("listed");
-    };
-    assert_eq!(workflows, Vec::new(), "nothing was made by any of that");
+    // A newer plan takes the place of the older one, whose card is told so
+    // and can approve nothing any more.
+    let second = fixture.planned(CHAT).await;
+    assert_eq!(
+        fixture.plans_told(),
+        [
+            (first.clone(), PlanStanding::Replaced),
+            (second.clone(), PlanStanding::Waiting)
+        ]
+    );
+    assert_eq!(
+        fixture.press_build(CHAT, &first).await,
+        PlanStanding::Replaced
+    );
+    assert!(refused(&here).await.contains("has not pressed Build it"));
 
-    // The person answers: now it is made, off, and marked as the helper's.
-    let second = fixture.person_writes();
-    let BuilderAnswer::Created { view } = second.ask(create("Count my invoices")).await else {
-        panic!("made once the person has answered");
+    // Approved, it is made, off, and marked as the helper's.
+    assert_eq!(
+        fixture.press_build(CHAT, &second).await,
+        PlanStanding::Approved
+    );
+    let BuilderAnswer::Created { view, from } = here.ask(create("Count my invoices")).await else {
+        panic!("made once the person has pressed Build it");
     };
-    assert_eq!(view.definition.title, "Count my invoices");
     assert!(!view.on && view.in_use.is_none() && view.helper_built);
     assert!(view.definition.steps.is_empty(), "an empty draft");
+    assert_eq!(from.expect("the plan it is from").lines.len(), 3);
+    let built = PlanStanding::Built {
+        workflow: view.id.clone(),
+    };
+    assert_eq!(fixture.plans_told(), [(second.clone(), built.clone())]);
 
-    // One plan makes one workflow, in this turn or any other.
-    for turn in [&second, &first, &fixture.person_writes()] {
-        assert!(matches!(
-            turn.ask(create("Another")).await,
-            BuilderAnswer::Refused(_)
-        ));
+    // One approval makes one workflow, however it is asked for again.
+    assert_eq!(fixture.press_build(CHAT, &second).await, built);
+    for port in [&here, &fixture.person_writes()] {
+        assert!(refused(port).await.contains("already been used"));
     }
-    let BuilderAnswer::Listed { workflows } = second.ask(BuilderRequest::List).await else {
+    let BuilderAnswer::Listed { workflows } = here.ask(BuilderRequest::List).await else {
         panic!("listed");
     };
     assert_eq!(workflows.len(), 1);
@@ -287,29 +367,194 @@ async fn a_workflow_is_made_only_in_a_turn_after_its_plan() {
 }
 
 #[tokio::test]
-async fn the_chats_remembered_are_bounded_and_a_forgotten_one_plans_again() {
+async fn two_calls_at_once_on_one_approval_make_one_workflow() {
     let fixture = Fixture::new();
-    let oldest = fixture.builders.turn("chat-0");
-    assert_eq!(oldest.ask(plan()).await, BuilderAnswer::PlanNoted);
-    for chat in 1..=MAX_PLANS_KEPT {
-        let turn = fixture.builders.turn(&format!("chat-{chat}"));
-        assert_eq!(turn.ask(plan()).await, BuilderAnswer::PlanNoted);
-    }
-    assert_eq!(
-        fixture.builders.shared.plans.lock().unwrap().len(),
-        MAX_PLANS_KEPT
-    );
-    let BuilderAnswer::Refused(refused) = fixture.builders.turn("chat-0").ask(create("Old")).await
-    else {
-        panic!("the oldest plan was forgotten");
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let port = fixture.person_writes();
+    let (one, other) = tokio::join!(port.ask(create("One")), port.ask(create("Other")));
+    let made = [&one, &other]
+        .iter()
+        .filter(|answer| matches!(answer, BuilderAnswer::Created { .. }))
+        .count();
+    assert_eq!(made, 1, "{one:?} {other:?}");
+    let BuilderAnswer::Listed { workflows } = port.ask(BuilderRequest::List).await else {
+        panic!("listed");
     };
-    assert!(refused.reasons[0].contains("has not been shown a plan"));
-    // The newest is still there.
-    let newest = format!("chat-{MAX_PLANS_KEPT}");
+    assert_eq!(workflows.len(), 1);
+    fixture.desk.stop().await;
+}
+
+#[tokio::test]
+async fn stop_while_the_workflow_is_being_made_leaves_the_approval_settled() {
+    let fixture = Fixture::new();
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let port = fixture.person_writes();
+    // Asked, and dropped before the answer, as Stop drops a reply.
+    {
+        let asking = port.ask(create("Count my invoices"));
+        tokio::pin!(asking);
+        let _ = futures::poll!(asking.as_mut());
+    }
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::WorkflowPlan(told) = fixture.events.recv().await.unwrap() {
+                return told.standing;
+            }
+        }
+    })
+    .await
+    .expect("the screens are told what became of it");
+    assert!(matches!(settled, PlanStanding::Built { .. }), "{settled:?}");
+    assert!(refused(&port).await.contains("already been used"));
+    fixture.desk.stop().await;
+}
+
+#[tokio::test]
+async fn not_now_closes_a_plan_and_a_draft_that_was_refused_can_be_tried_again() {
+    let fixture = Fixture::new();
+    let plan = fixture.planned(CHAT).await;
+    let not_now = PlanCommand::NotNow {
+        session_id: CHAT.to_owned(),
+        plan: plan.clone(),
+    };
+    assert_eq!(fixture.answer(not_now).await, PlanStanding::Declined);
+    assert_eq!(
+        fixture.press_build(CHAT, &plan).await,
+        PlanStanding::Declined
+    );
+    let port = fixture.person_writes();
+    assert!(refused(&port).await.contains("pressed Not now"));
+
+    // Approved, and the desk refuses the name: the approval still stands.
+    let plan = fixture.planned(CHAT).await;
+    fixture.press_build(CHAT, &plan).await;
+    let answer = port.ask(create("sk-live-4f9a8b7c6d5e4f3a2b1c")).await;
+    assert!(
+        matches!(answer, BuilderAnswer::Refused(_)),
+        "a name that looks like a key: {answer:?}"
+    );
     assert!(matches!(
-        fixture.builders.turn(&newest).ask(create("New")).await,
+        port.ask(create("Count my invoices")).await,
         BuilderAnswer::Created { .. }
     ));
+    fixture.desk.stop().await;
+}
+
+#[tokio::test]
+async fn the_chats_remembered_are_bounded_and_a_forgotten_one_plans_again() {
+    let fixture = Fixture::new();
+    let oldest = fixture.planned("chat-0").await;
+    fixture.press_build("chat-0", &oldest).await;
+    for chat in 1..MAX_PLANS_KEPT {
+        fixture.planned(&format!("chat-{chat}")).await;
+    }
+    let _ = fixture.plans_told();
+    let newest = format!("chat-{MAX_PLANS_KEPT}");
+    let plan = fixture.planned(&newest).await;
+    // The oldest card is told, so it is not left with buttons that do nothing.
+    assert_eq!(
+        fixture.plans_told(),
+        [
+            (oldest.clone(), PlanStanding::Forgotten),
+            (plan.clone(), PlanStanding::Waiting)
+        ]
+    );
+    assert_eq!(fixture.builders.shared.plans().len(), MAX_PLANS_KEPT);
+    assert!(
+        refused(&fixture.port("chat-0"))
+            .await
+            .contains("has not been shown a plan")
+    );
+    fixture.press_build(&newest, &plan).await;
+    assert!(matches!(
+        fixture.port(&newest).ask(create("New")).await,
+        BuilderAnswer::Created { .. }
+    ));
+    // Deleting a chat takes its plan with it.
+    let plan = fixture.planned("chat-1").await;
+    fixture.builders.forget("chat-1");
+    assert_eq!(
+        fixture.press_build("chat-1", &plan).await,
+        PlanStanding::Forgotten
+    );
+    fixture.desk.stop().await;
+}
+
+// ---------------------------------------------------------------------------
+// What a message means for workflows
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
+    let fixture = Fixture::new();
+    let skills = SkillCatalog::default();
+    let turn = |chat: &str, prompt: &str| {
+        fixture
+            .builders
+            .for_turn(chat, &skills, false, prompt)
+            .expect("the person's own chat has the tools")
+    };
+
+    // The shortcut and its other names, with words, ask for a workflow.
+    for shortcut in ["/workflows", "/workflow", "/automate"] {
+        let asked = turn(CHAT, &format!("{shortcut}  file my invoices "));
+        assert_eq!(asked.words(), Some("file my invoices"));
+        assert!(asked.builds() && asked.about_a_workflow());
+        assert!(asked.facts().await.asked_for_one);
+    }
+    for other in ["/workflows", "file my invoices", "/schedules at nine"] {
+        let said = turn(CHAT, other);
+        assert!(!said.builds() && !said.about_a_workflow(), "{other}");
+        assert_eq!(said.facts().await, TurnFacts::default(), "{other}");
+    }
+
+    // A plan that waits: what is written is about it, and builds nothing.
+    let plan = fixture.planned(CHAT).await;
+    let typed = turn(CHAT, "yes, build it");
+    assert!(typed.about_a_workflow() && !typed.builds());
+    assert!(matches!(
+        typed.facts().await.plan,
+        Some(PlanFact::Waiting(_))
+    ));
+    assert_eq!(typed.judged_by(), None);
+
+    // Approved: the turn is for building, and as hard as its plan.
+    fixture.press_build(CHAT, &plan).await;
+    let build = turn(CHAT, "Build it");
+    assert!(build.builds());
+    assert!(
+        build
+            .judged_by()
+            .is_some_and(|plan| plan.contains("invoices folder"))
+    );
+    assert!(fixture.builders.takes(CHAT, &skills, false, "Build it"));
+    assert!(build.facts().await.build_now);
+    // Another message before the workflow is made is not one to build it.
+    let other = turn(CHAT, "Never mind. What is the weather?");
+    assert!(!other.builds() && !other.facts().await.build_now);
+    assert_eq!(other.judged_by(), None);
+    assert!(!fixture.builders.takes("chat-2", &skills, false, "Build it"));
+
+    // Built: later messages here are told which workflow it was.
+    let BuilderAnswer::Created { view, .. } = build.port().ask(create("Count")).await else {
+        panic!("made");
+    };
+    let after = turn(CHAT, "make it 300");
+    let facts = after.facts().await;
+    assert_eq!(facts.made_here.map(|made| made.id), Some(view.id.clone()));
+    assert_eq!(facts.belongs_to, None);
+
+    // The workflow's own chat belongs to it, whoever built it where.
+    let own = turn(&workflow_chat_id(&view.id), "make it 300 instead of 500");
+    assert!(own.about_a_workflow() && !own.builds());
+    let facts = own.facts().await;
+    let belongs_to = facts.belongs_to.expect("the workflow is found");
+    assert_eq!((belongs_to.id, &*belongs_to.title), (view.id, "Count"));
+    assert_eq!(facts.made_here, None);
+    // Reading the list for that told no screen anything.
+    let _ = fixture.plans_told();
     fixture.desk.stop().await;
 }
 
@@ -369,7 +614,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
     );
     assert_eq!(
         refused.fix.as_deref(),
-        Some("Put a yes-or-no question directly before the new step \"move\".")
+        Some("Put a yes-or-no question directly before the new step.")
     );
     assert_eq!(fixture.open(&view.id).await.hash, view.hash);
 

@@ -203,7 +203,10 @@ it. A store keeps those to 1,024 bytes.
 - **A question about a step that went wrong shows the step too.** It records
   the try in `covers`, in the same form: a person who decides about "Try
   again" sees the file and the folders. When Sovra cannot tell whether the
-  step happened, the question says "Trying again may do it twice." The journal
+  step happened, the question says why nobody knows (`Lost::Unclear`: what the
+  action answered, or what the runner found when it was asked) and "Trying
+  again may do it twice." A question an earlier Sovra asked has no reason in
+  it, still reads, and is answered as before. The journal
   takes such a question only when what it shows is exactly the try it is
   about. One asked before this was recorded shows nothing and still reads. It
   is never taken for the approval of a step.
@@ -248,9 +251,11 @@ somebody answers. So the file is looked at when the question is opened
   nothing: there is nothing left to lose.
 - **Try again is a yes to the file as it is then.** The question about a step
   that went wrong is given a look of its own when a person had said yes to the
-  step, and the last look counts. Where it found no file the question says so
-  (`FilesSeen::told`, at the end of `CoveredRow::words`), and the next try takes
-  the file that was put there since. What would be replaced is held to even then.
+  step, and the last look counts. Where it found no file the question says so, and
+  in which folder: `There was no file of that name in the folder "Invoices" when
+  this was asked.` (`FilesSeen::told`, at the end of `CoveredRow::words`). The next
+  try takes the file that was put there since. What would be replaced is held to
+  even then.
 - **A look may take as long as the step may**, because what cannot be read in
   that time cannot be moved in it either. Then the question is asked with "not
   read". It is worked out after the look, so a person has all of its time to
@@ -555,7 +560,10 @@ when it holds its default, for the same reason.
   `hostile_words.rs` walks every piece of text a stored workflow has, and others
   there cover who acted, from where, and what is refused. `workflow_files/tests/names.rs`
   covers the reasons of the file actions, and refuses a quote written by hand
-  around a name.
+  around a name. The same holds for what the builder's tools tell Sovra's helper
+  when a change is refused: what the model wrote, and the names of steps and
+  inputs, stand in these quotes (test:
+  `no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras`).
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.
@@ -588,8 +596,9 @@ did not work, needs you, put back, cannot tell, refused, said no, nobody
 answered, skipped because its branch was not taken, or, only in a trial run,
 would do. A step still ahead says "Not yet" while the run is going and "Not
 reached" once it is over. "Refused" is only for what Sovra did not allow. A
-person's no is "Said no", with who said it and from where under the step, and
-silence that counts as a no is "Nobody answered". Each step also has its number
+person's no is "Said no", with who said it and from where under the step (a trial
+says that once, for the whole of it), and silence that counts as a no is "Nobody
+answered". Each step also has its number
 of tries and its times, and the run has its status in a sentence. A run that
 waits for a time says which, on the person's own clock: "Waiting until 25
 December 2026 at 9:05." `run_view` is given their time zone for that; the driver
@@ -769,6 +778,11 @@ lists the actions. What carries them out is described under
   try nobody could vouch for before it asks a person. Most places cannot be
   asked, so the method says "cannot tell" unless a runner does better. "It is
   not there now" is not "it did not happen".
+- **A runner clears away what is its own.** `clear_away` is given a call that
+  was cut off or did not work, and removes the working file it left. It is not
+  an undo: nothing a person or the step itself put there is touched. Only
+  copying, moving and moving back leave anything, so every other action does
+  nothing here.
 - **A runner looks at a file before a person is asked about it.** `look_at`
   gives back what was in the files of a step
   ([A yes covers what is in the file](#a-yes-covers-what-is-in-the-file)), and
@@ -819,8 +833,16 @@ and changes `into`, and every other folder is one the action changes. `file`,
   the checker, a run that could not go on and the guide for Sovra's helper all
   take the name from there. With its step it reads "the text from step 1". A yes
   or no has words on both sides: "whether the folder from step 1 was new". A
-  test fails for an output with no name. A box of a form, and an action that is
-  not built in, go by the name the value is saved with, with spaces for "_".
+  test fails for an output with no name. An action that is not built in goes by
+  the name the value is saved with, with spaces for "_".
+- **What a form asked goes by the words beside its box**: `the answer to "Who
+  sent it?" from step 1`. They are somebody's own words, so they stand in quotes
+  and are cut at 60 letters. Of boxes that read the same it says which:
+  `the answer to the second "How much?" from step 1`. A box with no words beside
+  it is "the second answer from step 1". The short name a later step is saved
+  with is said only for a box that is there no more: `an answer called
+  "detail_2" from step 1`. `Called` in `summary.rs` is the one place all of this
+  is worked out, from the workflow as it is, so nothing that is saved changes.
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
   title, and `pickable_actions()` lists the other eight in the order a picker
@@ -1013,12 +1035,18 @@ A `Refusal` has a kind, a reason, a fix where one is obvious, the steps it is
 about, and which edit of a batch could not be made. The reason is written for
 a person with no technical knowledge. A step that is in the workflow is named
 by the number the person sees now, because the workflow stays as it is. A
-step the change would have added is named as new:
+step the change would have added is "the new step", with its number when there
+is more than one:
 
-> The new step "send" cannot be undone once it is done, so it needs a
+> The new step cannot be undone once it is done, so it needs a
 > yes-or-no question directly before it, and one that stops the workflow when
 > nobody answers. This change would leave it without one. Put a yes-or-no
-> question directly before the new step "send".
+> question directly before the new step.
+
+The name a step or a workflow is saved under is in no sentence a person reads.
+Nobody but the helper and the files knows it. A refusal and a finding carry it
+beside their words, where the helper finds it, and a step that is gone is "a
+step that was removed".
 
 Five things to know:
 
@@ -1488,7 +1516,8 @@ does it and `from` is where they are
 | `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
 | `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
-| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the presses that started no run and why (the newest 200, until Sovra closes; a set time is written down with the timetable instead), the runs it set aside |
+| `did_not_start(StartRequest, why)` | Puts a press that was refused before it came to the driver, because the workflow was off, on that same list |
 | `subscribe()` | Notices of what changed |
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 
@@ -1549,11 +1578,13 @@ what only the driver knows said first:
   in the core's words. It writes nothing and does not use the event up, so
   the same press with less still starts its run.
 - **A start that did not happen is kept**, on a list of at most 200, with
-  why: a daily limit, a full queue, or everything stopped. It claimed
-  nothing, so the same event can still start a run later. A skip is the
-  workflow's own setting and is not listed. The list is the driver's and goes
-  when Sovra closes. A set time that did not start its run, a skip included,
-  is written down by [what starts workflows at their
+  why: a daily limit, a full queue, a run still going, the workflow off,
+  everything stopped, or a stop that came before the run did. It claimed
+  nothing, so the same event can still start a run later. Whoever pressed
+  hears the reason as it is at that moment (`NotRunWhy::words`), and the list
+  says what was so then (`words_then`), in the words set times have. The list
+  is the driver's and goes when Sovra closes. A set time that did not start
+  its run is not on it, a skip included: it is written down by [what starts workflows at their
   time](#starting-at-a-set-time).
 
 ### Carrying a run
@@ -1570,6 +1601,12 @@ A run has a task only while it has something to do. The task:
 
 - **The state is kept by applying each entry that was written.** The journal
   is read again only when the store says another writer got there first.
+- **An entry the store kept and called a fault is told when it is found.** A
+  store may write an entry and still say that it failed. When the driver gives
+  up on it, it remembers which entry nobody was told of. The run's next task
+  reads the journal, and when the entry is there it sends the notice that is
+  due: the run has ended, or it asks something. An entry that is not there is
+  written later and told then.
 - **The deadline is kept.** The task waits for the runner until the step's
   deadline and no longer. Then it stops waiting, and `next` says to write
   that no answer came. A runner that never answers holds up nothing.
@@ -1579,7 +1616,17 @@ A run has a task only while it has something to do. The task:
 - **Before a person is asked whether a step happened, the runner is.** For a
   try nobody can vouch for, of a step that is not safe to repeat, the driver
   calls `already_happened` with the same call and waits a short time. A clear
-  answer is written. Without one, the question the core opens stands.
+  answer is written. "Cannot tell" is written too, when nothing is written yet
+  about how the try ended, so the question the core opens says what the runner
+  found. When the runner does not answer in time, the question says that Sovra
+  was stopped before it heard back.
+- **What a try left is cleared away.** The driver calls `clear_away` for every
+  try that did not finish (`RunState::unfinished_tries`): when it takes a run
+  up again, before the next try of that step, and before the run ends, however
+  it ends. The next try may have another key and would never meet what this one
+  left. It waits only a short time and gives way to a stop or an answer, so a
+  disk that does not answer holds up no run. A trial leaves nothing and is
+  never cleared up after.
 - **Before a person is asked about a step on a file, the runner looks at the
   file.** Its answer is written into the question. A stop does not wait for the
   look.
@@ -2103,6 +2150,37 @@ the version on screen, once what was typed is saved. The other two ask for the
 version in use, whatever is being changed in the pane (`Version`). The service
 that runs workflows checks everything again.
 
+#### The line in the chat where the name was sent
+
+Running a workflow opens the workflow's own chat, so the chat the name was sent in
+gets one line about what came of it.
+
+- **The window remembers the press.** `submit_workflow` notes the open chat before
+  the workflow opens, and gives it to `WorkspaceState::workflow_named_in` with the
+  name of the press. `StartAnswered`, or a `Refused` with that press, writes the line
+  (`crates/sovra-core/src/workspace/workflow_lines.rs`). A press that was never sent
+  writes nothing, because the box or the pane has said why.
+- **The line is a workflow's line** (`workflow_chat_line`), with
+  `AgUiWidget::WorkflowRun(RunByName)` beside its words: the workflow, the title it
+  had, the run, and whether the line is finished. Its id is made from the press, so an
+  answer that comes twice writes one line. The title stands in quotes (`in_quotes`),
+  and the chat draws the line as plain text, so a title makes no link.
+- **`Command::FollowWorkflowRuns` asks for news of its run.** The screen is otherwise
+  told only of the newest run of each workflow and the one it watches. The service
+  sends `WorkflowEvent::Followed` with a row for each followed run, whenever what the
+  row says has changed, until the run has ended; `gone` names those Sovra no longer
+  has (`crates/sovra-runtime/src/workflow_runs/followed.rs`). It follows 256 runs at
+  most. No person presses this, so it is no `WorkflowCommand` and is never refused.
+- **After a restart the same line goes on.** When chats are loaded, the window looks
+  for lines that are not finished and follows their runs again.
+- **It is nobody's reply.** `last_reply` passes over it, so an answer that is being
+  written is never added to it. A line that comes while an answer is being written
+  goes in before that answer.
+- **A deleted chat gets no line**, and the line is written nowhere else.
+- **The window owns this line.** It is in an ordinary chat, which only the window
+  saves. `keep_workflow_lines` leaves it as the window has it, also in a workflow's
+  own chat.
+
 ### One try that worked comes first
 
 **The rule.** A workflow is turned on only when a try of exactly the workflow
@@ -2116,6 +2194,7 @@ A try of any other hash says nothing about it.
 | Never tried as it is now | "Try it once before you turn it on. Press Try it." (`TRY_IT_FIRST`) |
 | Tried as it is now, and a try worked | Nothing: it may be turned on, also when a later try of it did not work |
 | Tried as it is now, and no try worked | "The last try did not work: <the first problem>. Fix that and try again." |
+| Tried as it is now, and the try ended early | What the try says of itself: `The try ended early, because you said no to "Send it?". Try it again and answer yes, to see the rest.` (`StaysOff::TryEndedEarly`) |
 | Being tried, and the try has not ended | "Try it once before you turn it on. Press Try it." |
 | Changed since the try | "Try it once before you turn it on. Press Try it." |
 | Its hash is the version last turned on (`in_use.hash`) | Nothing, tried or not |
@@ -2129,10 +2208,12 @@ A try of any other hash says nothing about it.
   needs a try.
 - **What "worked" means** is the core's `trial_result`: the try got to the
   end of the workflow, by its last step or a **Stop**, with nothing a real run
-  could not do. A try that a person stopped, said no in, or let reach a limit
-  did not work. A question nobody answered does what the workflow says it
-  does: where silence means no, the try ends there and did not work; where the
-  workflow carries on without an answer, the try goes on and can work. While
+  could not do. A try that reached a limit did not work. One that a person
+  stopped or said no in did not show the rest, so it does not count as one that
+  worked, and there is nothing to fix. A question nobody answered does what the
+  workflow says it does: where silence means no, the try ends there, in the same
+  way; where the workflow carries on without an answer, the try goes on and can
+  work. While
   a question is still open the try has not ended, and nothing counts yet.
 - **One that worked is enough.** Two tries of one workflow may go at once,
   and are heard of in any order. `DeskRecord::note_try` never lets a try that
@@ -2141,7 +2222,7 @@ A try of any other hash says nothing about it.
   list of runs how it went.
 - **Where the fact is kept.** The desk's record has `tried`
   (`DeskRecord::tried`, a `Tried`): the hash that was tried, when the try
-  ended, whether it worked, and the first problem when it did not, cut to 300
+  ended, whether it worked, that it ended early, or the first problem, cut to 300
   letters. It is saved with the record, so it holds after a restart.
 - **Who writes it.** The service that runs workflows keeps a list of the
   tries it has not told the desk about
@@ -2337,14 +2418,14 @@ plan, makes an empty draft and proposes small edits. The desk makes each
 change, refuses it with a reason and a fix, or keeps it for the person.
 
 There is no tool, and no other way, for the helper to turn a workflow on,
-accept its own change, undo, redo, restore, delete or run anything. There is
-no plan card: the plan is shown as words in the reply.
+approve its own plan, accept its own change, undo, redo, restore, delete or run
+anything.
 
 ```mermaid
 flowchart LR
     M["The helper's model<br/>calls a tool"] --> T["A tool in sovra-adk<br/>reads the call strictly"]
-    T -- "BuilderRequest" --> P["The port<br/>one turn of one chat"]
-    P -- "plan order, places" --> R["Refused<br/>before the desk is asked"]
+    T -- "BuilderRequest" --> P["The port<br/>of one chat"]
+    P -- "no approval, places" --> R["Refused<br/>before the desk is asked"]
     P -- "HelperRequest" --> D["The workflow desk<br/>decides"]
     D --> A["Applied, refused,<br/>or waiting for the person"]
     A --> T
@@ -2352,12 +2433,14 @@ flowchart LR
 
 | File | Holds |
 | --- | --- |
-| `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), the plan and its order (`Plan`, `Planning`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
 | `crates/sovra-core/src/workflow_builder/parse.rs` | Reading the edits a model wrote (`parse_edits`), and refusing a place it made up (`place_faults`). |
 | `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
 | `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
-| `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which turn of which chat a call is in, and who is given the tools. |
+| `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which chat a call is in, what the person approved there, and who is given the tools. |
+| `crates/sovra-ui/src/workflow_plan_card.rs` | The card in the chat. |
 
 ### The tools
 
@@ -2375,8 +2458,8 @@ else by the same word.
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
 | `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input and what each thing it gives back is called, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
 | `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
-| `workflow_plan` | `lines`, and `assumptions` if wanted | The plan as words to show, and as data |
-| `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it |
+| `workflow_plan` | `lines`, and `assumptions` if wanted | That the plan is noted, and the card the chat shows |
+| `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it, with the approved plan under `quoted` |
 | `workflow_edit` | `workflow`, `edits` | One of `applied`, `refused` or `waiting_for_person` |
 
 `workflow_edit` answers in exactly one of three ways, and reports what the
@@ -2437,50 +2520,182 @@ A call is read strictly:
   given for a private chat) and are narrower than it: a task that runs by
   itself has nobody to show a plan to, and a chat that answers WhatsApp or
   Telegram is not where a workflow is built, so neither has them. A message
-  from someone else gets no tools at all. A chat that has files attached is
-  answered on the files path, which has neither `save_artifact` nor these.
+  from someone else gets no tools at all. A workflow's own chat has them like
+  any other. A chat that has files attached is answered on the files path,
+  which has neither `save_artifact` nor these, except for two messages that
+  need them: one that asks for a workflow by its shortcut, and the one an
+  approved plan sends (`ChatBuilders::takes`). The window starts a new chat for
+  the first, so that what is written next about the plan has them too.
 - **Only while the built-in Automate a task skill (`workflows`) is on.** A
   skill someone wrote under that name is not the switch.
-- **Only a model that can call tools.**
+- **Only a model that can call tools.** Asked for a workflow, one that cannot is
+  not asked at all: the person is told to choose another AI.
 
 The advice on how to use the tools is added to the helper's instruction only
 while it has them.
 
-### Plan before build
+### Approved before built
 
-The helper shows a plan before it makes a workflow, and this is held to by
-order, not by trust:
+A workflow is made in chat only from a plan the person approved, by pressing
+**Build it** on that plan's card in that chat.
 
-1. `workflow_plan` takes three to seven plain lines and, apart from them, up
-   to ten assumptions. It answers with the plan as words to show and tells
-   the helper to show it, ask, and end its reply.
-2. `workflow_create` is refused, with what to do instead, unless a plan was
-   noted in this chat in an earlier turn.
-3. One plan makes one workflow. The next needs a plan of its own.
+```mermaid
+sequenceDiagram
+    participant M as The helper's model
+    participant R as ChatBuilders (runtime)
+    participant W as The window
+    participant P as The person
+    M->>R: workflow_plan
+    R->>W: Event::WorkflowPlan, waiting
+    R-->>M: plan_noted, with the card
+    W->>P: the card
+    P->>W: Build it
+    W->>R: Command::WorkflowPlan, Build
+    R->>W: Event::WorkflowPlan, approved
+    W->>R: Command::RunPrompt "Build it"
+    R->>M: the turn, with the approved plan
+    M->>R: workflow_create, once
+    R->>W: the draft, then built
+```
 
-A turn is one message from the person and everything the helper does before
-the next. A tool cannot see turns by itself, so the runtime hands the tools a
-port for each turn: `ChatBuilders::for_turn` is called where the runtime
-takes a message the person sent, and nowhere else, and the port carries that
-chat and a number later than every turn before it. `Planning` keeps the turn
-a chat's plan was noted in and compares. The closing words Sovra asks a model
-for when a turn ends in silence reuse the turn's port, so they are not a new
-turn.
+**The states of a plan** (`Planning`, one for each chat, in the runtime's
+memory):
 
-**What this guarantees.** The helper cannot plan and build in one go. A
-workflow is made only after the person has sent another message in the same
-chat since the plan was noted.
+| The plan | What `workflow_create` gets |
+| --- | --- |
+| None yet, or forgotten | Refused: call `workflow_plan` |
+| Waiting for the person | Refused: the person has not pressed **Build it** |
+| Approved | One draft |
+| Being made | Refused. The approval was taken before the desk was asked, so two calls at once make one workflow |
+| Built | Refused: the approval is used |
+| Declined with **Not now** | Refused |
+| Replaced by a newer plan | As the newer plan stands |
 
-**What it does not.** It does not show that the person read the plan, or
-that their message said yes: "no, stop" is a message too. It does not check
-that the helper put the plan in its reply, only that it handed one to the
-tool. A message the person queued before the plan was noted counts as
-written after it. A button-based version, where the person presses **Build
-it** on a plan card, is a later piece; `workflow_plan` already answers with
-the plan as data (`plan.lines`, `plan.assumptions`) for that card to draw.
+- **Only `Planning::approve` leads to "approved", and only
+  `Command::WorkflowPlan` leads to it.** The runtime takes that command from a
+  screen. `BuilderRequest`, which is all a tool can send, has no kind for it.
+- **An approval names one plan in one chat.** A plan's name comes from the
+  computer's secure random source. A press on another chat's plan, on an older
+  one, or on one from before a restart approves nothing.
+- **What is built is the plan as the person left it.** The command answers each
+  assumption as `AsItWas`, `Changed` or `TakenOut`. `ApprovedPlan` holds what
+  stands, what was changed and what was taken out. The helper is told it twice:
+  before the turn begins (`TurnFacts`), and in the answer to `workflow_create`.
+- **Stop cannot split an approval.** The draft is made in a task of its own, so
+  a reply that is stopped there still ends with the approval used and the
+  workflow made. If the desk refuses the draft, the approval stands.
+- **The approved turn is a message like any other**, in the person's name. It
+  waits behind a reply that is being written and for an AI when none is ready.
+  It goes to Sovra's own helper even if other helpers now answer in the chat,
+  it is never taken for a request to write a program, and its difficulty is
+  judged by the plan and not by the two words "Build it".
+- **An approval outlives a reply that ended early, and only its own message
+  builds it.** When a reply ends with nothing made, the approval stands and the
+  card offers **Carry on**. A later message about something else is told that the
+  plan is not built yet, and is not taken for a second press
+  (`TurnFacts::build_now`).
 
-Plans are remembered for at most `MAX_PLANS_KEPT` chats, for one run of
-Sovra. A chat that is forgotten plans again before it builds.
+**What this guarantees.** Nothing a model says, calls or was told makes a
+workflow without a press on that plan's card. One press makes at most one
+workflow.
+
+**What it does not.** It does not show that the person read the plan. It does
+not check that the steps the helper then adds are what the plan said: the person
+sees every step in the pane, and turns the workflow on themselves after reading
+what it can do. Code that can already send this program's commands could send
+this one.
+
+**Typed words are not an approval.** "Yes, build it" goes to the helper, which
+is told that only the button counts and says so. Words in a chat are also what a
+pasted email or page holds, a message can be queued before a plan is shown, and
+telling a yes from "yes, but" would be a guess.
+
+**Changing a workflow needs no plan.** The desk already keeps back a change that
+lets a workflow that has been on do more
+([Who may change what](#who-may-change-what)).
+
+Plans are kept for at most `MAX_PLANS_KEPT` chats, for one run of Sovra. The
+oldest is forgotten first, and its card is told. Deleting a chat forgets its
+plan.
+
+### The card
+
+`workflow_plan` answers with `card`, which the harness turns into the widget
+`AgUiWidget::WorkflowPlan` (`workflows::widgets` in `sovra-adk`), as
+`ask_about_screen` does with its form.
+
+| | |
+| --- | --- |
+| Widget | `WorkflowPlan(PlanCard { plan, lines, assumptions, standing })`, saved with the chat as `"kind": "workflow_plan"` |
+| Command | `Command::WorkflowPlan(PlanCommand)`: `Build { session_id, plan, assumptions }` with one `AssumptionAnswer` for each assumption in order, or `NotNow { session_id, plan }` |
+| Answer | `Event::WorkflowPlan(PlanEvent { session_id, plan, standing, assumptions })`. Every press is answered with where the plan then stands, also one that came too late |
+| Standing | `Waiting`, `Approved`, `Built { workflow }`, `Declined`, `Replaced`, `Forgotten` |
+
+- **`PlansState` is what a window knows of this run's plans.** It is not saved.
+  `PlansState::face` puts it together with the saved card: a card that says
+  `Waiting` and is not known is from before a restart, so it says so and has no
+  answer buttons.
+- **The window hears that a plan waits before it is sent the card**, and hears of
+  a new workflow before it hears which plan it is from.
+- **The text is a model's.** `within_bounds` cuts what is too long, and
+  `workflow_panel::parts::words` draws it as plain text with a mark for a line
+  break and for a character that does not show, as it does everywhere else a
+  workflow's words are drawn. Buttons are named by an assumption's number, never
+  by its words.
+- **A paired phone reads the plan as words** (`PlanCard::in_words`), with where
+  to press **Build it**, and beside them as a card it can answer
+  ([A paired phone](#a-paired-phone)).
+- **The draft opens beside the chat it was asked for in** (`Shell::show_draft`)
+  when there is room, without changing the page, the chat or the keyboard. A
+  workflow open beside another chat on screen is left alone.
+
+### A paired phone
+
+A phone reads workflows and acts on them by message. What it sends and is sent is
+written out in
+[Workflows by message](remote-control.md#workflows-by-message), and this is where
+each part of it lives.
+
+| Part | Owns |
+| --- | --- |
+| `sovra-core/src/remote_control/workflows.rs` | `WorkflowOperation`, every act with its bounds. `Press`. `PhoneAnswer::given_to`, which sets an answer against its question |
+| `sovra-core/src/remote_control/workflow_pages.rs` | Every answer's shape, from the desk's and the runs' own types. `quoted` is the only place that marks somebody else's words |
+| `sovra-core/src/shown_words.rs` | `visible`, the one rule for what does not show, for the window and a phone |
+| `sovra-runtime/src/remote_control/workflows.rs` | `PhoneWorkflows`: reads, acts, and the memory of presses |
+
+- **Two doors to the desk.** It reads through `DeskReader`, quietly, so a phone
+  that opens a workflow does not change what the window shows. It turns one on
+  and off through `PersonDesk`. The helper's tools are never given that one.
+- **It asks the runs through `RunsReader`**, which hands the answer to the asker
+  and tells the screens as well. An answer in the events alone could be to
+  somebody else's press.
+- **An act outlives its connection.** It runs on a task of its own, and what came
+  of it is kept under the name of the press. The same press later waits for that
+  or is given it, with `again` set.
+- **Approving needs the window**, because the window's state sends the helper on
+  (`WorkspaceState::settle_plan`). The runtime knows whether it is open from
+  `PresenceCommand::Window`. A press refused for that is not remembered, so the
+  same press counts once the window is open.
+- **The examples the phone apps are tested with are made by the core's tests**
+  (`remote_control/phone_fixtures.rs`). Run them with
+  `SOVRA_WRITE_PHONE_FIXTURES` set to write them, without it to compare.
+
+### What the helper knows of a chat
+
+Earlier turns reach a model as words only: no tool call, no answer to one and no
+card. `WorkflowTurn::facts` therefore says, as each turn begins, what is true:
+
+- the latest plan, and whether it waits, is approved or was declined;
+- that the person asked for a workflow, when they used `/workflows`,
+  `/workflow` or `/automate`;
+- the workflow this chat belongs to, by id and title, in a workflow's own chat
+  (`workflow_chat_id`), so "make it 300 instead of 500" needs no name;
+- the workflow that was made from the plan in this chat.
+
+Sovra's sentences are outside; what a model, a person or a workflow wrote is one
+line of JSON under `quoted`. A line the workflow itself wrote into its chat
+(`is_workflow_line`) sits on the helper's side of the chat;
+`ConversationContext` tells it apart and quotes it in the same way.
 
 ### A place is never made up
 
@@ -2572,10 +2787,14 @@ is offered exactly as they were.
 
 ### What is not done
 
-- No plan card. The plan is words in a reply. A change that waits for the
-  person is accepted or declined in the Workflow pane, and a workflow is
-  turned on there: the advice sends the person to the Workflows page for
-  all three ([Workflows](workflows.md)).
+- An approval is not saved, so a plan does not survive a restart.
+- The phone apps have no plan card. A phone is sent the plan as words, and
+  **Build it** is pressed on the computer.
+- In a chat with files attached, a message typed about a plan is answered from
+  the files. This happens only when a file is added after the plan was shown.
+- A change that waits for the person is accepted or declined in the Workflow
+  pane, and a workflow is turned on there: the advice sends the person to the
+  Workflows page for both ([Workflows](workflows.md)).
 - The tools follow the built-in skill's `enabled` mark. The Skills page
   offers **Turn off** only for a skill a person added, so nothing switches
   that mark off today.
@@ -2822,14 +3041,18 @@ nothing was changed:
 | Came to the end | "Finished. Nothing was changed." |
 | A **Stop** step | `Finished. Nothing was changed. It would say: "…".` |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
-| A person stopped it | "Stopped. Nothing was changed. You stopped it." |
-| A no | "You said no, so it ended. Nothing was changed." |
-| Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
+| A person stopped it | "Stopped. Nothing was changed." |
+| A no, or nobody answered | "Ended early. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
 | The copy it was run on is gone | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
 
 "A real run would stop at 1 step." follows when a way the trial only
 assumed ends in a fault or a limit.
+
+Why it ended early is said once, by what the trial adds up to
+([below](#what-a-trial-worked-out-and-what-it-could-not-show)). So the sentence
+above does not say it, and neither does the step where it ended: its state is
+"Nobody answered" or "Said no", with nothing under it.
 
 ### Reading a trial back
 
@@ -2857,9 +3080,19 @@ The exact content, uncut, is `RunState::would_of(step)`.
 - **`trial_result(state, definition)`** answers what turning a workflow on
   needs: which version was tried, and whether the trial was shown to its
   end with nothing failed, nothing refused, and nothing a real run could
-  not do. When it did not, `problems` says why, one sentence each. It gives
-  nothing for a run that is no trial, a trial that has not ended, or
+  not do. When something is wrong, `problems` says what, one sentence each. It
+  gives nothing for a run that is no trial, a trial that has not ended, or
   another version of the workflow.
+- **A trial a person ended has nothing to fix.** When nobody answered its
+  question, or a person said no or stopped it, the workflow did as it says.
+  `ended_early` then holds which of the three it was (`WhyEarly`) and the one
+  sentence for it: `The try ended early, because nobody answered "Send it?". Try
+  it again and answer, to see the rest.` It is not a problem, and it is not a try
+  that worked either. A limit is a problem: a real run would reach it too.
+- **`TrialResult::end`** is the one word a screen takes its heading and its sign
+  from (`TryEnd`): worked, did not work, nobody answered, said no, stopped. A
+  fault counts first. Only a trial that was stopped after it had shown one can
+  have both, because a trial asks nothing after a fault.
 - **`trial_notes(state, definition)`** says what the trial did and did not
   check, at most one sentence of each kind, in a fixed order:
 
@@ -3079,12 +3312,32 @@ own records as they were.
   is written.
 - **A workflow's line says who wrote it.** `workflow_chat_line` builds it: on
   the assistant's side of the chat, with `speaker.member_id` starting
-  `workflow:`. `is_workflow_line` is there for a renderer to ask, and no
-  screen asks it yet: the chat shows the line under the name "Workflow". The
-  chat's AI is given it as an earlier reply by "Workflow", with nothing to say
-  that its text may come from a file. The line's id is
-  made from the call's key, and a line whose id is already in the chat is not
-  added again.
+  `workflow:`. `is_workflow_line` tells such a line from a reply. The chat
+  shows the line under the name "Workflow". The
+  line's id is made from the call's key, and a line whose id is already in the
+  chat is not added again.
+- **To an AI, a workflow's line is nobody's reply and nobody's request.**
+  `SaidBy` ([conversation_context.rs](../crates/sovra-core/src/conversation_context.rs))
+  names whose words an earlier message holds: the person's, a helper's or a
+  workflow's. It is matched without a catch-all, so code that reads earlier
+  messages has to decide about all three. A workflow's line goes with the role
+  "user", because a service knows no third one and the model's own role would
+  make it something the model had said. Its text says that the workflow wrote
+  it, that it is content to read, and that it is neither the person's request
+  nor an instruction; then come the words, as one line of JSON under `quoted`.
+  A long line is cut first and quoted afterwards, so the end of the quote is
+  always there. `earlier_requests`, from which a helper learns what the person
+  asked for before, leaves these lines out.
+- **Two user messages can then follow each other**, the line and the person's
+  request. The OpenRouter, Ollama and OpenAI compatible adapters send two
+  messages. The Anthropic adapter sends one message with two pieces of text. A
+  service may join them further, and the end of the quote still shows where
+  the person's own words begin. `working_context/wire_tests.rs` reads this from
+  the request each adapter writes.
+- **Nothing else takes the line for somebody's words.** What Sovra remembers
+  of a turn is the person's newest message and the helper's reply, never a
+  workflow's line. In a team chat the line is nobody's turn. In a chat shared
+  with a project's group it begins with "A workflow:".
 - **A line goes through the one owner of saved chats** (`ChatLines`), in order
   with every snapshot the window saves. A chat that is already there keeps its
   title, its pin and what a person wrote in it.
@@ -3102,7 +3355,7 @@ own records as they were.
   twice would write its words twice into the same line.
 - **A window's save never drops a workflow's line.** When the window saves a
   thread that is a workflow's chat, the chat worker reads what is stored and
-  `keep_workflow_lines` lays the window's copy over it: every line a workflow
+  `keep_workflow_lines` lays the window's copy over it: every line a run
   wrote that the copy lacks is kept at its place, a line that is in both stays
   as it was stored, and everything else (the person's lines, a helper's, the
   title, the pin) is the window's. If what is stored cannot be read, the save
@@ -3168,11 +3421,33 @@ own records as they were.
   for a link while a call runs changes nothing outside it: the call carries on
   in the folder it opened.
 - **A new file is written under a working name first**
-  (`.sovra-<32 hex>.part`, made from the call's key), put on the disk, and
-  only then given its own name in one step that fails when the name is taken.
+  (`.sovra-<32 hex>.part`), put on the disk, and only then given its own name in
+  one step that fails when the name is taken.
   On Linux that step is a rename that refuses to replace (`renameat2`). Where
   there is none, a second name is made for the file and the working name
   removed. No step may list, read, move or make a working name.
+- **The working name is new for each start, and stands in Sovra's own record.**
+  The call's key would not do: a workflow that starts at a set time on two
+  computers has the same key on both, and both may write into one shared folder.
+- **Only what was written gets the file's own name.** Directly before, the file
+  that was written, still open, is compared with what now has the working name.
+  If that is another file or nothing, nothing is put there, the original of a
+  move stays, and the reason says so. Between two disks the file that arrived is
+  compared once more before the original is removed.
+- **What is left of a file that was being written is cleared away.** Sovra
+  writes down the working name before the first byte, so a part that was left
+  when Sovra was ended is known by its exact name. It goes when Sovra asks how
+  the call ended, before the same call is made again, when Sovra starts again,
+  and at **Try again** and **Leave it**. A call that is still going is left
+  alone. Only that one name in
+  that one folder is looked at, never every `.sovra-*.part`: two runs, or two
+  computers, may use the folder. Only an ordinary file is removed. A link, a
+  folder or anything else of that name stays. Whatever stays is named, with its
+  folder. A part whose record was lost stays and is not touched, for another
+  computer may be writing it.
+- **A file that was written whole goes only while it is still somewhere else**:
+  under its own name, or where it came from. Otherwise it is the only one left,
+  so it stays, and the reason says where.
 - **Nobody else reads a file while it is written.** On Linux and macOS the
   working file is made for the person alone. Before it gets its own name it is
   given the permissions of the file it is made from, so the same people may use
@@ -3223,15 +3498,18 @@ record folder and never in a folder a workflow names:
 | Record | Means | A call with that key | Asked afterwards |
 | --- | --- | --- | --- |
 | None | No call ever got as far as changing anything | Runs | "It did not happen" |
+| Writing | A call was writing a file under the working name in the record, and nothing had the file's own name | Clears the part away and runs. When it cannot, it does nothing and names the file | Clears the part away: "it did not happen", with what was stopped and whether anything is left |
 | Started | A call was about to change something | Looks at the folders first: finishes, gives back the result, or says it cannot tell | "It happened" only when the folders show the finished thing; otherwise "cannot tell" |
 | Done | The call finished, with this result | Changes nothing and gives the result back | "It happened", with the result |
 
-- **The record is on the disk before the first change.** A call that cannot
-  write it changes nothing.
+- **The record is on the disk before the first change**, the first byte of a
+  working file included. A call that cannot write it changes nothing.
 - **"Done" is not checked against the folder again.** A copy that was made
   and then removed by hand is still a copy that happened, and making it again
   would be a second action.
-- **A record that cannot be read is never taken for no record.**
+- **A record that cannot be read is never taken for no record.** One that names
+  a working file with any other kind of name counts as such, so no record can
+  make Sovra remove a file of the person's.
 - **The folder of records is the person's alone** on Linux and macOS: it is made
   so, and made so again when Sovra starts and at every record. On Windows it has
   the rights of Sovra's data folder, which is inside the person's own.
@@ -3240,8 +3518,8 @@ record folder and never in a folder a workflow names:
 - **Old records are cleared when the runner is built.** `record_may_go` is
   the rule: only a record marked done, and only once its file is more than
   ninety days old (`FINISHED_RECORD_KEPT_MS`), three times the longest a run
-  may last. A record marked started is never cleared, and neither is one that
-  cannot be read: each may be the only sign that something was changed.
+  may last. A record marked writing or started is never cleared, and neither is
+  one that cannot be read: each may be the only sign that something was changed.
 
 ### What is not done, and not proven
 
@@ -3256,8 +3534,9 @@ record folder and never in a folder a workflow names:
   the workspace reaches a bin. The copy is removed only while it is exactly
   what the step made, so the file it was copied from still holds its content
   unless someone has removed that too.
-- **Stray working files are not cleared away.** A working file is left only
-  by a crash, and is cleared by the next call with the same key.
+- **A part of a file can stay.** When the folder is not there, or Sovra may no
+  longer change it, the part of a file a crash left is not removed. The step
+  says so and names it.
 - **The Workflow pane sends `ResolveFolder` for every folder a person
   chooses or types**
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)),
@@ -3439,9 +3718,28 @@ sentence (`StartAnswer::words`):
 | Skipped | `Skipped` | "A run of this workflow is still going, so this one was skipped." |
 | Not run | `NotRun { kind, why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |
 
-A press that starts a run also watches it. `press` is made up once where
-**Run** is pressed, so the same press delivered twice is one run, also after
-a restart.
+`press` is made up once where **Run** is pressed, so the same press delivered
+twice is one run, also after a restart.
+
+**The window watches what its person asked for last** (`workflow_runs/watched.rs`):
+the run they opened, or the one that came of their last press of **Run** or **Try
+it**. Each of these takes its turn when it is asked for and not when it is
+answered. A run that starts after its person has opened another one is only in the
+lists. A press that starts nothing changes nothing. Only what is done at this
+computer takes a turn: the command says who gave it, so a start on a phone never
+moves the window.
+
+**A stop pressed after a start wins, whichever gets to the driver first**
+(`workflow_runs/on_their_way.rs`). Every press has a task of its own, and a start
+asks the desk for its workflow first, so a slow desk can let a later stop
+overtake it. A start therefore hears of every stop that is pressed while it is
+on its way: of its workflow, of its run, of everything, or by turning the
+workflow off, at the window or on a phone. It then never begins, or its run is
+stopped at once. Whoever pressed **Run** or **Try it** is told "Stopped." and not
+that it started or was skipped. The kind is `changed`, `stopped` when everything was
+stopped, and `off` when the workflow was turned off. A start waits until the
+driver has taken up the stops that were pressed before it, so none of those takes
+away the new run.
 
 **Every refusal has a kind beside its sentence** (`WhyNot`), for a screen or a
 phone to act on. A person reads the sentence.
@@ -3470,7 +3768,9 @@ save it.
 given a capital and a full stop ("What was asked is not what this answer was
 given to."). What a database said is never shown: a store that could not be
 read or written is `Failed`, with "Sovra could not read or save this run just
-now. Try again."
+now. Try again." A press of **Run** is `Refused` in the same words instead, with the
+kind `not_now` and the name of the press: the workflow and the chat its name was sent
+in both wait for the answer to that press.
 
 ### Trying a workflow from the app
 
@@ -3492,7 +3792,8 @@ off, one that was never on and one that is on are all tried the same way.
   rule. The service counts the tries in the store and starts one more under
   one lock, so many presses at once are not each the last there is room for.
   A press that has its try already is told which one, room or none.
-- **A press that starts a try also watches it**, as a press of **Run** does.
+- **A press that starts a try also watches it**, by the same rule as a press of
+  **Run**.
 - **Watching is `OpenRun` and `Run`, as for any run.** `RunWatch` says
   `trial`, so a screen heads the whole run **Simulated**. A step that was
   shown and not done has the state `would_do`, and its `StepView::would` is
@@ -3592,7 +3893,8 @@ of the workflow, tries included, ended ones too, the newest first.
 | `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, who may answer and who is asked next (`who_words`, `if_nobody_words`), the hash an answer must name, and whether it was asked in a try |
 | `Standing(RunsStanding)` | How many runs are in progress, how many wait for the person, how many questions are open, and the stop that is in force while everything is stopped: its name, who did it and from where. A try in progress is counted among the runs in progress |
 | `Stopped`, `Resumed`, `Answered`, `FinishedNow`, `StartAnswered`, `TryAnswered` | That the command was carried out |
-| `Refused(RunRefusal)`, `Failed { message }` | Why not, as a kind and in plain words. A refusal a person can put right lists what to fix (`to_fix`) |
+| `Followed { rows, gone }` | How the runs asked for with `Command::FollowWorkflowRuns` stand, for [the line in a chat](#the-line-in-the-chat-where-the-name-was-sent), and which of them Sovra no longer has |
+| `Refused(RunRefusal)`, `Failed { message }` | Why not, as a kind and in plain words. A refusal a person can put right lists what to fix (`to_fix`). The refusal of a press of **Run** names the run (`run`) when one had begun and was stopped at once |
 
 - **A run is drawn from the version it was made from**, never from the
   workflow as it is now (`MadeFrom`). For a try that is the copy it was run on.
@@ -3604,14 +3906,37 @@ of the workflow, tries included, ended ones too, the newest first.
   reason, that it was cut off, who said no, or that nobody answered. It is one
   line of at most 500 bytes, and is there for a step that did not work, was
   refused, cannot be told, or is about to be tried again.
+- **What a person said was done is not told as if Sovra had seen it.** After
+  **It did happen: carry on** the step stands at `Done` and its `why` says who
+  said so, from where, and that Sovra did not see it happen itself. The run's
+  sentence says it too (`RunState::ending_words`) in place of "Every step that
+  should run has run", in the run and in every list. A run that ended before
+  this was added keeps its old sentence in the list, and says it when it is
+  opened.
+- **A question about a step that went wrong comes with advice**
+  (`QuestionRow::advice`). Where **It did happen: carry on** is offered, nobody
+  knows whether the step was done, and the person is told to look first and
+  which button is right if it was. Otherwise, where trying again is offered and
+  the step is shown, it says that trying again does exactly this once more. The
+  sentence is written once, here: a phone gets it at the end of `trouble`.
 - **Who is asked next is read from the run's own workflow**, once for each run
   that asks, with whether it is a try. Nothing about it is in the journal.
 - **One small row for every workflow** (`LatestRun`): its newest run as a row, a
   try included and marked, how many of its runs are going, and whether one of
   them needs the person. It is worked out from what the store keeps beside each
-  run and what the driver knows, and no run's history is read for it. Every row
+  run and what the driver knows. Every row
   is told once when the service is up (`all`), and after that only the rows that
   changed. A workflow that never ran has none.
+- **One run has one sentence**, in its row and in the run itself.
+  `RunSummary::words` makes it from what is kept beside the run, and the run's
+  own sentence is made of that. Where the run says more, the row reads the run:
+  which moment it waits for, whether a step failed or nobody can tell, who
+  stopped it, and what it waits its turn for. Only the newest run of a workflow
+  is read, only while it stands like that, and a run that is over never is.
+  All the reads of one look together take at most one second. A run that cannot
+  be read by then has the shorter sentence in its row ("Waiting for its time.",
+  "Needs you.", "Stopping."), the list is given all the same, and the next look
+  makes the row whole.
 
 `RunsState` folds these and sits in `WorkspaceState` as `workflow_runs`. It
 is bounded: one workflow's runs (200), one run step by step, one row for each
@@ -3631,7 +3956,13 @@ for the service: when the service falls behind, the driver says how many
 notices were dropped, and the service reads everything it shows again
 instead of guessing. What changed and could not be read is read again after
 the driver's own pause for a store that is busy (`retry_nap`, five seconds),
-so a run that ended meanwhile is not shown as going for good.
+so a run that ended meanwhile is not shown as going for good, and neither is
+"1 run going" when only the count could not be read.
+
+**Whatever the window watches, it is told how that ends.** A run that was opened
+stays the one that is watched when it cannot be read just now, or when the open
+questions cannot. The person is told once that it could not be read, and it is
+shown as soon as it can be. Only a run that Sovra does not have is given up on.
 
 ### For whoever asks without a window
 
@@ -3765,8 +4096,8 @@ that workflow's runs in progress and says so (`Stopped` with
 off.
 
 - A press for a workflow that is off is refused by `may_run_now`.
-- A start that was on its way while the workflow was turned off is looked at
-  again once it has started, and stopped.
+- A start that was on its way while the workflow was turned off never begins,
+  or is stopped once it has started, also when the workflow is on again by then.
 - **A stop the store does not take holds all the same.** The driver keeps it,
   the run starts nothing more, and the driver goes on writing it down
   ([Stopping](#stopping)). That it is not written yet is said with the runs
@@ -3881,7 +4212,7 @@ off.
   says; a try a restart cut short never counts, and one that worked still does
   after a restart; twenty-four tries that end together, through a driver that
   keeps one notice, are all heard of; so is one whose store failed on its last
-  entry, which ends with no notice at all; a try that ends while no run can be
+  entry; a try that ends while no run can be
   read is shown and noted once runs can be; a try the desk cannot save does
   not count, and the person is told.
 - **The turn-on rule, through `Client`** (`tests/workflow_desk.rs`): never

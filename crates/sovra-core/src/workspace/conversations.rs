@@ -115,39 +115,55 @@ impl WorkspaceState {
     /// Fold into the event's existing, non-deleted conversation, keeping the
     /// selected pane unchanged. Unknown sessions never create phantom chats.
     pub fn apply_event(&mut self, event: &Event) -> Option<Command> {
-        if let Some(session) = event.session_id()
-            && session != self.session_id
-        {
-            let thread = self
-                .threads
-                .iter()
-                .find(|thread| thread.id == session && thread.is_active())?;
-            let parked = self.background_conversations.contains_key(session);
-            let mut run = self
-                .background_conversations
-                .remove(session)
-                .unwrap_or_default();
-            if run.messages.is_empty() {
-                run.messages.clone_from(&thread.messages);
-            }
-            if !parked {
-                run.room.clone_from(&thread.room);
-            }
-            let visible = std::mem::replace(&mut self.session_id, session.to_owned());
-            run.swap(self);
-            let next = self
+        let fold = |state: &mut Self| {
+            state
                 .fold_event(event)
-                .map(|prompt| self.prompt_command(&prompt));
-            run.swap(self);
-            self.session_id = visible;
-            if run.retain() {
-                self.background_conversations
-                    .insert(session.to_owned(), run);
+                .map(|prompt| state.prompt_command(&prompt))
+        };
+        match event.session_id() {
+            Some(session) if session != self.session_id => {
+                self.in_conversation(session, fold).flatten()
             }
-            return next;
+            Some(_) | None => fold(self),
         }
-        self.fold_event(event)
-            .map(|prompt| self.prompt_command(&prompt))
+    }
+
+    /// Does `act` in the conversation `session`, whether or not it is the one
+    /// on screen, and leaves the selected pane as it is. `None`, with nothing
+    /// done, for a conversation that is not there or was deleted.
+    pub(super) fn in_conversation<T>(
+        &mut self,
+        session: &str,
+        act: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        if session == self.session_id {
+            return Some(act(self));
+        }
+        let thread = self
+            .threads
+            .iter()
+            .find(|thread| thread.id == session && thread.is_active())?;
+        let parked = self.background_conversations.contains_key(session);
+        let mut run = self
+            .background_conversations
+            .remove(session)
+            .unwrap_or_default();
+        if run.messages.is_empty() {
+            run.messages.clone_from(&thread.messages);
+        }
+        if !parked {
+            run.room.clone_from(&thread.room);
+        }
+        let visible = std::mem::replace(&mut self.session_id, session.to_owned());
+        run.swap(self);
+        let done = act(self);
+        run.swap(self);
+        self.session_id = visible;
+        if run.retain() {
+            self.background_conversations
+                .insert(session.to_owned(), run);
+        }
+        Some(done)
     }
 
     pub fn is_local_project_request(&self, prompt: &str) -> bool {
@@ -753,6 +769,149 @@ mod tests {
         assert!(state.resume_ready_prompt().is_none());
         assert!(state.is_generating);
         assert_eq!(state.messages.len(), 1);
+    }
+
+    fn plan_card(plan: &str) -> crate::AgUiWidget {
+        use crate::workflow_builder::{Plan, PlanCard, PlanId};
+        let lines = ["Look", "Count", "Tell you"].map(str::to_owned);
+        let plan_text = Plan::checked(&lines, &["PDF files".to_owned()]).unwrap();
+        crate::AgUiWidget::WorkflowPlan(PlanCard::new(PlanId::new(plan), plan_text))
+    }
+
+    fn plan_told(
+        session: &str,
+        plan: &str,
+        standing: crate::workflow_builder::PlanStanding,
+    ) -> Event {
+        let approved = standing == crate::workflow_builder::PlanStanding::Approved;
+        Event::WorkflowPlan(crate::workflow_builder::PlanEvent {
+            session_id: session.to_owned(),
+            plan: crate::workflow_builder::PlanId::new(plan),
+            standing,
+            assumptions: approved.then(|| vec!["Any files".to_owned()]),
+        })
+    }
+
+    fn shows_plan(state: &mut WorkspaceState, session: &str, plan: &str) {
+        use crate::workflow_builder::PlanStanding;
+        for event in [
+            plan_told(session, plan, PlanStanding::Waiting),
+            Event::AgUiSurface {
+                session_id: session.to_owned(),
+                widget: plan_card(plan),
+            },
+            Event::AgentCompleted {
+                session_id: session.to_owned(),
+            },
+        ] {
+            assert_eq!(state.apply_event(&event), None);
+        }
+    }
+
+    fn saved_cards(
+        state: &WorkspaceState,
+        session: &str,
+    ) -> Vec<crate::workflow_builder::PlanCard> {
+        state
+            .threads
+            .iter()
+            .filter(|thread| thread.id == session)
+            .flat_map(|thread| &thread.messages)
+            .flat_map(|message| &message.widgets)
+            .filter_map(|widget| match widget {
+                crate::AgUiWidget::WorkflowPlan(card) => Some(card.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_approved_plan_sends_the_helper_on_in_its_own_chat_even_behind_another() {
+        use crate::workflow_builder::{BUILD_IT, PlanStanding};
+        let mut state = WorkspaceState::new(1);
+        let first = state.session_id.clone();
+        state.submit_prompt("/workflows count my invoices").unwrap();
+        shows_plan(&mut state, &first, "a");
+        assert!(state.talks_about_a_workflow());
+        // The person has gone to another chat when the approval is told.
+        let _ = state.start_new_chat();
+        let second = state.session_id.clone();
+        assert!(!state.talks_about_a_workflow());
+        let sent = state.apply_event(&plan_told(&first, "a", PlanStanding::Approved));
+        let Some(Command::RunPrompt {
+            session_id, prompt, ..
+        }) = sent
+        else {
+            panic!("the helper is sent on: {sent:?}");
+        };
+        assert_eq!((session_id.as_str(), prompt.as_str()), (&*first, BUILD_IT));
+        assert_eq!(state.session_id, second, "nobody was moved");
+        // The saved card holds what was approved, as the person left it.
+        let cards = saved_cards(&state, &first);
+        assert_eq!(cards[0].standing, PlanStanding::Approved);
+        assert_eq!(cards[0].assumptions, ["Any files"]);
+        // Told again, nothing is sent a second time.
+        assert_eq!(
+            state.apply_event(&plan_told(&first, "a", PlanStanding::Approved)),
+            None
+        );
+    }
+
+    #[test]
+    fn an_approval_waits_behind_a_reply_and_goes_to_sovra_in_a_chat_with_helpers() {
+        use crate::workflow_builder::{BUILD_IT, PlanStanding};
+        let mut state = WorkspaceState::new(1);
+        let session = state.session_id.clone();
+        shows_plan(&mut state, &session, "a");
+        state.submit_prompt("What is the weather?").unwrap();
+        state.set_room(crate::teams::TeamRoom::group(["priya"]));
+        // Pressed while the helper is still writing: it is sent after that.
+        assert_eq!(
+            state.apply_event(&plan_told(&session, "a", PlanStanding::Approved)),
+            None
+        );
+        assert_eq!(state.queued_prompts, [BUILD_IT]);
+        let next = state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        assert!(
+            matches!(&next, Some(Command::RunPrompt { prompt, .. }) if prompt == BUILD_IT),
+            "{next:?}"
+        );
+    }
+
+    #[test]
+    fn a_plan_that_was_replaced_before_its_card_arrived_is_shown_as_replaced() {
+        use crate::workflow_builder::{PlanFace, PlanStanding};
+        let mut state = WorkspaceState::new(1);
+        let session = state.session_id.clone();
+        state.apply_event(&plan_told(&session, "a", PlanStanding::Waiting));
+        state.apply_event(&plan_told(&session, "a", PlanStanding::Replaced));
+        shows_plan(&mut state, &session, "b");
+        state.apply_event(&Event::AgUiSurface {
+            session_id: session.clone(),
+            widget: plan_card("a"),
+        });
+        let faces: Vec<_> = saved_cards(&state, &session)
+            .iter()
+            .map(|card| state.workflow_plans.face(card, false))
+            .collect();
+        assert_eq!(faces, [PlanFace::Waiting, PlanFace::Replaced]);
+    }
+
+    #[test]
+    fn the_card_that_asks_for_an_ai_sends_nothing_and_goes_once_there_is_one() {
+        let mut state = WorkspaceState::new(1);
+        state.models_loaded = true;
+        state.offer_ai_setup();
+        assert_eq!(state.messages.len(), 1);
+        assert!(!state.is_generating && state.queued_prompts.is_empty());
+        state.offer_ai_setup();
+        assert_eq!(state.messages[0].widgets.len(), 1, "one card, not two");
+        state.has_active_llm = true;
+        assert!(state.submit_prompt("/workflows count").is_some());
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].role, crate::MessageRole::User);
     }
 
     #[test]

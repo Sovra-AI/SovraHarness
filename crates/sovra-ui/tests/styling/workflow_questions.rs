@@ -198,7 +198,7 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
         assert_eq!(says(window, 0, "leaves"), "This leaves this computer.");
         assert_eq!(
             says(window, 0, "until"),
-            "Answer by 15 January 2027 · 08:00. If nobody answers in time, the workflow stops."
+            "Answer by 15 January 2027 · 8:00. If nobody answers in time, the workflow stops."
         );
         // Yes and No are the same size, and nothing is asked twice.
         let (yes, no) = (

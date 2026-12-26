@@ -44,7 +44,8 @@ use sovra_core::group::ContentHash;
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
-    CoveredRow, QuestionKind, QuestionRow, RunAsked, RunsState, WorkflowCommand, WorkflowEvent,
+    Advice, CoveredRow, QuestionKind, QuestionRow, RunAsked, RunsState, WorkflowCommand,
+    WorkflowEvent,
 };
 use sovra_core::workflows::{Answer, Choice, FieldKind, FormField, RunId, Value, Who, WorkflowId};
 
@@ -358,6 +359,7 @@ impl Questions {
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }
             | WorkflowEvent::Resumed => return,
@@ -898,34 +900,15 @@ impl Questions {
         if let Some(covers) = &question.covers {
             lines.push(covered(at, about, covers, cx));
         }
-        let advice = match &question.kind {
-            QuestionKind::YesOrNo | QuestionKind::Choice { .. } | QuestionKind::Form { .. } => None,
-            QuestionKind::Decision { choices } => {
-                let one = |wanted| choices.iter().find(|one| one.choice == wanted);
-                match (one(Choice::CarryOn), one(Choice::TryAgain)) {
-                    // Sovra does not know whether it was done. The person can
-                    // look, and then knows which answer is right.
-                    (Some(carry_on), Some(_) | None) => Some((
-                        "look-first",
-                        format!(
-                            "If you can, check whether it was done before you answer. If it was, \
-                             choose \u{201c}{}\u{201d}.",
-                            carry_on.label
-                        ),
-                    )),
-                    (None, Some(_)) if question.covers.is_some() => Some((
-                        "again",
-                        "Trying again does exactly this once more.".to_owned(),
-                    )),
-                    (None, Some(_) | None) => None,
-                }
-            }
-        };
-        if let Some((part, said)) = advice {
+        if let Some(advice) = question.advice() {
+            let part = match advice {
+                Advice::LookFirst { .. } => "look-first",
+                Advice::SameAgain => "again",
+            };
             lines.push(
                 parts::words(
                     id_of(at, part),
-                    said,
+                    advice.words(),
                     Role::Note,
                     TextRole::Body,
                     Tone::Plain,
@@ -1530,8 +1513,17 @@ impl Shell {
     }
 
     /// Opens a workflow on one of its runs.
-    fn open_run(&mut self, workflow: WorkflowId, run: RunId, trial: bool, cx: &mut Context<Self>) {
-        if self.workflow_pane_on_screen(cx).is_none() {
+    pub(crate) fn open_run(
+        &mut self,
+        workflow: WorkflowId,
+        run: RunId,
+        trial: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let on_screen = self
+            .workflow_pane_on_screen(cx)
+            .and_then(WorkflowPane::wanted);
+        if on_screen != Some(&workflow) {
             self.open_workflow(workflow, cx);
         }
         self.workflow_pane

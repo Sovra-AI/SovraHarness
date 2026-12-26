@@ -8,15 +8,16 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::acted_from::ActedFrom;
 use super::definition::{Definition, DefinitionHash, Step, StepId, When};
 use super::run::{
-    Assumption, AttemptOutcome, NotDone, Outcome, RunState, WaitEnd, WaitId, Would, WouldDo,
-    WouldEnd, WouldStep, cut_to,
+    Asked, Assumption, AttemptOutcome, NotDone, Outcome, RunState, StopReason, WaitEnd, WaitId,
+    Would, WouldDo, WouldEnd, WouldStep, cut_to,
 };
-use super::shown::in_quotes;
-use super::summary::{all_of_words, span_words, when_phrase};
+use super::shown::{in_quotes, on_one_line, shortened};
+use super::summary::{all_of_words, named_in, span_words, when_phrase};
 use super::view::assumption_words;
 
 /// The most steps one sentence names before it says "and 4 more".
@@ -28,6 +29,119 @@ const MAX_PLACE_BYTES: usize = 200;
 /// The most sentences [`trial_result`] gives as reasons.
 const MAX_PROBLEMS: usize = 12;
 
+/// The longest a sentence writes out the question a trial ended at, in
+/// letters.
+const MAX_QUESTION_CHARS: usize = 160;
+
+/// How a trial ended, for the one sign and the one heading a screen gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TryEnd {
+    /// It was shown to its end, and nothing was wrong.
+    Worked,
+    /// Something is wrong, and is to be put right before it can work.
+    DidNotWork,
+    /// Nobody answered its question, and the workflow ends there then.
+    NobodyAnswered,
+    /// A person said no to its question.
+    SaidNo,
+    /// A person pressed **Stop**.
+    Stopped,
+}
+
+/// Why a trial ended before it had shown the whole workflow, when that was
+/// what a person did, or did not do. The workflow did as it says, so there is
+/// nothing to fix. It did not work either: what comes after was not shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyEarly {
+    NobodyAnswered,
+    SaidNo,
+    Stopped,
+}
+
+impl WhyEarly {
+    /// What a person can do about it.
+    const fn again(self) -> &'static str {
+        match self {
+            Self::NobodyAnswered => "Try it again and answer, to see the rest.",
+            Self::SaidNo => "Try it again and answer yes, to see the rest.",
+            Self::Stopped => "Try it again, to see the rest.",
+        }
+    }
+}
+
+/// A trial that ended early.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedEarly {
+    pub why: WhyEarly,
+    /// That it did, why, and what to do: `The try ended early, because nobody
+    /// answered "Send it?". Try it again and answer, to see the rest.` What
+    /// keeps the workflow from being turned on is said in the same words.
+    pub words: String,
+}
+
+impl EndedEarly {
+    fn new(why: WhyEarly, because: &str) -> Self {
+        Self {
+            why,
+            words: format!("The try ended early, because {because}. {}", why.again()),
+        }
+    }
+
+    /// `None` for any other way of ending.
+    pub(super) fn of(state: &RunState, end: &Outcome) -> Option<Self> {
+        let place = |from: &ActedFrom| {
+            from.words()
+                .map_or_else(String::new, |from| format!(", {from}"))
+        };
+        match end {
+            Outcome::NobodyAnswered { step } => Some(Self::new(
+                WhyEarly::NobodyAnswered,
+                &format!("nobody answered {}", question_at(state, step)),
+            )),
+            Outcome::Refused { step, by, from } => Some(Self::new(
+                WhyEarly::SaidNo,
+                &format!(
+                    "{} said no to {}{}",
+                    named_in(by, "you"),
+                    question_at(state, step),
+                    place(from)
+                ),
+            )),
+            Outcome::Stopped {
+                why: StopReason::ByPerson { by, from },
+            } => Some(Self::new(
+                WhyEarly::Stopped,
+                &format!("{} stopped it{}", named_in(by, "you"), place(from)),
+            )),
+            Outcome::Stopped {
+                why: StopReason::Limit { .. },
+            }
+            | Outcome::Done
+            | Outcome::StoppedByStep { .. }
+            | Outcome::RefusedByGate { .. }
+            | Outcome::Failed { .. }
+            | Outcome::WorkflowGone
+            | Outcome::Trial { .. } => None,
+        }
+    }
+}
+
+/// The question the step `id` asked last, in quotes.
+fn question_at(state: &RunState, id: &StepId) -> String {
+    let asked = (1..)
+        .map_while(|round| state.wait(&WaitId::question(id, round)))
+        .last()
+        .map(|wait| &wait.opened.asked);
+    match asked {
+        Some(Asked::Question { text, .. }) => {
+            in_quotes(&shortened(on_one_line(text).trim(), MAX_QUESTION_CHARS))
+        }
+        Some(Asked::CannotTell { .. } | Asked::Failed { .. }) | None => "a question".to_owned(),
+    }
+}
+
 /// What turning a workflow on needs to know about a trial run of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrialResult {
@@ -37,8 +151,63 @@ pub struct TrialResult {
     /// The trial was shown to its end with nothing failed, nothing refused,
     /// and nothing a real run could not do.
     pub worked: bool,
-    /// Why not, one sentence each. Empty when it worked.
+    /// Set when a person's silence, no or **Stop** ended it before it had
+    /// shown everything.
+    pub ended_early: Option<EndedEarly>,
+    /// What is wrong, one sentence each. Empty when it worked, and when all
+    /// there is to say is that it ended early.
     pub problems: Vec<String>,
+}
+
+impl TrialResult {
+    /// How it ended, in one word. A fault counts before anything a person
+    /// did: it is what there is to put right.
+    pub fn end(&self) -> TryEnd {
+        try_end(
+            self.worked,
+            !self.problems.is_empty(),
+            self.ended_early.as_ref(),
+        )
+    }
+}
+
+/// How a trial ended, from what is known of it.
+pub(crate) fn try_end(worked: bool, fault: bool, ended_early: Option<&EndedEarly>) -> TryEnd {
+    if worked {
+        return TryEnd::Worked;
+    }
+    if fault {
+        return TryEnd::DidNotWork;
+    }
+    match ended_early.map(|early| early.why) {
+        Some(WhyEarly::NobodyAnswered) => TryEnd::NobodyAnswered,
+        Some(WhyEarly::SaidNo) => TryEnd::SaidNo,
+        Some(WhyEarly::Stopped) => TryEnd::Stopped,
+        None => TryEnd::DidNotWork,
+    }
+}
+
+/// Whether a trial that ended like this shows that something is wrong.
+///
+/// The workflow has its own ways of ending. What a person did or did not do is
+/// no fault either: it is in [`TrialResult::ended_early`].
+const fn is_a_fault(end: &Outcome) -> bool {
+    match end {
+        Outcome::Done
+        | Outcome::StoppedByStep { .. }
+        | Outcome::Refused { .. }
+        | Outcome::NobodyAnswered { .. }
+        | Outcome::Stopped {
+            why: StopReason::ByPerson { .. },
+        } => false,
+        Outcome::Stopped {
+            why: StopReason::Limit { .. },
+        }
+        | Outcome::RefusedByGate { .. }
+        | Outcome::Failed { .. }
+        | Outcome::WorkflowGone
+        | Outcome::Trial { .. } => true,
+    }
 }
 
 /// Whether the trial run in `state` went through, for turning the workflow
@@ -55,24 +224,19 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     }
     let numbers = definition.numbers();
     let mut problems = Vec::new();
-    match outcome.without_trial() {
-        gone if gone.is_workflow_gone() => problems.push(
+    let ended_early = EndedEarly::of(state, outcome.without_trial());
+    let end = outcome.without_trial();
+    if end.is_workflow_gone() {
+        problems.push(
             "Sovra was closed before the try got to the end of the workflow, and the copy it was \
              trying was not kept."
                 .to_owned(),
-        ),
-        // The workflow's own ways of ending.
-        Outcome::Done | Outcome::StoppedByStep { .. } => {}
-        Outcome::Stopped { .. }
-        | Outcome::Refused { .. }
-        | Outcome::NobodyAnswered { .. }
-        | Outcome::RefusedByGate { .. }
-        | Outcome::Failed { .. }
-        | Outcome::WorkflowGone
-        | Outcome::Trial { .. } => problems.push(format!(
+        );
+    } else if is_a_fault(end) {
+        problems.push(format!(
             "The try did not get to the end of the workflow. {}",
             outcome.words()
-        )),
+        ));
     }
     for row in definition.outline() {
         let Some(would) = state.would_of(row.step.id()) else {
@@ -106,7 +270,8 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     }
     Some(TrialResult {
         definition: tried,
-        worked: problems.is_empty(),
+        worked: problems.is_empty() && ended_early.is_none(),
+        ended_early,
         problems,
     })
 }

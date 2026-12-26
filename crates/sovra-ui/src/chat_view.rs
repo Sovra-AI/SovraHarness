@@ -26,6 +26,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
+use sovra_core::workflow_chat::RunByName;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -110,6 +111,10 @@ pub(crate) struct ChatPresentation {
     pub(crate) work_open: HashMap<usize, bool>,
     /// Choices pressed on a screen's question form: widget, question, choice.
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
+    /// What the person changed on the plan for a workflow and has not answered
+    /// yet. By plan and not by place, so another chat does not lose it.
+    pub(crate) plan_edits:
+        HashMap<sovra_core::workflow_builder::PlanId, crate::workflow_plan_card::PlanEdits>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
@@ -308,6 +313,7 @@ impl ChatPresentation {
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
             screen_answers: HashSet::new(),
+            plan_edits: HashMap::new(),
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
@@ -329,6 +335,36 @@ impl ChatPresentation {
     /// A reply's first row (reasoning, work log) changed height.
     pub(crate) fn remeasure_message(&self, message: usize) {
         self.remeasure(message, 0);
+    }
+
+    /// Called by the shell before each frame. When the keyboard has moved to
+    /// another part of a plan for a workflow, the conversation scrolls the
+    /// least it can to show that part, and then stays where the person puts it.
+    pub(crate) fn follow_plan_keyboard(&mut self, window: &Window, cx: &gpui_kit::App) {
+        let view = self.list.viewport_bounds();
+        for edits in self.plan_edits.values_mut() {
+            let Some(part) = edits.keyboard_moved(window, cx) else {
+                continue;
+            };
+            if part.top() < view.top() {
+                self.list.scroll_by(part.top() - view.top());
+            } else if part.bottom() > view.bottom() {
+                // Its start stays in view when it is taller than the room.
+                let down = (part.bottom() - view.bottom()).min(part.top() - view.top());
+                self.list.scroll_by(down);
+            }
+        }
+    }
+
+    /// A card on a reply changed height. Cards are drawn in its last row.
+    pub(crate) fn remeasure_cards(&self, message: usize) {
+        if let Some(row) = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
+        {
+            self.list.remeasure_items(row..row + 1);
+        }
     }
 
     fn remeasure(&self, message: usize, segment: usize) {
@@ -363,7 +399,8 @@ impl ChatPresentation {
             state.is_reconnecting,
             state.is_trying_again(),
         );
-        if status != self.last_status {
+        let status_changed = status != self.last_status;
+        if status_changed {
             self.last_status = status;
             // The streaming row gains/loses its live line and action row.
             let last = self.list.item_count();
@@ -391,6 +428,18 @@ impl ChatPresentation {
                 let markdown = MarkdownMessage::new(message, index, streaming, cx);
                 changed.push((index, markdown.answer.segments.len()));
                 self.markdown.insert(index, markdown);
+            }
+        }
+        // What a person does on a plan that can be answered has somewhere to be
+        // kept from its first frame.
+        for widget in state.messages.iter().flat_map(|message| &message.widgets) {
+            if let AgUiWidget::WorkflowPlan(card) = widget
+                && state.workflow_plans.standing(&card.plan)
+                    == Some(&sovra_core::workflow_builder::PlanStanding::Waiting)
+                && !self.plan_edits.contains_key(&card.plan)
+            {
+                let edits = crate::workflow_plan_card::PlanEdits::new(card, cx);
+                self.plan_edits.insert(card.plan.clone(), edits);
             }
         }
         let mut rows = Vec::with_capacity(self.rows.len() + 1);
@@ -423,6 +472,7 @@ impl ChatPresentation {
             }
             let segments = match message.role {
                 MessageRole::User => 1,
+                MessageRole::Assistant if RunByName::of(message).is_some() => 1,
                 MessageRole::Assistant => self
                     .markdown
                     .get(&index)
@@ -480,6 +530,18 @@ impl ChatPresentation {
             self.remeasure(message, 0);
             self.remeasure(message, segments.saturating_sub(1));
         }
+        // A plan for a workflow says whether the helper is at work on it.
+        if status_changed {
+            for (index, message) in state.messages.iter().enumerate() {
+                if message
+                    .widgets
+                    .iter()
+                    .any(|widget| matches!(widget, AgUiWidget::WorkflowPlan(_)))
+                {
+                    self.remeasure_cards(index);
+                }
+            }
+        }
     }
 
     /// Terminal cards grow as output streams in and when expanded.
@@ -514,11 +576,7 @@ impl ChatPresentation {
 
 /// The turn is running but no assistant message exists yet: show a waiting row.
 fn awaiting_first_output(state: &WorkspaceState) -> bool {
-    state.is_generating
-        && state
-            .messages
-            .last()
-            .is_none_or(|message| message.role != MessageRole::Assistant)
+    state.is_generating && state.last_reply().is_none()
 }
 
 /// `SovraSRX`'s elapsed format: `42s`, `3m`, `3m 12s`.
@@ -922,6 +980,11 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
         Some(Row::Message { message, segment }) => match state.messages.get(message) {
             Some(msg) if msg.role == MessageRole::User => (
                 render_user_message(shell, msg, message, cx).into_any_element(),
+                message_gap,
+                message_gap,
+            ),
+            Some(msg) if let Some(about) = RunByName::of(msg) => (
+                crate::workflow_shortcuts::line_about_a_run(msg, about, message, cx),
                 message_gap,
                 message_gap,
             ),
@@ -1575,6 +1638,13 @@ fn render_assistant_segment(
                             &chat.screen_answers,
                             cx,
                         );
+                    }
+                    if let AgUiWidget::WorkflowPlan(card) = widget {
+                        let place = crate::workflow_plan_card::Place {
+                            widget: index * 10 + widget_index,
+                            message: index,
+                        };
+                        return crate::workflow_plan_card::render(card, place, state, chat, cx);
                     }
                     // A board whose turn failed or was stopped never got its last
                     // update; once the turn is over it must not read "in progress".

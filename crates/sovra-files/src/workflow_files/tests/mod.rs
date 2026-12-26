@@ -18,6 +18,8 @@ mod own;
 mod reads;
 mod sequences;
 mod trial;
+mod two_computers;
+mod unfinished;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,7 +32,7 @@ use sovra_core::workflows::{
     ActionCall, ActionOutcome, BuiltinAction, RepeatKey, RunId, Value, WorkflowId,
 };
 
-use super::LocalWorkflowFiles;
+use super::{LocalWorkflowFiles, is_working_name};
 
 /// A scratch place with Sovra's own record folder in it, and the file
 /// actions working over it.
@@ -94,6 +96,16 @@ impl Desk {
         self.path(folder).join(name).symlink_metadata().is_ok()
     }
 
+    /// The one file in `folder` that Sovra is still writing.
+    fn half_written(&self, folder: &str) -> String {
+        let mut names = self.names(folder);
+        names.retain(|name| is_working_name(name));
+        match names.as_slice() {
+            [name] => name.clone(),
+            other => panic!("expected one file that is still being written, got {other:?}"),
+        }
+    }
+
     /// Every name in `folder`, in order.
     fn names(&self, folder: &str) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(self.path(folder))
@@ -123,6 +135,11 @@ fn now() -> Timestamp {
 
 fn run(files: &LocalWorkflowFiles, call: &ActionCall) -> ActionOutcome {
     files.carry_out(call, &CallWatch::new())
+}
+
+/// A name of the kind Sovra keeps for a file it is still writing.
+fn a_working_name() -> String {
+    format!(".sovra-{}.part", "0a".repeat(16))
 }
 
 fn key(number: u8) -> RepeatKey {

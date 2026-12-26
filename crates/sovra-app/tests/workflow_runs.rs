@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
@@ -37,8 +37,8 @@ use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
     DueTimer, Edit, EndedRun, Forget, Forgotten, Input, JournalEntry, OnExpiry, OpenWait,
     RepeatKey, RunCursor, RunId, RunIndex, RunListing, SequenceRef, Slot, StartClaim, Step, StepId,
-    StepState, StoredJournal, Template, TriggerEventId, Value, Who, WorkflowError, WorkflowId,
-    WorkflowStore, builtin_actions,
+    StepState, StoredJournal, Template, TriggerEventId, Value, WaitFor, WaitStep, Who,
+    WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
 use sovra_files::LocalWorkflowFiles;
@@ -63,6 +63,8 @@ struct Life {
     ends_after: Option<u64>,
     written: AtomicU64,
     over: AtomicBool,
+    /// When the newest run of every workflow was last asked for.
+    asked_for_the_newest: Mutex<Option<Instant>>,
 }
 
 impl Life {
@@ -146,6 +148,19 @@ impl WorkflowStore for WhileAlive {
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
         self.life.check()?;
         self.store.load(run).await
+    }
+
+    async fn latest_runs(
+        &self,
+        workflows: &[WorkflowId],
+    ) -> Result<Vec<(WorkflowId, RunListing)>, WorkflowError> {
+        self.life.check()?;
+        *self
+            .life
+            .asked_for_the_newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.store.latest_runs(workflows).await
     }
 
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
@@ -465,6 +480,8 @@ struct Sovra {
     said: Vec<(String, String)>,
     /// What is under Artifacts, as last listed.
     artifacts: Option<Vec<Artifact>>,
+    /// When the rows of every workflow came.
+    rows_came: Option<Instant>,
 }
 
 /// A clock to wait by, shared by every test in this file.
@@ -489,6 +506,7 @@ impl Sovra {
             refused: Vec::new(),
             said: Vec::new(),
             artifacts: None,
+            rows_came: None,
         };
         sovra.until("Sovra to be ready", |event, _| {
             matches!(event, Event::Ready { .. }).then_some(())
@@ -518,6 +536,7 @@ impl Sovra {
             match event {
                 WorkflowEvent::StartAnswered { answer, .. } => self.starts.push(answer.clone()),
                 WorkflowEvent::Stopped { .. } => self.stops += 1,
+                WorkflowEvent::Latest { all: true, .. } => self.rows_came = Some(Instant::now()),
                 WorkflowEvent::Refused(refusal) => self.refused.push(refusal.reason.clone()),
                 _ => {}
             }
@@ -957,10 +976,10 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
         // before then is answered.
         let mut answered = false;
         let mut refusals = 0;
-        let give_up = std::time::Instant::now() + EVENT_WAIT;
+        let give_up = Instant::now() + EVENT_WAIT;
         while !life.is_over() {
             assert!(
-                std::time::Instant::now() < give_up,
+                Instant::now() < give_up,
                 "entry {entry}: the run never wrote that many entries"
             );
             sovra.take(Duration::from_millis(50));
@@ -1592,4 +1611,66 @@ fn tries_and_runs_are_listed_page_by_page_on_the_real_database_and_after_a_resta
         "only the real run spoke"
     );
     sovra.close();
+}
+
+/// How long the rows of as many workflows as there can be take, from asking
+/// the store to the rows on a screen, when some of the newest runs wait for a
+/// time. Run it by name: it says what it measured and holds nobody to a number.
+#[test]
+#[ignore = "a measurement, to be run by name"]
+fn the_rows_of_many_workflows_are_measured() {
+    const WORKFLOWS: usize = 500;
+    const WAITING: usize = 200;
+    const TIMES: usize = 7;
+    let computer = Computer::new("rows-measured");
+    let mut sovra = computer.start();
+    for index in 0..WORKFLOWS {
+        let title = format!("Workflow {index}");
+        let steps = vec![
+            Step::Wait(WaitStep {
+                id: StepId::from("wait"),
+                wait: WaitFor::Duration { ms: 3_000_000 },
+            }),
+            act("last", "chat.say", &[("text", "Done")]),
+        ];
+        if index < WAITING {
+            let on = sovra.build_of(&title, steps);
+            let answer = sovra.pressed(&on, &format!("press-{index}"));
+            assert!(matches!(answer, StartAnswer::Started { .. }), "{answer:?}");
+        } else {
+            let made = sovra.make(&title, steps);
+            sovra.try_it(&made);
+        }
+    }
+    sovra.close();
+
+    let mut took = Vec::new();
+    let mut whole = 0;
+    for _ in 0..TIMES {
+        let life = Life::long();
+        let mut sovra = computer.start_for(&life);
+        while sovra.rows_came.is_none() {
+            sovra.take(EVENT_WAIT).expect("the rows come");
+        }
+        let asked = life
+            .asked_for_the_newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("the newest runs were asked for");
+        took.push(sovra.rows_came.unwrap().duration_since(asked));
+        assert_eq!(sovra.runs.latest.len(), WORKFLOWS);
+        let rows = sovra.runs.latest.values();
+        whole = rows
+            .filter(|row| row.last.status.starts_with("Waiting until "))
+            .count();
+        sovra.close();
+    }
+    took.sort();
+    println!(
+        "{WORKFLOWS} workflows, {WAITING} waiting for a time, {whole} of them saying which: the \
+         rows took {:?} in the middle of {TIMES} times, {:?} at least and {:?} at most",
+        took[TIMES / 2],
+        took[0],
+        took[TIMES - 1]
+    );
 }

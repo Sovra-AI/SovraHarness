@@ -1,0 +1,30 @@
+{
+  "notifications": [
+    {
+      "action": null,
+      "at_ms": 1765350000000,
+      "body": "Is this invoice paid?",
+      "count": 1,
+      "key": "update",
+      "kind": "update",
+      "priority": "high",
+      "read": false,
+      "title": "An update"
+    },
+    {
+      "action": null,
+      "at_ms": 1765350000000,
+      "body": "Is this invoice paid?",
+      "count": 1,
+      "key": "workflow-question:run-7c21:ask/ask/1",
+      "kind": "workflow",
+      "priority": "high",
+      "question": "run-7c21:ask/ask/1",
+      "read": false,
+      "title": "Your workflow \"File my invoices\" needs you"
+    }
+  ],
+  "total": 2,
+  "unread": 2,
+  "update": null
+}

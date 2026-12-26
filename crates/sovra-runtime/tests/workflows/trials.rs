@@ -7,7 +7,8 @@
 
 use sovra_core::workflows::{
     ActedFrom, Answer, Asked, Definition, EffectClass, Outcome, Overlap, RunEnding, RunEvent,
-    RunId, RunSummary, StepId, StepState, StopReason, TrialNoteKind, Who, WorkflowError, Would,
+    RunId, RunSummary, StepId, StepState, StopReason, TrialNoteKind, TrialResult, TryEnd, Who,
+    WorkflowError, Would,
 };
 use sovra_runtime::workflows::{
     DriverError, NotRunWhy, StartOutcome, TrialStarted, WorkflowDriver,
@@ -251,12 +252,10 @@ async fn a_trial_that_is_stopped_ends_as_a_trial_and_says_nothing_was_changed() 
         }
     );
     let over = driver.run(&run).await.unwrap();
-    assert_eq!(
-        over.status_words(),
-        "Stopped. Nothing was changed. You stopped it."
-    );
+    assert_eq!(over.status_words(), "Stopped. Nothing was changed.");
     let result = over.trial_result.expect("an ended trial says how it went");
     assert!(!result.worked);
+    assert_eq!(result.end(), TryEnd::Stopped);
     assert_eq!(rig.world.calls().len(), 1);
 }
 
@@ -378,9 +377,10 @@ async fn a_trials_question_left_alone_runs_out_and_one_cut_short_does_at_once() 
     assert_eq!(count(&events, "expired"), 0);
     let over = driver.run(&run).await.unwrap();
     assert!(over.state.was_cut_short(&asked.wait));
+    assert_eq!(over.status_words(), "Ended early. Nothing was changed.");
     assert_eq!(
-        over.status_words(),
-        "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed."
+        over.trial_result.as_ref().map(TrialResult::end),
+        Some(TryEnd::NobodyAnswered)
     );
     let noted: Vec<TrialNoteKind> = over.trial_notes.iter().map(|note| note.kind).collect();
     assert!(noted.contains(&TrialNoteKind::NotWaitedFor), "{noted:?}");
@@ -561,7 +561,9 @@ async fn a_trial_is_never_counted_as_a_run_of_its_workflow() {
     // A trial is still not turned away by the limit, or put on that list.
     let after = rig.try_it(&driver, "once", "try-5").await;
     question(&driver, &after).await;
-    assert_eq!(driver.report().await.unwrap().not_run.len(), 1);
+    let listed = driver.report().await.unwrap().not_run;
+    let why: Vec<_> = listed.iter().map(|one| one.why).collect();
+    assert_eq!(why, [NotRunWhy::StillGoing, limit], "the two real presses");
 
     // The queue: a trial takes no place in it and never waits its turn.
     let going = rig.press(&driver, "line", "press-1").await;

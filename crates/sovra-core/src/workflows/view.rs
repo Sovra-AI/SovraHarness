@@ -15,11 +15,12 @@ use super::flow::Mark;
 use super::run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, NotDone, Outcome,
     RunState, RunStatus, StandIn, UndoEnd, WaitEnd, WaitId, Walk, WhenExpired, Would, WouldDo,
-    WouldEnd, WouldRecord, WouldStep, cut_to,
+    WouldEnd, WouldRecord, WouldStep, cut_to, said_done_words,
 };
 use super::shown::{in_quotes, on_one_line};
+use super::store::RunSummary;
 use super::summary::{
-    all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
+    REMOVED_STEP, all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
     no_way_back_words, span_words, value_words,
 };
 use crate::Timestamp;
@@ -118,8 +119,9 @@ pub struct StepView {
     /// Why the step did not work, was refused or cannot be told, in a
     /// sentence or two on one line, at most [`MAX_WHY_BYTES`]. There only for
     /// a step that ended so or waits for a person to decide about it, for one
-    /// that is about to be tried again because of it, and for one the run was
-    /// waiting at when it stopped.
+    /// that is about to be tried again because of it, for one the run was
+    /// waiting at when it stopped, and for one that is done because a person
+    /// said so: Sovra did not see it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// What the step would do, when a trial run showed it and did not do it:
@@ -294,7 +296,8 @@ fn goes_on(state: &RunState) -> bool {
     }
 }
 
-/// Why `step` stands where it does, when that is not where it should.
+/// Why `step` stands where it does, when that is not where it should, or when
+/// Sovra has it only from a person.
 fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     match stands {
         StepState::Failed
@@ -305,12 +308,24 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
         | StepState::NeedsYou
         | StepState::Waiting => {}
         StepState::NotReached => return stopped_while_waiting(state, step).map(str::to_owned),
+        StepState::Done => {
+            let (by, from) = state.said_done(step.id())?;
+            let said = said_done_words(by, Some(from), "this was");
+            return Some(cut_to(
+                format!("{said} Sovra did not see it happen itself."),
+                MAX_WHY_BYTES,
+            ));
+        }
         StepState::NotYet
         | StepState::Running
-        | StepState::Done
         | StepState::PutBack
         | StepState::Skipped
         | StepState::WouldDo => return None,
+    }
+    if state.is_trial() && matches!(stands, StepState::SaidNo | StepState::NobodyAnswered) {
+        // A trial ends there, and what it adds up to says why, once
+        // (`trial_result`).
+        return None;
     }
     let id = step.id();
     let said = match step {
@@ -400,10 +415,10 @@ fn not_let_through(state: &RunState, id: &StepId) -> Option<String> {
     }
 }
 
-/// "step 2.1", or the step's own name in quotes when it has no number.
+/// "step 2.1", or what a step that is not there is called.
 fn named(numbers: &BTreeMap<StepId, String>, step: &StepId) -> String {
     numbers.get(step).map_or_else(
-        || in_quotes(step.as_str()),
+        || REMOVED_STEP.to_owned(),
         |number| format!("step {number}"),
     )
 }
@@ -619,11 +634,14 @@ fn given(
         .collect()
 }
 
+/// The one sentence for where a run stands. What a list can say without the
+/// run is taken from there, so the two never say different things.
 fn status_words(state: &RunState, zone: &LocalZone) -> String {
     match state.status() {
-        RunStatus::NotStarted => "Not started yet.".to_owned(),
-        RunStatus::Running => "Running.".to_owned(),
-        RunStatus::WaitingForAnswer { .. } => "Waiting for an answer.".to_owned(),
+        RunStatus::NotStarted
+        | RunStatus::Running
+        | RunStatus::WaitingForAnswer { .. }
+        | RunStatus::Damaged => RunSummary::of(state).words(),
         RunStatus::WaitingForTime { until } => {
             format!("Waiting until {}.", moment_words(until, zone))
         }
@@ -634,10 +652,8 @@ fn status_words(state: &RunState, zone: &LocalZone) -> String {
             cannot_tell: false, ..
         } => "Needs you: a step did not work.".to_owned(),
         RunStatus::Stopping { why } => format!("Stopping. {}", why.words()),
-        RunStatus::Finished { outcome } => outcome.words(),
-        RunStatus::Damaged => "Part of this run's history is missing or was changed. Sovra does \
-                               nothing more with it."
-            .to_owned(),
+        // Whole here, however long. A list keeps the same words, cut.
+        RunStatus::Finished { outcome } => state.ending_words().unwrap_or_else(|| outcome.words()),
     }
 }
 
@@ -1061,6 +1077,97 @@ mod tests {
         );
         assert_eq!(states(&trial)[1], row("2", StepState::Done, 1));
         assert_eq!(send.attempt, 1);
+    }
+
+    /// Regression: the step read "Done" with nothing beside it, and the run
+    /// "Every step that should run has run", as if Sovra had seen it.
+    #[test]
+    fn a_step_a_person_said_was_done_says_who_said_so_and_so_does_the_run() {
+        use crate::workflows::RunSummary;
+        use crate::workflows::definition::{StopStep, Template};
+
+        const NOT_SEEN: &str = "Sovra did not see that happen itself.";
+        let lost_and_said_done = |definition: Definition, from: &[ActedFrom]| {
+            let mut trial = Trial::new(definition);
+            for from in from {
+                trial.run_step();
+                trial.crash();
+                let question = trial.open_wait();
+                trial.write(RunEvent::WaitAnswered {
+                    wait: question.wait,
+                    by: Who::Me,
+                    from: from.clone(),
+                    answer: Answer::Decision {
+                        choice: Choice::CarryOn,
+                    },
+                    content: question.content,
+                });
+            }
+            trial.act();
+            assert_eq!(states(&trial)[0], row("1", StepState::Done, 1));
+            let status = seen(&trial).status;
+            // The list keeps the same sentence.
+            assert_eq!(RunSummary::of(&trial.state()).words(), status);
+            (whys(&trial), status)
+        };
+        let phone = || ActedFrom::phone("Sam's phone");
+        assert_eq!(
+            lost_and_said_done(one_step("mail.move"), &[ActedFrom::ThisComputer]),
+            (
+                vec![Some(
+                    "You said that this was done. Sovra did not see it happen itself.".to_owned()
+                )],
+                format!("It finished. You said that one of its steps was done. {NOT_SEEN}")
+            )
+        );
+        assert_eq!(
+            lost_and_said_done(one_step("mail.move"), &[phone()]),
+            (
+                vec![Some(
+                    "You said from \"Sam's phone\" that this was done. Sovra did not see it \
+                     happen itself."
+                        .to_owned()
+                )],
+                format!(
+                    "It finished. You said from \"Sam's phone\" that one of its steps was done. \
+                     {NOT_SEEN}"
+                )
+            )
+        );
+
+        // Two of them, and where from only when it was the same place.
+        let mut twice = one_step("mail.move");
+        let mut second = twice.steps[0].clone();
+        let Step::Do(step) = &mut second else {
+            panic!("a step that does something");
+        };
+        step.id = StepId::from("second");
+        twice.steps.push(second);
+        assert_eq!(
+            lost_and_said_done(twice.clone(), &[phone(), phone()]).1,
+            format!(
+                "It finished. You said from \"Sam's phone\" that 2 of its steps were done. \
+                 {NOT_SEEN}"
+            )
+        );
+        assert_eq!(
+            lost_and_said_done(twice, &[phone(), ActedFrom::ThisComputer]).1,
+            format!("It finished. You said that 2 of its steps were done. {NOT_SEEN}")
+        );
+
+        // A Stop at the end says its own words after it.
+        let mut stops = one_step("mail.move");
+        stops.steps.push(Step::Stop(StopStep {
+            id: StepId::from("end"),
+            message: Template::plain("All done"),
+        }));
+        assert_eq!(
+            lost_and_said_done(stops, &[ActedFrom::ThisComputer]).1,
+            format!(
+                "It finished. You said that one of its steps was done. {NOT_SEEN} It said: \"All \
+                 done\"."
+            )
+        );
     }
 
     #[test]

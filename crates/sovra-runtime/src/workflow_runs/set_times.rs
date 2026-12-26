@@ -29,7 +29,7 @@ use sovra_core::workflows::{
     WorkflowId, look,
 };
 use sovra_core::{Event, LocalZone, MemoryStore, Timestamp};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 use super::reader::Message;
@@ -210,6 +210,8 @@ pub(super) struct SetTimes {
     unread: Unread,
     /// What the screens were last told.
     told: Option<BTreeMap<WorkflowId, SetTimeRow>>,
+    /// The same, for whoever asks the service without a screen.
+    known: watch::Sender<BTreeMap<WorkflowId, SetTimeRow>>,
 }
 
 impl SetTimes {
@@ -220,6 +222,7 @@ impl SetTimes {
         settings: DriverSettings,
         events: Sender<Event>,
         service: Sender<Message>,
+        known: watch::Sender<BTreeMap<WorkflowId, SetTimeRow>>,
     ) -> Self {
         Self {
             desk,
@@ -231,6 +234,7 @@ impl SetTimes {
             kept: BTreeMap::new(),
             unread: Unread::Everything,
             told: None,
+            known,
         }
     }
 
@@ -519,6 +523,7 @@ impl SetTimes {
             return;
         }
         self.told = Some(rows.clone());
+        self.known.send_replace(rows.clone());
         let event = Event::Workflow(WorkflowEvent::SetTimes { rows });
         let _ = self.events.send(event).await;
     }

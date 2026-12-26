@@ -323,6 +323,8 @@ fn not_yet(view: &WorkflowView) -> &'static str {
     };
     if only(&[StaysOff::NotTried]) {
         "Try it once before you use this version. Press Try it."
+    } else if only(&[StaysOff::NotTried, StaysOff::TryEndedEarly]) {
+        "The last try ended early. Press Try it and go to its end before you use this version."
     } else if only(&[StaysOff::NotTried, StaysOff::TryFailed]) {
         "The last try did not work, so this version cannot be used yet. Fix what it showed and \
          press Try it again."

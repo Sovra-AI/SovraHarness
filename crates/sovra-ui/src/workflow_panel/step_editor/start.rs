@@ -6,7 +6,9 @@ use gpui_kit::component::{button::ButtonVariants as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
 use sovra_core::Timestamp;
-use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
+use sovra_core::workflows::{
+    Edit, Limits, Overlap, StartDay, StartTime, When, clock, time_on_the_clock,
+};
 
 use super::super::step_words::{SpanUnit, join_span, split_span};
 use super::edits::{instant_text, moment};
@@ -214,11 +216,10 @@ impl StepEditor {
         if at.0 <= self.now.0 {
             return Some("That time has already passed.".to_owned());
         }
-        let written = instant_text(&self.zone, at);
-        let clock = written.split_once(' ').map_or("", |(_, clock)| clock);
         Some(format!(
-            "The next time is {} at {clock}.",
-            self.zone.day_words(at)
+            "The next time is {} at {}.",
+            self.zone.day_words(at),
+            time_on_the_clock(at, &self.zone)
         ))
     }
 
@@ -323,7 +324,7 @@ impl StepEditor {
             let clock_help =
                 format!("A time on the clock, such as 9:00 or 14:30. Times are in {zone}.");
             let (hour, minute) = clock_of(Some(cadence));
-            let clock = format!("{hour}:{minute:02}");
+            let clock = clock(hour, minute);
             match cadence {
                 StartTime::Daily { .. } | StartTime::Weekdays { .. } => {
                     start = start.child(self.text_field(

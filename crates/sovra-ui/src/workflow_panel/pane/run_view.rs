@@ -14,7 +14,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::WorkflowView;
 use sovra_core::workflow_runs::{MadeFrom, RunWatch, RunsState};
 use sovra_core::workflows::{
-    FlowScene, Report, RunId, Sentence, StepId, StepView, layout, sentences,
+    FlowScene, Report, RunId, Sentence, StepId, StepView, TryEnd, layout, sentences,
 };
 
 use super::{Tab, WorkflowPane};
@@ -251,8 +251,21 @@ impl WorkflowPane {
     fn trial_end(watched: &RunWatch, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut parts_ = Vec::new();
         if let Some(result) = &watched.trial_result {
-            let (words, sign) = how_a_try_ended(result.worked);
+            let (words, sign) = how_a_try_ended(result.end());
             parts_.push(parts::heading("workflow-run-result", words, cx).into_any_element());
+            // Why it ended early, and what to do to see the rest. It stands
+            // in no other place of the run.
+            parts_.extend(result.ended_early.as_ref().map(|early| {
+                parts::words(
+                    "workflow-run-ended-early",
+                    early.words.clone(),
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+                .into_any_element()
+            }));
             parts_.extend(result.problems.iter().enumerate().map(|(at, problem)| {
                 parts::signed(("workflow-run-problem", at), sign, problem.clone(), cx)
                     .into_any_element()
@@ -370,13 +383,16 @@ impl WorkflowPane {
     }
 }
 
-/// The heading over the end of a try, and the sign its reasons take. A try
-/// that ended in another way than these two gets its own pair here.
-const fn how_a_try_ended(worked: bool) -> (&'static str, Sign) {
-    if worked {
-        ("The try worked", Sign::WorthKnowing)
-    } else {
-        ("The try did not work", Sign::ToFix)
+/// The heading over the end of a try, and the sign the reasons under it take.
+/// Only a try that did not work has something to put right: when nobody
+/// answered, or a person said no or stopped it, the workflow did as it says.
+const fn how_a_try_ended(end: TryEnd) -> (&'static str, Sign) {
+    match end {
+        TryEnd::Worked => ("The try worked", Sign::WorthKnowing),
+        TryEnd::DidNotWork => ("The try did not work", Sign::ToFix),
+        TryEnd::NobodyAnswered | TryEnd::SaidNo | TryEnd::Stopped => {
+            ("The try ended early", Sign::WorthKnowing)
+        }
     }
 }
 

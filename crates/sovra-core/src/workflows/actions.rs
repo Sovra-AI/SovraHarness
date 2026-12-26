@@ -320,7 +320,8 @@ pub trait ActionRunner: Send + Sync {
     ///   the deadline had passed before anything was sent. Or the place it
     ///   went to answered, and its answer means "nothing was done". A change
     ///   made in several parts counts only when every part is known to have
-    ///   been taken back.
+    ///   been taken back. A working file of Sovra's own that could not be
+    ///   cleared away is no part of the change: the reason names it.
     /// - **[`ActionOutcome::CannotTell`]** for everything after the first
     ///   thing was sent or changed that did not end in a clear answer: the
     ///   deadline came while waiting, the connection was lost, the answer
@@ -352,8 +353,23 @@ pub trait ActionRunner: Send + Sync {
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         let _ = call;
         ActionOutcome::CannotTell {
-            reason: "This action has no way to ask whether it already happened.".to_owned(),
+            reason: "Sovra did not hear back, and this action cannot be asked whether it \
+                     happened."
+                .to_owned(),
         }
+    }
+
+    /// Clears away what `call` left of Sovra's own when it was cut off or did
+    /// not work: part of a file under a working name. Never anything a person
+    /// or the step itself put there, so it is not undoing the step.
+    ///
+    /// A driver asks for this when Sovra starts again, before the next try,
+    /// which may have another key and so never meets what this one left, and
+    /// when the run ends. It waits only a short time and does not hear how it
+    /// went. Most actions leave nothing, so this does nothing unless a runner
+    /// says otherwise.
+    async fn clear_away(&self, call: &ActionCall) {
+        let _ = call;
     }
 
     /// Looks at the files the step `covers` would work on, before a person is
@@ -770,7 +786,9 @@ mod tests {
         assert_eq!(
             asked,
             ActionOutcome::CannotTell {
-                reason: "This action has no way to ask whether it already happened.".to_owned()
+                reason: "Sovra did not hear back, and this action cannot be asked whether it \
+                         happened."
+                    .to_owned()
             }
         );
         // Still not known, so the journal keeps what it has and asks.

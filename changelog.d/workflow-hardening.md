@@ -27,7 +27,8 @@
   home folder as a whole: pick a folder inside it, such as Documents. A step
   that already uses such a folder stops there and asks you what to do.
 - **A yes is for the file you were asked about.** When a workflow asks before it
-  copies or moves a file, Sovra now looks at what is in the file as it asks. If
+  copies or moves a file, Sovra now looks at what is in the file as it asks, and
+  says so, with the name of the folder, when there is no such file. If
   the file has changed by the time you answer, it is left alone and Sovra asks
   you what to do. The same holds for a file that would be replaced, so newer work
   is never lost to an older yes.
@@ -45,7 +46,9 @@
 - **What a step gives back has a plain name.** A step that used what an earlier
   one found could read "the made from step 1" or "the count from step 1". It now
   reads "whether the folder from step 1 was new" and "the number of files from
-  step 1", in the steps, the picture, the list you pick from and a try.
+  step 1", in the steps, the picture, the list you pick from and a try. What a
+  question asked you to fill in goes by your own words: `the answer to "Who sent
+  it?" from step 1`, where it read "the detail 1 from step 1".
 - **A stopped run no longer looks as if it were waiting.** A step went on saying
   "Waiting" or "Needs you" after its run was stopped. It now says how it was
   left, and that the run stopped while it waited there. A step still ahead says
@@ -65,3 +68,12 @@
 - **Your own No is no longer called "Refused".** A step you said no to now says
   "Said no", with who said it and from which phone. When nobody answered in time
   it says "Nobody answered". "Refused" is only for what Sovra did not allow.
+- **A try you did not answer is not a try that failed.** A try that ended because
+  nobody answered its question, or because you said no or stopped it, said "The
+  try did not work" and told you to fix something, with the same reason four
+  times. It now says once that it ended early, why, and that you can try it again
+  and answer to see the rest. It still does not make the workflow ready to be
+  turned on. Something that is really wrong is still named.
+- **Why a workflow cannot be opened is read out as it is shown.** A screen reader
+  was given the line breaks and hidden characters of the workflow's file. It now
+  says "[hidden character]", as the page does.

@@ -54,6 +54,12 @@ enum Request {
         request: StartRequest,
         reply: oneshot::Sender<Result<StartOutcome, DriverError>>,
     },
+    /// A start that was refused before it came to the driver.
+    NotStarted {
+        request: StartRequest,
+        why: NotRunWhy,
+        reply: oneshot::Sender<()>,
+    },
     /// One press of **Try it**.
     Trial {
         request: TrialRequest,
@@ -259,6 +265,21 @@ impl WorkflowDriver {
     /// been read back, so those are counted.
     pub async fn start_run(&self, request: StartRequest) -> Result<StartOutcome, DriverError> {
         self.ask(|reply| Request::Start { request, reply }).await?
+    }
+
+    /// Puts a start that was refused before it came to the driver on the
+    /// not-run list, beside those the driver did not start itself.
+    pub async fn did_not_start(
+        &self,
+        request: StartRequest,
+        why: NotRunWhy,
+    ) -> Result<(), DriverError> {
+        self.ask(|reply| Request::NotStarted {
+            request,
+            why,
+            reply,
+        })
+        .await
     }
 
     /// Answers an open question: who answered, where they were, what, and
@@ -637,6 +658,10 @@ struct Supervisor {
     waiting_recovered: Vec<oneshot::Sender<()>>,
     /// Runs whose task could not reach the store, and when to try again.
     faulted: VecDeque<(tokio::time::Instant, RunId)>,
+    /// Among those, runs with an entry the store may have kept although it
+    /// called it a fault: the number of that entry. The run's next task finds
+    /// out, and tells of it.
+    untold: BTreeMap<RunId, u64>,
 }
 
 impl Supervisor {
@@ -665,6 +690,7 @@ impl Supervisor {
             waiting_starts: VecDeque::new(),
             waiting_recovered: Vec::new(),
             faulted: VecDeque::new(),
+            untold: BTreeMap::new(),
         }
     }
 
@@ -706,6 +732,14 @@ impl Supervisor {
     /// True when the driver is to stop.
     async fn handle(&mut self, request: Request) -> bool {
         match request {
+            Request::NotStarted {
+                request,
+                why,
+                reply,
+            } => {
+                self.did_not_run(&request, request.trigger.event(), self.shared.now(), why);
+                let _ = reply.send(());
+            }
             Request::Start { request, reply } => {
                 if self.recovering.is_empty() {
                     let outcome = self.start(request).await;
@@ -860,7 +894,10 @@ impl Supervisor {
             }
         }
         let queued = match may_start(&definition.limits, load, &started_by) {
-            StartDecision::Skip => return Ok(StartOutcome::Skipped),
+            StartDecision::Skip => {
+                self.did_not_run(&request, trigger, now, NotRunWhy::StillGoing);
+                return Ok(StartOutcome::Skipped);
+            }
             StartDecision::NotRun { why } => {
                 return Ok(self.did_not_run(&request, trigger, now, NotRunWhy::Limit(why)));
             }
@@ -1019,8 +1056,12 @@ impl Supervisor {
         Ok(TrialStarted::Started { run })
     }
 
-    /// Puts a start that did not happen on the list a person can read. The
+    /// Puts a press that started no run on the list a person can read. The
     /// oldest is forgotten first, so the list never grows without end.
+    ///
+    /// A set time is not put here: whoever asked for it writes it down with
+    /// the workflow's other set times, and one that comes every few minutes
+    /// would push the presses out.
     fn did_not_run(
         &mut self,
         request: &StartRequest,
@@ -1028,6 +1069,10 @@ impl Supervisor {
         at: Timestamp,
         why: NotRunWhy,
     ) -> StartOutcome {
+        if trigger.is_a_time() {
+            tracing::info!(workflow = %request.workflow, "workflow run did not start at its time");
+            return StartOutcome::NotRun { why };
+        }
         let kept = self.shared.ports.settings.not_run_kept.max(1);
         while self.not_run.len() >= kept {
             self.not_run.pop_front();
@@ -1062,12 +1107,14 @@ impl Supervisor {
         }
         let mail = Arc::new(Mailbox::new(first));
         self.active.insert(run.clone(), Arc::clone(&mail));
+        let untold = self.untold.remove(&run);
         let task = self.tasks.spawn(carry(
             Arc::clone(&self.shared),
             run.clone(),
             seed,
             turn,
             mail,
+            untold,
         ));
         self.task_runs.insert(task.id(), run);
     }
@@ -1219,6 +1266,7 @@ impl Supervisor {
             facts,
             held,
             left: mut waiting,
+            untold,
         } = exit;
         self.active.remove(&run);
         let forgotten = self.forgotten.remove(&run);
@@ -1231,6 +1279,9 @@ impl Supervisor {
             RunEnd::Faulted(error) => !matches!(error, WorkflowError::NotFound(_)),
             RunEnd::Waiting | RunEnd::Ended | RunEnd::SetAside { .. } => false,
         };
+        if let Some(entry) = untold.filter(|_| unread) {
+            self.untold.insert(run.clone(), entry);
+        }
         let recovered = if unread {
             None
         } else {

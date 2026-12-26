@@ -346,10 +346,8 @@ impl Shell {
                 sovra_core::plugins::PluginCommand::InstallOfficial { id: plugin.id() },
                 cx,
             );
-            self.skill_menu.notice = Some(format!(
-                "Adding the {} plugin, then setting it up…",
-                plugin.title
-            ));
+            let words = format!("Adding the {} plugin, then setting it up…", plugin.title);
+            self.say_taken(words, cx);
         }
         self.pending_helper_setup = Some((engine, std::time::Instant::now()));
         self.select_tab(NavTab::Chat, cx);
@@ -500,7 +498,21 @@ impl Shell {
                 self.clear_composer(window, cx);
                 self.install_plugin_shortcut(arguments, cx);
             }
-            SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::NewChat => {
+                let left = self.state.session_id.clone();
+                let free = self.free_for_a_phone(cx);
+                self.start_new_chat(window, cx);
+                // An empty chat is used again, and its box was emptied just now. A phone
+                // has to hear that its words were not sent, so they stay. In any other
+                // chat they stay behind as its draft.
+                if self.state.session_id == left
+                    && !arguments.trim().is_empty()
+                    && crate::remote_control_view::is_remote_input(cx)
+                    && !self.box_is_left_alone()
+                {
+                    self.put_words(arguments, free, window, cx);
+                }
+            }
             SkillAction::ProjectNote
             | SkillAction::ProjectTask
             | SkillAction::ProjectMeeting
@@ -696,11 +708,15 @@ impl Shell {
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
             SkillAction::Workflows => {
-                // The words go to the Workflows page, which shows them back, so
-                // the message box is left empty behind them.
-                let asked = arguments.trim().to_owned();
-                self.clear_composer(window, cx);
-                self.open_workflows(&asked, cx);
+                // With words it is a request to Sovra's helper, who answers
+                // with a plan. Alone it opens the page.
+                let words = arguments.trim().to_owned();
+                if words.is_empty() {
+                    self.clear_composer(window, cx);
+                    self.select_tab(NavTab::Workflows, cx);
+                } else {
+                    self.describe_workflow(&words, window, cx);
+                }
             }
             SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(

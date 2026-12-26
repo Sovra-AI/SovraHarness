@@ -452,14 +452,22 @@ impl WorkflowPane {
     /// **Run**, wherever it is pressed: the button here, the workflow's card
     /// on Skills, and its name sent in chat. `scheduled_too` is set where the
     /// button says **Run now**.
+    ///
+    /// Gives back the name of the press, which its answer has too. `None` when
+    /// a press before it is not answered yet, or when this one could not be
+    /// sent, and that is said here.
     pub(crate) fn run(
         &mut self,
         version: Version,
         scheduled_too: bool,
         by: PersonAt,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<String> {
+        if self.running.press.is_some() {
+            return None;
+        }
         self.press(Start::Run { scheduled_too }, version, by, cx);
+        self.running.press.as_ref().map(|press| press.name.clone())
     }
 
     /// **Try it** or **Run** was pressed. What was typed and not saved is
@@ -801,6 +809,7 @@ impl WorkflowPane {
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Questions { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }

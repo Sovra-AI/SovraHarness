@@ -37,6 +37,9 @@ use crate::time_zone::{LocalTime, LocalZone, civil_from_days, month_name};
 /// The kind of the saved record that holds one workflow's [`Timetable`].
 pub const TIMETABLE_RECORD: &str = "workflow_times";
 
+/// Said of a start that did not happen because everything was stopped.
+pub const EVERYTHING_WAS_STOPPED: &str = "Every workflow was stopped then.";
+
 /// How many starts that did not happen are kept for one workflow. The oldest
 /// go first.
 pub const MAX_NOT_STARTED_KEPT: usize = 50;
@@ -54,9 +57,9 @@ const CLOCK_IS_OFF_BY_MS: i64 = 30_000;
 /// been set yet.
 const NOTHING_IS_OLDER: Timestamp = Timestamp(1_767_225_600_000);
 
-/// How late a start may be and still be said to be at its time. The clock
+/// How late a start may be without a reason being given for it. The clock
 /// settles meanwhile, and many that are due at once start one after another.
-const AT_ITS_TIME_MS: i64 = 5 * 60_000;
+const LATE_BY_ITSELF_MS: i64 = 5 * 60_000;
 
 /// How far back the last of many missed times is looked for. A time that
 /// comes once a week came twice in it.
@@ -379,8 +382,9 @@ pub enum WhyNotStarted {
     NoVersion,
     /// Sovra tried and could not.
     CouldNot,
-    /// Sovra was closed or the computer asleep, and a later time makes up for
-    /// this one. `since` is the first time in a row that was missed.
+    /// Sovra was not there to start it, and a later time makes up for this
+    /// one. It was closed or the computer asleep, or the clock was set forward
+    /// past it. `since` is the first time in a row that was missed.
     Missed {
         since: Timestamp,
     },
@@ -412,11 +416,10 @@ impl NotStarted {
     pub fn why_words(&self, zone: &LocalZone, now: Timestamp) -> String {
         let missed = |since: Timestamp| {
             if since == self.due_at {
-                "Sovra was closed or the computer was asleep.".to_owned()
+                format!("{MOST_LIKELY} then.")
             } else {
                 format!(
-                    "Sovra was closed or the computer was asleep, at this time and at every one \
-                     since {}.",
+                    "{MOST_LIKELY}, at this time and at every one since {}.",
                     day_and_time(since, zone, now)
                 )
             }
@@ -425,13 +428,9 @@ impl NotStarted {
             WhyNotStarted::StillGoing => {
                 "The run before it was still going, so this one was skipped.".to_owned()
             }
-            WhyNotStarted::EverythingStopped => "Every workflow was stopped then.".to_owned(),
-            WhyNotStarted::DailyLimit => {
-                "The workflow had reached its limit on runs for that day.".to_owned()
-            }
-            WhyNotStarted::QueueFull => {
-                "Too many runs of the workflow were already waiting their turn.".to_owned()
-            }
+            WhyNotStarted::EverythingStopped => EVERYTHING_WAS_STOPPED.to_owned(),
+            WhyNotStarted::DailyLimit => NotRunReason::DailyLimit.words_then().to_owned(),
+            WhyNotStarted::QueueFull => NotRunReason::QueueFull.words_then().to_owned(),
             WhyNotStarted::TurnedOff => "The workflow was turned off just before.".to_owned(),
             WhyNotStarted::NoVersion => "Sovra could not find the version of the workflow that \
                                          was turned on. Turn it on again."
@@ -509,25 +508,40 @@ impl NextStart {
     }
 }
 
-/// That a run started by itself, and when. For one that was made up for later
-/// it says when it was due and why it is late, so that nobody wonders why
-/// "every morning at 8" ran in the evening.
+/// Why nothing started at a time. Sovra sees only that the time has passed: a
+/// clock that was set forward, or others that went first, look the same.
+const MOST_LIKELY: &str = "Most likely Sovra was closed or the computer was asleep";
+
+/// That a run started by itself, and when it did. When that is not the minute
+/// it was due, it says so, and for one that is much later also the likely
+/// reason, so that nobody wonders why "every morning at 8" ran in the evening.
 pub fn started_by_itself_words(
     due_at: Timestamp,
     started_at: Timestamp,
     zone: &LocalZone,
 ) -> String {
-    if started_at.0.saturating_sub(due_at.0) <= AT_ITS_TIME_MS {
-        return format!("Started by itself at {}.", time_on_the_clock(due_at, zone));
+    let started = format!(
+        "Started by itself at {}.",
+        time_on_the_clock(started_at, zone)
+    );
+    if minute_of(started_at) == minute_of(due_at) {
+        return started;
     }
-    format!(
-        "Started by itself at {}. It was due {}, when Sovra was closed or the computer was asleep.",
-        time_on_the_clock(started_at, zone),
-        time_or_day(due_at, started_at, zone)
-    )
+    let due = time_or_day(due_at, started_at, zone);
+    if started_at.0.saturating_sub(due_at.0) <= LATE_BY_ITSELF_MS {
+        return format!("{started} It was due {due}.");
+    }
+    format!("{started} It was due {due}. {MOST_LIKELY} then.")
 }
 
-fn time_on_the_clock(at: Timestamp, zone: &LocalZone) -> String {
+/// The minute a moment is in, the same on every clock: zones differ by whole
+/// minutes.
+const fn minute_of(at: Timestamp) -> i64 {
+    at.0.div_euclid(60_000)
+}
+
+/// The time `at` on the clock of `zone`, as every sentence says it: "8:00".
+pub fn time_on_the_clock(at: Timestamp, zone: &LocalZone) -> String {
     let local = zone.local(at);
     clock(local.hour, local.minute)
 }

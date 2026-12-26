@@ -29,12 +29,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 use crate::group::ContentHash;
+use crate::time_zone::LocalZone;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
+use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
-    EffectClass, FilesSeen, FormField, NextStart, NotStarted, OpenWait, Report, RunCursor, RunId,
-    StartedBy, StepView, TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId,
-    people_words, that_fit,
+    EffectClass, FormField, NextStart, NotStarted, OpenWait, Report, RunCursor, RunId, StartedBy,
+    StepView, TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
+    that_fit,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -162,7 +164,7 @@ pub enum WhyNot {
     Changed,
     /// Something is still to be filled in or fixed.
     NotReady,
-    /// It has to be tried first, or its last try did not work.
+    /// It has to be tried first: its last try did not work, or ended early.
     NotTried,
     /// A change Sovra's helper suggests waits for an answer.
     SuggestionWaiting,
@@ -196,7 +198,10 @@ impl From<&StaysOff> for WhyNot {
         match reason {
             StaysOff::Changed => Self::Changed,
             StaysOff::ToFix { .. } | StaysOff::MoreToFix => Self::NotReady,
-            StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => Self::NotTried,
+            StaysOff::NotTried
+            | StaysOff::TryFailed
+            | StaysOff::TryEndedEarly
+            | StaysOff::CannotTry => Self::NotTried,
             StaysOff::SuggestionWaiting => Self::SuggestionWaiting,
         }
     }
@@ -310,6 +315,8 @@ pub struct RunRefusal {
     pub asked: RunAsked,
     pub kind: WhyNot,
     pub workflow: Option<WorkflowId>,
+    /// The run it is about. For a press of **Run**, the one that had begun
+    /// when a stop came, and was stopped at once.
     pub run: Option<RunId>,
     /// The press of **Run** or **Try it** it answers, when it answers one.
     pub press: Option<String>,
@@ -473,7 +480,8 @@ pub enum StartAnswer {
     Queued { run: RunId },
     /// This press already started a run. Nothing new was started.
     AlreadyStarted { run: RunId },
-    /// A run is going and the workflow skips a new one meanwhile.
+    /// A run is going and the workflow skips a new one meanwhile. It is on
+    /// the list of starts that did not happen.
     Skipped,
     /// It did not start, and is on the list of starts that did not happen.
     NotRun {
@@ -598,7 +606,8 @@ impl RunRow {
 
 /// How the runs of one workflow stand, in one small row, so a list of
 /// workflows can say it beside each of them. It is worked out from what is
-/// kept beside each run, and no run's history is read for it.
+/// kept beside each run. Only a newest run in progress that has more to say
+/// of itself is read for it, so that one run has one sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LatestRun {
     pub workflow: WorkflowId,
@@ -621,6 +630,35 @@ pub struct SetTimeRow {
     /// The newest start that did not happen; [`NotStarted::words`] says it.
     /// All that are kept are in [`WorkflowRuns::not_run`].
     pub not_started: Option<NotStarted>,
+}
+
+fn next_start(
+    standing: &RunsStanding,
+    set_times: &BTreeMap<WorkflowId, SetTimeRow>,
+    workflow: &WorkflowId,
+) -> Option<NextStart> {
+    if standing.everything_stopped.is_some() {
+        return None;
+    }
+    set_times.get(workflow).map(|row| row.next)
+}
+
+/// When each of these workflows starts next, in one sentence, for a screen
+/// that has no clock of the person's to say it by. Empty while everything is
+/// stopped, as [`RunsState::next_start`] is.
+pub fn next_starts(
+    standing: &RunsStanding,
+    set_times: &BTreeMap<WorkflowId, SetTimeRow>,
+    zone: &LocalZone,
+    now: Timestamp,
+) -> BTreeMap<WorkflowId, String> {
+    set_times
+        .keys()
+        .filter_map(|workflow| {
+            let next = next_start(standing, set_times, workflow)?;
+            Some((workflow.clone(), next.words(zone, now)))
+        })
+        .collect()
 }
 
 /// A start that did not happen.
@@ -882,6 +920,30 @@ pub struct QuestionRow {
     pub trial: bool,
 }
 
+/// What helps a person decide about a step that went wrong. It stands under
+/// the question on every screen, a phone's included, in these words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advice {
+    /// Nobody knows whether the step was done. The person can look, and then
+    /// knows which answer is right: the one whose button reads `choose`.
+    LookFirst { choose: String },
+    /// The step is known not to have been done, and what it was going to do is
+    /// shown beside the question.
+    SameAgain,
+}
+
+impl Advice {
+    pub fn words(&self) -> String {
+        match self {
+            Self::LookFirst { choose } => format!(
+                "If you can, check whether it was done before you answer. If it was, choose \
+                 \u{201c}{choose}\u{201d}."
+            ),
+            Self::SameAgain => "Trying again does exactly this once more.".to_owned(),
+        }
+    }
+}
+
 impl QuestionRow {
     /// The row for an open question of the workflow called `title`. `trial`
     /// says the run that asks is a try.
@@ -909,6 +971,7 @@ impl QuestionRow {
                 }
             }
         };
+        let went_wrong = matches!(kind, QuestionKind::Decision { .. });
         Self {
             run: open.run.clone(),
             workflow: open.workflow.clone(),
@@ -917,7 +980,12 @@ impl QuestionRow {
             words: asked.words(),
             kind,
             covers: open.wait.covers.as_ref().map(|covered| CoveredRow {
-                words: match open.wait.files.as_ref().and_then(FilesSeen::told) {
+                words: match open
+                    .wait
+                    .files
+                    .as_ref()
+                    .and_then(|files| told_of_its_file(covered, files, went_wrong))
+                {
                     Some(told) => format!("{}. {told}", covered.words(catalogue)),
                     None => covered.words(catalogue),
                 },
@@ -939,6 +1007,22 @@ impl QuestionRow {
     pub fn then_asks(mut self, next: Vec<Who>) -> Self {
         self.asked_next = next;
         self
+    }
+
+    /// What helps to decide about a step that went wrong. `None` for a
+    /// question of the workflow's own, and where there is nothing to say.
+    pub fn advice(&self) -> Option<Advice> {
+        let QuestionKind::Decision { choices } = &self.kind else {
+            return None;
+        };
+        let offered = |wanted| choices.iter().find(|one| one.choice == wanted);
+        match (offered(Choice::CarryOn), offered(Choice::TryAgain)) {
+            (Some(carry_on), Some(_) | None) => Some(Advice::LookFirst {
+                choose: carry_on.label.clone(),
+            }),
+            (None, Some(_)) => self.covers.is_some().then_some(Advice::SameAgain),
+            (None, None) => None,
+        }
     }
 
     /// Who may answer, in a sentence: `You or "Sam" can answer.`
@@ -1065,6 +1149,15 @@ pub enum WorkflowEvent {
     /// time. At most [`MAX_LATEST_SHOWN`].
     SetTimes {
         rows: BTreeMap<WorkflowId, SetTimeRow>,
+    },
+    /// How runs stand that lines in chats are about: the answer to
+    /// [`crate::Command::FollowWorkflowRuns`], and news of them afterwards.
+    /// A run that has ended is not told of again.
+    Followed {
+        /// Those that changed since they were last told.
+        rows: Vec<RunRow>,
+        /// Sovra does not have these runs any more.
+        gone: Vec<RunId>,
     },
     /// The newest page of the listed workflow's runs: the answer to
     /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
@@ -1236,6 +1329,8 @@ impl RunsState {
                     more.saturating_add(questions.len().saturating_sub(MAX_QUESTIONS_SHOWN));
             }
             WorkflowEvent::Standing(standing) => self.standing = standing.clone(),
+            // Lines in chats say it, and nothing else reads it.
+            WorkflowEvent::Followed { .. } => {}
             WorkflowEvent::Stopped { .. }
             | WorkflowEvent::Resumed
             | WorkflowEvent::Answered { .. }
@@ -1249,10 +1344,7 @@ impl RunsState {
     /// set time or is off, and while everything is stopped: no time is the
     /// right one to name until workflows are let run again.
     pub fn next_start(&self, workflow: &WorkflowId) -> Option<NextStart> {
-        if self.standing.everything_stopped.is_some() {
-            return None;
-        }
-        self.set_times.get(workflow).map(|row| row.next)
+        next_start(&self.standing, &self.set_times, workflow)
     }
 
     /// The workflow the watched run was made from: what a screen draws it

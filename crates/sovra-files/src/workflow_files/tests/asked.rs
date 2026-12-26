@@ -8,7 +8,7 @@ use super::*;
 use crate::workflow_files::faults::Point;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
-const EARLIER: &str = "Sovra started this step earlier and cannot tell whether it finished. ";
+const EARLIER: &str = "Sovra started this step earlier and did not hear how it ended. ";
 const UNREADABLE: &str = "Sovra could not read its own record of this step, so it cannot tell \
                           whether the step was already carried out.";
 
@@ -115,13 +115,22 @@ fn a_call_that_started_and_is_then_refused_is_not_called_did_not_happen() {
     cannot_tell(desk.run(&copy));
     // The file it was copying has gone by the time Sovra is opened again.
     fs::remove_file(desk.path("Inbox").join("a.pdf")).unwrap();
+    let half = desk.half_written("Archive");
     let restarted = desk.restarted();
     // A call that had never started would say "did not happen" here. This
     // one had begun to change the folder, so nobody can vouch for it.
     assert_eq!(
         cannot_tell(run(&restarted, &copy)),
-        format!("{EARLIER}There is no file called \"a.pdf\" in \"Inbox\".")
+        format!(
+            "{EARLIER}There is no file called \"a.pdf\" in \"Inbox\". What Sovra had written is \
+             still in \"Archive\", as \"{half}\"."
+        )
     );
+    // It is the only one there is, so it stays.
+    assert_eq!(desk.read("Archive", &half), b"invoice");
+    // That a later call was refused does not say what the first one did.
+    let asked = cannot_tell(restarted.already_happened(&copy));
+    assert!(asked.starts_with(EARLIER), "{asked}");
     let fresh = copy_call(&desk, 2, "a.pdf", "Inbox", "Archive", "a.pdf");
     assert_eq!(
         did_not_happen(run(&restarted, &fresh)),

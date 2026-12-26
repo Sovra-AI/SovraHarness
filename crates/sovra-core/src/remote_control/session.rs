@@ -130,6 +130,28 @@ impl SessionGuard {
         Ok(request)
     }
 
+    pub fn admit_workflow<'a>(
+        &mut self,
+        envelope: &'a RemoteRequest,
+    ) -> Result<(&'a super::Press, &'a super::WorkflowOperation), ErrorCode> {
+        if envelope.version != PROTOCOL_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        let RemoteOperation::Workflow {
+            generation,
+            session,
+            sequence,
+            press,
+            request,
+        } = &envelope.operation
+        else {
+            return Err(ErrorCode::InvalidRequest);
+        };
+        self.take_sequence(*generation, *session, *sequence)?;
+        request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
+        Ok((press, request))
+    }
+
     fn take_sequence(
         &mut self,
         generation: DeviceId,

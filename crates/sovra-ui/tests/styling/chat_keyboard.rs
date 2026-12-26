@@ -9,13 +9,15 @@
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ElementId, Pixels, TestAppContext, Window, px,
-    size,
+    AnyWindowHandle, App, AppContext as _, Bounds, ElementId, Pixels, ScrollDelta, TestAppContext,
+    Window, point, px, size,
 };
 use serde_json::json;
 use sovra_core::chat_history::ChatThread;
 use sovra_core::models::InterfaceScale;
 use sovra_core::work::{StepCall, WorkActivity};
+use sovra_core::workflow_chat::{RunByName, workflow_chat_line};
+use sovra_core::workflows::{RunId, WorkflowId};
 use sovra_core::{AgUiWidget, ChatMessage, Event, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -58,6 +60,20 @@ fn conversation() -> ChatThread {
     thread
 }
 
+/// The line about a run that was started by its name, with the button that leads to it.
+fn started_by_name() -> ChatMessage {
+    let workflow = WorkflowId::from("wf-1");
+    let words = "Started \"Morning summary\". Running.";
+    let mut line = workflow_chat_line(&workflow, "line", words, Timestamp(1));
+    line.widgets = vec![AgUiWidget::WorkflowRun(RunByName {
+        workflow,
+        title: "Morning summary".to_owned(),
+        run: Some(RunId::from("run-1")),
+        over: false,
+    })];
+    line
+}
+
 struct Chat {
     window: AnyWindowHandle,
     _runtime: (
@@ -67,7 +83,15 @@ struct Chat {
 }
 
 impl Chat {
-    fn open(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16)) -> Self {
+    fn open(cx: &mut TestAppContext, size: (f32, f32, u16)) -> Self {
+        Self::open_with(cx, size, conversation())
+    }
+
+    fn open_with(
+        cx: &mut TestAppContext,
+        (width, height, scale): (f32, f32, u16),
+        thread: ChatThread,
+    ) -> Self {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| {
             sovra_ui::init(client, cx);
@@ -82,7 +106,7 @@ impl Chat {
         });
         events
             .send_blocking(Event::ChatHistoryLoaded {
-                threads: vec![conversation()],
+                threads: vec![thread],
             })
             .unwrap();
         cx.executor()
@@ -121,7 +145,7 @@ fn frames(window: &mut Window, cx: &mut App) {
 /// The control of the conversation that has the keyboard, and where it is.
 fn in_the_chat(window: &Window) -> Option<(ElementId, Bounds<Pixels>)> {
     let mut all: Vec<ElementId> = vec!["copy-code".into(), "save-code".into()];
-    for index in 0..TURNS * 2 {
+    for index in 0..=TURNS * 2 {
         for name in [
             "voice-read-message",
             "copy-user-message",
@@ -129,6 +153,7 @@ fn in_the_chat(window: &Window) -> Option<(ElementId, Bounds<Pixels>)> {
             "copy-message",
             "save-message",
             "record-decision",
+            "workflow-line-open",
         ] {
             all.push((name, index).into());
         }
@@ -148,20 +173,26 @@ fn walk(chat: &Chat, cx: &mut TestAppContext, key: &str) -> (Vec<ElementId>, Vec
     let (mut seen, mut hidden) = (Vec::new(), Vec::new());
     for _ in 0..80 {
         chat.with(cx, |window, cx| window.press(key, cx));
-        let Some((id, place, area, over)) = chat.with(cx, |window, _| {
-            let (id, place) = in_the_chat(window)?;
-            let over = window.try_find(JUMP).map(|one| one.bounds());
-            Some((id, place, window.find(CHAT).bounds(), over))
-        }) else {
+        let Some((id, out_of_sight)) = chat.with(cx, |window, _| has_the_keyboard(window)) else {
             break;
         };
-        let inside = place.top() >= area.top() - px(1.) && place.bottom() <= area.bottom() + px(1.);
-        if !inside || over.is_some_and(|over| place.intersects(&over)) {
-            hidden.push(format!("{id:?} at {place:?} in {area:?} under {over:?}"));
-        }
+        hidden.extend(out_of_sight);
         seen.push(id);
     }
     (seen, hidden)
+}
+
+/// What has the keyboard in the conversation, and where it is when that is not in sight.
+fn has_the_keyboard(window: &Window) -> Option<(ElementId, Option<String>)> {
+    let (id, place) = in_the_chat(window)?;
+    let (area, over) = (
+        window.find(CHAT).bounds(),
+        window.try_find(JUMP).map(|one| one.bounds()),
+    );
+    let inside = place.top() >= area.top() - px(1.) && place.bottom() <= area.bottom() + px(1.);
+    let hidden = !inside || over.is_some_and(|over| place.intersects(&over));
+    let place = hidden.then(|| format!("{id:?} at {place:?} in {area:?} under {over:?}"));
+    Some((id, place))
 }
 
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 200), (640., 420., 100), (1280., 820., 100)];
@@ -189,6 +220,36 @@ fn the_tab_key_in_a_conversation_goes_nowhere_out_of_sight(cx: &mut TestAppConte
         let (down, hidden) = walk(&chat, cx, "tab");
         assert!(down.len() > 3, "{size:?}: down through {down:?}");
         assert!(hidden.is_empty(), "{size:?}: down, {hidden:#?}");
+        chat.with(cx, |window, _| window.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn the_way_to_a_run_that_was_started_by_name_is_in_sight(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let mut thread = conversation();
+        thread.messages.push(started_by_name());
+        let chat = Chat::open_with(cx, size, thread);
+        // Read a little further up, so that the line is half out of sight.
+        chat.with(cx, |window, cx| {
+            let up = ScrollDelta::Pixels(point(px(0.), px(40.)));
+            window.scroll(CHAT, up, cx);
+        });
+        chat.with(cx, |window, cx| {
+            assert!(window.try_find(JUMP).is_some(), "{size:?}: not at the end");
+            window.click("sovra-composer-container", cx);
+        });
+        let mut found = None;
+        for _ in 0..12 {
+            chat.with(cx, |window, cx| window.press("shift-tab", cx));
+            found = chat.with(cx, |window, _| has_the_keyboard(window));
+            if found.is_some() {
+                break;
+            }
+        }
+        let (id, hidden) = found.expect("the keyboard gets to the conversation");
+        assert_eq!(id, ("workflow-line-open", TURNS * 2).into(), "{size:?}");
+        assert_eq!(hidden, None, "{size:?}");
         chat.with(cx, |window, _| window.remove_window());
     }
 }

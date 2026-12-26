@@ -1982,7 +1982,8 @@ pub fn snapshot_event(book: &ScheduleBook, zone: &LocalZone) -> ScheduleEvent {
     }
 }
 
-pub(crate) fn clock(hour: u8, minute: u8) -> String {
+/// A time on the clock, as every sentence says it: "8:00".
+pub fn clock(hour: u8, minute: u8) -> String {
     format!("{hour}:{minute:02}")
 }
 

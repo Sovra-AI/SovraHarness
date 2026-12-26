@@ -24,6 +24,7 @@ use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
+use crate::remote_control_view::PhoneHears;
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
 
@@ -164,6 +165,10 @@ pub struct Shell {
     pub(crate) pending_composer_text: Option<String>,
     /// What a press on a phone put into each chat's message box. Nobody typed it.
     pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// What the message waits for that was sent last, when it waits.
+    message_waits: Option<sovra_core::MessageWaits>,
+    /// What was said of the last request that was taken ([`Self::say_taken`]).
+    taken: Option<String>,
     /// The chat whose unsent message stays in the box while a button's action runs.
     pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
@@ -1310,6 +1315,12 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        // After the fold above, which kept the plan's card in
+                        // its chat true: that chat is saved with it.
+                        if let sovra_core::Event::WorkflowPlan(event) = &event {
+                            threads_to_persist.insert(event.session_id.clone());
+                            shell.workflow_plan_event(event, cx);
+                        }
                         // After the fold above: the page and the pane read the
                         // desk's state with this event already in it.
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
@@ -1386,6 +1397,16 @@ impl Shell {
                             let groups = shell.models.read(cx).groups.groups_to_share_with();
                             shell.chat.share.set_groups(groups);
                         }
+                    }
+                    // A line about a workflow is kept in the chat its name was sent
+                    // in, and news of its run is asked for once.
+                    threads_to_persist.extend(shell.state.take_chats_with_workflow_news());
+                    let runs = shell.state.take_runs_to_follow();
+                    if !runs.is_empty() {
+                        let _ = cx
+                            .global::<RuntimeClient>()
+                            .0
+                            .send(Command::FollowWorkflowRuns { runs });
                     }
                     let persisted = !threads_to_persist.is_empty();
                     for session in threads_to_persist {
@@ -1690,6 +1711,8 @@ impl Shell {
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
+            message_waits: None,
+            taken: None,
             draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
@@ -2543,6 +2566,7 @@ impl Shell {
         // The next person to sign in does not read what this one asked for,
         // or find this one's workflow open beside their chat.
         self.workflows.forget();
+        self.chat.plan_edits.clear();
         self.close_workflow(cx);
         self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
         self.workflow_questions
@@ -2770,11 +2794,13 @@ impl Shell {
             return;
         }
         // Building or changing code happens beside the files, so Code takes it.
+        // Words about a workflow, or about the plan for one, stay in its chat.
         let coding_enabled = self
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
         if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.talks_about_a_workflow()
             && !self.state.is_local_project_request(&text)
             && !self.state.is_project_document_request(&text)
         {
@@ -3101,7 +3127,7 @@ impl Shell {
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (String, Option<String>) {
+    ) -> (String, Option<PhoneHears>) {
         // Whatever Sovra leaves of the message in the box is the phone's, unless the
         // very same words were typed here before.
         let free = self.nobody_typed_the_draft(cx);
@@ -3111,14 +3137,46 @@ impl Shell {
         self.skill_menu.dismissed = true;
         self.skill_menu.notice = None;
         let asked_in = self.state.session_id.clone();
-        let said = self.state.messages.len() + self.state.queued_prompts.len();
+        let held = self.state.messages.len() + self.state.queued_prompts.len();
+        self.message_waits = None;
+        self.taken = None;
         self.submit_composer(window, cx);
-        let notice = self
-            .skill_menu
-            .notice
-            .clone()
-            .or_else(|| self.left_unsent(&asked_in, said, cx));
-        (self.state.session_id.clone(), notice)
+        let waits = self.message_waits.take();
+        let said: Vec<String> = (self.taken.take().into_iter())
+            .chain(waits.map(|waits| waits.words().to_owned()))
+            .collect();
+        let hears = if said.is_empty() {
+            let notice = self.skill_menu.notice.clone();
+            notice
+                .or_else(|| self.left_unsent(&asked_in, held, cx))
+                .map(PhoneHears::NotTaken)
+        } else {
+            // It was taken, so it is never said that it was not.
+            Some(PhoneHears::Told(said.join(" ")))
+        };
+        (self.state.session_id.clone(), hears)
+    }
+
+    /// Says beside the message box what Sovra does about a request it has taken. A phone
+    /// that sent it hears the same, and not that it has to send it again. Why something
+    /// did not happen is put into `skill_menu.notice` alone.
+    pub(crate) fn say_taken(&mut self, words: impl Into<String>, cx: &mut Context<Self>) {
+        let words = words.into();
+        self.skill_menu.notice = Some(words.clone());
+        self.taken = Some(words.clone());
+        // A phone's words were put into the box a moment ago. The window hears of that
+        // only after this, and clears what stood there about older words. So it is said
+        // once more: a phone app that does not know `told` shows what stands here.
+        let (shell, chat) = (cx.weak_entity(), self.state.session_id.clone());
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.state.session_id == chat && shell.skill_menu.notice.is_none() {
+                    shell.skill_menu.notice = Some(words);
+                    cx.notify();
+                }
+            });
+        });
+        cx.notify();
     }
 
     /// What a phone is told when words of its message still wait here and nothing
@@ -3153,7 +3211,7 @@ impl Shell {
                 crate::phone_words::quoted(words)
             ),
             None => format!(
-                "Nothing was sent. “{}” is still in the message box on your computer.",
+                "Nothing was sent. “{}” is still in the message box on your computer. Finish it and send it there.",
                 crate::phone_words::quoted(left)
             ),
         })
@@ -3279,8 +3337,11 @@ impl Shell {
         if !prompt.trim().is_empty() {
             self.chat.follow_latest();
         }
+        self.message_waits = None;
         if let Some(dispatched) = self.state.submit_prompt(prompt) {
             self.dispatch_runtime_prompt(&dispatched, cx);
+        } else if !prompt.trim().is_empty() {
+            self.message_waits = self.state.last_message_waits();
         }
         self.persist_active_thread(cx);
         self.refresh(cx);
@@ -3876,7 +3937,11 @@ impl Shell {
         let reply = thread
             .messages
             .iter()
-            .find(|m| m.role == sovra_core::MessageRole::Assistant && !m.text.trim().is_empty())
+            .find(|m| {
+                m.role == sovra_core::MessageRole::Assistant
+                    && !sovra_core::workflow_chat::is_workflow_line(m)
+                    && !m.text.trim().is_empty()
+            })
             .map_or_else(String::new, |m| m.text.clone());
         let _ = cx
             .global::<RuntimeClient>()
@@ -4303,6 +4368,7 @@ impl Render for Shell {
         self.side.fit(design::WidthClass::of_window(window));
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
+        self.chat.follow_plan_keyboard(window, cx);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         self.before_message_box = self.composer_area.is_focused(window);

@@ -179,7 +179,10 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         | AgUiWidget::Pool(_)
         | AgUiWidget::CodeOffer(_)
         // Sent as text with the message instead (`data::text_for_phone`).
-        | AgUiWidget::ScreenQuestions(_) => return None,
+        | AgUiWidget::ScreenQuestions(_)
+        | AgUiWidget::WorkflowPlan(_)
+        // The message's own words say all of it.
+        | AgUiWidget::WorkflowRun(_) => return None,
     };
     Some(json!({ "title": label(title), "status": label(status), "rows": rows }))
 }

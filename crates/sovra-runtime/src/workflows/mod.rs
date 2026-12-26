@@ -36,8 +36,8 @@ use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash,
-    MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+    EVERYTHING_WAS_STOPPED, MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE,
+    TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 use tokio::sync::Notify;
@@ -341,9 +341,10 @@ pub enum StartOutcome {
     Queued { run: RunId },
     /// This event already started a run. Nothing new was started.
     AlreadyStarted { run: RunId },
-    /// The workflow skips a run while one is going. Nothing was started.
+    /// The workflow skips a run while one is going. Nothing was started, and
+    /// a press is on the not-run list.
     Skipped,
-    /// It did not start and is on the not-run list.
+    /// It did not start. A press is on the not-run list.
     NotRun { why: NotRunWhy },
 }
 
@@ -382,18 +383,38 @@ pub enum NotRunWhy {
     Limit(NotRunReason),
     /// Everything is stopped until a person lets workflows run again.
     EverythingStopped,
+    /// The run before it had not ended, and the workflow skips one then.
+    StillGoing,
+    /// The workflow was turned off since the person looked.
+    TurnedOff,
+    /// The workflow was stopped after the press and before a run came of it.
+    StoppedFirst,
 }
 
 impl NotRunWhy {
+    /// As it is said at that moment, to whoever pressed.
     pub fn words(self) -> &'static str {
         match self {
             Self::Limit(limit) => limit.words(),
             Self::EverythingStopped => "Every workflow is stopped until you let them run again.",
+            Self::StillGoing | Self::TurnedOff | Self::StoppedFirst => self.words_then(),
+        }
+    }
+
+    /// As the list of starts that did not happen says it: what was so then.
+    /// Where a set time can have the same reason, it has the same words.
+    pub const fn words_then(self) -> &'static str {
+        match self {
+            Self::Limit(limit) => limit.words_then(),
+            Self::EverythingStopped => EVERYTHING_WAS_STOPPED,
+            Self::StillGoing => "The run before it was still going, so this one was skipped.",
+            Self::TurnedOff => "The workflow was off then.",
+            Self::StoppedFirst => "It was stopped before it began.",
         }
     }
 }
 
-/// A start that did not happen. Kept so a person can see it and run it by
+/// A press that started no run. Kept so a person can see it and run it by
 /// hand; it claimed nothing, so the same event may still start a run later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotRun {
@@ -529,8 +550,8 @@ impl RunSnapshot {
         }
         // With no version of the workflow to set the run against, how it
         // ended is still in its journal.
-        match self.state.outcome() {
-            Some(outcome) => outcome.words(),
+        match self.state.ending_words() {
+            Some(words) => words,
             // About to be ended for that.
             None if self.trial => TRIAL_COPY_GONE.to_owned(),
             None => run::NO_DEFINITION.to_owned(),

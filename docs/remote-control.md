@@ -303,13 +303,14 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
-| Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
+| Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, told? or notice?}`, [never both](#what-became-of-a-message), after submitting through the real Chat composer in one round-trip |
+| Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}`, [by the same rule](#what-became-of-a-message), after submitting through the active Code session in one round-trip |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs`, `output` or one of the [workflow reads](#asking) | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
+| Workflow | Generation, session, sequence, the name of one press and one act | What came of it, or why it was refused (see [Workflows by message](#workflows-by-message)) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
-`control`, `data`, `agent` or `workspace`. Control embeds the validated native `request`, whose `action` is
+`control`, `data`, `agent`, `workflow` or `workspace`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key`, `scroll`, `attach_photo`, `send_chat` or `send_code`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -366,7 +367,7 @@ up to 3 minutes in total, including the phone's acknowledgment. This gives a
 100 KiB window snapshot about 25 seconds to cross a slow relay. Error replies get
 5 seconds. The phone may give up earlier if it stops receiving data.
 
-After 4096 requests on the shared sequence (control, record reads, agent actions and workspace),
+After 4096 requests on the shared sequence (control, record reads, agent actions, workflow acts and workspace),
 require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime
@@ -462,10 +463,52 @@ letter is taken out again. Words that stood in the box before the press stay a
 draft too, and so does what a button pressed on the computer puts there.
 Files waiting beside the words are refused as before.
 For either send action, `delivered: true` means the desktop handled the
-request, not that the words went to a helper. Check `notice`: when words of a
-`send_chat` message still wait on the computer, it says so, or says why.
-Keep the person's text then, and show the notice. Inspect the conversation for
-the result before retrying.
+request, not that the words went to a helper.
+
+<a id="what-became-of-a-message"></a>
+
+**What became of a message.** The answer to `send_chat` says it with one of two fields,
+or with neither. They never come together. Show the words as they are.
+
+| What became of it | Field | What the app does | Example |
+| --- | --- | --- | --- |
+| It went out, or a shortcut such as `/settings` opened its page | Neither | Nothing | |
+| It was taken, and there is something to say about it: it waits, or Sovra has begun something for it | `told` | Shows `told`. The words stay out of the box | `chat-message-waits-for-the-reply.json`, `chat-message-waits-for-an-ai.json` |
+| Nothing was sent, or nothing was started. The computer may hold the words in its own box, in Chat or on Code | `notice` | Shows `notice` and puts the words back into its box | `chat-message-not-sent.json` |
+
+- `told` says one of these, or two of them joined:
+  - "Your message is waiting, because Sovra is still answering in this chat. It is sent by
+    itself after that. There is nothing you have to do."
+  - "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra
+    on your computer, and your message is sent by itself." It stands in the chat already.
+  - "Started a new chat for this, because a workflow is planned in a chat without files."
+  - "Looking through what has already happened." for `/find-patterns` and its like.
+  - "Adding the Claude plugin, then setting it up…" for `/coding-helper claude`, and the
+    same for another helper that is added as a plugin.
+- `notice` begins "Nothing was sent", or says why Sovra could not carry it out. No part of
+  the message has gone out then, so the app puts back all of it. At most a shortcut was
+  carried out without the words after it: `/knowledge garden` opens Knowledge, and
+  `garden` was not sent.
+- "Nothing was sent yet. “/review” is in the message box on Code. Open Code and send it
+  there." is a `notice` too, although the computer holds the words. An app that got none
+  would take the message for sent, and the person would wait for an answer that never
+  comes. What a phone left in the computer's message box gives way to what it sends next.
+- **A message that was taken is not sent again**, by the app or by the person: it would be
+  answered twice. While it waits for the reply it is not in `messages`. A person who
+  presses **Stop** on the computer gets it back into the message box there.
+- **What was taken never goes into `notice`.** Every app puts the words back for a
+  `notice`, also the ones that are older than `told`, and the person would send them twice.
+  An app that does not know `told` passes over it, so nobody is told there that a message
+  waits. That is accepted, and no reason to put it into `notice` again.
+- Go by the field, and by the words only to show them.
+- When no answer to `send_chat` came at all, look at the chat before sending again.
+
+The examples are in
+[`crates/sovra-ui/tests/fixtures/phone/`](../crates/sovra-ui/tests/fixtures/phone/),
+written by the window's own `send_chat`. The answer to `send_code` has a `notice` by the
+same rule, and today no `told`. An app reads both fields in both answers. Without a
+`notice` a request to Code can still wait for an answer on the computer, such as the key of
+its AI or which goal is meant. So inspect the conversation for the result before retrying.
 
 Ordinary input results contain `input_delivered: true` and a human-readable `next` hint.
 Delivery is not proof a chat finished or a save succeeded. Scroll `lines` is signed:
@@ -774,14 +817,988 @@ the choice, and the picker is `expanded`. Pressing a choice sets it and closes t
 list; Escape closes it unchanged. Its search box (`Search...`) is reported too, for a
 list too long to show at once.
 
+## Workflows by message
+
+A phone reads workflows, their runs and their open questions from the computer's
+own records, and acts on them, without going through the window. This section is
+the whole contract. A phone app is built from it and from
+[the fixtures](#workflow-fixtures).
+
+**Ask which computer this is first.** A computer that answers these messages lists
+`workflows` in `features`. With one that does not, a phone uses the
+[Workflows page as it is on screen](#workflows-on-a-phone).
+
+**It works while Sovra's window is closed**, as long as Sovra is still running.
+**Building a workflow by chat is the one exception and needs the window**: sending a
+task or a change to a plan, and `approve_plan`.
+
+A phone can read and do what is written here and nothing else. It cannot create,
+rename, edit, undo or delete a workflow, bring back a version, or answer a change
+that Sovra's helper suggests. Those are done on the computer.
+
+### Whether the computer has it
+
+`ready`, the answer to Hello, has an optional `features`: a list of short names. A
+computer that answers this section lists `workflows`.
+
+| `features` in `ready` | The phone |
+| --- | --- |
+| Holds `workflows` | Shows Workflows |
+| Has no `workflows`, or `features` is missing | Shows "Update Sovra on your computer to use Workflows." and sends nothing from this section |
+
+Look there first. An older computer cannot read these requests: it answers
+`invalid_request` and ends the connection. `PROTOCOL_VERSION` stays 1. Ignore a name
+in `features` you do not know.
+
+**An older phone goes on working with a newer computer.** The new fields it can meet
+are `features` in `ready`, `workflow_plans` on a message and `question` on a
+notification, and it passes over all three. A workflow's question is never put in
+the `approvals` of a chat: a phone that meets a choice there it does not know cannot
+read the page at all.
+
+### Whose words
+
+Text comes in two shapes. Never draw one as the other.
+
+| In the message | Whose words | How to show it |
+| --- | --- | --- |
+| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. Every word that is not Sovra's own stands in it between double quotes, and nothing inside can end the quotes: the workflow's own words, the name of a person and the name of a phone | As Sovra's own text |
+| An object, `{"quoted": "File my invoices"}` | Somebody else's: whoever wrote the workflow, an AI model, a file, a person | Set apart from Sovra's words, in a line or a block of its own. Never inside a sentence of the phone's, and never as the only words on a button that acts |
+
+- Both are one line of plain text. Where a line ended there is a mark, and where a
+  character does not show the text says so. Never draw either as Markdown, and never
+  make a link of any part.
+- `{"quoted": "…", "cut": true}` was too long and ends in `…`. `cut` is left out
+  otherwise.
+- Let long text wrap or scroll. Do not shorten it.
+
+### Asking
+
+These are values of `query.kind` in a [`data`](#record-reads-data) request, with the
+same session, sequence and time limit. They change nothing, so a phone may ask again
+at any time.
+
+| `kind` | Fields | Gives |
+| --- | --- | --- |
+| `workflows` | `view` | Every workflow as a row, and how things stand overall |
+| `workflow` | `id`, `view` | One workflow: what starts it, its steps, what it can do, and what may be pressed |
+| `workflow_runs` | `id`, `after`, `limit` (1 to 50, 20 when left out), `view` | One page of its runs and tries, the newest first |
+| `workflow_run` | `run`, `view` | One run or try, step by step |
+| `workflow_questions` | `view` | The open questions of every workflow |
+| `workflow_question` | `question`, `view` | One open question, whole |
+
+`id`, `run` and `question` are needed where they are listed. `view`, `after` and
+`limit` can be left out.
+
+- **Names of things are opaque.** `id`, `run`, `question`, `step`, `stop`, `plan`,
+  `after` and `next` are text of at most 256 bytes. Send back what you were given.
+  Never build one or take one apart.
+- **`view` saves sending the same thing twice.** Every answer has a `view`. Send it as
+  `view` in the next request for the same thing. When nothing changed the whole
+  answer is `{"unchanged": true, "view": "<the same>"}`; keep what you have.
+- **Something that is gone is not an error.** `workflow`, `runs`, `run` or `question`
+  is then null, and `gone` says why in a sentence.
+- **`busy`** means Sovra is still starting up or is busy reading. Ask again shortly.
+  `workflows` and `workflow` are answered while Sovra starts, with `runs.state` or the
+  buttons' reasons saying so; the others are `busy` until it has.
+- **`storage_unavailable`** means it could not be read, or that this computer cannot run
+  workflows. Show the message. For a read, `outcome_unknown` means that it took too long.
+- **How often to ask:** every 2 seconds while something in progress is open on
+  screen, every 15 seconds for anything else on screen, and never in the background.
+- Times are milliseconds since 1970 in fields that end in `_ms`.
+- Every field shown below is always there unless the text says it can be left out.
+
+**A later Sovra may send more.** Ignore a field you do not know. Where a field has a
+list of values, the text says what to do with another one. A row that cannot be read
+is left out and counted, "1 more on your computer". It never costs the rest of the
+page.
+
+#### `workflows`
+
+```json
+{
+  "view": "5f1c0a9b7e3d2146",
+  "workflows": [
+    {
+      "id": "art-1765350000000-4",
+      "name": {"quoted": "File my invoices"},
+      "on": true,
+      "next": null,
+      "changes_not_in_use": false,
+      "suggestions": 0,
+      "questions": 1,
+      "running": 1,
+      "last_run": {
+        "run": "run-7c21",
+        "words": "Waiting for an answer.",
+        "started_at_ms": 1765350000000,
+        "ended_at_ms": null,
+        "in_progress": true,
+        "simulated": false
+      },
+      "problem": null,
+      "changed_at_ms": 1765340000000
+    }
+  ],
+  "overall": {"running": 1, "questions": 1, "stopped": null},
+  "runs": {"state": "ready", "words": null}
+}
+```
+
+Workflows with an open question come first, then the one changed last. All of them
+are in the one answer. Sovra keeps at most 500. When there are none, say "You have no
+workflows yet. Make one on your computer, or describe a task in a chat."
+
+| Field | Meaning, and what to show |
+| --- | --- |
+| `name` | Two workflows with one name are told apart by a number after it |
+| `on` | "On" or "Off", as a word |
+| `next` | What is left to do before it is in use as it is, `{"kind": "try", "words": "Ready to try"}`. Null when it is on and unchanged, or when all that is left is to answer a waiting suggestion, and then `suggestions` is above 0. `kind` is `finish` ("Not ready yet"), `try` ("Ready to try") or `turn_on` ("Ready to turn on"). Show `words`, for another kind too |
+| `changes_not_in_use` | On, and changed since. "Changes not in use yet" |
+| `suggestions` | 0, or 1 when any change Sovra's helper suggests waits for an answer: "A change is waiting for you on your computer". The answer about one workflow has their number |
+| `questions` | Open questions, those of tries included. Above 0: "Needs you" |
+| `running` | Runs and tries that have started and not ended. Above 0: "Running" |
+| `next_start` | Only there when it is on, starts by itself and there is something to say: [when it starts next](#workflow-next-start). Show it as it is |
+| `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
+| `problem` | Why it cannot be opened, or null. When there is one, show it, and offer only `turn_off` |
+| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."}`. Keep `stop` for `let_run_again` |
+| `runs.state` | `ready`. `starting` while Sovra reads back what it was doing. `unavailable` when this computer cannot run workflows. In the last two, `words` says so, `last_run` is null and the counts are 0. Treat another value as `unavailable` |
+
+<a id="workflow-next-start"></a>
+
+**When it starts next.** `next_start` is one sentence in Sovra's words, on a row of the
+list and on the `workflow` itself:
+
+| When | `next_start` |
+| --- | --- |
+| Its time is to come | "Next: Monday 28 December at 8:00." |
+| Its time has come, or was missed and is made up for | "Due at 8:00. Starts in a moment." |
+| It has no time left | Why, and what the person has to do: "Its last time has passed. To have it start again, choose another time." |
+
+The field is **not there** when the workflow is off, when it starts only by hand, while
+Sovra starts up and while every workflow is stopped. A time is the time on the
+computer's clock, so never work it out on the phone.
+
+#### `workflow`
+
+```json
+{
+  "view": "…",
+  "workflow": {
+    "id": "art-1765350000000-4",
+    "name": {"quoted": "File my invoices"},
+    "description": {"quoted": "Files each invoice once it is paid"},
+    "hash": "<64 hexadecimal digits>",
+    "changed_at_ms": 1765340000000,
+    "on": true,
+    "in_use": {
+      "hash": "<64 hexadecimal digits>",
+      "words": "You turned it on, from \"Sam's phone\".",
+      "at_ms": 1765341000000,
+      "lines": null,
+      "not_read": null
+    },
+    "changes_not_in_use": false,
+    "helper_built": false,
+    "suggestions": 0,
+    "when": {"text": "When: I press Run.", "at_a_time": false, "cut": false},
+    "steps": [
+      {
+        "step": "s2",
+        "number": "2",
+        "depth": 0,
+        "under": null,
+        "text": "If [the text from step 1] contains \"paid\":",
+        "cut": false,
+        "marks": [],
+        "notes": []
+      },
+      {
+        "step": "s3",
+        "number": "2.1",
+        "depth": 1,
+        "under": {"step": "s2", "part": "then", "words": "Then"},
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "cut": false,
+        "marks": [],
+        "notes": []
+      }
+    ],
+    "notes": [
+      {
+        "kind": "worth_knowing",
+        "text": "The waits in this workflow can add up to 1 hour and 5 minutes, longer than the 1 hour one run may take. A run that waits that long is stopped by its time limit. Give the workflow more time, or its waits less."
+      }
+    ],
+    "more_notes": 0,
+    "can_do": {
+      "reads": ["Files in a folder you choose: \"/home/sam/Invoices\""],
+      "changes": [
+        "Files in a folder you choose: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
+        "Files in a folder you choose: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet"
+      ],
+      "sends": [],
+      "asks": []
+    },
+    "can_now_do_more": [],
+    "tried": {
+      "worked": true, "kind": "worked", "words": null, "problem": null,
+      "at_ms": 1765340900000
+    },
+    "try": {"can": true, "reason": null, "to_fix": []},
+    "run": {"can": true, "reason": null, "to_fix": [], "ask": null},
+    "turn_on": {
+      "can": false,
+      "reasons": [{"kind": "already_on", "text": "It is on already."}],
+      "ask": null
+    },
+    "questions": ["run-7c21:s2/ask/1"]
+  },
+  "gone": null
+}
+```
+
+| Field | Meaning, and what to show |
+| --- | --- |
+| `description` | Null when it has none |
+| `hash` | The workflow exactly as it is in this answer. It is what `seen` is filled with |
+| `in_use` | The version last turned on, or null when it never was. It stays after turning off |
+| `in_use.lines` | How that version reads, when it is another one than the answer shows, whether the workflow is on or off. Head it "What runs now" while it is on, and "The version last turned on" while it is off. Each line is `{"number": "2.1", "depth": 1, "text": "…", "cut": false}`, in reading order: first what starts it, then its steps. `number` is null for a line that is no step, such as "Otherwise:". Null when what is shown is that version |
+| `in_use.not_read` | Null, or why that version cannot be read. It stands in place of `lines`, under the same heading, and is there while the workflow is off too. Show it. Sovra does not run that version, and `can_now_do_more` is empty because nobody knows |
+| `when` | What starts it. Show it above the steps. `at_a_time` is true when it starts by itself |
+| `next_start` | Only there when it is on, starts by itself and there is something to say: [when it starts next](#workflow-next-start). Show it under the name |
+| `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth`. Sovra makes no workflow with more. A file that has more shows the first 200, and `notes` says how many it has |
+| `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
+| `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
+| `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
+| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole. All of them together are at most 50, so that every kind of thing is said before one is said again |
+| `more_notes` | How many more there are. Above 0, write "4 more on your computer" under the steps |
+| `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut, because it is what the person allows. A step adds at most two lines to one list |
+| `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows. It is never cut either. It is a few lines for each step at most |
+| `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
+| `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `kind` and `words` are those of its [`try_result`](#workflow-try-result). `problem` is the first thing that went wrong, and null when there is nothing to fix |
+| `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
+| `turn_on.reasons` | Everything that stops it. `kind` is one of [the kinds of refusal](#workflow-refusals). For another value show `text` alone. **Turn on** is also unavailable, with its reason, when there is nothing to turn on (`already_on`) and while a change the helper suggests waits for an answer (`suggestion_waiting`). Neither is a fault |
+| `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending. Send `confirmed: true` only after their yes. Beside the one for `turn_on` show all of `can_do` and `can_now_do_more` |
+| `questions` | Its open questions, by name |
+
+**Which version this is.** `hash`, `when`, `steps`, `notes`, `can_do`, `tried` and the
+three buttons are about the workflow as it is on the computer now, with every change
+made since it was turned on. While it is on and `changes_not_in_use` is true, another
+version is what runs. Say "Changes not in use yet", and show `in_use.lines` under "What
+runs now".
+
+`run` starts the version **in use**. When `changes_not_in_use` is true, what is on
+screen is not that version, so `run.can` is false and `reason` says to turn it on as
+it is first. While everything is stopped neither `try` nor `run` can be pressed, and
+`overall.stopped` in the list has the stop to end.
+
+#### `workflow_runs`
+
+```json
+{
+  "view": "…",
+  "id": "art-1765350000000-4",
+  "name": {"quoted": "File my invoices"},
+  "runs": [
+    {
+      "run": "run-7c21",
+      "words": "It finished. Every step that should run has run.",
+      "started": "You started it, from \"Sam's phone\".",
+      "started_at_ms": 1765350000000,
+      "ended_at_ms": 1765350004000,
+      "in_progress": false,
+      "waiting_its_turn": false,
+      "questions": 0,
+      "simulated": false
+    }
+  ],
+  "next": "<opaque>",
+  "older": 240,
+  "not_started": [
+    {"at_ms": 1765330000000, "why": "The workflow had reached its limit on runs for that day."}
+  ],
+  "gone": null
+}
+```
+
+Send `next` as `after` for the page that follows. Null means nothing is older.
+`older` counts what comes after this page. `not_started` lists starts that did not
+happen, the newest first, at most 50, and is empty on every page but the first. Its
+`why` says what was so then. A run with `waiting_its_turn` has not begun:
+`started_at_ms` is when it was asked for.
+
+**A run that started by itself** says so in `started`, with the time on the computer's
+clock. One that started late also says when it was due and most likely why. A set time
+at which no run started is in `not_started`: `at_ms` is then when it was due.
+
+#### `workflow_run`
+
+```json
+{
+  "view": "…",
+  "run": {
+    "run": "run-7c21",
+    "workflow": "art-1765350000000-4",
+    "name": {"quoted": "File my invoices"},
+    "same_as_now": true,
+    "simulated": false,
+    "words": "Needs you: a step did not work.",
+    "started": "You started it, from \"Sam's phone\".",
+    "started_at_ms": 1765350000000,
+    "ended_at_ms": null,
+    "in_progress": true,
+    "waiting_its_turn": false,
+    "trouble": null,
+    "steps": [
+      {
+        "step": "s3",
+        "number": "2.1",
+        "depth": 1,
+        "under": {"step": "s2", "part": "then", "words": "Then"},
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "cut": false,
+        "state": "needs_you",
+        "words": "Needs you",
+        "why": "There is no file called \"a.pdf\" in \"Invoices\".",
+        "tries": 1,
+        "started_at_ms": 1765350001000,
+        "ended_at_ms": 1765350002000,
+        "would": null
+      }
+    ],
+    "questions": ["run-7c21:s3/trouble/1"],
+    "try_result": null
+  },
+  "gone": null
+}
+```
+
+**The steps are those of the version the run was made from.** An older run shows its
+own steps, never today's. `same_as_now` says whether the workflow is still that
+version. When Sovra no longer has the version, `steps` is empty, `trouble` says so, and
+the text in `name` can be empty: show "A workflow". When the beginning of a run's history
+can no longer be read, `workflow`, `started` and `started_at_ms` are null.
+
+| `state` | `words` |
+| --- | --- |
+| `not_yet` | Not yet. The run is going, and has not come to it |
+| `not_reached` | Not reached. The run is over, or was stopped here |
+| `waiting` | Waiting |
+| `running` | Running |
+| `done` | Done |
+| `failed` | Did not work |
+| `needs_you` | Needs you |
+| `put_back` | Put back |
+| `cannot_tell` | Cannot tell |
+| `refused` | Refused. The step was not allowed |
+| `said_no` | Said no. A person answered its question with a no |
+| `nobody_answered` | Nobody answered. Its question ran out of time |
+| `skipped` | Skipped |
+| `would_do` | Would do. Only in a try |
+
+In the table, the word is what stands before the first full stop, and the rest explains
+it. Show `words`, for a state that is not in the table too.
+`why` says in a sentence why a step stands there. It can be there for `failed`,
+`needs_you`, `cannot_tell`, `refused`, `said_no` and `nobody_answered`, for a `waiting`
+step that is about to be tried again, and for a `not_reached` step the run was waiting
+at when it stopped. It is there for a `done` step when a person said that it was done:
+"You said that this was done. Sovra did not see it happen itself." A try that ended because of an answer, or for want of one, says why
+in `try_result`, and its step does not. Show it whenever it is there, for any state.
+`trouble` says why Sovra does nothing more with the run, or is null.
+
+`words` of a run is the same sentence here, in `workflow_runs` and as `last_run.words`
+in the list. When the list cannot read a run at that moment, it has a shorter one:
+`"Waiting for its time."`, `"Needs you."` or `"Stopping."`. The next read has the whole.
+
+**A try is headed "Simulated" everywhere**, from its first step to its end:
+`simulated` is true, nothing was changed and nothing was sent. In a try, a step with
+the state `would_do` has `would`:
+
+```json
+{
+  "kind": "do",
+  "text": "Would move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+  "because": "It would change something, so Sovra only shows it.",
+  "assuming": ["If the answer to step 2 is yes."],
+  "given": [
+    {"name": "Folder to move into", "value": "\"/home/sam/Paid\"", "comes_from": null}
+  ],
+  "put_back": "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".",
+  "covers": null,
+  "marks": [],
+  "cut": false
+}
+```
+
+`kind` is `do`, `ask`, `wait`, `stop`, `either_way` (an **If** whose answer the try
+could not know) or `would_stop_here`. Show `text`, for another value too.
+`value` is Sovra's text: a word that is somebody else's stands in quotes in it, a number
+does not, and `"[the text step 1 would give back]"` stands for what is not known yet.
+Show it as it is. `comes_from` says where the real value will come from when `value`
+only stands in for it. `covers` is what a yes to the question would let through: `"A yes
+would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\"."`. `because`, `put_back` and `covers` can
+be null. At most 16 values are given. `assuming` has at most 10 lines, the ones nearest
+to the step. `cut` says that something was left out.
+
+`put_back` says what would put the change back. **Sovra cannot do that in this
+version**, after a real run either, so it is words to read and never a button.
+
+<a id="workflow-try-result"></a>
+
+`try_result` is null until a try has ended. Then:
+
+```json
+{
+  "worked": false,
+  "kind": "nobody_answered",
+  "words": "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again and answer, to see the rest.",
+  "problems": [],
+  "not_checked": [
+    {
+      "kind": "not_done",
+      "text": "Step 2 was not really done, because it would change something. Sovra could not check that it would work."
+    }
+  ]
+}
+```
+
+| `kind` | How the try ended | Heading and sign |
+| --- | --- | --- |
+| `worked` | It showed the whole workflow, and nothing was wrong | "It worked", with the sign of something done |
+| `did_not_work` | Something is wrong, and `problems` says what | "It did not work", with the sign of a failure |
+| `nobody_answered` | Nobody answered its question, and the workflow ends there then | "It ended early", and **not** with the sign of a failure |
+| `said_no` | A person said no to its question | The same |
+| `stopped` | A person stopped the try | The same |
+
+For another value show "It ended early" when `problems` is empty, and "It did not work"
+when it is not. Never a sign alone. `worked` is true for the first of them only: a try
+that ended early does not make a workflow ready to be turned on, because what comes
+after was not shown.
+
+**Only `did_not_work` is a failure.** `nobody_answered`, `said_no` and `stopped` are
+calm: the workflow did what it says, and there is nothing to fix. Give them the sign
+you use for something that was put off, and no colour of an error.
+
+`words` is null, or says that the try ended early, why, and what to do. Show it once,
+under the heading. It is only ever there for a try: after a real run that ended by a no,
+`try_result` is null, and nobody is told to answer yes. The reason stands nowhere else
+in the answer: `words` of the run is "Ended early. Nothing was changed.", or "Stopped.
+Nothing was changed." for `stopped`.
+The step where it ended has its state and no `why`. For `stopped` it is `not_reached`,
+and its `why` says that the run was waiting there. While the workflow cannot be turned
+on for that reason, `turn_on.reasons` holds the same sentence.
+
+`problems` is a list of texts, one or two sentences for each thing that is wrong, in
+Sovra's words: "A real run would stop at step 3.3, if the answer to step 3 is no. …". An
+entry is never an object. There are at most 12, then one more that says how many are
+left out: "And 3 more." It is empty for every `kind` but `did_not_work`. A try that a
+person stopped after it had shown something wrong is `did_not_work` and has `words` as
+well. Show both.
+
+**Show `not_checked` under every ended try, one that worked too.** A try shows what
+each step would be given. It does not show that a folder is there or that a message
+arrives.
+
+<a id="workflow-questions"></a>
+
+#### `workflow_questions` and `workflow_question`
+
+`workflow_questions` answers `{"view", "questions", "more"}`: at most 100, the one
+that runs out of time first at the top, and how many are not in the list. Those cannot
+be read by name either until others are answered: say "3 more on your computer".
+`workflow_question` answers `{"view", "question", "gone"}`. One question:
+
+```json
+{
+  "question": "run-7c21:s2/ask/1",
+  "whole": true,
+  "content": "<64 hexadecimal digits>",
+  "run": "run-7c21",
+  "workflow": "art-1765350000000-4",
+  "name": {"quoted": "File my invoices"},
+  "step": "s2",
+  "simulated": false,
+  "asks": {"quoted": "Is this invoice paid?"},
+  "trouble": null,
+  "about": {
+    "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+    "places": [
+      "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+      "Folder to move into: it can change things in \"/home/sam/Paid\"."
+    ],
+    "cannot_be_undone": false,
+    "leaves_this_computer": false
+  },
+  "answer": {"kind": "yes_or_no"},
+  "you_may_answer": true,
+  "who_may_answer": "You can answer.",
+  "expires_at_ms": 1765436400000,
+  "then": {"kind": "refuse", "words": "If nobody answers in time, the workflow stops."}
+}
+```
+
+| Field | Meaning, and what to show |
+| --- | --- |
+| `step` | The step that asks, as in the run's `steps` |
+| `asks` | The workflow's own question. Null when a step went wrong |
+| `trouble` | What went wrong, why, and at its end what helps to decide, all in Sovra's words. Show all of it: it can be several sentences. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
+| `about` | Sovra's own description of the action the question is about, written from what is really there: the real file, the real words, the real person. With `asks`, it is what a yes lets Sovra do. With `trouble`, it is what the step was going to do, and what **Try again** does. Null when there is no such action |
+| `about.text` | The exact content, all of it. **It is never cut**. A sentence can follow about a file that Sovra looked for as it asked: `There was no file of that name in the folder "Invoices" when this was asked.` With `trouble`, that look is later than the reason `trouble` gives, and the sentence says so: `Sovra looked again as it asked you this, and there was no file of that name in the folder "Invoices".` |
+| `about.places` | Every folder or address the action can reach, in full, with the part it plays |
+| `about.cannot_be_undone` | "Cannot be undone" |
+| `about.leaves_this_computer` | "Leaves this computer" |
+| `simulated` | A try asks it. Head it "Simulated". The answer counts only for the try and changes nothing |
+| `you_may_answer` | When false, show `who_may_answer` and no buttons |
+| `expires_at_ms`, `then` | When it runs out of time, by the computer's clock, so show the day and time and do not count down. What happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too: it also says who is asked next. Both are null for a step that went wrong, which waits as long as it takes |
+
+**Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
+"What this step does" beside `trouble`. The workflow's own question can say anything;
+`about` is what is really done.
+
+**`trouble` ends with what helps to decide.** When `carry_on` is one of the choices,
+nobody knows whether the step was done, and it ends "If you can, check whether it was
+done before you answer. If it was, choose “It did happen: carry on”." Otherwise, when
+`try_again` is one and `about` is there, it ends "Trying again does exactly this once
+more.", where "this" is what `about` says. It is part of the text and has no field of
+its own. Do not take it out or write it again.
+
+`answer.kind` says what to draw:
+
+| `kind` | With it | Draw |
+| --- | --- | --- |
+| `yes_or_no` | | **Yes** and **No** |
+| `choice` | `options`: `[{"option": 1, "label": {"quoted": "Paid"}}]` | Each option to pick from, a button to send it, and **No** |
+| `form` | `fields`: `[{"field": 1, "label": {"quoted": "Invoice number"}, "type": "text"}]`. `type` is `text`, `number` or `yes_no` | A box for each, all needed, a button to send them, and **No** |
+| `decision` | `choices`: `[{"choice": "try_again", "label": "Try again. If it did happen, it may happen twice"}]`. `choice` is `try_again`, `carry_on` or `leave_it` | A button for each, with its `label` exactly |
+| Another kind, `type` or `choice` | | "Answer this on your computer.", and no buttons |
+
+**One part that is not known leaves the whole question to the computer.** One field of
+another `type`, or one `choice` of a `decision` that is not in this table, and there is
+no button at all, **No** included: the person is not shown half of what they can decide.
+
+**When each button can be pressed.** **No**, and a choice that only stops the run, can
+be pressed as soon as the whole question has arrived. **Yes**, a choice, a form, and
+every choice that lets the workflow go on wait until the question was read, by the rule
+the computer has:
+
+- What has to be read is everything that stands above the buttons, as one text: the
+  question or `trouble`, `about`, and by when to answer.
+- It is read when its **start** and its **end** have each been in sight. That need not be
+  at the same moment, and nothing asks whether the middle was. A question that fits on
+  the screen is read at once.
+- An end that was in sight stays read. Scrolling back, turning the phone and opening the
+  question again take nothing away.
+- A question whose `content` is another one now is read again from nothing.
+- Until then show "Read to the end first" beside the buttons, or "Read it from the start
+  first" when only its end has been in sight.
+
+Where `about` is null, the rest is what has to be read. Where `about` is there and a
+part of it cannot be read, those buttons cannot be pressed at all. **No** and `leave_it`
+can.
+
+| Only stops the run | Lets the workflow go on |
+| --- | --- |
+| **No**, of every kind that has it | **Yes** |
+| `leave_it` | Any option of a `choice`, and a `form` that is sent |
+| | `try_again` and `carry_on` |
+
+**A long question comes in two parts.** In the list, a question that holds more than
+16 KiB, or that comes after 256 KiB of others, has `whole` false and no `content`,
+`about` or `answer`. Show **Read it all**, which reads `workflow_question`. That
+answer is always whole. Only a phone that was sent the whole question has the
+`content` an answer needs.
+
+A notification of kind `workflow` carries `question` when it is about an open one.
+Pressing it reads that question. The notification's `title` can hold the workflow's
+name, so show it as the title of the notification and not inside other words.
+
+### Doing
+
+`op` is `workflow`, with `generation`, `session` and `sequence` as in every other
+request, a `press`, and one `request`:
+
+```json
+{
+  "version": 1,
+  "operation": {
+    "op": "workflow",
+    "generation": "<64 hexadecimal digits>",
+    "session": "<64 hexadecimal digits>",
+    "sequence": 7,
+    "press": "4f0c6a1e9d2b47538c1a0e6f7b3d5a92",
+    "request": {"act": "run", "id": "art-1765350000000-4", "seen": "<64 hexadecimal digits>"}
+  }
+}
+```
+
+| `act` | Fields | What it does |
+| --- | --- | --- |
+| `try` | `id`, `seen` | **Try it.** Goes through the workflow as it is, on or off. Nothing is changed or sent |
+| `run` | `id`, `seen`, `confirmed` | **Run** |
+| `stop_run` | `run` | Stops one run or try |
+| `turn_on` | `id`, `seen`, `confirmed` | **Turn on**, as it is |
+| `turn_off` | `id` | **Turn off.** Its runs in progress stop, so say that before |
+| `stop_everything` | | Stops every run of every workflow. Nothing starts until workflows are let run again |
+| `let_run_again` | `stop` | Lets workflows start again. What was stopped stays stopped. When Sovra can no longer read what it kept of a stop, a phone cannot end it: it is refused with the kind `stopped`, and `reason` says to do it at the computer |
+| `answer` | `question`, `content`, `answer` | Answers an open question |
+| `move_on` | `question`, `content` | Only in a try. Goes on now as if nobody had answered, so the person sees what silence does |
+| `approve_plan` | `chat`, `plan`, `assumptions` | **Build it.** Needs the window. See [The plan](#the-plan-on-a-phone) |
+| `decline_plan` | `chat`, `plan` | **Not now** |
+
+Every field is needed except `confirmed`, which is false when left out.
+
+`answer` is one of these. It has to fit the question's `answer.kind`. `no` fits every
+kind but `decision`, and ends the run.
+
+```json
+[
+  {"kind": "yes"},
+  {"kind": "no"},
+  {"kind": "choice", "option": 2},
+  {"kind": "form", "values": [
+    {"field": 1, "text": "INV-204"},
+    {"field": 2, "number": "12.50"},
+    {"field": 3, "yes": true}
+  ]},
+  {"kind": "decision", "choice": "try_again"}
+]
+```
+
+Options and fields are named by their number and never by their words. A number is
+text, with a point and no separators. A text is at most 4,000 characters.
+
+**What the person was looking at goes with the press.** `seen` is the `hash` of the
+workflow on screen, `content` the hash of the question, `stop` the stop, and `plan`
+the plan. When that is no longer what is there, nothing is done and the refusal has
+the kind `changed`. Read it again, show it, and let the person decide anew. Never put
+the newer hash in and send it for them. Stopping and turning off carry no hash: they
+are never refused because something changed.
+
+**One press is done once.** `press` is 32 hexadecimal digits in lower case: 16 random
+bytes, made when the person presses.
+
+- Send it once. Never send it again by itself, whether after a timeout, after
+  connecting again or from a queue.
+- An answer whose `outcome` is missing or is not one of the two below counts as no
+  answer. It may have been done.
+- When no answer came, say "Sovra did not hear back" and read the workflow, the run or
+  the question again. If the person then presses **Try again**, send the same `press`
+  with the same `request`, under the new session and sequence. What was done already
+  is not done twice. The answer is the first one, with `again` true.
+- Beside **Try again** a phone may say "If it is still needed, press Try again. It is
+  never done twice." That is true of **every** `act` in the table above, for as long as
+  Sovra is open, and of `run`, `try`, `answer`, `move_on`, `stop_run` and `approve_plan`
+  also after it was closed. It is not true of a message: `send_chat` has no `press`, and
+  the same words sent again are a second message. Read the chat, `told` and `notice`
+  instead.
+- The same `press` with another `request` is refused.
+- Sovra remembers the last 256 presses of each phone while it is open. The press of a
+  `run` or a `try` is kept with its run, so it holds after Sovra was closed. Any other
+  press sent again after that is judged by what is there then: a question that was
+  answered is `gone`, so is a plan, and a run that ended is not stopped again. Turning
+  off what is off changes nothing. Only when somebody has changed it back in between
+  does `turn_on`, `turn_off` or `stop_everything` do it once more, and that is what the
+  person pressed for.
+
+**It is written down as done from this phone**, by the name the person gave it when
+pairing. A request cannot say which phone it is.
+
+The answer is a `result`. Its `value` is one of two:
+
+```json
+{"outcome": "done", "press": "<the same>", "again": false, "words": "It has started.", "run": "run-7c21", "not_stopped": [], "more_not_stopped": 0}
+```
+
+```json
+{
+  "outcome": "refused",
+  "press": "<the same>",
+  "again": false,
+  "kind": "not_ready",
+  "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+  "to_fix": ["Step 2.1 still has a blank: \"Which folder?\" Fill it in before this workflow is turned on."]
+}
+```
+
+`words` and `reason` are Sovra's and are shown as they are. `run` is null unless a run
+or a try started. `not_stopped` lists `{"run", "why"}` for each run a stop could not
+reach, at most 20, and `more_not_stopped` counts the rest. When a stop could not be
+saved, `words` says that it holds only until Sovra is closed.
+
+<a id="workflow-refusals"></a>
+
+| `kind` | Why | What the phone does |
+| --- | --- | --- |
+| `changed` | What was on screen is not what is there now, or `move_on` for a real run. Also when a stop was pressed right after `run` or `try`: nothing goes on, and `reason` is "Stopped." | Reads it again |
+| `not_ready` | Something is still to fill in or fix | Shows `to_fix`, and says it is done on the computer |
+| `not_tried` | It has to be tried first: its last try did not work, or ended early | Offers **Try it** |
+| `suggestion_waiting` | A change Sovra's helper suggests waits for an answer | Says to answer it on the computer |
+| `off` | It is off | Offers **Turn on** |
+| `already_on` | It is on as it is | Reads it again |
+| `confirm` | `confirmed` is needed | Asks with `reason` |
+| `stopped` | Everything is stopped | Offers to let workflows run again. When `let_run_again` is what was refused, only shows `reason` |
+| `limit` | Too many at once, or too many today. Also when a run is still going and the workflow skips another | |
+| `gone` | The workflow, run, question or plan is not there any more, or was answered | Goes back to the list and reads it again |
+| `not_yours` | Someone else has to answer it | |
+| `not_fitting` | What was typed cannot be used, such as letters where a number is wanted | Keeps what was typed and lets the person correct it, with a new `press` |
+| `press_used` | This `press` was used for another request | |
+| `not_now` | Sovra is starting up, or could not read or save | Lets the person press again, with a new `press` |
+
+Show `reason` in every case, and for another kind show it alone. `turn_on.reasons`
+uses the same kinds.
+
+An `error` instead of a `result` means what it means for every other request:
+
+| `code` | Here |
+| --- | --- |
+| `invalid_request` | The request does not have the form written here. Nothing was done |
+| `stale_session` | Nothing was done. Say Hello again, and let the person press again |
+| `busy` | Nothing was done. Let the person press again shortly |
+| `storage_unavailable` | Nothing was done. Show the message |
+| `disabled` with `detail.window_closed` | Only for `approve_plan`. Nothing was approved, and the plan still waits |
+| `disabled` without it | Phone control was switched off on the computer. Nothing was done |
+| `outcome_unknown` | No answer in 12 seconds. It may have been done, so read before the person presses again |
+
+After any of these but `outcome_unknown`, the `press` was not used up. The next press can
+have the same name or a new one. After `outcome_unknown`, as after no answer at all, it
+has to be the same.
+
+### The plan on a phone
+
+A person describes a task in a chat, on either device, and Sovra's helper answers
+with a plan. In the [`messages`](#record-reads-data) read, that message has a field
+`workflow_plans`, which is left out of every other message. Its value:
+
+```json
+{
+  "reply": "Here is what I would build.",
+  "plans": [
+    {
+      "plan": "plan-<opaque>",
+      "lines": [
+        {"quoted": "When an invoice arrives, read it"},
+        {"quoted": "Ask you when it is over 500"},
+        {"quoted": "File it"}
+      ],
+      "assumptions": [{"quoted": "Paid invoices go into the folder Paid"}],
+      "standing": {"kind": "waiting", "words": "Nothing is built until you press Build it."},
+      "workflow": null,
+      "can_answer": true
+    }
+  ]
+}
+```
+
+- The message's `text` still has the plan written out in words, with where it stands
+  now, for a phone that does not know this field. A phone that draws the card shows `reply` instead of `text`.
+- Title the card "Here is the plan". Number the `lines`, 3 to 7 of them. Put the
+  `assumptions`, at most 10, under "What I assumed", each with a way to change it and
+  to take it out.
+- When `can_answer` is true, show **Build it**, **Change the plan** and **Not now**.
+  When it is false, show `standing.words` and none of them.
+- An assumption that cannot be read blocks **Build it**, which would approve something
+  the person did not see. **Change the plan** and **Not now** can be pressed.
+
+| `standing.kind` | Meaning |
+| --- | --- |
+| `waiting` | It waits for the person |
+| `approved` | **Build it** was pressed, and the workflow is not made yet. Read the chat every 2 seconds while it is written |
+| `built` | Its workflow was made. `workflow` is its `id`: offer **Open the workflow** |
+| `declined` | **Not now** was pressed |
+| `replaced` | A newer plan in this chat took its place |
+| `forgotten` | It is from before Sovra was closed, or Sovra no longer keeps it |
+| Another value | Show `words` |
+
+**Build it** sends one entry for each assumption, in their order:
+
+```json
+{
+  "act": "approve_plan",
+  "chat": "chat-…",
+  "plan": "plan-<opaque>",
+  "assumptions": [
+    {"as": "it_was"},
+    {"as": "changed", "to": "Paid invoices go into the folder Done"},
+    {"as": "taken_out"}
+  ]
+}
+```
+
+`chat` is the `chat` of the `messages` answer. `to` is one line of 1 to 500 characters.
+One approval makes one workflow. Only this act, or the button on the computer, approves
+a plan. Writing "yes" or "Build it" in the chat does not, and neither does sending it
+with `send_chat`.
+
+**Building needs the window**, because the window holds the conversation with the
+helper. While it is closed, `approve_plan` is answered `disabled` with
+`window_closed`, and a message cannot be sent. Say "Open Sovra on your computer to
+build this." The plan can still be read, and `decline_plan` still works. **Change the
+plan** begins a message with `Change the plan: ` for the person to finish and send.
+
+**Asking for a workflow takes one request.** Send `/workflows` and the task with
+`send_chat`, one of the [requests to the window](#native-result-payloads). A computer
+with `workflows` in `features` has it. It is what the person would type on the computer:
+the words appear in the chat, and the helper answers there with a plan. Then:
+
+- Read the chat that `chat_session` names. It is a new one when the open chat had files
+  in it, and `told` says so.
+- Show `told` or `notice` when there is one: it says [what became of the
+  message](#what-became-of-a-message). Only a `notice` gives the words back. Words that are
+  not in the chat yet can still be on their way, so do not send them again.
+- A refusal that speaks of a draft means that somebody typed other words into that box on
+  the computer. What a button pressed on a phone left there is no draft.
+- `/workflows` with nothing after it opens the page on the computer. A phone shows its
+  own list instead.
+- **A workflow that is on is run by its name**, with `send_chat` and `/<name>`, such as
+  `/morning-summary`. It counts as a press of **Run** on that phone, is written down so,
+  and Sovra's window opens the workflow. When nothing was started, because the workflow
+  is off, was deleted or takes no words after its name, or because the press before it is
+  still on its way, `notice` has the reason. Without a `notice` the press was taken, and
+  what came of it stands with the workflow: read `workflow_runs`. A name without a letter
+  from a to z is `/my-workflow`, then `/my-workflow-2`. The phone's Skills page does not
+  list workflows. `run` by message does the same without the window, and is never done
+  twice.
+- `send_code` is not for this. `/workflows` sent with it leaves the coding session, goes
+  to Chat on the computer, and the answer does not say to which chat.
+
+Two more of the card's buttons, and **Change the plan**, send an ordinary message in that
+chat, so they need the window too. Send it with `send_chat` and the `chat` of the
+`messages` answer, so that it is refused when another chat is open and never ends up
+there:
+
+| When | Button | The message |
+| --- | --- | --- |
+| It is still `approved` and nothing is being written in the chat | **Carry on** | `Build it` |
+| It is `forgotten` | **Ask for it again** | `Show me the plan for this again.` |
+
+What is built is a draft, and it is off. Once `standing.kind` is `built`, the helper goes
+on filling in its steps: read `workflow` every 2 seconds while the chat is being written.
+
+### Where something was done
+
+What was done from a phone says so, in Sovra's sentences:
+
+| What | From the computer | From a phone |
+| --- | --- | --- |
+| The person stopped a run | `You stopped it.` | `You stopped it, from "Sam's phone".` |
+| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from "Sam's phone".` |
+| The person said no | `You said no, so it ended.` | `You said no from "Sam's phone", so it ended.` |
+| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from "Sam's phone".` |
+
+`started`, `in_use.words` and `overall.stopped.words` say it in the same way. Of a try,
+[`try_result.words`](#workflow-try-result) says it, and `words` of the run does not.
+
+### Limits
+
+| What | At most |
+| --- | --- |
+| Workflows in the list | 500 |
+| `name` | 200 characters, then cut |
+| `description` | 2,000 characters, then cut |
+| Steps of a workflow or a run | 200 |
+| `text` of a step or of one of `in_use.lines` | 2,000 characters, then cut |
+| Runs on one page | 50 |
+| Questions in the list | 100, and 256 KiB of them whole |
+| A text in a form | 4,000 characters |
+| `to` of an assumption | 500 characters |
+| Tries of one workflow | 3 at once, 100 a day |
+
+**Every list has an end.** The ones that are only read are cut. Where something is left
+out, the answer says how much:
+
+| List | At most | The rest |
+| --- | --- | --- |
+| `workflows` | 500 | Sovra keeps no more |
+| `steps` | 200 | A workflow has no more |
+| `in_use.lines` | The 200 steps, what starts it, and an "Otherwise:" for an **If** | |
+| `marks` | 3, each of them once | |
+| `notes`, of the steps and the whole together | 50 | `more_notes` |
+| `turn_on.reasons`, `to_fix` | 5 things to fix, and one more for each other reason | The last one says how many more there are to fix |
+| `runs` | 50 on a page | `older`, and `next` for the next page |
+| `not_started` | 50, the newest | Not counted. They are starts that did not happen |
+| `questions` of `workflow_questions` | 100 | `more` |
+| `questions` of a workflow or a run | Those among the same 100 | |
+| `options`, `fields` | 10 | A question has no more |
+| `choices` | 3, each of them once | |
+| `given`, `assuming` | 16 and 10 | `cut` |
+| `problems` | 12 | One more that says how many |
+| `not_checked` | 12, each `kind` once | |
+| `not_stopped` | 20 | `more_not_stopped` |
+| `plans` of one message | 5, the last ones | A plan before those was replaced by them |
+| `lines` and `assumptions` of a plan | 7 and 10 | A plan has no more |
+
+`can_do`, `can_now_do_more`, `about.places`, `options`, `fields` and `assumptions` are
+**never cut**, because the person allows something by them. They end with the workflow,
+the question or the plan they are about. A sentence in `notes`, `reasons` or `to_fix`
+has at most 2,000 characters.
+
+### What a phone app has to get right
+
+1. The question stands whole above the buttons, `about` with it, and its start and its
+   end have been in sight before anything that lets the workflow go on can be pressed.
+   What only stops the run is never held back for that.
+2. `quoted` text is never drawn as Sovra's words.
+3. Everything of a try is headed "Simulated".
+4. A press is sent once. **Try again** after a lost answer uses the same `press`.
+5. Nothing is answered, approved, run or turned on without a press: not from the
+   notification itself, not in the background, and not because of an earlier answer.
+6. One row that cannot be read does not hide the others. A part that cannot be read of
+   something a person is about to allow blocks the button that allows it, and never the
+   one that stops.
+7. On a computer without `workflows` in `features`, the page says to update Sovra.
+
+<a id="workflow-fixtures"></a>
+
+### Fixtures
+
+They are written by the desktop's tests, from the code itself, into
+[`crates/sovra-core/src/remote_control/fixtures/`](../crates/sovra-core/src/remote_control/fixtures/),
+where the phone apps copy the others from. The names of the fields in a file are
+sorted, and mean nothing by their order.
+
+| File | Holds |
+| --- | --- |
+| `ready-features-response.json` | `ready` with `features` |
+| `workflows-request.json`, `workflows-response.json` | The list: each mark a row can have, one that cannot be opened, everything stopped |
+| `workflows-starting-response.json` | The list while Sovra starts up |
+| `workflows-set-time-response.json` | The list with `next_start` on the one that is on and starts by itself |
+| `workflow-request.json`, `workflow-response.json` | A workflow that was never on, with an **If**, a blank and a mark |
+| `workflow-turn-on-response.json` | One that is ready, with a question to ask before turning it on |
+| `workflow-on-response.json` | One that is on as it is: **Turn on** is unavailable, and says why |
+| `workflow-set-time-response.json` | One that is on and starts by itself, with `at_a_time` and `next_start` |
+| `workflow-suggestion-response.json` | One that would be ready, and a suggestion waits for an answer |
+| `workflow-tried-early-response.json` | One whose last try ended early, which is what keeps it off |
+| `workflow-changed-response.json` | One that is on and was changed since, with how the version in use reads |
+| `workflow-not-read-response.json` | One that is off, and the version last turned on cannot be read |
+| `workflow-many-notes-response.json` | One with 54 things to fill in, of which 50 are sent |
+| `workflow-gone-response.json`, `workflow-unchanged-response.json` | One that is gone, and one that did not change |
+| `workflow-runs-request.json`, `workflow-runs-response.json` | A page of runs, with a try, one in progress and a start that did not happen |
+| `workflow-runs-set-time-response.json` | Runs that started by themselves, one at its time and one late, and two set times at which none started |
+| `workflow-run-request.json`, `workflow-run-response.json` | A run that waits for a decision about a step, made from an older version |
+| `workflow-run-said-done-response.json` | The same run after the person said that the step was done: the step says so, and so does `words` |
+| `workflow-run-late-response.json` | A run that started by itself long after it was due: `started` says when that was and why |
+| `workflow-run-states-response.json` | A run with one step in each state |
+| `workflow-try-response.json` | A try that found a problem, with every kind of `would` |
+| `workflow-try-worked-response.json` | A try that worked, and what it did not check |
+| `workflow-try-nobody-answered-response.json`, `workflow-try-said-no-response.json`, `workflow-try-stopped-response.json` | A try that ended early, one of each `kind` |
+| `workflow-questions-request.json`, `workflow-questions-response.json` | One question of each kind, one from a try, one that is not whole |
+| `workflow-question-request.json`, `workflow-question-response.json` | One question, whole |
+| `workflow-question-nobody-knows-response.json` | A step that was cut off: why nobody knows whether it was done, what helps to decide, and all three choices |
+| `workflow-act-<act>-request.json` | One for each `act`, with `_` written as `-`. `answer` has one for each kind: `workflow-act-answer-yes-request.json` and so on |
+| `workflow-done-response.json`, `workflow-refused-response.json` | The two outcomes |
+| `messages-plan-response.json` | A chat with a plan in each standing |
+| `notifications-workflow-response.json` | A notification about an open question |
+
 ## Workflows on a phone
 
 **Workflows** is a sidebar page, so a phone lists it under **More**, after
 **Schedules**: `nav_tabs` has 15 entries and the entry's `id` and `label` are
 `Workflows`. The page says what a workflow is, lists the person's workflows,
-starts an empty one and offers a way to describe a task. A workflow can be
+starts an empty one and opens Chat to describe a task. A workflow can be
 built, tried, turned on, run, stopped and answered from a phone. See
-[Workflows](workflows.md).
+[Workflows](workflows.md). What a phone reads and does without the
+window is under [Workflows by message](#workflows-by-message).
 
 `crates/sovra-ui/tests/styling/more_pages_phone.rs` opens the page through the
 phone's own request path and keeps the observation in
@@ -795,9 +1812,9 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The page's title | `Heading` | `Workflows`, with `active_tab` and `active_tab_title` `Workflows` |
 | What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
-| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Pressed on a phone, that text is no draft: `send_chat` with other words takes its place, until somebody types in it on the computer. Pressed on the computer, it is a draft like any other. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
+| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Sent with words after it, the shortcut asks Sovra's helper, who answers with a [plan](#the-plan-for-a-workflow). Pressed on a phone, that text is no draft: `send_chat` with other words takes its place, until somebody types in it on the computer. Pressed on the computer, it is a draft like any other. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
-| What this version can do | `Note` | `You can build a whole workflow by hand here: its steps, what each one says and when it starts. … One with a set time starts by itself once it is on. …`, always on the page |
+| What the two ways to begin do, and what comes after | `Note` | `Describe a task and Sovra's helper shows you a short plan. … One with a set time starts by itself once it is on.`, always on the page |
 | All workflows at once | `Group`, `Button`, `Status`, `Alert` | `All workflows`, holding `Stop everything: every run, and no new ones until you say so`. While everything is stopped it holds who stopped them and from where, and `Let workflows run again`. What could not be stopped is an alert |
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
@@ -805,8 +1822,35 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.`, `Ready to try.` and `Ready to turn on.`, then `Running.`, `Being tried.` or `Needs you.` while something of it is going, or `Last run <when>. <how it ended>` (`Last try …`), then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
 | A workflow that cannot be opened | `Group`, `Note`, `Button` | The group is named `<name>. On.` or `<name>. Off.` and the reason. The note is `This workflow cannot be opened. <reason>`. `Turn off <name>` is there while it is on, and `Delete <name>` becomes `Click again to delete <name>` after the first press |
 | Something happened to a workflow | `Status` | `“<name>” was deleted.`, or the reason a row's own button was refused |
-| What the person asked for | `Group`, `Heading`, `Note`, `Button` | `You asked for` names the group and its heading, the note is the person's own words, and `Change what you asked for in chat` puts them back in the message box. Present only after `/workflows` was sent with words |
-| The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` and `Change what you asked for in chat` |
+| The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` |
+
+### The plan for a workflow
+
+Sovra's helper answers a described task with a plan on a card in the chat. A
+phone is not sent the card. A chat's messages carry the plan as words after the
+reply: `Here is the plan:` with its numbered lines, `What I assumed:`, and then
+where it stands. While it waits that is `Press Build it on this plan in Sovra on
+your computer. Nothing is built until you do.` Typing yes on a phone does not
+build it: the helper answers that the button does.
+
+No computer answers a plan from a phone yet. The agreed form is under
+[The plan on a phone](#the-plan-on-a-phone). These are the names the desktop
+reports, with `<n>` counting the assumptions from 1. The command and
+event behind them are in
+[Workflow internals](workflow-internals.md#the-card).
+
+| What | Role | Name |
+| --- | --- | --- |
+| The card | `Group`, `Heading` | `The plan for a workflow`; the heading is `Here is the plan` |
+| Its lines | `List`, `ListItem` | `What it will do`; each line is `<number>. <text>` |
+| What was assumed | `Group`, `Heading`, `Note` | `What I assumed` names both; each assumption is a note of its text alone, with a `Changed by you` or `Taken out` label beside it |
+| Change an assumption | `Button`, `TextInput` | `Change assumption <n>` puts the box `Assumption <n>` in its place, with `Save assumption <n>` and `Leave assumption <n> as it was` |
+| Take one out | `Button` | `Take out assumption <n>`, then `Put back assumption <n>` |
+| The answers | `Button` | `Build it`, `Change the plan`, `Not now`, only while the plan can be answered |
+| Where it stands | `Note`, `Status` | `Nothing is built until you press Build it. …` while it waits, then what became of it, such as `A newer plan has taken this one's place.` or `This plan is from before Sovra was closed. Ask for it again.` |
+| The next step afterwards | `Button` | `Open the workflow` once it is made, `Carry on building this workflow` when the reply ended first, `Ask for it again` for a plan that is no longer kept |
+| Hidden characters | `Note` | `This plan has hidden characters, …`, only when it has |
+| What could not be kept | `Alert` | The reason, such as `That is too long. Keep it under 500 letters.` |
 
 ### An open workflow
 

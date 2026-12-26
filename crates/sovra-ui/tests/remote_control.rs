@@ -35,6 +35,17 @@ pub(super) fn request(
     revision: Option<&str>,
     request: UiRequest,
 ) -> Result<serde_json::Value, RemoteFailure> {
+    request_and_the_rest(cx, events, commands, revision, request).0
+}
+
+/// [`request`], and everything else the window asked of Sovra before it answered.
+fn request_and_the_rest(
+    cx: &mut TestAppContext,
+    events: &async_channel::Sender<Event>,
+    commands: &async_channel::Receiver<Command>,
+    revision: Option<&str>,
+    request: UiRequest,
+) -> (Result<serde_json::Value, RemoteFailure>, Vec<Command>) {
     deliver(
         cx,
         events,
@@ -48,13 +59,32 @@ pub(super) fn request(
             deadline: Instant::now() + Duration::from_secs(3),
         },
     );
+    let mut rest = Vec::new();
     loop {
-        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) =
-            commands.try_recv().expect("reply")
-        {
-            return result;
+        match commands.try_recv().expect("reply") {
+            Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => return (result, rest),
+            other => rest.push(other),
         }
     }
+}
+
+/// What a phone reads of the chat that was saved last: its messages, with every plan as
+/// a card that waits for an answer.
+fn read_by_a_phone(saved: &[Command]) -> serde_json::Value {
+    use sovra_core::remote_control::{data, workflow_pages::add_plans};
+    use sovra_core::workflow_builder::PlanStanding;
+
+    let thread = saved
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::SaveChatThread { thread } => Some(thread),
+            _ => None,
+        })
+        .expect("the chat is saved, and a phone reads what is saved");
+    let mut page = data::messages(thread, None, None, &[]);
+    add_plans(&mut page, thread, |_| Some(PlanStanding::Waiting));
+    page
 }
 
 fn active() -> RemoteState {
@@ -1169,14 +1199,17 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
     });
 }
 
-/// A phone asks for a workflow in one message: the Workflows page opens and shows the
-/// words back. The page's own way into Chat, pressed here at the computer, leaves the
-/// shortcut waiting in the message box, which is a draft like any other: a message sent
-/// over it is refused in words, and sending the shortcut itself again goes through.
-/// Pressed on the phone it is no draft, which `styling/phone_words.rs` goes through.
+/// A phone asks for a workflow in one message. It goes to Sovra's helper in the chat the
+/// answer names, as if it was typed there: the person sees their words in that chat at
+/// once, and then the helper's plan as a card. The page's own way into Chat, pressed here
+/// at the computer, leaves the shortcut waiting in the message box, which is a draft like
+/// any other: a message sent over it is refused in words. The shortcut sent alone opens
+/// the page. Pressed on the phone it is no draft, which `styling/phone_words.rs` goes
+/// through.
 #[gpui_kit::test]
 fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
-    use sovra_core::NavTab;
+    use sovra_core::workflow_builder::{Plan, PlanCard, PlanId};
+    use sovra_core::{AgUiWidget, NavTab};
 
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
@@ -1190,7 +1223,7 @@ fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
     deliver(cx, &events, RemoteEvent::State(active()));
     let send = |cx: &mut TestAppContext, text: &str| {
         let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
-        request(
+        request_and_the_rest(
             cx,
             &events,
             &commands,
@@ -1204,23 +1237,88 @@ fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
     };
 
     let wanted = "Every Monday, read the sales report and tell me what changed";
-    let reply = send(cx, &format!("/workflows {wanted}")).unwrap();
-    assert_eq!(reply["delivered"], true);
-    assert!(reply.get("notice").is_none(), "{reply}");
+    let asked = format!("/workflows {wanted}");
+    let (reply, meanwhile) = send(cx, &asked);
+    let reply = reply.unwrap();
+    let chat = reply["chat_session"].as_str().unwrap().to_owned();
+    assert_eq!(
+        reply,
+        serde_json::json!({"delivered": true, "chat_session": chat})
+    );
+    // The helper is asked, once and in that chat.
+    let prompts: Vec<(&str, &str)> = meanwhile
+        .iter()
+        .filter_map(|command| match command {
+            Command::RunPrompt {
+                session_id, prompt, ..
+            } => Some((session_id.as_str(), prompt.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, [(chat.as_str(), asked.as_str())]);
+    // The person's own words are there to be read before anything answers.
+    let page = read_by_a_phone(&meanwhile);
+    assert_eq!(page["chat"], chat);
+    assert_eq!(page["messages"][0]["from"], "you");
+    assert_eq!(page["messages"][0]["text"], asked);
+
+    // The helper answers with a plan, and the phone has it as a card.
+    let plan = Plan::checked(
+        &[
+            "Read the sales report",
+            "Compare it",
+            "Tell you what changed",
+        ]
+        .map(str::to_owned),
+        &["The report is a file".to_owned()],
+    )
+    .unwrap();
+    for event in [
+        Event::AgUiSurface {
+            session_id: chat.clone(),
+            widget: AgUiWidget::WorkflowPlan(PlanCard::new(PlanId::new("plan-1"), plan)),
+        },
+        Event::AgentCompleted {
+            session_id: chat.clone(),
+        },
+    ] {
+        events.send_blocking(event).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    let saved: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    let page = read_by_a_phone(&saved);
+    let answers: Vec<&serde_json::Value> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !message["workflow_plans"].is_null())
+        .collect();
+    assert_eq!(answers.len(), 1, "{page}");
+    let card = &answers[0]["workflow_plans"]["plans"][0];
+    assert_eq!(card["plan"], "plan-1");
+    assert_eq!(card["can_answer"], true);
+    assert_eq!(
+        card["lines"][2],
+        serde_json::json!({"quoted": "Tell you what changed"})
+    );
+
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows);
-        assert_eq!(window.find("workflows-asked-text").label(), Some(wanted));
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(shell.read(cx).workspace().session_id, chat);
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+        window.render_frame(cx);
         window.click("workflows-describe", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
     })
     .unwrap();
 
-    let refused = send(cx, "Every Friday, tidy my downloads").unwrap_err();
+    let refused = send(cx, "Every Friday, tidy my downloads").0.unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidRequest);
     assert!(refused.message.contains("draft"), "{}", refused.message);
-    let reply = send(cx, "/workflows ").unwrap();
+    let reply = send(cx, "/workflows ").0.unwrap();
     assert_eq!(reply["delivered"], true);
     cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows));
 }

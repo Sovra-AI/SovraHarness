@@ -495,8 +495,8 @@ fn a_move_given(name: &str, given: Input) -> Definition {
     definition
 }
 
-/// The file comes from a step whose name is spelled like the label of another
-/// field, and the words quote that name.
+/// The file is a result whose name is spelled like the label of another field,
+/// and the words say that name.
 #[gpui_kit::test]
 fn a_word_spelled_like_another_label_does_not_move_what_is_wrong_to_that_field(
     cx: &mut TestAppContext,
@@ -504,11 +504,14 @@ fn a_word_spelled_like_another_label_does_not_move_what_is_wrong_to_that_field(
     const ALIKE: &str = "Folder to move into";
     let _runtime = start(cx, 100, ThemeMode::Light);
     assert_eq!(BuiltinAction::FilesMove.spec().inputs["into"].label, ALIKE);
-    let missing = Input::From(Reference::new(ALIKE, ["file"]));
-    let stage = Stage::tall(cx, &a_move_given("file", missing), of("mv"));
+    let mut definition = a_move_given("file", Input::From(Reference::new("read", [ALIKE])));
+    let inputs = [("folder", text(INBOX)), ("file", text("a.pdf"))];
+    let read = sample::act("read", BuiltinAction::FilesReadText, &inputs);
+    definition.steps.insert(0, read);
+    let stage = Stage::tall(cx, &definition, of("mv"));
     stage.with(cx, |window, _| {
         let said = label(window, "workflow-step-part-file-finding-0");
-        assert!(said.contains(&format!("\"{ALIKE}\"")), "{said}");
+        assert!(said.contains(ALIKE), "{said}");
         assert!(!there(window, "workflow-step-part-into-finding-0"));
         assert!(!there(window, "workflow-step-finding-0"));
     });
@@ -2521,6 +2524,8 @@ fn the_start_reports_every_form_and_says_its_next_time(cx: &mut TestAppContext) 
     };
     let next = |written: &str| {
         let clock = written.split_once('T').unwrap().1;
+        // "9:00", as every other sentence says it.
+        let clock = clock.strip_prefix('0').unwrap_or(clock);
         format!(
             "The next time is {} at {clock}.",
             LocalZone::utc().day_words(at(written))

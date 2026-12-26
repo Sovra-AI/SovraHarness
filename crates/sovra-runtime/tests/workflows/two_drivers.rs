@@ -156,7 +156,9 @@ async fn a_driver_that_lost_the_run_in_the_middle_of_a_step_stops_and_writes_not
     assert_eq!(rig.world.calls_of("test.send").len(), 1);
     assert_eq!(
         kinds(&rig.disk.events(&run))[7..],
-        ["planned", "resumed", "asked", "answered", "ended"]
+        [
+            "planned", "resumed", "unknown", "asked", "answered", "ended"
+        ]
     );
 }
 

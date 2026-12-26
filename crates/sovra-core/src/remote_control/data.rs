@@ -117,6 +117,46 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// Every workflow as a row, and how their runs stand overall. In each of these,
+    /// `view` names the answer the phone holds already.
+    Workflows {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One workflow as it is now.
+    Workflow {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One page of a workflow's runs and tries, the newest first.
+    WorkflowRuns {
+        id: String,
+        /// The `next` of the page before this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One run or try, step by step.
+    WorkflowRun {
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// Every open question of every workflow.
+    WorkflowQuestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One open question, whole.
+    WorkflowQuestion {
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
 }
 
 impl DataQuery {
@@ -139,8 +179,16 @@ impl DataQuery {
             | Self::Output { .. }
             | Self::Attachment { .. }
             | Self::Folders { .. }
-            | Self::Approval { .. } => None,
+            | Self::Approval { .. }
+            // A page of runs has a bound of its own, below.
+            | Self::Workflows { .. }
+            | Self::Workflow { .. }
+            | Self::WorkflowRuns { .. }
+            | Self::WorkflowRun { .. }
+            | Self::WorkflowQuestions { .. }
+            | Self::WorkflowQuestion { .. } => None,
         };
+        self.names_workflows_soundly()?;
         if let Self::Meetings { project }
         | Self::Meeting { project, .. }
         | Self::SaveMeeting { project, .. } = self
@@ -210,6 +258,54 @@ impl DataQuery {
             return Err(WireError);
         }
         Ok(())
+    }
+
+    /// Whether what a workflow read names, and holds already, can be names at all.
+    fn names_workflows_soundly(&self) -> Result<(), WireError> {
+        let named = super::workflows::is_name;
+        let sound = match self {
+            Self::Workflows { view } | Self::WorkflowQuestions { view } => {
+                view.as_deref().is_none_or(named)
+            }
+            Self::Workflow { id: name, view }
+            | Self::WorkflowRun { run: name, view }
+            | Self::WorkflowQuestion {
+                question: name,
+                view,
+            } => named(name) && view.as_deref().is_none_or(named),
+            Self::WorkflowRuns {
+                id,
+                after,
+                limit,
+                view,
+            } => {
+                named(id)
+                    && view.as_deref().is_none_or(named)
+                    && after.as_deref().is_none_or(named)
+                    && limit.is_none_or(|limit| {
+                        (1..=crate::workflow_runs::MAX_RUNS_SHOWN).contains(&limit)
+                    })
+            }
+            Self::Chats { .. }
+            | Self::Messages { .. }
+            | Self::Approval { .. }
+            | Self::Outputs { .. }
+            | Self::Output { .. }
+            | Self::Attachment { .. }
+            | Self::MeetingProjects {}
+            | Self::Meetings { .. }
+            | Self::Meeting { .. }
+            | Self::SaveMeeting { .. }
+            | Self::Schedules {}
+            | Self::Skills {}
+            | Self::Groups {}
+            | Self::ConnectorStatus { .. }
+            | Self::InstallConnector { .. }
+            | Self::Agents { .. }
+            | Self::Folders { .. }
+            | Self::Notifications { .. } => true,
+        };
+        if sound { Ok(()) } else { Err(WireError) }
     }
 
     fn page(limit: Option<usize>) -> usize {
@@ -335,21 +431,27 @@ pub fn messages(
     })
 }
 
-/// The message, with the screen form written out: a phone has no form to press.
-fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
+/// The message, with the screen form and the plan for a workflow written out: a
+/// phone has neither to press.
+pub(super) fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
     let mut text = if message.role == MessageRole::Assistant {
         crate::hide_memory_citation_tokens(&message.text)
     } else {
         std::borrow::Cow::Borrowed(message.text.as_str())
     };
     for widget in &message.widgets {
-        if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
-            let text = text.to_mut();
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&form.in_words());
+        let words = if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
+            form.in_words()
+        } else if let crate::agui::AgUiWidget::WorkflowPlan(card) = widget {
+            card.in_words()
+        } else {
+            continue;
+        };
+        let text = text.to_mut();
+        if !text.is_empty() {
+            text.push_str("\n\n");
         }
+        text.push_str(&words);
     }
     text
 }
@@ -368,7 +470,7 @@ pub fn notifications(
         .iter()
         .take(DataQuery::page(limit))
         .map(|item| {
-            json!({
+            let mut row = json!({
                 "key": item.key,
                 "kind": item.kind,
                 "priority": item.priority,
@@ -381,7 +483,11 @@ pub fn notifications(
                     "label": action.label(),
                     "detail": action,
                 })),
-            })
+            });
+            if let Some(question) = crate::notifications::workflow_question_of(&item.key) {
+                row["question"] = question.into();
+            }
+            row
         })
         .collect();
     json!({
@@ -689,6 +795,26 @@ mod tests {
         let text = page["messages"][1]["text"].as_str().unwrap();
         assert!(text.starts_with("A few questions."));
         assert!(text.contains("- What first? Overdue / This week"));
+
+        // The plan for a workflow, with where to press Build it.
+        let plan = crate::workflow_builder::Plan::checked(
+            &["Look".into(), "Count".into(), "Tell you".into()],
+            &["Invoices are PDF files".into()],
+        )
+        .unwrap();
+        let last = asked.messages.last_mut().unwrap();
+        last.text = "The plan is on the card.".into();
+        last.widgets = vec![AgUiWidget::WorkflowPlan(
+            crate::workflow_builder::PlanCard::new(
+                crate::workflow_builder::PlanId::new("plan-1"),
+                plan,
+            ),
+        )];
+        let page = messages(&asked, None, None, &[]);
+        let text = page["messages"][1]["text"].as_str().unwrap();
+        assert!(text.starts_with("The plan is on the card.\n\nHere is the plan:\n1. Look\n"));
+        assert!(text.contains("- Invoices are PDF files"));
+        assert!(text.contains("Press Build it on this plan in Sovra on your computer."));
     }
 
     #[test]

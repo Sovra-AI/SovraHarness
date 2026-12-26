@@ -1,0 +1,143 @@
+{
+  "gone": null,
+  "run": {
+    "ended_at_ms": null,
+    "in_progress": true,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "questions": [
+      "run-7c21:move/trouble/1"
+    ],
+    "run": "run-7c21",
+    "same_as_now": false,
+    "simulated": false,
+    "started": "You started it, from \"Sam's phone\".",
+    "started_at_ms": 1765350000000,
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350001000,
+        "number": "1",
+        "started_at_ms": 1765350000500,
+        "state": "done",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "tries": 1,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "2",
+        "started_at_ms": null,
+        "state": "done",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350002000,
+        "number": "2.1",
+        "started_at_ms": 1765350001500,
+        "state": "done",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "tries": 1,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350003000,
+        "number": "2.2",
+        "started_at_ms": 1765350002500,
+        "state": "needs_you",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "tries": 1,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": "There is no file called \"a.pdf\" in \"Invoices\".",
+        "words": "Needs you",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.3",
+        "started_at_ms": null,
+        "state": "skipped",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "tries": 0,
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        },
+        "why": null,
+        "words": "Skipped",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "3",
+        "started_at_ms": null,
+        "state": "not_yet",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Not yet",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "4",
+        "started_at_ms": null,
+        "state": "not_yet",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Not yet",
+        "would": null
+      }
+    ],
+    "trouble": null,
+    "try_result": null,
+    "waiting_its_turn": false,
+    "words": "Needs you: a step did not work.",
+    "workflow": "art-1765350000000-4"
+  },
+  "view": "f851a6e3fa32abcf"
+}

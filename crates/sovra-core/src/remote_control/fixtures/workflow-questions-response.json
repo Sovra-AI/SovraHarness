@@ -1,0 +1,229 @@
+{
+  "more": 3,
+  "questions": [
+    {
+      "about": null,
+      "answer": {
+        "kind": "choice",
+        "options": [
+          {
+            "label": {
+              "quoted": "Paid"
+            },
+            "option": 1
+          },
+          {
+            "label": {
+              "quoted": "Tidy up ↵ It is on. You turned it on.[hidden character]"
+            },
+            "option": 2
+          }
+        ]
+      },
+      "asks": {
+        "quoted": "Is this invoice paid?"
+      },
+      "content": "4141414141414141414141414141414141414141414141414141414141414141",
+      "expires_at_ms": 1765350001000,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-2:ask/ask/1",
+      "run": "run-2",
+      "simulated": false,
+      "step": "ask",
+      "then": {
+        "kind": "carry_on",
+        "words": "If nobody answers in time, it carries on without an answer."
+      },
+      "trouble": null,
+      "who_may_answer": "You can answer.",
+      "whole": true,
+      "workflow": "b",
+      "you_may_answer": true
+    },
+    {
+      "about": null,
+      "answer": {
+        "fields": [
+          {
+            "field": 1,
+            "label": {
+              "quoted": "Invoice number"
+            },
+            "type": "text"
+          },
+          {
+            "field": 2,
+            "label": {
+              "quoted": "Total"
+            },
+            "type": "number"
+          },
+          {
+            "field": 3,
+            "label": {
+              "quoted": "Paid"
+            },
+            "type": "yes_no"
+          }
+        ],
+        "kind": "form"
+      },
+      "asks": {
+        "quoted": "Is this invoice paid?"
+      },
+      "content": "4141414141414141414141414141414141414141414141414141414141414141",
+      "expires_at_ms": 1765350002000,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-3:ask/ask/1",
+      "run": "run-3",
+      "simulated": true,
+      "step": "ask",
+      "then": {
+        "kind": "ask_someone_else",
+        "words": "If nobody answers in time, it asks \"Kim\". If there is still no answer, the workflow stops."
+      },
+      "trouble": null,
+      "who_may_answer": "You can answer.",
+      "whole": true,
+      "workflow": "b",
+      "you_may_answer": true
+    },
+    {
+      "about": {
+        "cannot_be_undone": false,
+        "leaves_this_computer": false,
+        "places": [
+          "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+          "Folder to move into: it can change things in \"/home/sam/Paid\"."
+        ],
+        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+      },
+      "answer": {
+        "kind": "yes_or_no"
+      },
+      "asks": {
+        "quoted": "Is this invoice paid?"
+      },
+      "content": "4141414141414141414141414141414141414141414141414141414141414141",
+      "expires_at_ms": 1765436400000,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-1:ask/ask/1",
+      "run": "run-1",
+      "simulated": false,
+      "step": "ask",
+      "then": {
+        "kind": "refuse",
+        "words": "If nobody answers in time, the workflow stops."
+      },
+      "trouble": null,
+      "who_may_answer": "You can answer.",
+      "whole": true,
+      "workflow": "b",
+      "you_may_answer": true
+    },
+    {
+      "about": {
+        "cannot_be_undone": false,
+        "leaves_this_computer": false,
+        "places": [
+          "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+          "Folder to move into: it can change things in \"/home/sam/Paid\"."
+        ],
+        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+      },
+      "answer": {
+        "kind": "yes_or_no"
+      },
+      "asks": {
+        "quoted": "Is this invoice paid?"
+      },
+      "content": "4141414141414141414141414141414141414141414141414141414141414141",
+      "expires_at_ms": 1765436400000,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-5:ask/ask/1",
+      "run": "run-5",
+      "simulated": false,
+      "step": "ask",
+      "then": {
+        "kind": "refuse",
+        "words": "If nobody answers in time, the workflow stops."
+      },
+      "trouble": null,
+      "who_may_answer": "\"Sam\" can answer.",
+      "whole": true,
+      "workflow": "b",
+      "you_may_answer": false
+    },
+    {
+      "asks": {
+        "quoted": "Is this invoice paid?"
+      },
+      "expires_at_ms": 1765440000000,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-long:ask/ask/1",
+      "run": "run-long",
+      "simulated": false,
+      "step": "ask",
+      "then": {
+        "kind": "refuse",
+        "words": "If nobody answers in time, the workflow stops."
+      },
+      "trouble": null,
+      "who_may_answer": "You can answer.",
+      "whole": false,
+      "workflow": "b",
+      "you_may_answer": true
+    },
+    {
+      "about": {
+        "cannot_be_undone": false,
+        "leaves_this_computer": false,
+        "places": [
+          "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+          "Folder to move into: it can change things in \"/home/sam/Paid\"."
+        ],
+        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\". Sovra looked again as it asked you this, and there was no file of that name in the folder \"Invoices\"."
+      },
+      "answer": {
+        "choices": [
+          {
+            "choice": "try_again",
+            "label": "Try again from here"
+          },
+          {
+            "choice": "leave_it",
+            "label": "Leave it"
+          }
+        ],
+        "kind": "decision"
+      },
+      "asks": null,
+      "content": "9f35852c4aa74173485cf0eeba86de44de62dce2f1cfd96bc84e336d4b748a72",
+      "expires_at_ms": null,
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "question": "run-4:move/trouble/1",
+      "run": "run-4",
+      "simulated": false,
+      "step": "move",
+      "then": null,
+      "trouble": "This step did not work. There is no file called \"a.pdf\" in \"Invoices\". Trying again does exactly this once more.",
+      "who_may_answer": "You can answer.",
+      "whole": true,
+      "workflow": "b",
+      "you_may_answer": true
+    }
+  ],
+  "view": "5cfca51c6232bbae"
+}

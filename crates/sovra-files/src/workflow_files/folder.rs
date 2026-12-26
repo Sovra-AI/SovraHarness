@@ -67,13 +67,9 @@ pub(super) enum NotOpened {
 }
 
 impl Folder {
-    /// The folder's own name, which is how a sentence shows it: `Paid` for
-    /// `/home/sam/Paid`. The top folder has no name and shows as it is written.
+    /// The folder's own name, which is how a sentence shows it.
     pub(super) fn name(&self) -> &str {
-        match self.location.rsplit(std::path::MAIN_SEPARATOR).next() {
-            Some(name) if !name.is_empty() => name,
-            Some(_) | None => &self.location,
-        }
+        name_of(&self.location)
     }
 
     /// The full location of the folder called `name` inside this one.
@@ -83,6 +79,15 @@ impl Folder {
         } else {
             format!("{}{}{name}", self.location, std::path::MAIN_SEPARATOR)
         }
+    }
+}
+
+/// How a sentence shows the folder at `location`: `Paid` for
+/// `/home/sam/Paid`. The top folder has no name and shows as it is written.
+pub(super) fn name_of(location: &str) -> &str {
+    match location.rsplit(std::path::MAIN_SEPARATOR).next() {
+        Some(name) if !name.is_empty() => name,
+        Some(_) | None => location,
     }
 }
 

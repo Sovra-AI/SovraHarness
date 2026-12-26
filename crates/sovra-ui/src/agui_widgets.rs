@@ -92,7 +92,9 @@ pub(crate) fn render_agui_widget(
         AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),
         AgUiWidget::CodeOffer(offer) => render_code_offer(offer, index, cx).into_any_element(),
         // Drawn by the chat, which holds what has been chosen so far.
-        AgUiWidget::ScreenQuestions(_) => div().into_any_element(),
+        AgUiWidget::ScreenQuestions(_)
+        | AgUiWidget::WorkflowPlan(_)
+        | AgUiWidget::WorkflowRun(_) => div().into_any_element(),
         AgUiWidget::ConnectorSetup(setup) => {
             render_connector_setup_card(setup, index, cx).into_any_element()
         }

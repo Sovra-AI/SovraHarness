@@ -42,6 +42,10 @@ pub struct FilesSeen {
     pub replaces: Option<FileSeen>,
 }
 
+fn in_the_folder(folder: Option<&str>) -> String {
+    folder.map_or_else(String::new, |folder| format!(" in the folder {folder}"))
+}
+
 impl FilesSeen {
     /// Nobody could look, or not in time.
     pub const NOT_READ: Self = Self {
@@ -51,18 +55,44 @@ impl FilesSeen {
 
     /// What a person is told beside the question when there was no file to
     /// look at. `None` when there was one: its name is in the question.
-    pub fn told(&self) -> Option<&'static str> {
+    ///
+    /// `folder` is where it was looked for, as the question's own sentence
+    /// names it, in quotes. That sentence can name two folders, so "there"
+    /// would be either.
+    pub fn told(&self, folder: Option<&str>) -> Option<String> {
+        let place = in_the_folder(folder);
         match self.file.as_ref()? {
             FileSeen::There { .. } => None,
-            FileSeen::NotThere => Some("There was no file of that name there when this was asked."),
-            FileSeen::NotRead => Some("Sovra could not read the file when this was asked."),
+            FileSeen::NotThere => Some(format!(
+                "There was no file of that name{place} when this was asked."
+            )),
+            FileSeen::NotRead => Some(format!(
+                "Sovra could not read that file{place} when this was asked."
+            )),
         }
+    }
+
+    /// The same beside a question about a step that went wrong.
+    ///
+    /// Such a question also says why it went wrong, and that can name the same
+    /// file. The reason is the earlier of the two: Sovra may even have been
+    /// closed between them. So this says that Sovra looked again.
+    pub fn told_after_it_went_wrong(&self, folder: Option<&str>) -> Option<String> {
+        let found = match self.file.as_ref()? {
+            FileSeen::There { .. } => return None,
+            FileSeen::NotThere => "there was no file of that name",
+            FileSeen::NotRead => "it could not read that file",
+        };
+        let place = in_the_folder(folder);
+        Some(format!(
+            "Sovra looked again as it asked you this, and {found}{place}."
+        ))
     }
 
     /// The same, for a step a person said to try again after it went wrong.
     ///
     /// The question about it says when there was no file to look at
-    /// ([`Self::told`]), and a person who has put the file there since says to
+    /// ([`Self::told_after_it_went_wrong`]), and a person who has put the file there since says to
     /// try again with exactly that file. So only a file that was there holds
     /// the next try. What a step would replace is held to either way: nobody
     /// is told what that is.
@@ -221,19 +251,44 @@ mod tests {
             nothing.refuses_replacing(Some("anything"), "a.pdf", "Inbox"),
             None
         );
-        assert_eq!(nothing.told(), None);
+        assert_eq!(nothing.told(Some("\"Inbox\"")), None);
     }
 
     #[test]
     fn a_person_is_told_when_there_was_no_file_to_look_at() {
-        assert_eq!(file(there("the invoice")).told(), None);
+        let inbox = Some("\"Inbox\"");
+        assert_eq!(file(there("the invoice")).told(inbox), None);
         assert_eq!(
-            file(FileSeen::NotThere).told(),
-            Some("There was no file of that name there when this was asked.")
+            file(FileSeen::NotThere).told(inbox).as_deref(),
+            Some("There was no file of that name in the folder \"Inbox\" when this was asked.")
         );
         assert_eq!(
-            FilesSeen::NOT_READ.told(),
-            Some("Sovra could not read the file when this was asked.")
+            FilesSeen::NOT_READ.told(inbox).as_deref(),
+            Some("Sovra could not read that file in the folder \"Inbox\" when this was asked.")
+        );
+        // A step that names no folder leaves nothing to say it is in.
+        assert_eq!(
+            file(FileSeen::NotThere).told(None).as_deref(),
+            Some("There was no file of that name when this was asked.")
+        );
+    }
+
+    /// The reason above it can name the same file, from an earlier moment.
+    #[test]
+    fn a_question_about_a_step_that_went_wrong_says_that_sovra_looked_again() {
+        let inbox = Some("\"Inbox\"");
+        let told = |files: FilesSeen, folder| files.told_after_it_went_wrong(folder);
+        assert_eq!(told(file(there("the invoice")), inbox), None);
+        assert_eq!(
+            told(file(FileSeen::NotThere), inbox).as_deref(),
+            Some(
+                "Sovra looked again as it asked you this, and there was no file of that name in \
+                 the folder \"Inbox\"."
+            )
+        );
+        assert_eq!(
+            told(FilesSeen::NOT_READ, None).as_deref(),
+            Some("Sovra looked again as it asked you this, and it could not read that file.")
         );
     }
 

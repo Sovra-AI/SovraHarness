@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Covered, Definition, DefinitionHash,
-    Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState, StepId,
-    StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
+    ActionCall, ActionName, ActionOutcome, Attempt, AttemptOutcome, Covered, Definition,
+    DefinitionHash, Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState,
+    StepId, StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
 };
 use tokio::sync::broadcast;
 
@@ -140,6 +140,8 @@ pub(super) struct RunExit {
     pub(super) held: bool,
     /// What arrived too late for this task to look at.
     pub(super) left: Pending,
+    /// See [`Carrier::untold`].
+    pub(super) untold: Option<u64>,
 }
 
 /// Why the task stops what it is doing.
@@ -186,6 +188,7 @@ pub(super) async fn carry(
     seed: Seed,
     turn: Turn,
     mail: Arc<Mailbox>,
+    untold: Option<u64>,
 ) -> RunExit {
     let mut carrier = Carrier {
         shared,
@@ -198,6 +201,7 @@ pub(super) async fn carry(
         looked: None,
         facts: None,
         stop: None,
+        untold,
     };
     let end = carrier.work(seed, turn).await;
     if let Some(stop) = carrier.stop.take() {
@@ -210,6 +214,7 @@ pub(super) async fn carry(
         facts,
         held: carrier.held,
         left: mail.close(),
+        untold: carrier.untold,
     }
 }
 
@@ -247,6 +252,10 @@ struct Carrier {
     /// before anything else the run does, and again each time the run is
     /// read back, until the journal has it.
     stop: Option<StopAsk>,
+    /// The number of an entry the store may have kept although it called it a
+    /// fault, and that nobody has been told of. Once the run can be read
+    /// again it is told, if it is there.
+    untold: Option<u64>,
 }
 
 impl Carrier {
@@ -349,6 +358,13 @@ impl Carrier {
                         reason: sentence(&damage.to_string()),
                     })
                 })?;
+                if self
+                    .untold
+                    .take()
+                    .is_some_and(|seq| seq < self.state.position())
+                {
+                    self.tell(self.stands());
+                }
                 begun
             }
         };
@@ -392,6 +408,11 @@ impl Carrier {
 
     /// The loop: what arrived for the run, then what the core says is next.
     async fn drive(&mut self) -> Result<RunEnd, Halt> {
+        // What could not be cleared away before may be now. A try nobody can
+        // vouch for is asked about first, below: that clears up as well, and
+        // says what was there.
+        self.clear_away(|attempt| matches!(attempt.outcome, Some(AttemptOutcome::Failed { .. })))
+            .await;
         loop {
             self.take_mail().await?;
             if !self.state.is_in_progress() {
@@ -453,6 +474,7 @@ impl Carrier {
                 }));
             }
         };
+        self.clear_away(|_| true).await;
         // A trial ends as a trial and a real run as what it is.
         let end = self.state.ending(outcome);
         if self.write_if_it_fits(end).await? {
@@ -467,7 +489,17 @@ impl Carrier {
 
     async fn perform(&mut self, effect: Effect) -> Result<(), Halt> {
         match effect {
-            Effect::RunStep { planned } => self.run_step(planned).await,
+            Effect::RunStep { planned } => {
+                // What arrived is looked at first, and the step worked out
+                // again from it.
+                if !self
+                    .clear_away(|attempt| attempt.planned.step == planned.step)
+                    .await
+                {
+                    return Ok(());
+                }
+                self.run_step(planned).await
+            }
             Effect::OpenWait { wait } => self.ask(wait).await,
             // Each of these is one entry and nothing else: a wait is kept by
             // the store's index, not by this task.
@@ -482,8 +514,48 @@ impl Carrier {
             | Effect::SetTimer { .. }
             | Effect::FireTimer { .. }
             | Effect::ExpireWait { .. }
-            | Effect::ReachLimit { .. }
-            | Effect::Finish { .. } => self.write(effect.event()).await,
+            | Effect::ReachLimit { .. } => self.write(effect.event()).await,
+            Effect::Finish { .. } => {
+                if !self.clear_away(|_| true).await {
+                    return Ok(());
+                }
+                self.write(effect.event()).await
+            }
+        }
+    }
+
+    /// Has the runner clear away what the tries among `these` left of Sovra's
+    /// own, of all that did not finish. It is given a short time and no
+    /// longer, so nothing waits for a disk that does not answer. False when
+    /// something arrived for the run meanwhile, which comes first.
+    async fn clear_away(&self, these: impl Fn(&Attempt) -> bool) -> bool {
+        // Nothing is written anywhere for a trial.
+        if self.state.is_trial() {
+            return true;
+        }
+        let calls: Vec<ActionCall> = self
+            .state
+            .unfinished_tries()
+            .filter(|attempt| these(attempt))
+            .filter_map(|attempt| ActionCall::for_step(&self.state, &attempt.planned).ok())
+            .collect();
+        if calls.is_empty() {
+            return true;
+        }
+        let runner = Arc::clone(&self.shared.ports.runner);
+        let clearing = async {
+            for call in &calls {
+                runner.clear_away(call).await;
+            }
+        };
+        tokio::select! {
+            cleared = tokio::time::timeout(self.shared.ports.settings.settle_wait, clearing) => {
+                if cleared.is_err() {
+                    tracing::info!(run = %self.run, "clearing up after a workflow step took too long");
+                }
+                true
+            }
+            () = self.mail.arrived() => false,
         }
     }
 
@@ -660,7 +732,9 @@ impl Carrier {
     }
 
     /// Before a person is asked whether a step happened, the runner is: it
-    /// may keep a record of the keys it has seen. True when that settled it.
+    /// may keep a record of the keys it has seen. When it cannot tell either,
+    /// what it found is written down for a try nothing is written about, so
+    /// the question can say it. True when something was written.
     async fn settle_a_lost_try(&mut self) -> Result<bool, Halt> {
         let Some(planned) = self.lost_try() else {
             return Ok(false);
@@ -690,7 +764,18 @@ impl Carrier {
             return Ok(false);
         };
         match self.checked(&planned.action, outcome) {
-            ActionOutcome::CannotTell { .. } => Ok(false),
+            unsure @ ActionOutcome::CannotTell { .. } => {
+                let nothing_written = self
+                    .state
+                    .attempts(&planned.step)
+                    .last()
+                    .is_some_and(|last| last.outcome.is_none());
+                if nothing_written {
+                    self.write_if_it_fits(unsure.event(&planned)).await
+                } else {
+                    Ok(false)
+                }
+            }
             settled @ (ActionOutcome::Happened { .. } | ActionOutcome::DidNotHappen { .. }) => {
                 tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, "workflow runner settled a try nobody could vouch for");
                 self.write_if_it_fits(settled.event(&planned)).await
@@ -829,7 +914,6 @@ impl Carrier {
             return Err(Halt::fault(why));
         }
         let index = RunIndex::of(&self.state);
-        let earliest = index.timers.iter().map(|(_, due)| *due).min();
         let what = match &entry.event {
             RunEvent::WaitOpened(_) => RunChange::NeedsYou,
             RunEvent::Finished { .. } => RunChange::Ended,
@@ -853,9 +937,19 @@ impl Carrier {
             | RunEvent::Stopped { .. } => RunChange::Entry,
         };
         let seq = entry.seq;
+        self.untold = Some(seq);
         self.save(entry, index).await?;
+        self.untold = None;
         tracing::debug!(run = %self.run, seq, kind, owner = self.shared.owner, "workflow entry written");
-        if let Some(due) = earliest {
+        self.tell(what);
+        Ok(())
+    }
+
+    /// Lets the timer know what the run waits for now, and says to whoever
+    /// listens that its journal has grown.
+    fn tell(&self, what: RunChange) {
+        let timers = RunIndex::of(&self.state).timers;
+        if let Some(due) = timers.iter().map(|(_, due)| *due).min() {
             self.shared.bell.waits_for(due);
         }
         if let Some(workflow) = self.state.workflow() {
@@ -866,7 +960,17 @@ impl Carrier {
                 what,
             });
         }
-        Ok(())
+    }
+
+    /// Where the run stands, for whoever was not told how it got there.
+    fn stands(&self) -> RunChange {
+        if !self.state.is_in_progress() {
+            RunChange::Ended
+        } else if self.state.open_waits().is_empty() {
+            RunChange::Entry
+        } else {
+            RunChange::NeedsYou
+        }
     }
 
     /// Hands the entry to the store. A store that fails without saying

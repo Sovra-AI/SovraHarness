@@ -1,6 +1,7 @@
 //! What a chat says while the AI does not answer, and when a reply ends before its time.
 
 use super::WorkspaceState;
+use super::workflow_lines::is_a_reply;
 use crate::chat_history::ChatThread;
 use crate::schedules::ScheduleEvent;
 use crate::{AgUiEvent, AgUiWidget, ChatMessage, Event, MessageRole};
@@ -66,7 +67,11 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
     let asked = messages
         .iter()
         .rposition(|message| message.role == MessageRole::User);
-    let reply = &messages[asked.map_or(0, |at| at + 1)..];
+    // What a workflow wrote beside it is no part of the reply: its run may still go on.
+    let reply: Vec<&ChatMessage> = messages[asked.map_or(0, |at| at + 1)..]
+        .iter()
+        .filter(|message| is_a_reply(message))
+        .collect();
     let widgets = || reply.iter().flat_map(|message| &message.widgets);
     let left = widgets().any(goes_on);
     let steps = widgets().any(|widget| {
@@ -90,17 +95,19 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
         }
     };
     super::stop_unfinished_boards(messages);
-    // The note ends the reply it is about, and is one of its own after the replies of a team.
-    match messages.last_mut() {
-        Some(last) if last.role == MessageRole::Assistant && last.speaker.is_none() => {
-            last.text.push_str(before_note(&last.text));
-            last.text.push_str(said);
-        }
-        Some(last) => {
-            let id = format!("closed-after-{}", last.id);
-            messages.push(ChatMessage::assistant(id, said, "Just now", Vec::new()));
-        }
-        None => {}
+    // The note ends the reply it is about, and is one of its own where a team replied.
+    let last = messages
+        .iter_mut()
+        .rev()
+        .take_while(|message| message.role != MessageRole::User)
+        .find(|message| is_a_reply(message))
+        .filter(|reply| reply.speaker.is_none());
+    if let Some(last) = last {
+        last.text.push_str(before_note(&last.text));
+        last.text.push_str(said);
+    } else if let Some(last) = messages.last() {
+        let id = format!("closed-after-{}", last.id);
+        messages.push(ChatMessage::assistant(id, said, "Just now", Vec::new()));
     }
 }
 
@@ -163,7 +170,11 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::super::WorkspaceState;
+    use super::{CLOSED_AFTER_STEPS, NO_ANSWER};
     use crate::work::{StepCall, WorkActivity};
+    use crate::workflow_chat::is_workflow_line;
+    use crate::workflow_runs::{StartAnswer, WorkflowEvent};
+    use crate::workflows::{RunId, WorkflowId};
     use crate::{AgUiEvent, AgUiWidget, Event, LiveActivity};
 
     const RAW: &str =
@@ -476,5 +487,102 @@ mod tests {
             "Note: Sovra was closed before this reply was finished. Your message is kept. Ask \
              Sovra to go on, or ask again."
         );
+    }
+
+    /// Sends a workflow's name in the chat on screen, and the run of it begins.
+    fn start_by_name(state: &mut WorkspaceState, session: &str) -> RunId {
+        let (run, workflow) = (RunId::from("run-1"), WorkflowId::from("wf-1"));
+        state.workflow_named_in(session, "p1".into(), workflow.clone(), "Morning".into());
+        let answer = StartAnswer::Started { run: run.clone() };
+        state.apply_event(&Event::Workflow(WorkflowEvent::StartAnswered {
+            workflow,
+            press: "p1".into(),
+            answer,
+        }));
+        run
+    }
+
+    /// The line about a run that was started by name, which goes on after a restart.
+    fn goes_on(again: &mut WorkspaceState, before: &WorkspaceState, run: &RunId) {
+        let line = |state: &WorkspaceState| {
+            let mut lines = state.messages.iter().filter(|line| is_workflow_line(line));
+            let line = lines.next().expect("the line about the run").clone();
+            assert!(lines.next().is_none(), "and only one");
+            line
+        };
+        assert_eq!(line(again), line(before));
+        assert_eq!(again.take_runs_to_follow(), std::slice::from_ref(run));
+    }
+
+    #[test]
+    fn the_line_about_a_workflow_is_nobodys_unfinished_reply() {
+        let (mut state, session) = asked();
+        state.interrupt_generation();
+        let run = start_by_name(&mut state, &session);
+        let mut again = opened_again(&state);
+        assert_eq!(again.messages, state.messages);
+        goes_on(&mut again, &state, &run);
+    }
+
+    #[test]
+    fn a_reply_beside_the_line_about_a_workflow_is_closed_and_the_line_is_not() {
+        // Only begun, with the line before it.
+        let (mut state, session_id) = asked();
+        state.apply_event(&Event::AgentResponseStarted {
+            session_id: session_id.clone(),
+            model: crate::ResponseModel {
+                route: None,
+                model_id: "m".into(),
+                name: "A model".into(),
+                provider: "Somebody".into(),
+            },
+        });
+        let run = start_by_name(&mut state, &session_id);
+        let mut again = opened_again(&state);
+        assert_eq!(again.messages.len(), 3);
+        assert_eq!(again.messages[2].text, NO_ANSWER);
+        goes_on(&mut again, &state, &run);
+
+        // In the middle of a step.
+        state.apply_event(&working(&session_id));
+        let mut again = opened_again(&state);
+        assert_eq!(again.messages.len(), 3);
+        assert_eq!(again.messages[2].text, CLOSED_AFTER_STEPS);
+        assert!(log(&again).finished);
+        goes_on(&mut again, &state, &run);
+
+        // An older chat, where the line came after a reply that was left open.
+        state.messages.swap(1, 2);
+        state.sync_active_thread();
+        let mut again = opened_again(&state);
+        assert_eq!(again.messages.len(), 3);
+        assert_eq!(again.messages[1].text, CLOSED_AFTER_STEPS);
+        goes_on(&mut again, &state, &run);
+    }
+
+    #[test]
+    fn a_note_never_goes_to_the_answer_before() {
+        let (mut state, session_id) = asked();
+        state.apply_event(&Event::AgentChunk {
+            session_id: session_id.clone(),
+            text: "You have 3.".into(),
+        });
+        state.apply_event(&Event::AgentCompleted { session_id });
+        state.submit_prompt("And the letters");
+        // A helper of a team had begun, and nothing it wrote was saved.
+        let mut begun = crate::ChatMessage::assistant("member", "", "Just now", Vec::new());
+        begun.speaker = Some(crate::Speaker {
+            member_id: "priya".into(),
+            name: "Priya".into(),
+            icon: String::new(),
+            role: "Letters".into(),
+        });
+        state.messages.push(begun);
+        state.sync_active_thread();
+        let again = opened_again(&state);
+        assert_eq!(again.messages[..3], state.messages[..3]);
+        assert_eq!(again.messages[3].text, NO_ANSWER);
+        assert_eq!(again.messages.len(), 4);
+        assert_eq!(opened_again(&again).messages, again.messages);
     }
 }

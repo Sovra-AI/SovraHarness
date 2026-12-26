@@ -2,11 +2,11 @@
 //! second, and a step that is not safe to repeat is never called again by
 //! itself.
 
-use sovra_core::workflows::{Answer, Asked, Choice, Outcome, Value};
+use sovra_core::workflows::{Answer, Asked, Choice, Outcome, StepState, Value};
 
 use super::support::{
-    Cue, Rig, all_waiting, count, ended, kinds, question, read, read_ask_send, say, tell, until,
-    workflow,
+    CrashPoint, Cue, Life, Rig, all_waiting, count, ended, kinds, question, read, read_ask_send,
+    say, tell, until, workflow,
 };
 
 /// Brings a run of "reads, tells, asks, sends" to the point where the send
@@ -35,7 +35,10 @@ async fn a_lost_answer_to_a_step_that_cannot_be_put_back_becomes_a_question() {
     let run = sent(&rig, &driver).await;
 
     let trouble = until("Sovra to ask what happened", async || {
-        let open = driver.open_questions().await.unwrap();
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
         open.into_iter()
             .map(|open| open.wait)
             .find(|wait| matches!(wait.asked, Asked::CannotTell { .. }))
@@ -54,6 +57,12 @@ async fn a_lost_answer_to_a_step_that_cannot_be_put_back_becomes_a_question() {
     // It was done, once, and it is not called again by itself.
     assert_eq!(rig.world.done("test.send"), 1);
     assert_eq!(rig.world.calls_of("test.send").len(), 1);
+    // Why nobody knows is where the person decides.
+    assert_eq!(
+        trouble.asked.words(),
+        "Sovra cannot tell whether this happened. The answer was lost on the way back. Trying \
+         again may do it twice."
+    );
     // The button to try again says what that risks.
     assert_eq!(
         trouble.asked.label_of(Choice::TryAgain),
@@ -66,6 +75,169 @@ async fn a_lost_answer_to_a_step_that_cannot_be_put_back_becomes_a_question() {
     say(&driver, &run, &trouble, carry_on).await.unwrap();
     assert_eq!(ended(&driver, &run).await, Outcome::Done);
     assert_eq!(rig.world.calls_of("test.send").len(), 1);
+}
+
+/// Sovra was ended in the middle of the call, so nothing is written about how
+/// it went. What the runner finds when it is asked is what the person reads.
+#[tokio::test]
+async fn why_a_runner_cannot_tell_is_on_the_question_about_a_call_that_was_cut_off() {
+    let rig = Rig::with(read_ask_send("pay"));
+    let life = Life::until(CrashPoint::BeforeCall(3));
+    let run = {
+        let driver = rig.driver_for(&life).await;
+        let run = rig.press(&driver, "pay", "press-1").await;
+        let asked = question(&driver, &run).await;
+        say(&driver, &run, &asked, Answer::Yes).await.unwrap();
+        life.died().await;
+        run
+    };
+    let driver = rig.driver().await;
+    let trouble = until("Sovra to ask what happened", async || {
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
+        open.into_iter()
+            .map(|open| open.wait)
+            .find(|wait| matches!(wait.asked, Asked::CannotTell { .. }))
+    })
+    .await;
+    assert_eq!(
+        trouble.asked.words(),
+        "Sovra cannot tell whether this happened. This place cannot be asked. Trying again may \
+         do it twice."
+    );
+    // The step says the same.
+    let snapshot = driver.run(&run).await.unwrap();
+    let step = snapshot
+        .view
+        .unwrap()
+        .steps
+        .into_iter()
+        .find(|step| step.state == StepState::CannotTell)
+        .unwrap();
+    assert_eq!(step.why.as_deref(), Some("This place cannot be asked."));
+
+    // Started once more, there is nothing new to write.
+    all_waiting(&driver).await;
+    drop(driver);
+    let written = kinds(&rig.disk.events(&run)).len();
+    let driver = rig.driver().await;
+    all_waiting(&driver).await;
+    let now = kinds(&rig.disk.events(&run));
+    assert!(
+        now[written..].iter().all(|kind| *kind == "resumed"),
+        "{now:?}"
+    );
+    let carry_on = Answer::Decision {
+        choice: Choice::CarryOn,
+    };
+    say(&driver, &run, &trouble, carry_on).await.unwrap();
+    assert_eq!(ended(&driver, &run).await, Outcome::Done);
+}
+
+/// The question about a step that did not work.
+async fn did_not_work(
+    driver: &sovra_runtime::workflows::WorkflowDriver,
+) -> sovra_core::workflows::WaitOpened {
+    until("Sovra to say that the step did not work", async || {
+        let open = driver
+            .open_questions()
+            .await
+            .expect("the questions are read");
+        open.into_iter()
+            .map(|open| open.wait)
+            .find(|wait| matches!(wait.asked, Asked::Failed { .. }))
+    })
+    .await
+}
+
+/// Part of a file under a working name, say. The next try has a key of its
+/// own and would never meet it.
+#[tokio::test]
+async fn what_a_try_left_is_cleared_away_before_the_next_try_and_when_the_run_ends() {
+    for (choice, end) in [
+        (Choice::TryAgain, None),
+        (
+            Choice::LeaveIt,
+            Some("The test said this could not be done."),
+        ),
+    ] {
+        let rig = Rig::with(read_ask_send("pay"));
+        rig.world.cue("test.send", [Cue::Refuse]);
+        let driver = rig.driver().await;
+        let run = sent(&rig, &driver).await;
+        let trouble = did_not_work(&driver).await;
+        let first = rig.world.calls_of("test.send")[0].key;
+        let calls = rig.world.calls().len();
+
+        let decision = Answer::Decision { choice };
+        say(&driver, &run, &trouble, decision).await.unwrap();
+        match (ended(&driver, &run).await, end) {
+            (Outcome::Done, None) => {}
+            (Outcome::Failed { reason, .. }, Some(words)) => assert_eq!(reason, words),
+            (other, _) => panic!("{choice:?}: {other:?}"),
+        }
+        // Before anything more was called.
+        assert!(
+            rig.world.cleared().contains(&(first, calls)),
+            "{choice:?}: {:?}",
+            rig.world.cleared()
+        );
+        // The try that worked left nothing to clear.
+        for call in rig.world.calls_of("test.send").iter().skip(1) {
+            assert_ne!(call.key, first);
+            assert!(rig.world.cleared().iter().all(|(key, _)| *key != call.key));
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_a_try_left_is_cleared_away_when_sovra_starts_again() {
+    let rig = Rig::with(read_ask_send("pay"));
+    rig.world.cue("test.send", [Cue::Refuse]);
+    let driver = rig.driver().await;
+    let run = sent(&rig, &driver).await;
+    did_not_work(&driver).await;
+    all_waiting(&driver).await;
+    drop(driver);
+    let key = rig.world.calls_of("test.send")[0].key;
+    let before = rig.world.cleared().len();
+
+    let driver = rig.driver().await;
+    until("the new driver to clear up", async || {
+        rig.world.cleared()[before..]
+            .iter()
+            .any(|(cleared, _)| *cleared == key)
+            .then_some(())
+    })
+    .await;
+    // Nothing was called, and the question is still there to answer.
+    assert_eq!(rig.world.calls_of("test.send").len(), 1);
+    let trouble = did_not_work(&driver).await;
+    let leave = Answer::Decision {
+        choice: Choice::LeaveIt,
+    };
+    say(&driver, &run, &trouble, leave).await.unwrap();
+    ended(&driver, &run).await;
+}
+
+/// A folder on a computer that does not answer holds up no run.
+#[tokio::test]
+async fn clearing_up_that_never_ends_holds_up_no_run() {
+    let rig = Rig::with(read_ask_send("pay"));
+    rig.world.cue("test.send", [Cue::Refuse]);
+    rig.world.hang_when_clearing();
+    let driver = rig.driver().await;
+    let run = sent(&rig, &driver).await;
+    let trouble = did_not_work(&driver).await;
+    let again = Answer::Decision {
+        choice: Choice::TryAgain,
+    };
+    say(&driver, &run, &trouble, again).await.unwrap();
+    assert_eq!(ended(&driver, &run).await, Outcome::Done);
+    assert_ne!(rig.world.cleared(), []);
+    assert_eq!(rig.world.calls_of("test.send").len(), 2);
 }
 
 #[tokio::test]

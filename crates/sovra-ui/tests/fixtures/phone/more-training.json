@@ -65,7 +65,7 @@
       }
     },
     {
-      "target": "d98991e94813a081",
+      "target": "afd118bb9f4f35e6",
       "label": "Training",
       "role": "ScrollView",
       "visible": true,
@@ -278,7 +278,7 @@
       }
     },
     {
-      "target": "ccd19d061d13bafe",
+      "target": "c08a4c25c68fc56a",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -311,7 +311,7 @@
       }
     },
     {
-      "target": "62f309959b2fb5c1",
+      "target": "0ad6ab206f46df46",
       "label": "Check again",
       "role": "Button",
       "visible": true,
@@ -333,7 +333,7 @@
       }
     },
     {
-      "target": "14597b6d6f1410ee",
+      "target": "f5042b321a944f52",
       "label": "This computer",
       "role": "Heading",
       "visible": true,
@@ -378,7 +378,7 @@
       }
     },
     {
-      "target": "3e8d4d7adc026d76",
+      "target": "99aa5ee62d5b63de",
       "label": "Computer: macOS · aarch64",
       "role": "Status",
       "visible": true,
@@ -390,7 +390,7 @@
       }
     },
     {
-      "target": "fa168b0b05a7dacf",
+      "target": "48b6d423ec2ad791",
       "label": "Processor: Apple M-series",
       "role": "Status",
       "visible": true,
@@ -402,7 +402,7 @@
       }
     },
     {
-      "target": "d0f67cc6fc2c2e90",
+      "target": "7e321d6e4049fb33",
       "label": "Cores: 8 cores",
       "role": "Status",
       "visible": true,
@@ -414,7 +414,7 @@
       }
     },
     {
-      "target": "ba2caebd25a31e41",
+      "target": "9522585da584559b",
       "label": "Memory: 16.0 GB, 8.0 GB free",
       "role": "Status",
       "visible": true,
@@ -536,7 +536,7 @@
       }
     },
     {
-      "target": "202e30628af5da1f",
+      "target": "a91f461f4a3fc6f4",
       "label": "Training engine: Built-in processor engine",
       "role": "Status",
       "visible": true,
@@ -624,7 +624,7 @@
       }
     },
     {
-      "target": "c3c9a14904337410",
+      "target": "7f44bc45a1bcf674",
       "label": "This computer is comfortable with Small, Medium and Large models.",
       "role": "Status",
       "visible": true,
@@ -702,7 +702,7 @@
       }
     },
     {
-      "target": "bdfe6632027846db",
+      "target": "2a17911bc74198ea",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -744,7 +744,7 @@
       }
     },
     {
-      "target": "8d87aa598f07a192",
+      "target": "34d0e0caa9a98225",
       "label": "What should it learn?",
       "role": "Heading",
       "visible": true,
@@ -792,7 +792,7 @@
       }
     },
     {
-      "target": "674c80d899b73f7b",
+      "target": "239766b26f53fe86",
       "label": "Try the sample",
       "role": "Button",
       "visible": true,
@@ -805,7 +805,7 @@
       }
     },
     {
-      "target": "850816e70c646407",
+      "target": "873e39f87233688f",
       "label": "Use my text",
       "role": "Button",
       "visible": true,
@@ -818,7 +818,7 @@
       }
     },
     {
-      "target": "7d21a835be189469",
+      "target": "49fac9dde219f53b",
       "label": "Use a text file",
       "role": "Button",
       "visible": true,
@@ -831,7 +831,7 @@
       }
     },
     {
-      "target": "16acf5dfcf294274",
+      "target": "49f916b0f390a1a3",
       "label": "Use what I marked",
       "role": "Button",
       "visible": true,
@@ -864,7 +864,7 @@
       }
     },
     {
-      "target": "9ed4ca97b7c46b7f",
+      "target": "b2dce096cb2fd758",
       "label": "The sun warms the garden. The rain waters the garden. We plant seeds in the garden. The seeds grow into flowers. The flowers bring bees. We care for the garden together. In spring the garden wakes. The soil is soft and d…",
       "visible": true,
       "bounds": {
@@ -964,7 +964,7 @@
       }
     },
     {
-      "target": "fb61e89b90622e37",
+      "target": "e2ba238c731c7c34",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -974,7 +974,7 @@
       }
     },
     {
-      "target": "ef8113c8634701b0",
+      "target": "18d7ca4b22f5e542",
       "label": "Starting point",
       "role": "Heading",
       "visible": false,
@@ -986,7 +986,7 @@
       }
     },
     {
-      "target": "95eb2d9d004b8ae7",
+      "target": "f03a836c9348eaab",
       "label": "Choose Starter",
       "role": "Button",
       "visible": false,
@@ -998,7 +998,7 @@
       }
     },
     {
-      "target": "3156195f14505bbb",
+      "target": "59635f1d0492ab66",
       "label": "Choose Small",
       "role": "Button",
       "visible": false,
@@ -1010,7 +1010,7 @@
       }
     },
     {
-      "target": "04c9eaad3e97aa99",
+      "target": "e7e59215f6710833",
       "label": "Medium: chosen",
       "role": "Button",
       "visible": false,
@@ -1022,7 +1022,7 @@
       }
     },
     {
-      "target": "f9408513bcd7e1e4",
+      "target": "96d7a908cdd03b7b",
       "label": "Choose Large",
       "role": "Button",
       "visible": false,
@@ -1034,7 +1034,7 @@
       }
     },
     {
-      "target": "fa40b1fb25fb275c",
+      "target": "1e123174be4e08f4",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1044,7 +1044,7 @@
       }
     },
     {
-      "target": "40dbbfc684221f63",
+      "target": "3cc2134d177826f9",
       "label": "How thorough?",
       "role": "Heading",
       "visible": false,
@@ -1056,7 +1056,7 @@
       }
     },
     {
-      "target": "bf3a918b3c1cee0a",
+      "target": "c4a38945907de698",
       "label": "Choose Quick try",
       "role": "Button",
       "visible": false,
@@ -1068,7 +1068,7 @@
       }
     },
     {
-      "target": "f04ec14fc2fc0bf1",
+      "target": "1ad6fb19093c81b1",
       "label": "Balanced: chosen",
       "role": "Button",
       "visible": false,
@@ -1080,7 +1080,7 @@
       }
     },
     {
-      "target": "5a2293415d8a7036",
+      "target": "6d942b37444c52c8",
       "label": "Choose Thorough",
       "role": "Button",
       "visible": false,
@@ -1092,7 +1092,7 @@
       }
     },
     {
-      "target": "586339546b9ef123",
+      "target": "7b0dcb748345e7d0",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1102,7 +1102,7 @@
       }
     },
     {
-      "target": "793aaf61ceb5353f",
+      "target": "57650d96c119601f",
       "label": "Start",
       "role": "Heading",
       "visible": false,
@@ -1114,7 +1114,7 @@
       }
     },
     {
-      "target": "68fc269bc8326bee",
+      "target": "739c1a8966986e1c",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1124,7 +1124,7 @@
       }
     },
     {
-      "target": "5b337ae0b0c484d0",
+      "target": "947d57c56a89105f",
       "label": "Name for your model",
       "role": "TextInput",
       "visible": false,
@@ -1136,7 +1136,7 @@
       }
     },
     {
-      "target": "1b321f57d2d9d5ba",
+      "target": "714fcfb98ab3133d",
       "label": "Start training",
       "role": "Button",
       "visible": false,
@@ -1148,7 +1148,7 @@
       }
     },
     {
-      "target": "4b4c81ed17411da2",
+      "target": "75d61df227f34f5f",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1158,7 +1158,7 @@
       }
     },
     {
-      "target": "4c79e1f8824121dd",
+      "target": "3b7d87748d16e7d4",
       "label": "Advanced",
       "role": "Heading",
       "visible": false,
@@ -1170,7 +1170,7 @@
       }
     },
     {
-      "target": "c9083b1e638e86f5",
+      "target": "e3fb0ed41383df71",
       "label": "Show advanced settings",
       "role": "Button",
       "visible": false,
@@ -1183,7 +1183,7 @@
       }
     },
     {
-      "target": "e01918bb210c91a3",
+      "target": "28790978f8557610",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1193,7 +1193,7 @@
       }
     },
     {
-      "target": "c19dfb40e90cd7a6",
+      "target": "8db0f87488ab4850",
       "label": "Your models",
       "role": "Heading",
       "visible": false,
@@ -1205,7 +1205,7 @@
       }
     },
     {
-      "target": "0ee95353c75805b2",
+      "target": "31801c6f4777d437",
       "label": "Models you train, and models your group gives you, appear here.",
       "role": "Status",
       "visible": false,
@@ -1217,7 +1217,7 @@
       }
     },
     {
-      "target": "1f9db48327a52d8c",
+      "target": "601a6822dc793a43",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1227,7 +1227,7 @@
       }
     },
     {
-      "target": "469d1f136ad3be4c",
+      "target": "73c45d6efb7962aa",
       "label": "Send finished models",
       "role": "Heading",
       "visible": false,
@@ -1239,7 +1239,7 @@
       }
     },
     {
-      "target": "7424f98924d7e1ce",
+      "target": "734f49c5d4810aa1",
       "label": "Add finished models to Ollama: off. Turn on",
       "role": "Button",
       "visible": false,
@@ -1251,7 +1251,7 @@
       }
     },
     {
-      "target": "30ce6e17d93c8453",
+      "target": "47585201325f23d1",
       "label": "Back up finished models: off. Turn on",
       "role": "Button",
       "visible": false,
@@ -1264,7 +1264,7 @@
       }
     },
     {
-      "target": "6d28566d43d3f0df",
+      "target": "85a074631c1fe652",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1274,7 +1274,7 @@
       }
     },
     {
-      "target": "a618be641f7600ac",
+      "target": "89f18100bf2acd38",
       "label": "Storage address",
       "role": "TextInput",
       "visible": false,
@@ -1286,7 +1286,7 @@
       }
     },
     {
-      "target": "78773b6589b031f2",
+      "target": "97c6fcab46c806d3",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1296,7 +1296,7 @@
       }
     },
     {
-      "target": "7600625406680335",
+      "target": "57ccc1ee6f6e0b56",
       "label": "Region",
       "role": "TextInput",
       "visible": false,
@@ -1308,7 +1308,7 @@
       }
     },
     {
-      "target": "9821e7c3c693a32d",
+      "target": "f47d31f93b6bdfdb",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1318,7 +1318,7 @@
       }
     },
     {
-      "target": "961cd9525df77877",
+      "target": "a849d1e337d6d707",
       "label": "Bucket",
       "role": "TextInput",
       "visible": false,
@@ -1330,7 +1330,7 @@
       }
     },
     {
-      "target": "85f42c7c82c0c0b3",
+      "target": "f9f32d7341eb49a6",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1340,7 +1340,7 @@
       }
     },
     {
-      "target": "7df47918fea5c6e8",
+      "target": "5c6d3a621a06a0ff",
       "label": "Folder inside it (optional)",
       "role": "TextInput",
       "visible": false,
@@ -1352,7 +1352,7 @@
       }
     },
     {
-      "target": "b045c42e46407faa",
+      "target": "3cc97066a410d1e0",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1362,7 +1362,7 @@
       }
     },
     {
-      "target": "b5e4fe2c9c99e9a2",
+      "target": "3d7d1f7926151c7a",
       "label": "Access key ID",
       "role": "TextInput",
       "visible": false,
@@ -1374,7 +1374,7 @@
       }
     },
     {
-      "target": "fb0cecaa728ed640",
+      "target": "88eb0386d4afe8a2",
       "visible": false,
       "bounds": {
         "x": 409.0,
@@ -1384,7 +1384,7 @@
       }
     },
     {
-      "target": "fa46e52ea61017ad",
+      "target": "a2bd4674c4f7abba",
       "label": "Secret access key",
       "role": "PasswordInput",
       "visible": false,
@@ -1396,7 +1396,7 @@
       }
     },
     {
-      "target": "e53b4d4cb870218d",
+      "target": "534a1dfb9b6790c9",
       "label": "Save bucket",
       "role": "Button",
       "visible": false,
@@ -1408,7 +1408,7 @@
       }
     },
     {
-      "target": "d870a993c943abb3",
+      "target": "734c57edfb9d47cd",
       "visible": false,
       "bounds": {
         "x": 384.0,
@@ -1418,7 +1418,7 @@
       }
     },
     {
-      "target": "7902de2d02d7c5c8",
+      "target": "f3ca70953e9683ac",
       "label": "Helping your group",
       "role": "Heading",
       "visible": false,
@@ -1430,7 +1430,7 @@
       }
     },
     {
-      "target": "dc9a9510f8f041d4",
+      "target": "59f0b348f884b19e",
       "label": "This computer is not helping anyone's training right now.",
       "role": "Status",
       "visible": false,
@@ -1529,6 +1529,6 @@
     }
   ],
   "code_session": null,
-  "revision": "5b665803f2edca06",
-  "view": "9610418f69b6d146"
+  "revision": "1bb3ae82e577d2e0",
+  "view": "c3a71942ab69b889"
 }

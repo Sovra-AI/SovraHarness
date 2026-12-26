@@ -1,0 +1,301 @@
+{
+  "gone": null,
+  "run": {
+    "ended_at_ms": 1765350005000,
+    "in_progress": false,
+    "name": {
+      "quoted": "File the next invoice"
+    },
+    "questions": [],
+    "run": "run-5",
+    "same_as_now": true,
+    "simulated": true,
+    "started": "You started it, from \"Sam's phone\".",
+    "started_at_ms": 1765350000000,
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350001000,
+        "number": "1",
+        "started_at_ms": 1765350000500,
+        "state": "done",
+        "step": "read",
+        "text": "Do: read the text of \"next.txt\" in \"Invoices\".",
+        "tries": 1,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350001500,
+        "number": "2",
+        "started_at_ms": 1765350001500,
+        "state": "would_do",
+        "step": "folder",
+        "text": "Do: make a folder called \"Paid\" in \"sam\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": "It would change something, so Sovra only shows it.",
+          "covers": null,
+          "cut": false,
+          "given": [
+            {
+              "comes_from": null,
+              "name": "Folder to make it in",
+              "value": "\"/home/sam\""
+            },
+            {
+              "comes_from": null,
+              "name": "Name",
+              "value": "\"Paid\""
+            }
+          ],
+          "kind": "do",
+          "marks": [],
+          "put_back": "This cannot be put back.",
+          "text": "Would make a folder called \"Paid\" in \"sam\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350002000,
+        "number": "3",
+        "started_at_ms": 1765350002000,
+        "state": "would_do",
+        "step": "new",
+        "text": "If [whether the folder from step 2 was new] is yes:",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": "Its answer depends on something step 2 would have made, and that was not really done.",
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "either_way",
+          "marks": [],
+          "put_back": null,
+          "text": "Sovra cannot tell which way this goes, so it shows both."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350002500,
+        "number": "3.1",
+        "started_at_ms": 1765350002500,
+        "state": "would_do",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "new",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "If the answer to step 3 is yes."
+          ],
+          "because": "Sovra cannot tell whether a real run would ask this, so it is shown and not asked.",
+          "covers": "A yes would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+          "cut": false,
+          "given": [],
+          "kind": "ask",
+          "marks": [],
+          "put_back": null,
+          "text": "Would ask you: \"Is this invoice paid?\""
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350003000,
+        "number": "3.2",
+        "started_at_ms": 1765350003000,
+        "state": "would_do",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "new",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "If the answer to step 3 is yes."
+          ],
+          "because": "It would change something, so Sovra only shows it.",
+          "covers": null,
+          "cut": false,
+          "given": [
+            {
+              "comes_from": null,
+              "name": "File",
+              "value": "\"a.pdf\""
+            },
+            {
+              "comes_from": null,
+              "name": "Folder to move from",
+              "value": "\"/home/sam/Invoices\""
+            },
+            {
+              "comes_from": null,
+              "name": "Folder to move into",
+              "value": "\"/home/sam/Paid\""
+            }
+          ],
+          "kind": "do",
+          "marks": [
+            {
+              "mark": "asks_you_first",
+              "words": "Asks you first"
+            }
+          ],
+          "put_back": "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".",
+          "text": "Would move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350003500,
+        "number": "3.3",
+        "started_at_ms": 1765350003500,
+        "state": "would_do",
+        "step": "look",
+        "text": "Do: read the text of [the text from step 1] in \"Invoices\".",
+        "tries": 0,
+        "under": {
+          "part": "otherwise",
+          "step": "new",
+          "words": "Otherwise"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "If the answer to step 3 is no."
+          ],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "would_stop_here",
+          "marks": [],
+          "put_back": null,
+          "text": "A real run would stop here. Step 3.3 could not use its \"File\": a file name may not be empty or name a folder."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350004000,
+        "number": "4",
+        "started_at_ms": 1765350004000,
+        "state": "would_do",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "After step 3, whichever way it goes."
+          ],
+          "because": "A real run waits here. Sovra did not.",
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "wait",
+          "marks": [],
+          "put_back": null,
+          "text": "Would wait 1 minute."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350004500,
+        "number": "5",
+        "started_at_ms": 1765350004500,
+        "state": "would_do",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "After step 3, whichever way it goes."
+          ],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "stop",
+          "marks": [],
+          "put_back": null,
+          "text": "Would stop and say: \"All done\"."
+        }
+      }
+    ],
+    "trouble": null,
+    "try_result": {
+      "kind": "did_not_work",
+      "not_checked": [
+        {
+          "kind": "really_done",
+          "text": "Step 1 was really done: it only reads, and it stays on this computer."
+        },
+        {
+          "kind": "not_done",
+          "text": "Steps 2 and 3.2 were not really done, because they would change something. Sovra could not check that they would work."
+        },
+        {
+          "kind": "assumed_both_ways",
+          "text": "The answer to step 3 was assumed both ways, because it depends on something a step that was not really done would have made. Everything after it was shown and not done."
+        },
+        {
+          "kind": "not_asked",
+          "text": "The question at step 3.1 was shown and not asked, because Sovra cannot tell whether a real run would ask it."
+        },
+        {
+          "kind": "did_not_wait",
+          "text": "A real run would wait at step 4, 1 minute in all. Sovra did not wait."
+        },
+        {
+          "kind": "outcome_not_checked",
+          "text": "Nothing was changed or sent, so Sovra could not check that anything would end up where it should. It did not check that these are there and can be used: \"/home/sam\", \"/home/sam/Invoices\" and \"/home/sam/Paid\"."
+        }
+      ],
+      "problems": [
+        "A real run would stop at step 3.3, if the answer to step 3 is no. Step 3.3 could not use its \"File\": a file name may not be empty or name a folder."
+      ],
+      "words": null,
+      "worked": false
+    },
+    "waiting_its_turn": false,
+    "words": "Finished. Nothing was changed. A real run would stop at 1 step.",
+    "workflow": "art-1765350000000-5"
+  },
+  "view": "87c5e3240931218c"
+}
