@@ -196,8 +196,8 @@ its own card. None of them is an MCP server, and none of them is added with
 - Resources, prompts, sampling and elicitation are not supported.
 - The legacy HTTP+SSE transport is not supported.
 - In chat, an answer longer than 32,000 characters reaches the AI in parts, because every
-  answer is sent again with each later step of the message. The AI reads on with
-  `read_more_of_answer` (`sovra-adk/src/remote_tools.rs`), which asks the service
-  nothing. The rest of the last eight long answers, up to 8 MB, is kept until the
+  answer is sent again with each later step of the message. With `read_more_of_answer`
+  (`sovra-adk/src/remote_tools.rs`) the AI looks for a word in the whole answer or reads
+  the next part, which asks the service nothing. The rest of the last eight long answers, up to 8 MB, is kept until the
   message is answered. In Code, long output is cut and kept in a file instead.
 - Programs are not sandboxed beyond the person's own rights. The review card says so.
