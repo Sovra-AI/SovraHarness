@@ -61,10 +61,19 @@ fn same_icon_size(
 }
 
 fn reveal_code_control(window: &mut Window, id: (&'static str, usize), cx: &mut App) {
-    for _ in 0..80 {
+    for turn in 0..80 {
         window.render_frame(cx);
-        let play = window.find(id);
         let pane = window.find("code-workspace-scroll").bounds();
+        let Some(play) = window.try_find(id) else {
+            // Too far out of sight to be drawn: look for it upwards, then downwards.
+            let pane_up = if turn < 40 { 1. } else { -1. };
+            window.scroll(
+                "code-workspace-scroll",
+                ScrollDelta::Pixels(point(px(0.), pane.size.height * pane_up)),
+                cx,
+            );
+            continue;
+        };
         let bounds = play.bounds();
         if play.visible() && bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
             return;

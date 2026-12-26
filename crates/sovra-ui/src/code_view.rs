@@ -15,6 +15,7 @@ mod inbox;
 mod new_agent;
 mod panes;
 mod review;
+mod rows;
 mod session_list;
 mod several;
 mod terminal_agents;
@@ -256,6 +257,7 @@ enum Asked {
 /// Where one agent's conversation was left.
 struct ReadingPlace {
     scroll: gpui_kit::ScrollHandle,
+    rows: rows::Rows,
     follow: (usize, usize),
     pin: Pin,
 }
@@ -555,6 +557,8 @@ pub(crate) struct CodeView {
     typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
+    /// What is known of the open conversation's rows; see `rows`.
+    rows: rows::Rows,
     /// Output boxes in the current session.
     logs: crate::follow_end::EndScrolls,
     /// Transcript length and last entry size last rendered, to follow new output.
@@ -992,6 +996,7 @@ impl CodeView {
             show_thinking: false,
             logs: crate::follow_end::EndScrolls::default(),
             scroll: gpui_kit::ScrollHandle::new(),
+            rows: rows::Rows::default(),
             follow: (0, 0),
             written_address: None,
             code_revision: 0,
@@ -3084,11 +3089,14 @@ impl CodeView {
         self.logs.clear();
         let arriving = self.places.remove(session_id).unwrap_or(ReadingPlace {
             scroll: gpui_kit::ScrollHandle::new(),
+            rows: rows::Rows::default(),
             follow: (0, 0),
             pin: Pin::default(),
         });
+        self.rows.set_aside();
         let left = ReadingPlace {
             scroll: std::mem::replace(&mut self.scroll, arriving.scroll),
+            rows: std::mem::replace(&mut self.rows, arriving.rows),
             follow: std::mem::replace(&mut self.follow, arriving.follow),
             pin: std::mem::replace(&mut self.pin, arriving.pin),
         };

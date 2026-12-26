@@ -210,10 +210,10 @@ A later edit of the file does not replace that saved wording. See
 [Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
 Browsing and the scan report replace the folder list until **Back to folders**.
 Folder settings show up to three of the saved notice examples and **Open full scan
-report**. A folder card says whether automatic updates use native notifications
-plus a check every 15 minutes, or only that check. A folder that takes long to look
-through is checked less often: after ten times as long as the last scan took, at most two
-hours. After a change it is looked through again at the earliest after 30 seconds, or four
+report**. A folder card says whether changes are noticed as they happen, with regular
+checks besides, or found only by the checks. A check comes every 15 minutes. A folder that
+takes long to look through is checked less often: after ten times as long as the last scan
+took, at most two hours. After a change it is looked through again at the earliest after 30 seconds, or four
 times as long as the last scan took, at most 15 minutes. **Pause updates** and **Resume
 updates** change that preference; **Cancel** during a scan also pauses it.
 Folder summaries also flag notices while settings are closed. A completed scan

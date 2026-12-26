@@ -663,9 +663,10 @@ test their readers against. Change a name there and the phone apps change with i
 | The goal | `Group` | `Goal`. A `Status` reads `Goal active: <objective>`, `Goal paused: <objective>` or `Goal met: <objective>`. Buttons are `<status>. Show goal details`, and `Pause goal`, `Resume goal` or `Clear goal` for what that state allows |
 | Messages waiting while the helper works | `Status` | `Goes in at the helper's next step: <text>`, `Waits until the helper finishes: <text>`, or `Kept when the helper stopped; sent only if you say so: <text>`. `Send now` is present except on the next-step line. `Remove “<text>”` drops the line |
 
-The conversation is not virtualised: requests, replies and steps that have scrolled out
-of the window are still reported, with `visible` false, so a phone reads the whole
-conversation. A press needs a visible target; scroll the conversation to it first.
+Requests, replies and steps that have scrolled out of the window are still reported, with
+`visible` false, so a phone reads the whole conversation. On the computer the ones far out
+of sight are not drawn; for a phone they report what they said when they last were
+(`crates/sovra-ui/src/code_view/rows.rs`). A press needs a visible target; scroll the conversation to it first.
 
 `Projects` shows the list of sessions and projects, which stands beside the conversation
 in a wide window from the start. **New project** (accessible name `Start something new`) opens the folder chooser page. **All projects** shows sessions grouped by folder.

@@ -21,6 +21,7 @@ use sovra_core::code::{
 use sovra_core::voice::{VoiceActivity, VoiceCommand, VoiceState};
 
 use super::CodeView;
+use super::rows::{self, Draw, Looks, RowId};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 /// How many lines of a running command's output show under its row.
@@ -40,6 +41,11 @@ fn call_icon(call: &CodeCall) -> IconName {
             CallKind::Service => IconName::Plug,
         },
     }
+}
+
+/// A step that still works or waits for an answer.
+fn busy(call: &CodeCall) -> bool {
+    !call.state.settled()
 }
 
 impl CodeView {
@@ -143,19 +149,25 @@ impl CodeView {
         &self,
         session: &CodeSessionSummary,
         transcript: Option<&CodeTranscript>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.waiting.borrow_mut().keep(|id| {
             transcript.is_some_and(|transcript| transcript.asking().any(|call| call.call_id == id))
         });
         let t = design::tokens(cx);
+        let (known, scroll, page) = (self.rows.clone(), self.scroll.clone(), cx.weak_entity());
         let mut column = v_flex()
-            .id("code-transcript")
+            .on_children_prepainted(move |children, window, _| {
+                if known.measured(&children, &scroll, window) {
+                    rows::another_frame(page.clone(), window);
+                }
+            })
+            .id(rows::CONVERSATION)
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.medium);
+            .gap(rows::space_between(cx));
         let session_id = session.id.as_str();
         let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
         let removed = transcript.map_or(0, |t| t.removed_entries);
@@ -169,10 +181,10 @@ impl CodeView {
             .shell
             .upgrade()
             .map(|shell| shell.read(cx).voice.state.clone());
-        column =
-            column.children(self.shell.upgrade().and_then(|shell| {
-                crate::voice_view::closed_panel_notice(&shell.read(cx).voice, cx)
-            }));
+        let notice = self
+            .shell
+            .upgrade()
+            .and_then(|shell| crate::voice_view::closed_panel_notice(&shell.read(cx).voice, cx));
         if entries.is_empty() {
             let name = sovra_core::code::board::folder_name(
                 session.project.as_deref().unwrap_or(&session.folder),
@@ -183,6 +195,7 @@ impl CodeView {
             );
             let hint = "Describe a change below, or ask “How does this project work?”";
             return column
+                .children(notice)
                 .child(
                     v_flex()
                         .w_full()
@@ -221,7 +234,24 @@ impl CodeView {
                     && question.as_ref().is_none_or(|(open, _)| *open != call.call_id))
         };
         let mut ready_open = false;
-        for (index, entry) in entries.iter().enumerate() {
+        let read_aloud: Option<usize> = voice
+            .as_ref()
+            .and_then(|voice| voice.message_id.as_deref())
+            .and_then(|id| id.strip_prefix("code-message-"))
+            .and_then(|index| index.parse().ok());
+        self.rows.keep_entries(removed..removed + entries.len());
+        let mut pass = self.rows.pass(
+            &self.scroll,
+            self.pin.on,
+            gpui_kit::base::TextSelection::has_selection(window, cx),
+            window,
+            cx,
+        );
+        column = column.children(notice.inspect(|_| pass.other()));
+        for (position, entry) in entries.iter().enumerate() {
+            // Lasting: the oldest entries of a very long conversation are let go, and
+            // counting from what is left would give every row a new name each time.
+            let index = removed + position;
             // Empty prompts retain turn boundaries for undo without exposing the
             // automatic goal continuation instructions in the conversation.
             if matches!(entry, CodeEntry::Prompt(text) if text.is_empty()) {
@@ -230,19 +260,50 @@ impl CodeView {
             if let CodeEntry::Call(call) = entry
                 && housekeeping(entry)
             {
-                let starts = index == 0 || !housekeeping(&entries[index - 1]);
+                let starts = position == 0 || !housekeeping(&entries[position - 1]);
                 if starts {
-                    let steps = entries[index..]
+                    let steps = entries[position..]
                         .iter()
                         .take_while(|entry| housekeeping(entry))
                         .count();
                     let key = format!("ready:{}", call.call_id);
                     ready_open = self.expanded.contains(&key);
-                    column = column.child(Self::getting_ready(key, steps, ready_open, cx));
+                    let looks = Looks::default().with((steps, ready_open)).done();
+                    column =
+                        column.child(match pass.row(RowId::Ready(key.clone()), looks, false) {
+                            Draw::PutAway(row) => row,
+                            Draw::Full => Self::getting_ready(key, steps, ready_open, cx),
+                        });
                 }
                 if ready_open {
-                    column = column.child(self.call_row(session, call, None, window, cx));
+                    column = column.child(
+                        match pass.row(RowId::Entry(index), self.call_looks(call), busy(call)) {
+                            Draw::PutAway(row) => row,
+                            Draw::Full => self.call_row(session, call, None, window, cx),
+                        },
+                    );
                 }
+                continue;
+            }
+            let last = position + 1 == entries.len();
+            let returnable = !running && starts.binary_search(&index).is_ok();
+            let looks = match entry {
+                CodeEntry::Prompt(text) => Looks::default().with((0, returnable)).text(text),
+                CodeEntry::Reply { text, thinking } => Looks::default()
+                    .with((1, !running || !last, self.show_thinking))
+                    .text(text)
+                    .text(if self.show_thinking { thinking } else { "" }),
+                CodeEntry::Call(call) => Looks::default().with((2, self.call_looks(call))),
+                CodeEntry::Notice { text, error } => Looks::default().with((3, *error)).text(text),
+            };
+            // What works, asks, is being written or is being read aloud is always
+            // drawn: it changes by itself, and a phone may answer it from anywhere.
+            let always = last
+                || read_aloud == Some(index)
+                || matches!(entry, CodeEntry::Call(call)
+                    if busy(call) || question.as_ref().is_some_and(|(open, _)| *open == call.call_id));
+            if let Draw::PutAway(row) = pass.row(RowId::Entry(index), looks.done(), always) {
+                column = column.child(row);
                 continue;
             }
             column = column.child(match entry {
@@ -261,8 +322,8 @@ impl CodeView {
                             .unwrap_or_default(),
                     )
                     // Every request can be gone back to, as OpenCode reverts a message.
-                    .children((!running && starts.contains(&(removed + index))).then(|| {
-                        let (session_id, entry) = (session_id.to_owned(), removed + index);
+                    .children(returnable.then(|| {
+                        let (session_id, entry) = (session_id.to_owned(), index);
                         design::button(("code-fork", entry), "", cx)
                             .ghost()
                             .small()
@@ -279,8 +340,8 @@ impl CodeView {
                                 );
                             }))
                     }))
-                    .children((!running && starts.contains(&(removed + index))).then(|| {
-                        let (session_id, entry) = (session_id.to_owned(), removed + index);
+                    .children(returnable.then(|| {
+                        let (session_id, entry) = (session_id.to_owned(), index);
                         design::button(("code-go-back", entry), "", cx)
                             .ghost()
                             .small()
@@ -319,7 +380,7 @@ impl CodeView {
                     let mut reply = v_flex().w_full().min_w_0().gap(t.space.small);
                     // Only the last reply can still receive streamed text. Earlier
                     // replies stay readable while the next part of a turn runs.
-                    let reply_finished = !running || index + 1 < entries.len();
+                    let reply_finished = !running || !last;
                     if self.show_thinking && !thinking.trim().is_empty() {
                         reply = reply.child(
                             div()
@@ -358,6 +419,8 @@ impl CodeView {
                                     ),
                             );
                         }
+                        let (state, room) = self.rows.text(index, text, cx);
+                        reply = reply.when_some(room, gpui_kit::Styled::min_h);
                         reply = reply.child(
                             div()
                                 .id(("code-reply-text", index))
@@ -368,12 +431,9 @@ impl CodeView {
                                 .min_w_0()
                                 .sovra_text(TextRole::Reading, cx)
                                 .child(
-                                    gpui_kit::component::text::TextView::markdown(
-                                        ("code-reply", index),
-                                        text.clone(),
-                                    )
-                                    .selectable(true)
-                                    .scrollable(false),
+                                    gpui_kit::component::text::TextView::new(&state)
+                                        .selectable(true)
+                                        .scrollable(false),
                                 ),
                         );
                         let saved_text = text.clone();
@@ -449,9 +509,11 @@ impl CodeView {
         }
         if let Some(transcript) = transcript {
             if !transcript.todos.is_empty() {
+                pass.other();
                 column = column.child(todos(transcript, cx));
             }
             if transcript.running && transcript.asking().next().is_none() {
+                pass.other();
                 column = column.child(self.working(session_id, transcript, cx));
             } else if !transcript.running {
                 let changes = transcript.changes_this_turn();
@@ -460,6 +522,7 @@ impl CodeView {
                         .iter()
                         .fold((0, 0), |(a, r), c| (a + c.added, r + c.removed));
                     let summary = readout::turn_summary(changes.len(), added, removed);
+                    pass.other();
                     column = column.child(
                         div()
                             .id("code-turn-summary")
@@ -474,6 +537,22 @@ impl CodeView {
             }
         }
         column.into_any_element()
+    }
+
+    /// Everything a step's row shows, for [`rows`].
+    fn call_looks(&self, call: &CodeCall) -> u64 {
+        let changed = call
+            .changes()
+            .fold((0, 0, 0), |(files, added, removed), change| {
+                (files + 1, added + change.added, removed + change.removed)
+            });
+        Looks::default()
+            .with((call.kind, call.state, changed))
+            .with(self.expanded.contains(&call.call_id))
+            .text(&call.summary)
+            .text(call.note.as_deref().unwrap_or_default())
+            .text(&call.output)
+            .done()
     }
 
     /// One row for a run of the helper's own housekeeping, which opens to show it.

@@ -272,6 +272,12 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   all change at the same moments, and nothing runs once they are off the screen. Do not
   use `with_animation(..repeat())` or `Spinner` on a page; both redraw it on every
   frame of the screen.
+- **Draw what is near.** Chat uses GPUI's `list`, which builds only the rows near what
+  is on screen. A phone reads a coding conversation whole, so its far rows are put away
+  instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
+  drawn row said in the frames a phone or a testing tool reads. A row that changes by
+  itself or can be answered from anywhere is always drawn. Whatever changes a row's
+  looks belongs in its `Looks`, or the old row stays.
 - **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
   many times a second and what they change. A new event of that kind belongs there.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
@@ -296,6 +302,17 @@ Redraws of the Code page with 500 rows in half a second, counted by the headless
 | --- | --- | --- |
 | The helper thinks | about 35 | 6 |
 | Fifty words arrive | 132 | 15 |
+
+One redraw of the Code page in a window of 1280 by 820, median of 30, with this
+repository's crates built with `opt-level = 2`. Both columns come from the same build on
+one Linux development machine, with far rows drawn and put away:
+
+| The conversation | All drawn | Far rows put away |
+| --- | --- | --- |
+| Empty | 1.6 ms | 1.6 ms |
+| 300 requests | 20.5 ms | 3.6 ms |
+| 300 answers | 108.6 ms | 4.3 ms |
+| 300 steps | 22.5 ms | 4.4 ms |
 
 ## Schedules
 
