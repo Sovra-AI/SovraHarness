@@ -13,7 +13,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{
-    Asked, DeskCommand, DeskEvent, DeskRefusal, NextStep, PersonAt, Proposer, Tried,
+    Asked, DeskCommand, DeskEvent, DeskRefusal, NextStep, PersonAt, Proposer, StaysOff, Tried,
 };
 use sovra_core::workflow_runs::{
     MadeFrom, NotTried, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat,
@@ -743,6 +743,48 @@ fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
         );
         assert!(!disabled(window, "workflow-run"));
     });
+}
+
+/// Two things of the same kind to fill in, in one step. Each reason has its own way there,
+/// found by the field it is about and never by how the sentence is worded.
+#[gpui_kit::test]
+fn two_blanks_in_one_step_each_have_the_way_there(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let model = never_tried(&[
+        add(0, say("hello", "Good morning")),
+        add(1, unfinished("tell")),
+    ]);
+    open(&desk, cx, &model);
+    let mut view = model.view();
+    let inputs: Vec<Option<String>> = view
+        .turn_on_blockers
+        .iter()
+        .filter_map(|reason| match &reason.kind {
+            StaysOff::ToFix { input, .. } => Some(input.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inputs, [Some("text".to_owned()), Some("title".to_owned())]);
+    let ways = |cx: &mut TestAppContext| {
+        desk.with(cx, |window, _| {
+            ["workflow-blocker-go-0-0", "workflow-blocker-go-1-0"]
+                .map(|way| there(window, way).then(|| label(window, way)))
+        })
+    };
+    let there_is = Some("Open step 2".to_owned());
+    assert_eq!(ways(cx), [there_is.clone(), there_is.clone()]);
+
+    for (reason, words) in view.turn_on_blockers.iter_mut().zip(["One.", "Two."]) {
+        words.clone_into(&mut reason.text);
+    }
+    desk.tell(cx, DeskEvent::Opened { view: view.clone() });
+    assert_eq!(ways(cx), [there_is.clone(), there_is.clone()]);
+    // A field nothing is wrong with leads nowhere.
+    if let StaysOff::ToFix { input, .. } = &mut view.turn_on_blockers[1].kind {
+        *input = Some("sound".to_owned());
+    }
+    desk.tell(cx, DeskEvent::Opened { view });
+    assert_eq!(ways(cx), [there_is, None]);
 }
 
 #[gpui_kit::test]

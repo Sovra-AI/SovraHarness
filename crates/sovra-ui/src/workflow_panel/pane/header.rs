@@ -450,10 +450,15 @@ impl WorkflowPane {
         }
         let next = running::next(view);
         match &reason.kind {
-            StaysOff::ToFix { finding, step, .. } => {
-                let found = view.report.errors().find(|one| {
-                    one.kind == *finding && one.step == *step && one.message == reason.text
-                })?;
+            StaysOff::ToFix {
+                finding,
+                step,
+                input,
+            } => {
+                let found = view
+                    .report
+                    .errors()
+                    .find(|one| one.kind == *finding && one.step == *step && one.input == *input)?;
                 Self::ways_to_fix(
                     &format!("workflow-blocker-go-{at}"),
                     found,
