@@ -263,7 +263,7 @@ impl StartedBy {
                     Who::Person { .. } => format!("{} started it{from}.", named_in(by, "you")),
                 }
             }
-            Self::AtATime { .. } => "It started by itself at its time.".to_owned(),
+            Self::AtATime { .. } => "It started by itself.".to_owned(),
         };
         on_one_line(&said)
     }

@@ -72,6 +72,8 @@ fn a_run_says_on_the_persons_clock_what_started_it() {
         by_itself.words_at(Timestamp(8 * 3_600_000 + 500), &zone),
         "Started by itself at 8:00."
     );
+    // With no start known it names no time, and does not say that it was on time.
+    assert_eq!(by_itself.words(), "It started by itself.");
 }
 
 // ---------------------------------------------------------------------------
