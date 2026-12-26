@@ -1568,6 +1568,12 @@ const NEARBY_LISTEN_MS: u64 = 4_000;
 /// How long either side waits for the other person to compare pictures.
 const PICTURE_CHECK: Duration = Duration::from_millis(SHORT_CODE_LIFETIME_MS.unsigned_abs());
 
+/// What one computer is sent of something new.
+struct Parcel {
+    to: PeerAddress,
+    knowledge: Vec<KnowledgeOp>,
+}
+
 struct Groups {
     qr: Option<QrEncoder>,
     transport: Arc<dyn GroupTransport>,
@@ -2676,36 +2682,50 @@ impl Groups {
         Err(answer)
     }
 
+    /// What each of `peers` is to be sent of `knowledge`, marked as on its way there.
+    ///
+    /// The caller still holds the lock under which it added the operations. Marked any
+    /// later, a computer that catches up in between is handed a second copy.
+    fn pack(inner: &mut Inner, peers: Vec<PeerAddress>, knowledge: &[KnowledgeOp]) -> Vec<Parcel> {
+        peers
+            .into_iter()
+            .map(|to| {
+                // A two-person space's history only ever goes to that pair's computers.
+                let mut knowledge = match &inner.roster {
+                    Some(roster) if !knowledge.is_empty() => {
+                        Self::reachable(roster, knowledge.to_vec(), &to.device)
+                    }
+                    Some(_) | None => Vec::new(),
+                };
+                if !knowledge.is_empty() {
+                    // Whatever is already on its way to this computer is left alone.
+                    let on_the_way = inner.pushing.entry(to.device).or_default();
+                    knowledge.retain(|op| on_the_way.insert(op.hash()));
+                }
+                Parcel { to, knowledge }
+            })
+            .collect()
+    }
+
     /// Sends new operations to every other computer, each on its own owned task.
     fn broadcast(
         self: &Arc<Self>,
         group: GroupId,
-        peers: Vec<PeerAddress>,
         membership: &[MembershipOp],
-        knowledge: &[KnowledgeOp],
+        parcels: Vec<Parcel>,
     ) {
-        for peer in peers {
+        for Parcel {
+            to: peer,
+            knowledge,
+        } in parcels
+        {
+            if membership.is_empty() && knowledge.is_empty() {
+                continue;
+            }
             let groups = self.clone();
             let membership = membership.to_vec();
-            let knowledge = knowledge.to_vec();
             (self.spawn)(Box::pin(async move {
-                // A two-person space's history only ever goes to that pair's computers.
-                let knowledge = groups.for_device(knowledge, &peer.device).await;
-                // Whatever is already on its way to this computer is left alone.
-                let (knowledge, sending) = {
-                    let mut inner = groups.inner.lock().await;
-                    let on_the_way = inner.pushing.entry(peer.device).or_default();
-                    let knowledge: Vec<KnowledgeOp> = knowledge
-                        .into_iter()
-                        .filter(|op| !on_the_way.contains(&op.hash()))
-                        .collect();
-                    let sending: Vec<OpHash> = knowledge.iter().map(KnowledgeOp::hash).collect();
-                    on_the_way.extend(sending.iter().copied());
-                    (knowledge, sending)
-                };
-                if membership.is_empty() && knowledge.is_empty() {
-                    return;
-                }
+                let sending: Vec<OpHash> = knowledge.iter().map(KnowledgeOp::hash).collect();
                 let request = PeerRequest::Push {
                     group,
                     membership,
@@ -2728,14 +2748,6 @@ impl Groups {
     }
 
     /// Only the operations whose space `device` belongs to.
-    async fn for_device(&self, ops: Vec<KnowledgeOp>, device: &DeviceId) -> Vec<KnowledgeOp> {
-        let inner = self.inner.lock().await;
-        let Some(roster) = inner.roster.as_ref() else {
-            return Vec::new();
-        };
-        Self::reachable(roster, ops, device)
-    }
-
     fn reachable(
         roster: &GroupState,
         ops: Vec<KnowledgeOp>,
@@ -3090,29 +3102,29 @@ impl Groups {
             }) => {
                 let changed = self.merge(theirs, their_knowledge).await;
                 if !want_membership.is_empty() || !want_knowledge.is_empty() {
-                    let (wanted, wanted_knowledge) = {
-                        let inner = self.inner.lock().await;
-                        (
+                    let (wanted, parcels) = {
+                        let mut inner = self.inner.lock().await;
+                        let wanted = inner
+                            .record
+                            .membership
+                            .iter()
+                            .filter(|op| want_membership.contains(&op.hash()))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        // What does not fit is asked for again on the
+                        // peer's next sync; only what fits is copied.
+                        let wanted_knowledge = take_within_budget(
                             inner
                                 .record
-                                .membership
+                                .knowledge
                                 .iter()
-                                .filter(|op| want_membership.contains(&op.hash()))
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                            // What does not fit is asked for again on the
-                            // peer's next sync; only what fits is copied.
-                            take_within_budget(
-                                inner
-                                    .record
-                                    .knowledge
-                                    .iter()
-                                    .filter(|op| want_knowledge.contains(&op.hash())),
-                                MAX_REPLY_KNOWLEDGE_BYTES,
-                            ),
-                        )
+                                .filter(|op| want_knowledge.contains(&op.hash())),
+                            MAX_REPLY_KNOWLEDGE_BYTES,
+                        );
+                        let parcels = Self::pack(&mut inner, vec![peer.clone()], &wanted_knowledge);
+                        (wanted, parcels)
                     };
-                    self.broadcast(group, vec![peer.clone()], &wanted, &wanted_knowledge);
+                    self.broadcast(group, &wanted, parcels);
                 }
                 changed
             }
@@ -4423,8 +4435,9 @@ impl Groups {
         self.persist(&inner).await;
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
+        let parcels = Self::pack(&mut inner, peers, &[]);
         drop(inner);
-        self.broadcast(roster.group, peers, &[op], &[]);
+        self.broadcast(roster.group, &[op], parcels);
         if left {
             self.publish_left().await;
         } else {
@@ -4605,11 +4618,10 @@ impl Groups {
         self.refold(&mut inner).await;
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
-        drop(inner);
         // Key grants made on the way go out even when the share itself was refused.
-        if !new_ops.is_empty() {
-            self.broadcast(roster.group, peers, &[], &new_ops);
-        }
+        let parcels = Self::pack(&mut inner, peers, &new_ops);
+        drop(inner);
+        self.broadcast(roster.group, &[], parcels);
         if sharing && problem.is_none() && project.is_none() {
             // Said whichever group is on screen: a chat may have shared into
             // this one from elsewhere and is waiting to hear it worked.
@@ -4852,16 +4864,13 @@ impl Groups {
         };
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
+        let others = peers
+            .into_iter()
+            .filter(|peer| peer.device != from)
+            .collect();
+        let parcels = Self::pack(&mut inner, others, &granted);
         drop(inner);
-        self.broadcast(
-            group,
-            peers
-                .into_iter()
-                .filter(|peer| peer.device != from)
-                .collect(),
-            &added,
-            &granted,
-        );
+        self.broadcast(group, &added, parcels);
         self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
             .await;
         self.emit(GroupEvent::Pairing(PairingStep::SkipCode)).await;
