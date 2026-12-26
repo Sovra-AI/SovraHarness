@@ -37,7 +37,7 @@ impl AutomaticIndex for LocalFileIndex {
     fn advance(&self, zone: &LocalZone) -> Result<bool> {
         let mut db = self.connect()?;
         // Private text that should not be here goes before anything new is read from it.
-        if super::unwanted::step(&mut db)? {
+        if super::unwanted::step(&mut db)? || super::tidy::step(&mut db)? {
             return Ok(true);
         }
         let backfilling = backfill(&mut db)?;

@@ -16,6 +16,7 @@ mod semantic;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod tidy;
 mod unwanted;
 mod watch;
 
@@ -54,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -206,6 +207,7 @@ fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError>
             16 => include_str!("automatic_v16.sql"),
             17 => include_str!("semantic_v17.sql"),
             18 => include_str!("unwanted_v18.sql"),
+            19 => include_str!("tidy_v19.sql"),
             _ => unreachable!("every version up to the current one has a step"),
         };
         tx.execute_batch(sql).map_err(|e| db_error(&e))?;
@@ -440,10 +442,10 @@ impl FileIndex for LocalFileIndex {
                     &[report::PendingNotice {
                         kind: sovra_core::file_index::NoticeKind::Failed,
                         path: ".".into(),
-                        message: error.to_string(),
+                        message: Some(error.to_string()),
                     }],
                 )?;
-                scan::issue(&mut root, error.to_string());
+                scan::issue(&mut root, &error.to_string());
             }
         }
         let tx = db.transaction().map_err(|e| db_error(&e))?;

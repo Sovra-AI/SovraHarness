@@ -52,6 +52,8 @@ const BATCH_SOURCE_BYTES: u64 = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Persist the folder's progress (for crash recovery) at most once a second.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+/// The most bytes of one example kept with the folder.
+const ISSUE_BYTES: usize = 600;
 /// Source bytes all readers may hold at once.
 const IN_FLIGHT_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -315,8 +317,9 @@ struct Clock {
 }
 
 impl Scan<'_> {
-    fn notice(&mut self, kind: NoticeKind, path: &str, message: &str) -> Result<(), IndexError> {
-        note(self.root, &mut self.notices, kind, path, message);
+    /// Reports the note saved with a streamed file.
+    fn notice(&mut self, kind: NoticeKind, path: &str, saved: &str) -> Result<(), IndexError> {
+        note_of_file(self.root, &mut self.notices, kind, path, saved);
         if self.notices.len() >= 64 {
             self.flush_notices()?;
         }
@@ -416,7 +419,7 @@ impl Scan<'_> {
                 // each affected location has already been counted and reported.
                 issue(
                     self.root,
-                    if unread > 0 {
+                    &if unread > 0 {
                         format!(
                             "Scan incomplete: {unread} folders or entries could not be read. Accessible files were updated. Older entries were kept because this scan cannot confirm which files are missing. Check the scan report, fix access, then refresh to retry."
                         )
@@ -743,7 +746,7 @@ impl<'a> Writer<'a> {
                 tally,
             } => {
                 count(root, tally);
-                note(root, notices, notice, &path, &detail);
+                note_of_file(root, notices, notice, &path, &detail);
                 self.metadata_only(tx, &path, &metadata, state, &detail)?;
                 settle(root, &path, None);
             }
@@ -763,7 +766,7 @@ impl<'a> Writer<'a> {
                         tx.execute_batch("ROLLBACK TO scan_file; RELEASE scan_file")
                             .map_err(|e| db_error(&e))?;
                         root.progress.failed += 1;
-                        note(root, notices, NoticeKind::Failed, &path, &error.0);
+                        note_of_file(root, notices, NoticeKind::Failed, &path, &error.0);
                         // Like any failed read: keep its metadata in this generation so a
                         // completed walk never mistakes a present file for a removed one.
                         self.metadata_only(
@@ -791,6 +794,8 @@ impl<'a> Writer<'a> {
         note: &str,
     ) -> Result<(), IndexError> {
         let physical = identity(metadata);
+        let shortened = crate::notes::shortened(note);
+        let note = shortened.as_deref().unwrap_or(note);
         let id = file_id(
             tx,
             &self.root_id,
@@ -821,7 +826,7 @@ impl<'a> Writer<'a> {
         let mut update = tx.prepare_cached(
             "UPDATE index_files SET generation=?1, observed=?2
              WHERE id=?3 AND root_id=?4 AND path=?5 AND identity=?6 AND current_version=?7 AND available=1
-             RETURNING extraction,detail"
+             RETURNING extraction,coalesce(detail,(SELECT note FROM index_versions WHERE id=current_version))"
         ).map_err(|e| db_error(&e))?;
         update
             .query_row(
@@ -935,7 +940,7 @@ impl<'a> Writer<'a> {
                 self.generation,
                 Some(&version),
                 state,
-                note.as_deref(),
+                None,
             )?;
             tx.execute_cached("INSERT INTO index_versions(id,file_id,digest,mime,note,observed,modified,extractor_revision,generated_by,partial) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![version, file_id, content_hash, prepared.attachment.mime_type, note, i64::try_from(now()).expect("current Unix time fits i64"), modified.and_then(|v| i64::try_from(v).ok()),super::history::EXTRACTOR_REVISION,self.activity,partial]).map_err(|error| db_error(&error))?;
@@ -987,7 +992,7 @@ impl<'a> Writer<'a> {
                 self.generation,
                 Some(&version),
                 state,
-                note.as_deref(),
+                None,
             )?;
             (state, note, mime)
         };
@@ -1048,26 +1053,23 @@ fn extraction_notice(
     state: ExtractionState,
     detail: Option<&str>,
 ) {
-    if state == ExtractionState::MetadataOnly {
-        note(
-            root,
-            notices,
-            NoticeKind::Unreadable,
-            path,
-            detail.unwrap_or("No searchable text was extracted."),
-        );
-    }
-    if state == ExtractionState::PartialText {
-        note(
-            root,
-            notices,
+    let (kind, otherwise) = match state {
+        ExtractionState::MetadataOnly => {
+            (NoticeKind::Unreadable, "No searchable text was extracted.")
+        }
+        ExtractionState::PartialText => (
             NoticeKind::Partial,
-            path,
-            detail.unwrap_or("Some content could not be read. Check the original file."),
-        );
+            "Some content could not be read. Check the original file.",
+        ),
+        ExtractionState::Text | ExtractionState::Failed => return,
+    };
+    match detail {
+        Some(detail) => note_of_file(root, notices, kind, path, detail),
+        None => note(root, notices, kind, path, otherwise),
     }
 }
 
+/// Reports something about an entry that has no saved note of its own.
 fn note(
     root: &mut IndexedRoot,
     notices: &mut Vec<super::report::PendingNotice>,
@@ -1075,11 +1077,27 @@ fn note(
     path: &str,
     message: &str,
 ) {
-    issue(root, format!("{path}: {message}"));
+    issue(root, &format!("{path}: {message}"));
     notices.push(super::report::PendingNotice {
         kind,
         path: path.into(),
-        message: message.into(),
+        message: Some(message.into()),
+    });
+}
+
+/// Reports the note that is saved with the file itself.
+fn note_of_file(
+    root: &mut IndexedRoot,
+    notices: &mut Vec<super::report::PendingNotice>,
+    kind: NoticeKind,
+    path: &str,
+    saved: &str,
+) {
+    issue(root, &format!("{path}: {saved}"));
+    notices.push(super::report::PendingNotice {
+        kind,
+        path: path.into(),
+        message: None,
     });
 }
 
@@ -1173,6 +1191,7 @@ struct CatalogFile<'a> {
 impl CatalogFile<'_> {
     /// Insert the complete catalogue row before storing a new version. Both
     /// the initial entry and an update maintain the secondary indexes once.
+    /// A file with a version has that version's note; `note` is for one without.
     fn save(
         &self,
         db: &Connection,
@@ -1239,9 +1258,11 @@ pub(super) fn identity(metadata: &Metadata) -> String {
     )
 }
 
-pub(super) fn issue(root: &mut IndexedRoot, message: String) {
+/// Keeps an example for the folder's card. The scan report has every notice in full;
+/// these go along with each progress update.
+pub(super) fn issue(root: &mut IndexedRoot, message: &str) {
     if root.issues.len() < MAX_INDEX_ISSUES {
-        root.issues.push(message);
+        root.issues.push(crate::notes::cut(message, ISSUE_BYTES));
     }
 }
 

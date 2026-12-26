@@ -7,6 +7,7 @@ mod growth;
 mod history;
 mod legacy_text;
 mod live;
+mod notes;
 mod performance;
 #[cfg(unix)]
 mod recovery;

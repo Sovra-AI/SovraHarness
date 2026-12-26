@@ -288,6 +288,11 @@ separate from source text. Indexed documents with usable text and a reported
 problem have **Partial text** status. Documents inside archives share this path;
 unread archive media, inspection-only members and first-stream-only BZip2 reads
 also disclose the limitation. The full scan report includes a partial-read category.
+A note is at most 2 KB. When the warnings do not fit, each kind of problem is named
+once, with how many parts it affects and the first three names. The index saves the
+note with the file's version; the catalogue, history and scan report refer to it.
+Longer notes from earlier versions of Sovra are shortened in the background, except
+those that belong to a saved summary, which would otherwise count as out of date.
 Warnings survive reopening and version reuse; a repaired source becomes a new
 representation, retaining the old observation in history. This does not detect
 omissions a codec fails to report, nor does absence of warnings prove that images,

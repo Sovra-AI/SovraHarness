@@ -9,6 +9,7 @@ mod detection;
 mod index;
 mod inspection;
 mod media_duration;
+mod notes;
 mod project;
 mod property_list;
 mod text;
@@ -386,18 +387,9 @@ struct PreparedFile {
     partial: bool,
 }
 
-fn prepared(mut content: FileContent, mut warnings: Vec<String>) -> PreparedFile {
-    warnings.sort();
-    warnings.dedup();
+fn prepared(mut content: FileContent, warnings: Vec<String>) -> PreparedFile {
     let partial = !warnings.is_empty();
-    if partial {
-        let note = content.attachment.note.get_or_insert_with(String::new);
-        if !note.is_empty() {
-            note.push('\n');
-        }
-        note.push_str("Reading may be incomplete. Check the original before relying on this file. Reader details:\n");
-        note.push_str(&warnings.join("\n"));
-    }
+    content.attachment.note = notes::with_details(content.attachment.note, warnings);
     PreparedFile {
         content,
         partial,

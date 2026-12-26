@@ -128,7 +128,7 @@ impl Scan<'_> {
             self.generation,
             Some(&version),
             ExtractionState::Text,
-            Some(&note),
+            None,
         )?;
         if !known {
             let modified = before
