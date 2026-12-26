@@ -437,6 +437,18 @@ fn a_phone_runs_it_by_name_and_hears_why_not(cx: &mut TestAppContext) {
     let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
     assert_eq!(notice, None);
     assert_eq!(sent, runs(&workflow, 1, on_phone.clone()));
+    // Sent again while that is on its way, nothing more is started, and it says so.
+    let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
+    assert!(
+        notice.is_some_and(|said| said.starts_with("Nothing new was started")),
+        "a phone hears that this one did nothing"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Workflow(WorkflowCommand::RunNow { .. }))),
+        "{sent:?}"
+    );
     hear(&desk, cx, answered(&workflow, 1, StartAnswer::Skipped));
     show_skills(&desk, cx);
     desk.with(cx, |window, cx| {

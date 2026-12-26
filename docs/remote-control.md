@@ -303,8 +303,8 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
-| Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
+| Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, told? or notice?}`, [never both](#what-became-of-a-message), after submitting through the real Chat composer in one round-trip |
+| Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}`, [by the same rule](#what-became-of-a-message), after submitting through the active Code session in one round-trip |
 | Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs`, `output` or one of the [workflow reads](#asking) | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
 | Workflow | Generation, session, sequence, the name of one press and one act | What came of it, or why it was refused (see [Workflows by message](#workflows-by-message)) |
@@ -467,28 +467,47 @@ request, not that the words went to a helper.
 
 <a id="what-became-of-a-message"></a>
 
-**What became of a message.** The answer to `send_chat` has no `notice` when the message
-was simply sent. Otherwise `notice` says what became of it, and what the person has to do
-or that there is nothing to do. Show it as it is.
+**What became of a message.** The answer to `send_chat` says it with one of two fields,
+or with neither. They never come together. Show the words as they are.
 
-| What became of it | `notice` | Example |
-| --- | --- | --- |
-| It waits, because this chat is still being answered. It is sent by itself after that | "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do." | `chat-message-waits-for-the-reply.json` |
-| It waits, because no AI is set up. It is sent by itself once one is, and stands in the chat already | "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself." | `chat-message-waits-for-an-ai.json` |
-| It was not sent, or not all of it. The words stand in the computer's message box | Begins "Nothing was sent", or says why Sovra could not carry it out | `chat-message-not-sent.json` |
+| What became of it | Field | What the app does | Example |
+| --- | --- | --- | --- |
+| It went out, or a shortcut such as `/settings` opened its page | Neither | Nothing | |
+| It was taken, and there is something to say about it: it waits, or Sovra has begun something for it | `told` | Shows `told`. The words stay out of the box | `chat-message-waits-for-the-reply.json`, `chat-message-waits-for-an-ai.json` |
+| Nothing was sent, or nothing was started. The computer may hold the words in its own box, in Chat or on Code | `notice` | Shows `notice` and puts the words back into its box | `chat-message-not-sent.json` |
 
-- **A message that waits is not sent again**, by the app or by the person: it would be
-  answered twice. It is not in `messages` while it waits for the reply. A person who
+- `told` says one of these, or two of them joined:
+  - "Your message is waiting, because Sovra is still answering in this chat. It is sent by
+    itself after that. There is nothing you have to do."
+  - "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra
+    on your computer, and your message is sent by itself." It stands in the chat already.
+  - "Started a new chat for this, because a workflow is planned in a chat without files."
+  - "Looking through what has already happened." for `/find-patterns` and its like.
+  - "Adding the Claude plugin, then setting it up…" for `/coding-helper claude`, and the
+    same for another helper that is added as a plugin.
+- `notice` begins "Nothing was sent", or says why Sovra could not carry it out. No part of
+  the message has gone out then, so the app puts back all of it. At most a page was
+  opened: `/knowledge garden` opens Knowledge, and `garden` was not sent.
+- "Nothing was sent yet. “/review” is in the message box on Code. Open Code and send it
+  there." is a `notice` too, although the computer holds the words. An app that got none
+  would take the message for sent, and the person would wait for an answer that never
+  comes. What a phone left in the computer's message box gives way to what it sends next.
+- **A message that was taken is not sent again**, by the app or by the person: it would be
+  answered twice. While it waits for the reply it is not in `messages`. A person who
   presses **Stop** on the computer gets it back into the message box there.
-- `notice` can also say something else, such as that a new chat was opened for the
-  message. When the message waits there too, it says both.
-- Go by the words only to show them. The three kinds have no field of their own.
+- **What was taken never goes into `notice`.** Every app puts the words back for a
+  `notice`, also the ones that are older than `told`, and the person would send them twice.
+  An app that does not know `told` passes over it, so nobody is told there that a message
+  waits. That is accepted, and no reason to put it into `notice` again.
+- Go by the field, and by the words only to show them.
 - When no answer to `send_chat` came at all, look at the chat before sending again.
 
 The examples are in
 [`crates/sovra-ui/tests/fixtures/phone/`](../crates/sovra-ui/tests/fixtures/phone/),
-written by the window's own `send_chat`. For `send_code` inspect the conversation for the
-result before retrying.
+written by the window's own `send_chat`. The answer to `send_code` has a `notice` by the
+same rule, and today no `told`. An app reads both fields in both answers. Without a
+`notice` a request to Code can still wait for an answer on the computer, such as the key of
+its AI or which goal is meant. So inspect the conversation for the result before retrying.
 
 Ordinary input results contain `input_delivered: true` and a human-readable `next` hint.
 Delivery is not proof a chat finished or a save succeeded. Scroll `lines` is signed:
@@ -1470,7 +1489,8 @@ bytes, made when the person presses.
   never done twice." That is true of **every** `act` in the table above, for as long as
   Sovra is open, and of `run`, `try`, `answer`, `move_on`, `stop_run` and `approve_plan`
   also after it was closed. It is not true of a message: `send_chat` has no `press`, and
-  the same words sent again are a second message. Read the chat and `notice` instead.
+  the same words sent again are a second message. Read the chat, `told` and `notice`
+  instead.
 - The same `press` with another `request` is refused.
 - Sovra remembers the last 256 presses of each phone while it is open. The press of a
   `run` or a `try` is kept with its run, so it holds after Sovra was closed. Any other
@@ -1621,10 +1641,10 @@ with `workflows` in `features` has it. It is what the person would type on the c
 the words appear in the chat, and the helper answers there with a plan. Then:
 
 - Read the chat that `chat_session` names. It is a new one when the open chat had files
-  in it, and `notice` says so.
-- Show `notice` when there is one: it says [what became of the
-  message](#what-became-of-a-message). Words that are not in the chat yet can still be on
-  their way, so do not send them again.
+  in it, and `told` says so.
+- Show `told` or `notice` when there is one: it says [what became of the
+  message](#what-became-of-a-message). Only a `notice` gives the words back. Words that are
+  not in the chat yet can still be on their way, so do not send them again.
 - A refusal that speaks of a draft means that somebody typed other words into that box on
   the computer. What a button pressed on a phone left there is no draft.
 - `/workflows` with nothing after it opens the page on the computer. A phone shows its
@@ -1632,11 +1652,12 @@ the words appear in the chat, and the helper answers there with a plan. Then:
 - **A workflow that is on is run by its name**, with `send_chat` and `/<name>`, such as
   `/morning-summary`. It counts as a press of **Run** on that phone, is written down so,
   and Sovra's window opens the workflow. When nothing was started, because the workflow
-  is off, was deleted or takes no words after its name, `notice` has the reason. Without
-  a `notice` the press was taken, and what came of it stands with the workflow: read
-  `workflow_runs`. A name without a letter from a to z is `/my-workflow`, then
-  `/my-workflow-2`. The phone's Skills page does not list workflows. `run` by message
-  does the same without the window, and is never done twice.
+  is off, was deleted or takes no words after its name, or because the press before it is
+  still on its way, `notice` has the reason. Without a `notice` the press was taken, and
+  what came of it stands with the workflow: read `workflow_runs`. A name without a letter
+  from a to z is `/my-workflow`, then `/my-workflow-2`. The phone's Skills page does not
+  list workflows. `run` by message does the same without the window, and is never done
+  twice.
 - `send_code` is not for this. `/workflows` sent with it leaves the coding session, goes
   to Chat on the computer, and the answer does not say to which chat.
 

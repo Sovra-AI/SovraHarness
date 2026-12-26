@@ -32,6 +32,9 @@ use crate::workflow_panel::words::visible;
 /// somebody's own, and could be that of a skill of Sovra's.
 const MARK: &str = "Workflow";
 
+/// Said when a workflow's name is sent while the press before it is still on its way.
+const STILL_STARTING: &str = "Nothing new was started, because Sovra is still starting this workflow from the time before. Look at it first, and send its name again only if it is still needed.";
+
 impl Shell {
     /// Takes a message that starts with a workflow's name, or that stands on a workflow in
     /// the menu under `/`. Says whether it did.
@@ -75,6 +78,8 @@ impl Shell {
                 if let Some(press) = self.run_workflow(&runs, cx) {
                     self.state
                         .workflow_named_in(&chat, press, runs.id, runs.title);
+                } else {
+                    self.skill_menu.notice = Some(STILL_STARTING.to_owned());
                 }
             }
             Err(reason) => {

@@ -352,10 +352,8 @@ impl Shell {
                 sovra_core::plugins::PluginCommand::InstallOfficial { id: plugin.id() },
                 cx,
             );
-            self.skill_menu.notice = Some(format!(
-                "Adding the {} plugin, then setting it up…",
-                plugin.title
-            ));
+            let words = format!("Adding the {} plugin, then setting it up…", plugin.title);
+            self.say_taken(words, cx);
         }
         self.pending_helper_setup = Some((engine, std::time::Instant::now()));
         self.select_tab(NavTab::Chat, cx);

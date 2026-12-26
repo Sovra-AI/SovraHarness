@@ -14,8 +14,10 @@ use serde_json::Value;
 use sovra_core::{
     AgUiEvent, AgUiWidget, ChatMessage, Command, Event, MessageWaits, Timestamp,
     chat_history::ChatThread,
-    code::CodeCommand,
+    code::{CodeCommand, CodeEvent},
     development::{PhonePhoto, UiRequest},
+    files::{Attachment, ModelPurpose},
+    mining::LOOKING,
     models::{ModelEvent, ModelPreferences},
     remote_control::{ErrorCode, RemoteFailure},
     workflow_builder::{Plan, PlanCard, PlanId},
@@ -284,8 +286,7 @@ fn a_message_that_was_not_carried_out_gives_way_too(cx: &mut TestAppContext) {
         let mut desk = Desk::open(cx, 1280., 900.);
         let reply =
             chat(&mut desk, cx, sent).unwrap_or_else(|failure| panic!("{sent}: {failure:?}"));
-        let notice = reply["notice"].as_str().unwrap_or_default();
-        assert!(notice.contains(told), "{sent}: {reply}");
+        assert!(was_not_taken(&reply).contains(told), "{sent}: {reply}");
         let shell = desk.shell.clone();
         cx.update(|cx| {
             shell.update(cx, |shell, cx| {
@@ -412,6 +413,27 @@ fn asking_for_a_plan_again_does_not_block_the_phone_either(cx: &mut TestAppConte
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
 }
 
+/// The message was taken, and the phone hears `told` of it or nothing at all.
+///
+/// The phone apps put the words back into their own box for every answer that has a
+/// `notice` or whose `delivered` is not exactly `true`, and the person sends them again.
+/// They pass over fields they do not know, so `told` is safe with the oldest of them.
+fn was_taken(reply: &Value, told: Option<&str>) {
+    assert_eq!(reply["delivered"], true, "{reply}");
+    assert!(reply.get("notice").is_none(), "sent twice: {reply}");
+    assert_eq!(reply.get("told").and_then(Value::as_str), told, "{reply}");
+    assert_eq!(reply.get("told").is_some(), told.is_some(), "{reply}");
+}
+
+/// Nothing was taken or started. Returns what the phone hears, which gives the words back.
+fn was_not_taken(reply: &Value) -> &str {
+    assert_eq!(reply["delivered"], true, "{reply}");
+    assert!(reply.get("told").is_none(), "{reply}");
+    let notice = reply["notice"].as_str().unwrap_or_default();
+    assert!(!notice.trim().is_empty(), "nobody hears why: {reply}");
+    notice
+}
+
 /// Checks an answer against the example the phone apps test their readers with, or writes
 /// it. The name of the chat is another one each time.
 fn is_the_example(name: &str, reply: &Value) {
@@ -445,8 +467,7 @@ fn a_message_that_waits_for_the_reply_says_so_and_goes_out_once(cx: &mut TestApp
     let first = chat(&mut desk, cx, "Hello").expect("a first message");
     assert!(first.get("notice").is_none(), "{first}");
     let reply = chat(&mut desk, cx, OTHER_WORDS).expect("it waits its turn");
-    assert_eq!(reply["delivered"], true);
-    assert_eq!(reply["notice"], MessageWaits::ForTheReply.words());
+    was_taken(&reply, Some(MessageWaits::ForTheReply.words()));
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
     is_the_example("chat-message-waits-for-the-reply.json", &reply);
 
@@ -477,8 +498,7 @@ fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext
     // The second one waits behind the first, for the same thing.
     for words in [OTHER_WORDS, "And the lemon tree"] {
         let reply = chat(&mut desk, cx, words).expect("it waits for an AI");
-        assert_eq!(reply["delivered"], true);
-        assert_eq!(reply["notice"], MessageWaits::ForAnAi.words());
+        was_taken(&reply, Some(MessageWaits::ForAnAi.words()));
         assert!(took(&desk, cx, words));
         assert_eq!(held(&desk, cx, "Message Sovra"), "");
         if words == OTHER_WORDS {
@@ -488,7 +508,7 @@ fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext
 
     // A task for a workflow is not sent at all: it stands in the message box.
     let reply = chat(&mut desk, cx, "/workflows File my invoices").expect("the desktop takes it");
-    let notice = reply["notice"].as_str().unwrap_or_default();
+    let notice = was_not_taken(&reply);
     assert!(notice.starts_with("Nothing was sent"), "{reply}");
     assert!(notice.contains("on your computer"), "{reply}");
     assert_eq!(
@@ -499,4 +519,145 @@ fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext
     // And nobody typed it there, so what the phone sends next takes its place.
     chat(&mut desk, cx, "Never mind").expect("nobody here typed it");
     assert!(took(&desk, cx, "Never mind"));
+}
+
+/// A chat that has files in it, open on the computer.
+fn in_a_chat_with_files(desk: &Desk, cx: &mut TestAppContext) {
+    let mut thread = ChatThread::new("chat-files".to_owned(), Timestamp(1));
+    let mut asked = ChatMessage::user("u1", "What does this say?", "Earlier");
+    asked.attachments = vec![Attachment {
+        id: "file-1".into(),
+        name: "invoice.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 10,
+        purpose: ModelPurpose::Documents,
+        sections: 1,
+        note: None,
+        thumbnail: Vec::new(),
+    }];
+    thread.messages.push(asked);
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .expect("the shell receives events");
+    settle(cx);
+    let shell = desk.shell.clone();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("chat-files", cx)));
+    settle(cx);
+}
+
+/// Every sentence there is about a message that was taken. None of them may give the
+/// person their words back: they would send them a second time.
+#[gpui_kit::test]
+fn a_message_that_was_taken_never_comes_with_a_notice(cx: &mut TestAppContext) {
+    const NEW_CHAT: &str =
+        "Started a new chat for this, because a workflow is planned in a chat without files.";
+    const TASK: &str = "/workflows File my invoices";
+    let waits = MessageWaits::ForTheReply.words();
+
+    // It simply went out, then one waits behind it.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    was_taken(&chat(&mut desk, cx, "Hello").expect("taken"), None);
+    was_taken(&chat(&mut desk, cx, TASK).expect("taken"), Some(waits));
+
+    // A chat of its own was opened for it, and it went out there.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    in_a_chat_with_files(&desk, cx);
+    let reply = chat(&mut desk, cx, TASK).expect("taken");
+    was_taken(&reply, Some(NEW_CHAT));
+    assert_ne!(reply["chat_session"], "chat-files");
+    assert!(took(&desk, cx, TASK));
+
+    // The reply in the chat it left does not hold it up, so it does not wait there.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    in_a_chat_with_files(&desk, cx);
+    was_taken(&chat(&mut desk, cx, "And this?").expect("taken"), None);
+    let reply = chat(&mut desk, cx, TASK).expect("taken");
+    was_taken(&reply, Some(NEW_CHAT));
+    assert!(took(&desk, cx, TASK));
+
+    // Sovra looks for what a helper could do, on a page of its own.
+    for look in ["/find-patterns", "/try-first", "/what-to-teach garden"] {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        let reply = chat(&mut desk, cx, look).expect("taken");
+        was_taken(&reply, Some(LOOKING));
+    }
+
+    // A helper for coding is being added. An app that does not know `told` shows what
+    // stands beside the computer's message box under its own, so that has to stay there.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    desk.load(cx, &[project("one", "Garden site", "/tmp/garden")]);
+    desk.events
+        .send_blocking(Event::Code(CodeEvent::EnginesFound {
+            engines: Vec::new(),
+        }))
+        .expect("the shell receives events");
+    settle(cx);
+    let reply = chat(&mut desk, cx, "/coding-helper claude").expect("taken");
+    let adding = "Adding the Claude plugin, then setting it up…";
+    was_taken(&reply, Some(adding));
+    let view = desk.look(cx);
+    assert!(
+        view["elements"]
+            .as_array()
+            .expect("elements")
+            .iter()
+            .any(|element| element["role"] == "Alert"
+                && element["visible"] == true
+                && element["label"] == adding),
+        "nobody sees that it is being added"
+    );
+}
+
+/// The rule for every shortcut there is, also for the next one somebody adds: a phone
+/// hears that it was taken or that it was not, and never that it was not when it was.
+#[gpui_kit::test]
+fn no_shortcut_gives_back_words_that_were_taken(cx: &mut TestAppContext) {
+    // The chat that is open, and how much of what was sent stands or waits in it.
+    let holds = |desk: &Desk, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let state = desk.shell.read(cx).workspace();
+            let held = state.messages.len() + state.queued_prompts.len();
+            (state.session_id.clone(), held)
+        })
+    };
+    let mut taken = 0;
+    let mut desk = Desk::open(cx, 1280., 900.);
+    for skill in sovra_core::skills::builtin_skills() {
+        let text = format!("/{} garden", skill.name);
+        let mut before = holds(&desk, cx);
+        let reply = chat(&mut desk, cx, &text).unwrap_or_else(|_| {
+            // The one before left a question open on the computer.
+            desk = Desk::open(cx, 1280., 900.);
+            before = holds(&desk, cx);
+            chat(&mut desk, cx, &text).unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
+        });
+        assert_eq!(reply["delivered"], true, "{text}: {reply}");
+        let (told, notice) = (reply.get("told"), reply.get("notice"));
+        assert!(told.is_none() || notice.is_none(), "{text}: {reply}");
+        let after = holds(&desk, cx);
+        if after.1 > if after.0 == before.0 { before.1 } else { 0 } {
+            taken += 1;
+            assert!(notice.is_none(), "{text} is sent twice: {reply}");
+        }
+    }
+    assert!(taken > 10, "only {taken} shortcuts were seen to be taken");
+}
+
+/// The box on Code: what the helper gets comes back without a word, and what it does not
+/// get with the reason, never as something that was taken.
+#[gpui_kit::test]
+fn the_same_rule_holds_for_what_is_sent_to_code(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    desk.load(cx, &[project("one", "Garden site", "/tmp/garden")]);
+    desk.press(cx, "Button", "Code");
+    was_taken(&code(&mut desk, cx, "Run the tests").expect("taken"), None);
+    // The helper works now, and the second one goes in at its next step.
+    was_taken(&code(&mut desk, cx, "And the lints").expect("taken"), None);
+    // Code has more commands than Sovra knows, so these words are the helper's to judge.
+    let theirs = code(&mut desk, cx, "/no-such-command").expect("taken");
+    was_taken(&theirs, None);
+    let refused = code(&mut desk, cx, "/coding-helper garden").expect("the desktop handles it");
+    assert!(was_not_taken(&refused).contains("garden"), "{refused}");
 }

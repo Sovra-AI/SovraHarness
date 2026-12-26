@@ -24,6 +24,7 @@ use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
+use crate::remote_control_view::PhoneHears;
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
 
@@ -166,6 +167,8 @@ pub struct Shell {
     pub(crate) phone_words: crate::phone_words::PhoneWords,
     /// What the message waits for that was sent last, when it waits.
     message_waits: Option<sovra_core::MessageWaits>,
+    /// What was said of the last request that was taken ([`Self::say_taken`]).
+    taken: Option<String>,
     /// The chat whose unsent message stays in the box while a button's action runs.
     pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
@@ -1711,6 +1714,7 @@ impl Shell {
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
             message_waits: None,
+            taken: None,
             draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
@@ -3128,7 +3132,7 @@ impl Shell {
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (String, Option<String>) {
+    ) -> (String, Option<PhoneHears>) {
         // Whatever Sovra leaves of the message in the box is the phone's, unless the
         // very same words were typed here before.
         let free = self.nobody_typed_the_draft(cx);
@@ -3138,24 +3142,46 @@ impl Shell {
         self.skill_menu.dismissed = true;
         self.skill_menu.notice = None;
         let asked_in = self.state.session_id.clone();
-        let said = self.state.messages.len() + self.state.queued_prompts.len();
+        let held = self.state.messages.len() + self.state.queued_prompts.len();
         self.message_waits = None;
+        self.taken = None;
         self.submit_composer(window, cx);
-        let told = self
-            .skill_menu
-            .notice
-            .clone()
-            .or_else(|| self.left_unsent(&asked_in, said, cx));
-        let waits = self
-            .message_waits
-            .take()
-            .map(sovra_core::MessageWaits::words);
-        // A message can wait in a chat that was just opened for it: both are said.
-        let notice = match (told, waits) {
-            (Some(told), Some(waits)) => Some(format!("{told} {waits}")),
-            (told, waits) => told.or_else(|| waits.map(str::to_owned)),
+        let waits = self.message_waits.take();
+        let said: Vec<String> = (self.taken.take().into_iter())
+            .chain(waits.map(|waits| waits.words().to_owned()))
+            .collect();
+        let hears = if said.is_empty() {
+            let notice = self.skill_menu.notice.clone();
+            notice
+                .or_else(|| self.left_unsent(&asked_in, held, cx))
+                .map(PhoneHears::NotTaken)
+        } else {
+            // It was taken, so it is never said that it was not.
+            Some(PhoneHears::Told(said.join(" ")))
         };
-        (self.state.session_id.clone(), notice)
+        (self.state.session_id.clone(), hears)
+    }
+
+    /// Says beside the message box what Sovra does about a request it has taken. A phone
+    /// that sent it hears the same, and not that it has to send it again. Why something
+    /// did not happen is put into `skill_menu.notice` alone.
+    pub(crate) fn say_taken(&mut self, words: impl Into<String>, cx: &mut Context<Self>) {
+        let words = words.into();
+        self.skill_menu.notice = Some(words.clone());
+        self.taken = Some(words.clone());
+        // A phone's words were put into the box a moment ago. The window hears of that
+        // only after this, and clears what stood there about older words. So it is said
+        // once more: a phone app that does not know `told` shows what stands here.
+        let (shell, chat) = (cx.weak_entity(), self.state.session_id.clone());
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.state.session_id == chat && shell.skill_menu.notice.is_none() {
+                    shell.skill_menu.notice = Some(words);
+                    cx.notify();
+                }
+            });
+        });
+        cx.notify();
     }
 
     /// What a phone is told when words of its message still wait here and nothing
