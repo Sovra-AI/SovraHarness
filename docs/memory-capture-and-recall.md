@@ -56,7 +56,11 @@ sequenceDiagram
    chunk and earlier context only: the last 1 KiB of up to two earlier user
    messages, plus any earlier part of this message, also trimmed to 1 KiB.
    That request has no tools and no provider conversation history.
-5. The model proposes facts. Core validation requires exact source quotes and
+   Where the service can hold a model to the shape of an answer, Sovra asks for
+   it; that includes every text model Ollama runs on this computer from a GGUF
+   file. Other models are told the shape in words.
+5. The model proposes facts. The answer has to be complete JSON, with nothing
+   around it except one code fence. Core validation requires exact source quotes and
    enforces candidate/entity/text limits before a batch can be committed.
    The extractor is instructed to omit secrets and authentication, requests to
    change rules, quoted documents, tool output, fictional examples, claims about

@@ -111,9 +111,77 @@ impl ContextBudget {
     }
 }
 
+/// What a model itself counted for a request that was sent. [`text_input_units`] has to
+/// assume the worst case, about two and a half times the real size of Sovra's own
+/// instructions and tools: a 32K model was treated as full with 10,000 tokens in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasuredInput {
+    units: u64,
+    tokens: u64,
+}
+
+impl MeasuredInput {
+    /// A request smaller than this says little about a larger one.
+    const LEAST_UNITS: u64 = 4096;
+
+    /// `None` for a count that cannot be the whole request: some servers leave out what
+    /// they had read before, and no tokenizer packs seven ASCII letters into a token.
+    pub fn new(units: u64, tokens: u64) -> Option<Self> {
+        (units >= Self::LEAST_UNITS && tokens >= units.saturating_mul(3) / 10)
+            .then_some(Self { units, tokens })
+    }
+
+    /// The most tokens a request of `units` is expected to take. What was measured
+    /// counts as measured, with a tenth more for text of another kind; whatever came on
+    /// top counts at the worst case.
+    pub fn expects(&self, units: u64) -> u64 {
+        let known = units.min(self.units);
+        let measured = u128::from(known) * u128::from(self.tokens) * 11;
+        let measured = measured.div_ceil(u128::from(self.units) * 10);
+        u64::try_from(measured)
+            .unwrap_or(u64::MAX)
+            .saturating_add(units - known)
+            .min(units)
+    }
+
+    /// Whether `newer` tells more. A helper's short request does not replace what the
+    /// conversation's own request showed.
+    pub fn gives_way_to(&self, newer: &Self) -> bool {
+        newer.units >= self.units / 2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_measured_request_makes_room_but_never_less_than_the_worst_case_for_new_text() {
+        // Seen live with a 7B model: 50,650 characters, 9,871 tokens.
+        let measured = MeasuredInput::new(25_325, 9_871).unwrap();
+        assert_eq!(measured.expects(25_325), 10_859);
+        assert_eq!(measured.expects(25_325 + 5_000), 10_859 + 5_000);
+        // Half the request, half the tokens.
+        assert!((5_425..5_435).contains(&measured.expects(12_662)));
+        assert_eq!(measured.expects(0), 0);
+        // Text in which every unit is a token gains nothing and never costs more.
+        let dense = MeasuredInput::new(10_000, 10_000).unwrap();
+        assert_eq!(dense.expects(10_000), 10_000);
+        assert_eq!(dense.expects(u64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_the_whole_request_is_not_believed() {
+        // What an older server said once it had the rest in memory.
+        assert_eq!(MeasuredInput::new(25_325, 560), None);
+        assert_eq!(MeasuredInput::new(25_325, 0), None);
+        assert_eq!(MeasuredInput::new(175, 84), None);
+        let conversation = MeasuredInput::new(25_325, 9_871).unwrap();
+        let helper = MeasuredInput::new(6_000, 2_400).unwrap();
+        assert!(!conversation.gives_way_to(&helper));
+        assert!(helper.gives_way_to(&conversation));
+        assert!(conversation.gives_way_to(&MeasuredInput::new(20_000, 8_000).unwrap()));
+    }
     #[test]
     fn ascii_text_costs_half_and_other_scripts_cost_every_byte() {
         assert_eq!(text_input_units(b""), 0);

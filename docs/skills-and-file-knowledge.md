@@ -279,7 +279,8 @@ For progress and classification, see [File understanding](file-ontology.md).
   whose wording or file path contains some text. Each finding carries the path,
   line and a passage reference, and the helper reads that passage before giving
   an exact value. Every chat turn with connected folders tells the model these
-  tools exist. Delegated helpers get them with the other read-only file tools;
+  tools exist. With no folder connected to the chat, no folder is searched and only
+  `list_indexed_folders` is offered, so the helper can say that one can be connected. Delegated helpers get them with the other read-only file tools;
   they never get `propose_file_knowledge`. When no passage matches a
   question's wording, the turn instead carries up to six findings whose
   wording or file path contains one of its first three distinctive words.

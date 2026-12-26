@@ -14,6 +14,7 @@ struct Folders {
     searches: AtomicUsize,
     taken_away: AtomicBool,
     broken: AtomicBool,
+    none: AtomicBool,
 }
 
 fn passage() -> IndexPassage {
@@ -48,6 +49,9 @@ impl IndexedFiles for Folders {
         unused()
     }
     async fn folders(&self) -> Result<Vec<IndexedRoot>, IndexError> {
+        if self.none.load(Ordering::SeqCst) {
+            return Ok(vec![]);
+        }
         unused()
     }
     async fn catalogue(&self, _: CatalogQuery) -> Result<CatalogPage, IndexError> {
@@ -150,4 +154,59 @@ async fn folders_that_could_not_be_read_are_tried_again() {
     let requests = asked.0.lock().unwrap().clone();
     assert!(requests[0].contains("the disk is asleep"));
     assert!(requests[1].contains("water on Fridays"));
+}
+
+/// Keeps the names of the tools each request offered, and what it said.
+#[derive(Default)]
+struct Offered(Mutex<Vec<(Vec<String>, String)>>);
+
+#[async_trait::async_trait]
+impl Llm for Offered {
+    fn name(&self) -> &'static str {
+        "offered"
+    }
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        _: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        self.0.lock().unwrap().push((
+            request.tools.keys().cloned().collect(),
+            serde_json::to_string(&request.contents).unwrap(),
+        ));
+        Ok(Box::pin(futures::stream::empty()))
+    }
+}
+
+/// Regression, seen live: with no folder connected a 7B model was offered eleven tools
+/// for searching files, told that nothing matched, and answered a question about Rome
+/// with "I couldn't find any indexed passage".
+#[tokio::test]
+async fn without_a_folder_a_message_carries_no_search_and_no_tools_for_one() {
+    let folders = Arc::new(Folders::default());
+    let offered = Arc::new(Offered::default());
+    let model = model(
+        offered.clone(),
+        folders.clone(),
+        true,
+        References::default(),
+    );
+    // None connected, then a list that cannot be read, which is not the same.
+    for none in [true, false] {
+        folders.none.store(none, Ordering::SeqCst);
+        let mut request = LlmRequest::new(
+            "offered",
+            vec![Content::new("user").with_text("What is the capital of Italy?")],
+        );
+        for name in super::super::TOOL_NAMES.iter().chain(&["web_search"]) {
+            request.tools.insert((*name).into(), serde_json::json!({}));
+        }
+        drop(model.generate_content(request, false).await.unwrap());
+    }
+    let requests = offered.0.lock().unwrap();
+    assert_eq!(requests[0].0, ["list_indexed_folders", "web_search"]);
+    assert!(!requests[0].1.contains("passage"), "{}", requests[0].1);
+    assert_eq!(requests[1].0.len(), super::super::TOOL_NAMES.len() + 1);
+    assert!(requests[1].1.contains("water on Fridays"));
+    assert_eq!(folders.searches.load(Ordering::SeqCst), 1);
 }

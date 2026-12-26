@@ -53,7 +53,9 @@ graphics card with less than 24 GB
 start of a longer request without saying so. Sovra asks the server how much room it
 made and leaves out older messages to fit. A server that Sovra starts makes room for
 32,768 tokens, unless `OLLAMA_CONTEXT_LENGTH` is set. If you start Ollama yourself,
-set it in Ollama's settings. When even your message, Sovra's instructions and its
+set it in Ollama's settings. Before the first answer Sovra can only guess how much
+room its own instructions and tools take, so it guesses high. From then on it goes by
+what the model itself counted, and leaves out nothing that fits. When even your message, Sovra's instructions and its
 tools do not fit, Sovra still sends them and writes a warning to its log.
 
 ## Other programs

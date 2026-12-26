@@ -314,6 +314,28 @@ one Linux development machine, with far rows drawn and put away:
 | 300 answers | 108.6 ms | 4.3 ms |
 | 300 steps | 22.5 ms | 4.4 ms |
 
+## At rest
+
+What one Linux development machine used while Sovra stood open and nobody touched it.
+Both columns are development builds with an empty data folder and the same clicks,
+measured over a minute. "Before" is version 0.66.0. The numbers are a share of one
+processor core.
+
+| Page | Before | After |
+| --- | --- | --- |
+| Chat, first run with its tour | 11.9% | 3.4% |
+| Chat | 10.1 to 12.1% | 2.2% |
+| Code, no conversation | 4.9 to 5.1% | 1.3 to 1.4% |
+| Models | 5.8% | 1.6% |
+
+On the Chat page the memory in use went from about 780 to 590 MB, and what was written
+to the disk from 2.2 to 0.2 MB a minute.
+
+Two things remain. On X11 the window system wakes the program about every 8 ms, which is
+in GPUI. After **Training** has been opened once, the graphics library keeps one thread
+that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
+closed; it has no public way to stop it.
+
 ## Schedules
 
 `cargo bench -p sovra-core --bench schedules` times a full schedule book: 100 tasks

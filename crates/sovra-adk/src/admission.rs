@@ -4,9 +4,9 @@ use adk_core::{Content, Llm, LlmRequest, LlmResponseStream, Part};
 use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use sovra_core::models::{ModelConnection, ModelReadiness};
-use sovra_core::{ContextBudget, ContextLimitError, ContextTrim};
+use sovra_core::{ContextBudget, ContextLimitError, ContextTrim, MeasuredInput};
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -260,6 +260,8 @@ struct BudgetModel {
     inner: Arc<dyn Llm>,
     budget: ContextBudget,
     server: Option<Server>,
+    /// What this model counted for an earlier request.
+    measured: Arc<Mutex<Option<MeasuredInput>>>,
 }
 
 pub(crate) fn wrap(inner: Arc<dyn Llm>, budget: ContextBudget) -> Arc<dyn Llm> {
@@ -275,6 +277,7 @@ pub(crate) fn wrap_served(
         inner,
         budget,
         server,
+        measured: Arc::default(),
     })
 }
 
@@ -282,8 +285,9 @@ impl BudgetModel {
     /// Fits the request to what the server made room for, where that is known and
     /// the request can fit. A server with too little room for even the instructions
     /// drops the start of the request, as it always has: a weaker answer rather than
-    /// none.
-    async fn fit(&self, request: &mut LlmRequest) -> adk_core::Result<()> {
+    /// none. Returns the request's size in input units.
+    async fn fit(&self, request: &mut LlmRequest) -> adk_core::Result<u64> {
+        let measured = *self.measured.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(server) = &self.server {
             if let Some(tokens) = server
                 .readiness
@@ -299,9 +303,9 @@ impl BudgetModel {
                     context_tokens: room,
                     ..self.budget
                 };
-                if prepare(&mut fitted, budget).is_ok() {
+                if let Ok(units) = prepare(&mut fitted, budget, measured) {
                     *request = fitted;
-                    return Ok(());
+                    return Ok(units);
                 }
                 tracing::warn!(
                     model = %server.model_id,
@@ -310,8 +314,39 @@ impl BudgetModel {
                 );
             }
         }
-        prepare(request, self.budget)
+        prepare(request, self.budget, measured)
     }
+}
+
+/// Keeps what the model counted for a request of `units`, when that says more than
+/// what is known already.
+fn learn(measured: &Mutex<Option<MeasuredInput>>, units: u64, response: &adk_core::LlmResponse) {
+    let counted = response
+        .usage_metadata
+        .as_ref()
+        .and_then(|usage| u64::try_from(usage.prompt_token_count).ok())
+        .and_then(|tokens| MeasuredInput::new(units, tokens));
+    if let Some(newer) = counted {
+        let mut measured = measured.lock().unwrap_or_else(PoisonError::into_inner);
+        if measured.is_none_or(|known| known.gives_way_to(&newer)) {
+            *measured = Some(newer);
+        }
+    }
+}
+
+/// Pictures and sound are reserved for, not counted, so such a request measures nothing.
+fn only_text(request: &LlmRequest) -> bool {
+    request
+        .contents
+        .iter()
+        .flat_map(|content| &content.parts)
+        .all(|part| match part {
+            Part::InlineData { .. } | Part::FileData { .. } => false,
+            Part::FunctionResponse {
+                function_response, ..
+            } => function_response.inline_data.is_empty() && function_response.file_data.is_empty(),
+            _ => true,
+        })
 }
 
 #[async_trait::async_trait]
@@ -330,7 +365,8 @@ impl Llm for BudgetModel {
         mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        self.fit(&mut request).await?;
+        let units = self.fit(&mut request).await?;
+        let measures = only_text(&request).then(|| Arc::clone(&self.measured));
         strip_media_hints(&mut request);
         let mut call_ids = request
             .contents
@@ -344,6 +380,9 @@ impl Llm for BudgetModel {
         let responses = self.inner.generate_content(request, stream).await?;
         Ok(Box::pin(responses.map(move |result| {
             result.map(|mut response| {
+                if let Some(measured) = &measures {
+                    learn(measured, units, &response);
+                }
                 response.interaction_id = None;
                 if !response.partial
                     && let Some(content) = &mut response.content
@@ -383,7 +422,13 @@ pub(crate) fn complete_call_ids(
     }
 }
 
-fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<()> {
+/// Leaves out what the model has no room for, and returns the size of what stays.
+fn prepare(
+    request: &mut LlmRequest,
+    budget: ContextBudget,
+    measured: Option<MeasuredInput>,
+) -> adk_core::Result<u64> {
+    let expected = |units: u64| measured.map_or(units, |known| known.expects(units));
     let mut marks = take_marks(request)?;
     if !marks.valid(request.contents.len()) {
         return Err(error());
@@ -423,9 +468,10 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
         spoken = spoken.saturating_add(content_units(&Content::new("user").with_text(NOTE))?);
     }
     loop {
-        if fixed.saturating_add(spoken) <= allowance.input_units {
+        let size = fixed.saturating_add(spoken);
+        if expected(size) <= allowance.input_units {
             settle(request, &marks);
-            return Ok(());
+            return Ok(size);
         }
         // Seen live: a 32k-token local model could not answer at all once folders
         // were connected, because tool descriptions alone filled the window.
@@ -723,7 +769,7 @@ mod tests {
         request
             .tools
             .insert("search_indexed_files".into(), schema(3000));
-        prepare(&mut request, budget(8192)).unwrap();
+        prepare(&mut request, budget(8192), None).unwrap();
         assert!(units(&request).unwrap() <= budget(8192).allowance(None).unwrap().input_units);
         assert!(request.tools.contains_key("search_indexed_files"));
         assert!(
@@ -762,7 +808,7 @@ mod tests {
             ),
         );
         FIXED_COUNTS.with(|counts| counts.set(0));
-        prepare(&mut request, budget(4096)).unwrap();
+        prepare(&mut request, budget(4096), None).unwrap();
         assert_eq!(FIXED_COUNTS.with(std::cell::Cell::get), 1);
         let allowed = budget(4096).allowance(None).unwrap().input_units;
         assert!(
@@ -784,7 +830,7 @@ mod tests {
         mark_memory(&mut request, 0).unwrap();
         request.contents.insert(0, Content::new("system").with_text("Source guidance").with_text(
             json!({"memories":[], "sources":["FIRST".repeat(600), "SECOND".repeat(600), "LAST".repeat(600)], "notice":null}).to_string()));
-        prepare(&mut request, budget(4096)).unwrap();
+        prepare(&mut request, budget(4096), None).unwrap();
         assert!(units(&request).unwrap() <= budget(4096).allowance(None).unwrap().input_units);
         let text = serde_json::to_string(&request).unwrap();
         assert!(text.contains("CURRENT QUESTION"));
@@ -820,7 +866,7 @@ mod tests {
             .extensions
             .insert("provider_option".into(), json!({"value":1}));
         request.previous_response_id = Some("unmeasured history".into());
-        prepare(&mut request, budget(4096)).unwrap();
+        prepare(&mut request, budget(4096), None).unwrap();
         assert!(units(&request).unwrap() <= budget(4096).allowance(None).unwrap().input_units);
         let text = serde_json::to_string(&request).unwrap();
         assert!(text.contains("CURRENT QUESTION sovra_optional_context"));
@@ -862,7 +908,7 @@ mod tests {
             context_tokens: Some(32_768),
             max_output_tokens: None,
         };
-        prepare(&mut request, budget).expect("a 32K model can answer");
+        prepare(&mut request, budget, None).expect("a 32K model can answer");
     }
 
     #[test]
@@ -876,7 +922,7 @@ mod tests {
             json!({"description": "schema".repeat(800)}),
         );
         assert!(
-            prepare(&mut request, budget(4096)).is_err(),
+            prepare(&mut request, budget(4096), None).is_err(),
             "LlmRequest serialization skips tools, but admission must count them"
         );
         request.tools = adk_core::ToolDeclarations::new();
@@ -891,7 +937,7 @@ mod tests {
                 annotations: None,
             }],
         });
-        assert!(prepare(&mut request, budget(4096)).is_err());
+        assert!(prepare(&mut request, budget(4096), None).is_err());
         assert!(
             serde_json::to_string(&request.contents)
                 .unwrap()
@@ -901,7 +947,7 @@ mod tests {
         let text = "茶".repeat(1000);
         let mut request =
             LlmRequest::new("test", vec![Content::new("user").with_text(text.clone())]);
-        assert!(prepare(&mut request, budget(4096)).is_err());
+        assert!(prepare(&mut request, budget(4096), None).is_err());
         assert_eq!(
             request.contents[0].parts,
             Content::new("user").with_text(text).parts
@@ -918,7 +964,7 @@ mod tests {
                     .with_inline_data("image/png", vec![0; 1024 * 1024]),
             ],
         );
-        prepare(&mut request, budget(32_768)).unwrap();
+        prepare(&mut request, budget(32_768), None).unwrap();
         assert!(units(&request).unwrap() >= 8192);
         assert!(
             matches!(&request.contents[0].parts[1], Part::InlineData { data, .. } if data.len() == 1024 * 1024)
@@ -932,12 +978,12 @@ mod tests {
     fn invalid_internal_marks_or_unmeasured_cached_context_fail_closed() {
         let mut request = LlmRequest::new("test", vec![Content::new("user").with_text("question")]);
         mark_history(&mut request, 100, 2).unwrap();
-        assert!(prepare(&mut request, budget(8192)).is_err());
+        assert!(prepare(&mut request, budget(8192), None).is_err());
         request.config.as_mut().unwrap().cached_content = Some("unknown cache".into());
-        assert!(prepare(&mut request, budget(8192)).is_err());
+        assert!(prepare(&mut request, budget(8192), None).is_err());
         request.config.as_mut().unwrap().cached_content = None;
         request.config.as_mut().unwrap().max_output_tokens = Some(-1);
-        assert!(prepare(&mut request, budget(8192)).is_err());
+        assert!(prepare(&mut request, budget(8192), None).is_err());
     }
 
     #[test]
@@ -976,7 +1022,7 @@ mod tests {
         if let Part::InlineData { annotations, .. } = &mut request.contents[0].parts[0] {
             *annotations = Some(json!({"sovra_media_duration_millis": 600_000}));
         }
-        assert!(prepare(&mut request, budget(131_072)).is_err());
+        assert!(prepare(&mut request, budget(131_072), None).is_err());
     }
 
     #[test]
@@ -1027,7 +1073,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Sent(std::sync::Mutex<Vec<LlmRequest>>);
+    struct Sent(Mutex<Vec<LlmRequest>>);
     #[async_trait::async_trait]
     impl Llm for Sent {
         fn name(&self) -> &'static str {
@@ -1096,6 +1142,94 @@ mod tests {
                     .extensions
                     .contains_key(MARKS)
             );
+        }
+    }
+
+    /// Counts like a real tokenizer: about five characters to a token.
+    #[derive(Default)]
+    struct Counting {
+        sent: Mutex<Vec<LlmRequest>>,
+        silent: bool,
+    }
+    #[async_trait::async_trait]
+    impl Llm for Counting {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+        async fn generate_content(
+            &self,
+            request: LlmRequest,
+            _: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let tokens = units(&request).unwrap() * 2 / 5;
+            self.sent.lock().unwrap().push(request);
+            let mut response = LlmResponse::new(Content::new("model").with_text("ok"));
+            if !self.silent {
+                response.usage_metadata = Some(adk_core::UsageMetadata {
+                    prompt_token_count: i32::try_from(tokens).unwrap(),
+                    ..Default::default()
+                });
+            }
+            Ok(Box::pin(futures::stream::once(async { Ok(response) })))
+        }
+    }
+
+    /// Regression, seen live: at 10,000 real tokens of 32,768 a local model was treated as
+    /// full, one tool was dropped, and everything after it had to be read again.
+    #[tokio::test]
+    async fn a_model_that_counts_its_input_keeps_its_tools_as_the_chat_grows() {
+        let turn = |said: usize| {
+            let mut request = LlmRequest::new(
+                "local",
+                vec![
+                    Content::new("system").with_text("i".repeat(30_000)),
+                    Content::new("user").with_text("s".repeat(said)),
+                ],
+            );
+            for name in ["render_table", "render_card"] {
+                request
+                    .tools
+                    .insert(name.into(), json!({"description": "x".repeat(8_000)}));
+            }
+            request
+        };
+        for (silent, kept) in [(false, 2), (true, 1)] {
+            let counting = Arc::new(Counting {
+                silent,
+                ..Default::default()
+            });
+            let model = wrap(counting.clone(), budget(32_768));
+            for said in [1_000, 20_000] {
+                let answers = model.generate_content(turn(said), false).await.unwrap();
+                assert_eq!(futures::StreamExt::count(answers).await, 1);
+            }
+            let sent = counting.sent.lock().unwrap();
+            assert_eq!(sent[0].tools.len(), 2);
+            assert_eq!(sent[1].tools.len(), kept, "silent: {silent}");
+        }
+    }
+
+    #[test]
+    fn a_picture_or_a_missing_count_teaches_nothing() {
+        let mut request = LlmRequest::new(
+            "test",
+            vec![Content::new("user").with_text("What is this?")],
+        );
+        assert!(only_text(&request));
+        request.contents[0] = Content::new("user").with_inline_data("image/png", vec![1, 2, 3]);
+        assert!(!only_text(&request));
+
+        let measured = Mutex::new(None);
+        let mut response = LlmResponse::new(Content::new("model").with_text("ok"));
+        learn(&measured, 20_000, &response);
+        assert_eq!(*measured.lock().unwrap(), None);
+        for (tokens, known) in [(-1, false), (300, false), (8_000, true)] {
+            response.usage_metadata = Some(adk_core::UsageMetadata {
+                prompt_token_count: tokens,
+                ..Default::default()
+            });
+            learn(&measured, 20_000, &response);
+            assert_eq!(measured.lock().unwrap().is_some(), known, "{tokens}");
         }
     }
 
@@ -1171,8 +1305,8 @@ mod tests {
             annotations: None,
         });
         let mut request = LlmRequest::new("test", vec![content]);
-        assert!(prepare(&mut request.clone(), budget(65_536)).is_err());
-        prepare(&mut request, budget(131_072)).unwrap();
+        assert!(prepare(&mut request.clone(), budget(65_536), None).is_err());
+        prepare(&mut request, budget(131_072), None).unwrap();
         strip_media_hints(&mut request);
         let Part::FunctionResponse {
             function_response, ..

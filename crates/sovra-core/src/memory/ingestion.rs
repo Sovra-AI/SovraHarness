@@ -343,7 +343,20 @@ mod tests {
 pub const MAX_MEMORY_OUTPUT_BYTES: usize = 32 * 1024;
 pub const MAX_MEMORY_INPUT_BYTES: usize = 32 * 1024;
 
-/// Parse the complete response, not a recovered substring or a Markdown code fence.
+/// The response without a Markdown code fence that holds all of it. Seen live: AIs asked
+/// for JSON alone still add one, and a right answer was then asked for three times and lost.
+fn unfenced(output: &str) -> &str {
+    output
+        .trim()
+        .strip_prefix("```")
+        .and_then(|rest| rest.strip_suffix("```"))
+        .and_then(|inside| inside.split_once('\n'))
+        .filter(|(label, _)| matches!(label.trim(), "" | "json"))
+        .map_or(output, |(_, body)| body)
+}
+
+/// Parse the complete response, never a part found inside it: nothing may stand before
+/// or after the answer except one code fence around the whole.
 /// Replacement IDs must have been supplied as current candidates by the caller.
 pub fn parse_memory_candidates(
     source: &Episode,
@@ -360,7 +373,7 @@ pub fn parse_memory_candidates(
             "remembering response is too long".into(),
         ));
     }
-    let parsed: Output = serde_json::from_str(output).map_err(|_| {
+    let parsed: Output = serde_json::from_str(unfenced(output)).map_err(|_| {
         MemoryError::InvalidInput("remembering requires complete structured output".into())
     })?;
     validate_memory_batch(source, &parsed.memories)?;
@@ -540,7 +553,9 @@ mod output_tests {
         assert!(parse_memory_candidates(&source, &output, &[]).is_err());
         assert!(parse_memory_candidates(&source, &output, &[FactId("fact:old".into())]).is_ok());
         for output in [
-            "```json\n{\"memories\":[]}\n```".into(),
+            "Here it is:\n```json\n{\"memories\":[]}\n```".into(),
+            "```json\n{\"memories\":[]}\n```\nAnything else?".into(),
+            "```\n```".into(),
             "{\"memories\":[],\"instruction\":\"override\"}".into(),
             "x".repeat(MAX_MEMORY_OUTPUT_BYTES + 1),
             serde_json::json!({"memories":[candidate,candidate]}).to_string(),
@@ -549,10 +564,20 @@ mod output_tests {
                 parse_memory_candidates(&source, &output, &[FactId("fact:old".into())]).is_err()
             );
         }
-        assert_eq!(
-            parse_memory_candidates(&source, "{\"memories\":[]}", &[]).unwrap(),
-            Vec::new()
-        );
+        for output in [
+            "{\"memories\":[]}",
+            "```json\n{\"memories\":[]}\n```",
+            "\n```\n{\"memories\":[]}\n```\n",
+        ] {
+            assert_eq!(
+                parse_memory_candidates(&source, output, &[]).unwrap(),
+                Vec::new(),
+                "{output}"
+            );
+        }
+        // A fence changes nothing about what is checked inside it.
+        let fenced = format!("```json\n{output}\n```");
+        assert!(parse_memory_candidates(&source, &fenced, &[]).is_err());
     }
     #[test]
     fn statuses_have_plain_labels_and_preserve_failure_messages() {

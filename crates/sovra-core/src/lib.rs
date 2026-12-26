@@ -118,8 +118,8 @@ pub use connections::{
     is_whatsapp_session, telegram_action, telegram_session_id, whatsapp_session_id,
 };
 pub use context_budget::{
-    ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, media_input_units,
-    text_input_units,
+    ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, MeasuredInput,
+    media_input_units, text_input_units,
 };
 pub use conversation_context::{
     ContextMessage, ConversationContext, ConversationInput, MAX_CONTEXT_MESSAGES,

@@ -100,7 +100,13 @@ impl Llm for EvidenceModel {
         mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        if let Some(question) = user_question(&request) {
+        if self.nothing_connected().await {
+            for name in super::TOOL_NAMES {
+                if *name != super::LIST_FOLDERS {
+                    request.tools.remove(name);
+                }
+            }
+        } else if let Some(question) = user_question(&request) {
             let found = self.found(&question).await;
             let (mut passages, shortened) = bounded_passages(&found.passages);
             for (entry, p) in passages.iter_mut().zip(&found.passages) {
@@ -168,6 +174,17 @@ const FINDING_TERMS: usize = 3;
 const FINDING_LIMIT: usize = 6;
 
 impl EvidenceModel {
+    /// Whether this chat has no folder at all to look in. Eleven tools for searching
+    /// nothing cost about 2,600 tokens a message, and a small local model asked about
+    /// two cities answered that no indexed passage matched. A folder list that cannot be
+    /// read is not an empty one.
+    async fn nothing_connected(&self) -> bool {
+        self.reader
+            .folders()
+            .await
+            .is_ok_and(|folders| folders.is_empty())
+    }
+
     /// What the folders say about `question`: searched once a message, and used again
     /// only while every passage in it may still be read and still says the same.
     async fn found(&self, question: &str) -> Found {

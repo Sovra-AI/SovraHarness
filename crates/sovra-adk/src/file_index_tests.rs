@@ -46,6 +46,20 @@ fn passage() -> IndexPassage {
     }
 }
 
+fn chosen_folder() -> IndexedRoot {
+    IndexedRoot {
+        id: "root".into(),
+        path: "/chosen/project".into(),
+        status: IndexStatus::Ready,
+        progress: IndexProgress::default(),
+        issues: vec![],
+        completed_at: Some(100),
+        auto_refresh: true,
+        scan_options: sovra_core::file_index::ScanOptions::default(),
+        train_ok: false,
+    }
+}
+
 #[async_trait::async_trait]
 impl IndexedFiles for Reader {
     async fn propose_knowledge(
@@ -154,17 +168,7 @@ impl IndexedFiles for Reader {
         })
     }
     async fn folders(&self) -> Result<Vec<IndexedRoot>, IndexError> {
-        Ok(vec![IndexedRoot {
-            id: "root".into(),
-            path: "/chosen/project".into(),
-            status: IndexStatus::Ready,
-            progress: IndexProgress::default(),
-            issues: vec![],
-            completed_at: Some(100),
-            auto_refresh: true,
-            scan_options: sovra_core::file_index::ScanOptions::default(),
-            train_ok: false,
-        }])
+        Ok(vec![chosen_folder()])
     }
 
     async fn catalogue(&self, query: CatalogQuery) -> Result<CatalogPage, IndexError> {
@@ -758,7 +762,7 @@ impl IndexedFiles for Grant {
         Err(IndexError("History is not used in this test.".into()))
     }
     async fn folders(&self) -> Result<Vec<IndexedRoot>, IndexError> {
-        Ok(Vec::new())
+        Ok(vec![chosen_folder()])
     }
     async fn catalogue(&self, _: CatalogQuery) -> Result<CatalogPage, IndexError> {
         Err(IndexError("Catalogue is not used in this test.".into()))
@@ -1095,7 +1099,7 @@ impl IndexedFiles for Logbook {
         Err(IndexError("History is not used in this test.".into()))
     }
     async fn folders(&self) -> Result<Vec<IndexedRoot>, IndexError> {
-        Ok(Vec::new())
+        Ok(vec![chosen_folder()])
     }
     async fn catalogue(&self, _: CatalogQuery) -> Result<CatalogPage, IndexError> {
         Err(IndexError("Catalogue is not used in this test.".into()))
