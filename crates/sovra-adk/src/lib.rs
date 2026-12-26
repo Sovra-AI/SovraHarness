@@ -33,6 +33,7 @@ mod opencode;
 mod orchestrator;
 mod pool_cards;
 mod project;
+mod prompt_cache;
 mod readiness;
 mod recall;
 mod remote_tools;
@@ -745,6 +746,7 @@ impl AdkHarness {
             ProviderKind::Anthropic => llm,
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
+        let llm = prompt_cache::wrap(llm, connection.kind, model);
         let readiness = server.as_ref().map(|server| Arc::clone(&server.readiness));
         let llm = readiness::wrap(llm, connection, readiness);
         let llm = admission::wrap_served(

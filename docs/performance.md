@@ -253,6 +253,10 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   person's message. Instructions, tools and earlier messages stay byte for byte the
   same; the test `everything_before_the_new_message_reads_the_same_as_last_time`
   checks it.
+  Most services keep what they have read by themselves. For Claude through OpenRouter,
+  `prompt_cache.rs` asks for it once a message uses tools: [keeping costs 1.25 times
+  the price and reading it again a tenth](https://openrouter.ai/docs/features/prompt-caching),
+  so a message answered in one step is not charged more.
 - **Search once a message, check on every step.** A message is several model calls.
   Folder passages and saved details are found once and only their right to be read is
   checked again (`file_index/evidence.rs`).

@@ -10,6 +10,8 @@
 mod table;
 mod wordpiece;
 
+use std::sync::OnceLock;
+
 use async_trait::async_trait;
 use sovra_core::file_index::{
     IndexError,
@@ -39,7 +41,10 @@ static TABLE: &[u8] = include_bytes!("../assets/model/embeddings.bin");
 /// The offline embedder. Cheap to share: hold it in an `Arc`.
 #[derive(Debug)]
 pub struct BundledEmbedder {
-    wordpiece: WordPiece,
+    vocab: &'static str,
+    /// Made for the first text: the word list takes far longer to read than the table,
+    /// and Sovra loads the helper before its window opens.
+    wordpiece: OnceLock<WordPiece>,
     table: Table,
 }
 
@@ -62,15 +67,20 @@ impl BundledEmbedder {
     pub fn from_parts(vocab: &'static str, table: &'static [u8]) -> Option<Self> {
         let table = Table::parse(table)?;
         (table.dim() == DIMENSION).then(|| Self {
-            wordpiece: WordPiece::new(vocab),
+            vocab,
+            wordpiece: OnceLock::new(),
             table,
         })
+    }
+
+    fn wordpiece(&self) -> &WordPiece {
+        self.wordpiece.get_or_init(|| WordPiece::new(self.vocab))
     }
 
     /// One text as a unit vector. Text the model has no words for (another script,
     /// only emoji) gets a direction of its own, so it only matches the same text.
     pub fn embed_text(&self, text: &str) -> Vec<f32> {
-        let vector = self.table.pool(&self.wordpiece.encode(text, MAX_TOKENS));
+        let vector = self.table.pool(&self.wordpiece().encode(text, MAX_TOKENS));
         if vector.iter().any(|value| *value != 0.0) {
             vector
         } else {
@@ -230,7 +240,7 @@ mod parity {
         let golden: Vec<Golden> =
             serde_json::from_str(include_str!("../tests/golden.json")).expect("fixture");
         for case in golden {
-            let ids = embedder.wordpiece.encode(&case.text, MAX_TOKENS);
+            let ids = embedder.wordpiece().encode(&case.text, MAX_TOKENS);
             assert_eq!(ids, case.ids, "token ids for {:?}", case.text);
             let vector = embedder.table.pool(&ids);
             if case.ids.is_empty() {
