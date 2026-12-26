@@ -658,6 +658,10 @@ struct Supervisor {
     waiting_recovered: Vec<oneshot::Sender<()>>,
     /// Runs whose task could not reach the store, and when to try again.
     faulted: VecDeque<(tokio::time::Instant, RunId)>,
+    /// Among those, runs with an entry the store may have kept although it
+    /// called it a fault: the number of that entry. The run's next task finds
+    /// out, and tells of it.
+    untold: BTreeMap<RunId, u64>,
 }
 
 impl Supervisor {
@@ -686,6 +690,7 @@ impl Supervisor {
             waiting_starts: VecDeque::new(),
             waiting_recovered: Vec::new(),
             faulted: VecDeque::new(),
+            untold: BTreeMap::new(),
         }
     }
 
@@ -1102,12 +1107,14 @@ impl Supervisor {
         }
         let mail = Arc::new(Mailbox::new(first));
         self.active.insert(run.clone(), Arc::clone(&mail));
+        let untold = self.untold.remove(&run);
         let task = self.tasks.spawn(carry(
             Arc::clone(&self.shared),
             run.clone(),
             seed,
             turn,
             mail,
+            untold,
         ));
         self.task_runs.insert(task.id(), run);
     }
@@ -1259,6 +1266,7 @@ impl Supervisor {
             facts,
             held,
             left: mut waiting,
+            untold,
         } = exit;
         self.active.remove(&run);
         let forgotten = self.forgotten.remove(&run);
@@ -1271,6 +1279,9 @@ impl Supervisor {
             RunEnd::Faulted(error) => !matches!(error, WorkflowError::NotFound(_)),
             RunEnd::Waiting | RunEnd::Ended | RunEnd::SetAside { .. } => false,
         };
+        if let Some(entry) = untold.filter(|_| unread) {
+            self.untold.insert(run.clone(), entry);
+        }
         let recovered = if unread {
             None
         } else {

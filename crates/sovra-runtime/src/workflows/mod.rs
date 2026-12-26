@@ -536,8 +536,8 @@ impl RunSnapshot {
         }
         // With no version of the workflow to set the run against, how it
         // ended is still in its journal.
-        match self.state.outcome() {
-            Some(outcome) => outcome.words(),
+        match self.state.ending_words() {
+            Some(words) => words,
             // About to be ended for that.
             None if self.trial => TRIAL_COPY_GONE.to_owned(),
             None => run::NO_DEFINITION.to_owned(),

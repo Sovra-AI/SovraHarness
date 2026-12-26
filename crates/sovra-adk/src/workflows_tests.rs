@@ -3,7 +3,9 @@ use std::sync::Mutex;
 
 use adk_core::{Content, FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part};
 use sovra_core::LocalZone;
-use sovra_core::workflow_builder::{Planning, QUOTED_NOTICE, edit_kinds, guide};
+use sovra_core::workflow_builder::{
+    AssumptionAnswer, PlanId, PlanStanding, Planning, QUOTED_NOTICE, edit_kinds, guide,
+};
 use sovra_core::workflow_desk::{DeskRecord, ViewParts, WorkflowRow, WorkflowView, view};
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, SequenceRef, Slot, Step, Widening, WideningKind,
@@ -64,12 +66,13 @@ fn seen(steps: &[Step]) -> Box<WorkflowView> {
 }
 
 /// Keeps what it was asked and answers as a desk would, in the simplest way.
-/// One value is one conversation; `turn` is moved on by the test.
+/// One value is one conversation.
 #[derive(Debug, Default)]
 struct FakeBuilder {
     asked: Mutex<Vec<BuilderRequest>>,
     planning: Mutex<Planning>,
-    turn: Mutex<u64>,
+    /// The plans noted, in order.
+    noted: Mutex<Vec<PlanId>>,
     /// What an edit is answered with, when the test has something to say.
     edit: Mutex<Option<BuilderAnswer>>,
 }
@@ -79,8 +82,25 @@ impl FakeBuilder {
         self.asked.lock().unwrap().clone()
     }
 
-    fn person_writes(&self) {
-        *self.turn.lock().unwrap() += 1;
+    /// The person presses **Build it** on the latest plan's card.
+    fn person_approves(&self, answers: &[AssumptionAnswer]) {
+        let noted = self.noted.lock().unwrap();
+        let latest = noted.last().expect("a plan was noted");
+        self.planning
+            .lock()
+            .unwrap()
+            .approve(latest, answers)
+            .expect("the plan was waiting");
+    }
+
+    /// What Sovra knows of this conversation when a turn begins.
+    fn facts(&self) -> TurnFacts {
+        let planning = self.planning.lock().unwrap();
+        TurnFacts {
+            build_now: planning.approved().is_some(),
+            plan: planning.fact(),
+            ..TurnFacts::default()
+        }
     }
 
     fn answer_edits_with(&self, answer: BuilderAnswer) {
@@ -92,7 +112,6 @@ impl FakeBuilder {
 impl WorkflowBuilder for FakeBuilder {
     async fn ask(&self, request: BuilderRequest) -> BuilderAnswer {
         self.asked.lock().unwrap().push(request.clone());
-        let turn = *self.turn.lock().unwrap();
         match request {
             BuilderRequest::List => BuilderAnswer::Listed {
                 workflows: vec![WorkflowRow::of(&seen(&[]))],
@@ -105,16 +124,23 @@ impl WorkflowBuilder for FakeBuilder {
                 &pickable_actions(),
                 find.as_deref(),
             ))),
-            BuilderRequest::Plan(_) => {
-                self.planning.lock().unwrap().planned(turn);
-                BuilderAnswer::PlanNoted
+            BuilderRequest::Plan(plan) => {
+                let mut noted = self.noted.lock().unwrap();
+                let id = PlanId::new(format!("plan-{}", noted.len()));
+                noted.push(id.clone());
+                let count = noted.len() as u64;
+                self.planning.lock().unwrap().noted(id.clone(), plan, count);
+                BuilderAnswer::PlanNoted { plan: id }
             }
             BuilderRequest::Create { .. } => {
                 let mut planning = self.planning.lock().unwrap();
-                match planning.may_create(turn) {
-                    Ok(()) => {
-                        planning.used();
-                        BuilderAnswer::Created { view: seen(&[]) }
+                match planning.take() {
+                    Ok((id, approved)) => {
+                        planning.made(&id, WorkflowId::from("art-1-0"));
+                        BuilderAnswer::Created {
+                            view: seen(&[]),
+                            from: Some(Box::new(approved)),
+                        }
                     }
                     Err(refused) => BuilderAnswer::Refused(refused),
                 }
@@ -244,9 +270,10 @@ fn harness(model: &Arc<ScriptedModel>) -> crate::AdkHarness {
 }
 
 fn with_tools(model: &Arc<ScriptedModel>, builder: &Arc<FakeBuilder>) -> crate::AdkHarness {
+    let facts = builder.facts();
     let builder = Arc::clone(builder) as Arc<dyn WorkflowBuilder>;
     harness(model)
-        .with_workflow_builder(&builder)
+        .with_workflow_builder(&builder, &facts)
         .expect("the workflow tools are added")
 }
 
@@ -414,7 +441,10 @@ fn only_sovras_own_helper_has_the_tools() {
         Vec::new(),
     )
     .unwrap()
-    .with_workflow_builder(&(Arc::clone(&builder) as Arc<dyn WorkflowBuilder>))
+    .with_workflow_builder(
+        &(Arc::clone(&builder) as Arc<dyn WorkflowBuilder>),
+        &TurnFacts::default(),
+    )
     .unwrap();
     assert_eq!(workflow_tools(&wordy), Vec::<String>::new());
     assert!(!wordy.base_instruction.contains("workflow_plan"));
@@ -425,7 +455,10 @@ fn only_sovras_own_helper_has_the_tools() {
 
     // Given twice, they are there once.
     let again = equipped
-        .with_workflow_builder(&(Arc::clone(&builder) as Arc<dyn WorkflowBuilder>))
+        .with_workflow_builder(
+            &(Arc::clone(&builder) as Arc<dyn WorkflowBuilder>),
+            &TurnFacts::default(),
+        )
         .unwrap();
     assert_eq!(workflow_tools(&again), TOOL_NAMES);
     assert_eq!(again.base_instruction.matches("workflow_plan").count(), {
@@ -564,8 +597,8 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     }));
 
     builder.answer_edits_with(BuilderAnswer::Refused(
-        Refused::plain("The new step \"send\" cannot be undone once it is done.")
-            .with_fix("Put a yes-or-no question directly before the new step \"send\".")
+        Refused::plain("The new step cannot be undone once it is done.")
+            .with_fix("Put a yes-or-no question directly before the new step.")
             .at_edit(1),
     ));
     let refused = call(
@@ -579,8 +612,8 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         json!({
             "result": "refused",
             "changed": false,
-            "reason": "The new step \"send\" cannot be undone once it is done.",
-            "fix": "Put a yes-or-no question directly before the new step \"send\".",
+            "reason": "The new step cannot be undone once it is done.",
+            "fix": "Put a yes-or-no question directly before the new step.",
             "which_edit": 2,
         })
     );
@@ -752,54 +785,70 @@ async fn nothing_a_hostile_call_carries_gets_past_the_tools() {
 // Through the harness, as a model calls them
 // ---------------------------------------------------------------------------
 
-async fn turn(harness: &crate::AdkHarness, prompt: &str) {
+/// Runs one turn and gives back the plan cards the chat was sent.
+async fn turn(harness: &crate::AdkHarness, prompt: &str) -> Vec<PlanCard> {
     let (events, heard) = async_channel::unbounded();
     harness.run_prompt("workflow-chat", prompt, &events).await;
+    let heard: Vec<sovra_core::Event> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
     assert!(
-        std::iter::from_fn(|| heard.try_recv().ok())
+        heard
+            .iter()
             .any(|event| matches!(event, sovra_core::Event::AgentCompleted { .. })),
         "the turn finished"
     );
+    heard
+        .into_iter()
+        .filter_map(|event| match event {
+            sovra_core::Event::AgUiSurface {
+                widget: AgUiWidget::WorkflowPlan(card),
+                ..
+            } => Some(card),
+            _ => None,
+        })
+        .collect()
 }
 
 #[tokio::test]
-async fn a_model_plans_in_one_turn_and_builds_in_the_next() {
+async fn a_plan_becomes_a_card_and_only_its_approval_lets_the_model_build() {
     let model: Arc<ScriptedModel> = Arc::default();
     let builder: Arc<FakeBuilder> = Arc::default();
-    let harness = with_tools(&model, &builder);
     let plan = json!({
         "lines": ["Every weekday at nine, count the files", "Show me how many", "Stop"],
-        "assumptions": ["Invoices are PDF files"]
+        "assumptions": ["Invoices are PDF files", "You want this on weekdays"]
     });
 
     // It plans, then tries to build in the same turn.
-    builder.person_writes();
     model.will([
-        calls(PLAN, plan.clone()),
+        calls(PLAN, plan),
         calls(CREATE, json!({"name": "Count my invoices"})),
-        says("Here is the plan. Shall I build it?"),
+        says("The person pressed Build it. The plan is approved. It is on the card."),
     ]);
-    turn(&harness, "Count my invoices every weekday morning.").await;
+    let cards = turn(
+        &with_tools(&model, &builder),
+        "Count my invoices every weekday morning.",
+    )
+    .await;
+    let [card] = cards.as_slice() else {
+        panic!("one plan, one card: {cards:?}");
+    };
+    assert_eq!(card.plan, PlanId::new("plan-0"));
+    assert_eq!(card.lines.len(), 3);
+    assert_eq!(card.assumptions[0], "Invoices are PDF files");
+    assert_eq!(card.standing, PlanStanding::Waiting);
     {
         let results = model.results.lock().unwrap();
         let (_, noted) = &results[0];
         assert_eq!(noted["result"], "plan_noted");
-        assert!(noted["show"].as_str().is_some_and(|shown| {
-            shown.contains("1. Every weekday at nine, count the files")
-                && shown.contains("- Invoices are PDF files")
+        assert!(noted["next"].as_str().is_some_and(|next| {
+            next.contains("Do not write the plan out again") && next.contains("end your reply")
         }));
-        assert!(
-            noted["next"]
-                .as_str()
-                .is_some_and(|next| next.contains("end your reply"))
-        );
         let (name, early) = &results[1];
         assert_eq!(name, CREATE);
         assert_eq!(early["result"], "refused");
         assert!(
             early["reason"]
                 .as_str()
-                .is_some_and(|why| why.contains("has not answered"))
+                .is_some_and(|why| why.contains("has not pressed Build it"))
         );
     }
     // Every time it was asked, it was offered the same six tools.
@@ -823,29 +872,93 @@ async fn a_model_plans_in_one_turn_and_builds_in_the_next() {
         "the advice goes with the tools"
     );
 
-    // The person answers, and now it is made.
-    builder.person_writes();
+    // The person types yes. That is not the button, and the model is told so.
     model.will([
         calls(CREATE, json!({"name": "Count my invoices"})),
+        says("Press Build it on the card."),
+    ]);
+    assert_eq!(
+        turn(&with_tools(&model, &builder), "Yes, build it.").await,
+        []
+    );
+    {
+        let results = model.results.lock().unwrap();
+        assert_eq!(results.last().unwrap().1["result"], "refused");
+        let instructions = model.instructions.lock().unwrap();
+        assert!(
+            instructions
+                .last()
+                .unwrap()
+                .contains("They have not approved it")
+        );
+    }
+
+    // The person presses it, having changed one assumption and taken the
+    // other out. The model is given the plan as it was left.
+    builder.person_approves(&[
+        AssumptionAnswer::Changed {
+            to: "Invoices are any files".into(),
+        },
+        AssumptionAnswer::TakenOut,
+    ]);
+    model.will([
+        calls(CREATE, json!({"name": "Count my invoices"})),
+        calls(CREATE, json!({"name": "And another"})),
         says("It is a draft, and it is off."),
     ]);
-    turn(&harness, "Yes, build it.").await;
+    turn(&with_tools(&model, &builder), "Build it").await;
+    let instructions = model.instructions.lock().unwrap();
+    let told = instructions.last().unwrap();
+    for said in [
+        "The person pressed Build it on the plan below",
+        "Invoices are any files",
+        "taken_out_by_the_person",
+        "You want this on weekdays",
+    ] {
+        assert!(told.contains(said), "{said}");
+    }
     let results = model.results.lock().unwrap();
-    let (_, made) = results.last().expect("the tool answered");
+    let [.., (_, made), (_, again)] = results.as_slice() else {
+        panic!("both calls were answered: {results:?}");
+    };
     assert_eq!(made["result"], "created");
-    assert!(
-        made["next"]
-            .as_str()
-            .is_some_and(|next| next.contains("it is off"))
-    );
+    assert!(made["next"].as_str().is_some_and(|next| {
+        next.contains("it is off") && next.contains("quoted.approved_plan")
+    }));
+    let approved = &made["quoted"]["approved_plan"];
+    assert_eq!(approved["assumptions"], json!(["Invoices are any files"]));
     assert_eq!(
-        builder
-            .asked()
-            .iter()
-            .filter(|request| matches!(request, BuilderRequest::Create { .. }))
-            .count(),
-        2
+        approved["taken_out_by_the_person"],
+        json!(["You want this on weekdays"])
     );
+    assert_eq!(again["result"], "refused", "one approval, one workflow");
+    assert!(
+        again["reason"]
+            .as_str()
+            .is_some_and(|why| why.contains("already been used"))
+    );
+}
+
+#[test]
+fn a_card_is_only_ever_made_from_what_the_plan_tool_answered() {
+    let event = |name: &str, response: Value| {
+        let mut event = adk_core::Event::new("turn");
+        event.llm_response.content = Some(Content {
+            role: "function".into(),
+            parts: vec![Part::FunctionResponse {
+                function_response: adk_core::FunctionResponseData::new(name, response),
+                annotations: None,
+                id: None,
+            }],
+        });
+        event
+    };
+    let card = |lines: usize| json!({"card": {"plan": "plan-0", "lines": vec!["Do it"; lines]}});
+    assert_eq!(widgets(&event(PLAN, card(3))).len(), 1);
+    // Another tool's answer, a refusal, and one larger than a plan may be.
+    assert_eq!(widgets(&event("notes_plan", card(3))), []);
+    assert_eq!(widgets(&event(PLAN, json!({"result": "refused"}))), []);
+    assert_eq!(widgets(&event(PLAN, card(200))), []);
 }
 
 #[tokio::test]
@@ -853,7 +966,6 @@ async fn a_tool_that_does_not_exist_cannot_be_called_into_being() {
     let model: Arc<ScriptedModel> = Arc::default();
     let builder: Arc<FakeBuilder> = Arc::default();
     let harness = with_tools(&model, &builder);
-    builder.person_writes();
     model.will([
         calls("workflow_turn_on", json!({"workflow": "art-1-0"})),
         calls("workflow_delete", json!({"workflow": "art-1-0"})),

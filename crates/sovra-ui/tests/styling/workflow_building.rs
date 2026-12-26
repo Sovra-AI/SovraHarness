@@ -762,8 +762,8 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 // What this version can do is said honestly.
                 let status = label(window, "workflows-status");
                 assert!(
-                    status.contains("You can build a whole workflow by hand here")
-                        && status.contains("build a draft when you ask it in an ordinary chat")
+                    status.contains("shows you a short plan. Press Build it")
+                        && status.contains("build one here by hand")
                         && status.contains("starts by itself once it is on"),
                     "{where_}: {status}"
                 );
@@ -941,6 +941,94 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
             desk.with(cx, |window, _| window.remove_window());
         }
     }
+}
+
+/// A name can come from a model or a shared file. On the page it is one line
+/// with nothing hidden in it, so it cannot pass for a state or for a line of
+/// Sovra's, wherever the page says it.
+#[gpui_kit::test]
+fn a_workflows_name_is_shown_whole_on_the_page_and_never_as_sovras_words(cx: &mut TestAppContext) {
+    const NAME: &str = "Tidy up\nOn. Ready.\u{202e}";
+    const SHOWN: &str = "Tidy up \u{21b5} On. Ready.[hidden character]";
+    let desk = desk(cx, (640., 420., 100), ThemeMode::Light);
+    let named = Model::new("a", NAME, &[add(0, unfinished("tell"))]);
+    let broken = WorkflowRow {
+        on: true,
+        next: None,
+        problem: Some(format!("Its file holds “{NAME}”.")),
+        ..Model::new("b", NAME, &[]).row()
+    };
+    desk.with(cx, |window, cx| {
+        nav::click_in_sidebar(window, "nav-workflows", cx);
+    });
+    assert_eq!(desk.sent(), [DeskCommand::List]);
+    desk.tell(
+        cx,
+        DeskEvent::Listed {
+            workflows: vec![named.row(), broken],
+        },
+    );
+    desk.with(cx, |window, cx| {
+        let rows: Vec<String> = (0..2_usize)
+            .map(|at| label(window, ("workflows-row", at)))
+            .collect();
+        let of = |start: String| {
+            rows.iter()
+                .position(|row| row.starts_with(&start))
+                .unwrap_or_else(|| panic!("no row says {start}: {rows:?}"))
+        };
+        // The second of one name has a number.
+        let (off, unreadable) = (
+            of(format!("{SHOWN}. Off.")),
+            of(format!("{SHOWN} (2). On.")),
+        );
+        assert_eq!(
+            rows[off],
+            format!("{SHOWN}. Off. Not ready yet. Open this workflow")
+        );
+        assert_eq!(
+            rows[unreadable],
+            format!("{SHOWN} (2). On. Its file holds “{SHOWN}”.")
+        );
+        assert_eq!(
+            label(window, ("workflows-row-problem", unreadable)),
+            format!("This workflow cannot be opened. Its file holds “{SHOWN}”.")
+        );
+        assert_eq!(
+            label(window, ("workflows-row-off", unreadable)),
+            format!("Turn off {SHOWN} (2)")
+        );
+        assert_eq!(
+            label(window, ("workflows-row-delete", unreadable)),
+            format!("Delete {SHOWN} (2)")
+        );
+        reveal(
+            window,
+            "sovra-workflows-view",
+            ("workflows-row-delete", unreadable),
+            cx,
+        );
+        window.click(("workflows-row-delete", unreadable), cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!((0..2_usize).any(|at| {
+            window
+                .try_find(("workflows-row-delete", at))
+                .and_then(|button| button.label().map(str::to_owned))
+                .is_some_and(|label| label == format!("Click again to delete {SHOWN} (2)"))
+        }));
+    });
+
+    // The line that says a workflow is gone names it the same way.
+    let desk = self::desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    desk.open(cx, &named);
+    desk.tell(cx, DeskEvent::Deleted { id: named.id() });
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflows-notice"),
+            format!("“{SHOWN}” was deleted.")
+        );
+    });
 }
 
 #[gpui_kit::test]

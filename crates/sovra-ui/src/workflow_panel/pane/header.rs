@@ -396,7 +396,11 @@ impl WorkflowPane {
             .iter()
             .enumerate()
             .filter(|(_, reason)| {
-                !(trying && matches!(reason.kind, StaysOff::NotTried | StaysOff::TryFailed))
+                !(trying
+                    && matches!(
+                        reason.kind,
+                        StaysOff::NotTried | StaysOff::TryFailed | StaysOff::TryEndedEarly
+                    ))
             })
             .collect();
         if view.on || reasons.is_empty() {
@@ -483,9 +487,11 @@ impl WorkflowPane {
                     .child(design::in_sight(Self::see_the_change(cx)))
                     .into_any_element()
             }),
-            StaysOff::Changed | StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => {
-                None
-            }
+            StaysOff::Changed
+            | StaysOff::NotTried
+            | StaysOff::TryFailed
+            | StaysOff::TryEndedEarly
+            | StaysOff::CannotTry => None,
         }
     }
 }

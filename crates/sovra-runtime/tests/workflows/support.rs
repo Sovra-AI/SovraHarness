@@ -168,11 +168,27 @@ struct Faults {
     /// What the next appends do, in order. After these they work.
     next: VecDeque<Fault>,
     down: BTreeSet<Down>,
-    /// The next entry that ends a run is written, the store says it failed,
-    /// and from then on no journal can be read.
-    loses_the_end: bool,
+    /// The next entry of this kind is written, the store says it failed, and
+    /// from then on no journal can be read.
+    loses: Option<Lost>,
     /// The next start is written, and the store takes its time to say so.
     holds_a_start: bool,
+}
+
+/// An entry somebody waits to hear of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    End,
+    Question,
+}
+
+impl Lost {
+    fn is(self, event: &RunEvent) -> bool {
+        match self {
+            Self::End => matches!(event, RunEvent::Finished { .. }),
+            Self::Question => matches!(event, RunEvent::WaitOpened(_)),
+        }
+    }
 }
 
 /// What is on disk: it outlives every driver a test starts on it.
@@ -275,7 +291,12 @@ impl Disk {
     /// The store fails right after the next run has written its end, and
     /// stays unreadable until [`Self::break_loads`] says otherwise.
     pub(crate) fn lose_the_next_end(&self) {
-        lock(&self.faults).loses_the_end = true;
+        lock(&self.faults).loses = Some(Lost::End);
+    }
+
+    /// The same with the next question a run asks.
+    pub(crate) fn lose_the_next_question(&self) {
+        lock(&self.faults).loses = Some(Lost::Question);
     }
 
     async fn hold(&self) {
@@ -289,8 +310,8 @@ impl Disk {
         if faults.down.contains(&Down::Appends) {
             return Some(Fault::NotWritten);
         }
-        if faults.loses_the_end && matches!(event, RunEvent::Finished { .. }) {
-            faults.loses_the_end = false;
+        if faults.loses.is_some_and(|lost| lost.is(event)) {
+            faults.loses = None;
             faults.down.insert(Down::Loads);
             return Some(Fault::WrittenAnyway);
         }
@@ -682,6 +703,9 @@ struct Happened {
     done: BTreeMap<RepeatKey, (String, Value)>,
     /// Every time the runner was asked whether a call had already happened.
     asked: Vec<Seen>,
+    /// Every call the runner was to clear up after, by its key, with how many
+    /// calls had been made by then.
+    cleared: Vec<(RepeatKey, usize)>,
     cues: BTreeMap<String, VecDeque<Cue>>,
     results: BTreeMap<String, Value>,
     /// Every action the runner was asked to look at the files of.
@@ -701,6 +725,8 @@ pub(crate) struct World {
     /// Whether a look at a file takes until the test lets it go.
     holds_looks: AtomicBool,
     look_let_go: Notify,
+    /// Whether clearing up after a call never ends.
+    clearing_hangs: AtomicBool,
 }
 
 impl World {
@@ -737,6 +763,15 @@ impl World {
 
     pub(crate) fn let_go_of_a_look(&self) {
         self.look_let_go.notify_one();
+    }
+
+    /// Clearing up after a call takes for ever from now on.
+    pub(crate) fn hang_when_clearing(&self) {
+        self.clearing_hangs.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn cleared(&self) -> Vec<(RepeatKey, usize)> {
+        lock(&self.happened).cleared.clone()
     }
 
     pub(crate) fn looks(&self) -> Vec<String> {
@@ -914,6 +949,23 @@ impl ActionRunner for Runner {
             self.world.look_let_go.notified().await;
         }
         Some(found)
+    }
+
+    async fn clear_away(&self, call: &ActionCall) {
+        self.life.alive().await;
+        {
+            let mut happened = lock(&self.world.happened);
+            if call.trial {
+                happened
+                    .fatal
+                    .push("a trial run had the runner clear up after a call".to_owned());
+            }
+            let calls = happened.calls.len();
+            happened.cleared.push((call.key, calls));
+        }
+        if self.world.clearing_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
     }
 
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {

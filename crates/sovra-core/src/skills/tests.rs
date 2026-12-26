@@ -133,7 +133,7 @@ fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
         let bare = catalog.resolve(&shortcut).unwrap().unwrap();
         assert_eq!(bare.skill.name, "workflows", "/{name}");
         assert_eq!(bare.arguments, "", "/{name}");
-        // With words it is the action, and every word is kept for the page.
+        // With words it is the action, and every word is kept for the helper.
         let request = format!("/{name} file my invoices, then tell me");
         assert_eq!(catalog.help_for(&request), None, "{request}");
         let found = catalog.resolve(&request).unwrap().unwrap();
@@ -181,8 +181,8 @@ fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
 
     // It says how one is made, and that it is tried before it is run.
     assert!(
-        copy.summary.contains("build a workflow there by hand")
-            && copy.summary.contains("ask Sovra's helper")
+        copy.summary.contains("build a workflow by hand")
+            && copy.summary.contains("once you press Build it")
             && copy.summary.contains("turn it on and run it"),
         "{}",
         copy.summary

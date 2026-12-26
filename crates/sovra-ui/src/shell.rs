@@ -164,6 +164,8 @@ pub struct Shell {
     pub(crate) pending_composer_text: Option<String>,
     /// What a press on a phone put into each chat's message box. Nobody typed it.
     pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// What the message waits for that was sent last, when it waits.
+    message_waits: Option<sovra_core::MessageWaits>,
     /// The chat whose unsent message stays in the box while a button's action runs.
     pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
@@ -1312,6 +1314,12 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        // After the fold above, which kept the plan's card in
+                        // its chat true: that chat is saved with it.
+                        if let sovra_core::Event::WorkflowPlan(event) = &event {
+                            threads_to_persist.insert(event.session_id.clone());
+                            shell.workflow_plan_event(event, cx);
+                        }
                         // After the fold above: the page and the pane read the
                         // desk's state with this event already in it.
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
@@ -1692,6 +1700,7 @@ impl Shell {
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
+            message_waits: None,
             draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
@@ -2548,6 +2557,7 @@ impl Shell {
         // The next person to sign in does not read what this one asked for,
         // or find this one's workflow open beside their chat.
         self.workflows.forget();
+        self.chat.plan_edits.clear();
         self.close_workflow(cx);
         self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
         self.workflow_questions
@@ -2775,11 +2785,13 @@ impl Shell {
             return;
         }
         // Building or changing code happens beside the files, so Code takes it.
+        // Words about a workflow, or about the plan for one, stay in its chat.
         let coding_enabled = self
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
         if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.talks_about_a_workflow()
             && !self.state.is_local_project_request(&text)
             && !self.state.is_project_document_request(&text)
         {
@@ -3117,12 +3129,22 @@ impl Shell {
         self.skill_menu.notice = None;
         let asked_in = self.state.session_id.clone();
         let said = self.state.messages.len() + self.state.queued_prompts.len();
+        self.message_waits = None;
         self.submit_composer(window, cx);
-        let notice = self
+        let told = self
             .skill_menu
             .notice
             .clone()
             .or_else(|| self.left_unsent(&asked_in, said, cx));
+        let waits = self
+            .message_waits
+            .take()
+            .map(sovra_core::MessageWaits::words);
+        // A message can wait in a chat that was just opened for it: both are said.
+        let notice = match (told, waits) {
+            (Some(told), Some(waits)) => Some(format!("{told} {waits}")),
+            (told, waits) => told.or_else(|| waits.map(str::to_owned)),
+        };
         (self.state.session_id.clone(), notice)
     }
 
@@ -3158,7 +3180,7 @@ impl Shell {
                 crate::phone_words::quoted(words)
             ),
             None => format!(
-                "Nothing was sent. “{}” is still in the message box on your computer.",
+                "Nothing was sent. “{}” is still in the message box on your computer. Finish it and send it there.",
                 crate::phone_words::quoted(left)
             ),
         })
@@ -3287,8 +3309,11 @@ impl Shell {
         if !prompt.trim().is_empty() {
             self.chat.follow_latest();
         }
+        self.message_waits = None;
         if let Some(dispatched) = self.state.submit_prompt(prompt) {
             self.dispatch_runtime_prompt(&dispatched, cx);
+        } else if !prompt.trim().is_empty() {
+            self.message_waits = self.state.last_message_waits();
         }
         self.persist_active_thread(cx);
         self.refresh(cx);
@@ -4315,6 +4340,7 @@ impl Render for Shell {
         self.side.fit(design::WidthClass::of_window(window));
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
+        self.chat.follow_plan_keyboard(window, cx);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         self.before_message_box = self.composer_area.is_focused(window);

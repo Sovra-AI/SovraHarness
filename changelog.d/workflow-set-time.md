@@ -9,3 +9,8 @@
 - **Sovra stays open for a workflow with a set time.** Close the window, and a
   workflow that is on still starts at its time. The question on closing says how
   many do. A schedule alone still does not keep Sovra open.
+- **A paired phone can be told when a workflow starts next.** The list of
+  workflows and the workflow itself say it in the same words as this computer, and
+  a run that started by itself says when, and why when it was late. The phone apps
+  do not show workflows yet. See
+  [Workflows by message](docs/remote-control.md#workflows-by-message).

@@ -330,7 +330,7 @@ impl TourStep {
                 "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
             }
             Self::Workflows => {
-                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. You can build one here by hand, step by step, or ask Sovra's helper in an ordinary chat to draft one for you. Press Try it to see what it would do without changing anything, then turn it on and press Run. This page is where yours are kept."
+                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. Describe the task and Sovra's helper shows you a short plan, then drafts it once you press Build it. You can also build one here by hand, step by step. Press Try it to see what it would do without changing anything, then turn it on and press Run. This page is where yours are kept."
             }
             Self::SavedWork => {
                 "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
@@ -502,6 +502,10 @@ pub struct WorkspaceState {
     /// Saved workflows and the one that is open, folded from
     /// [`Event::WorkflowDesk`].
     pub workflow_desk: crate::workflow_desk::DeskState,
+    /// Where the plans of this run of Sovra stand, folded from
+    /// [`Event::WorkflowPlan`]. Not saved, so a card from before a restart is
+    /// told from one that can be answered.
+    pub workflow_plans: crate::workflow_builder::PlansState,
     /// Runs, open questions and whether everything is stopped, folded from
     /// [`Event::Workflow`].
     pub workflow_runs: crate::workflow_runs::RunsState,
@@ -551,6 +555,30 @@ pub struct WorkspaceState {
     step_since_text: bool,
     session_namespace: u128,
     next_thread_seq: u64,
+}
+
+/// What a message waits for that the person sent and Sovra keeps to send later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageWaits {
+    /// This chat is still being answered.
+    ForTheReply,
+    /// There is no AI to answer it.
+    ForAnAi,
+}
+
+impl MessageWaits {
+    /// That it waits, for what, and what the person has to do about it, if anything. It is
+    /// never to send it again: it is sent by itself.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ForTheReply => {
+                "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do."
+            }
+            Self::ForAnAi => {
+                "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself."
+            }
+        }
+    }
 }
 
 impl WorkspaceState {
@@ -612,6 +640,7 @@ impl WorkspaceState {
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_plans: crate::workflow_builder::PlansState::default(),
             workflow_runs: crate::workflow_runs::RunsState::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
@@ -1291,8 +1320,23 @@ impl WorkspaceState {
             self.queued_prompts.push(prompt.to_owned());
             return None;
         }
+        if self.has_active_llm {
+            self.clear_setup_card();
+        }
         self.append_user_turn(prompt);
         Some(prompt.to_owned())
+    }
+
+    /// What the message waits for that [`Self::submit_prompt`] was just given and did not
+    /// send. `None` when nothing waits.
+    pub fn last_message_waits(&self) -> Option<MessageWaits> {
+        if self.prompt_awaiting_setup.is_some() && !self.has_active_llm {
+            Some(MessageWaits::ForAnAi)
+        } else if self.queued_prompts.is_empty() {
+            None
+        } else {
+            Some(MessageWaits::ForTheReply)
+        }
     }
 
     /// File turns remain in the composer until ready and are never queued without their files.
@@ -1658,6 +1702,7 @@ impl WorkspaceState {
                 self.workflow_desk.apply(event);
                 None
             }
+            Event::WorkflowPlan(event) => self.settle_plan(event),
             Event::Workflow(event) => {
                 self.workflow_runs.apply(event);
                 None
@@ -2050,7 +2095,59 @@ impl WorkspaceState {
         ));
     }
 
-    fn attach_agui_widget(&mut self, widget: AgUiWidget) {
+    /// Takes in where a plan for a new workflow stands: its card in this chat
+    /// is kept true, so the saved chat says it too. When the person has just
+    /// approved the plan, gives back the message that sends the helper on, in
+    /// the person's name, like any message of theirs: it waits its turn behind
+    /// an answer that is still being written, and for an AI when none is ready.
+    fn settle_plan(&mut self, event: &crate::workflow_builder::PlanEvent) -> Option<String> {
+        let approved = self.workflow_plans.apply(event);
+        for widget in self
+            .messages
+            .iter_mut()
+            .flat_map(|message| &mut message.widgets)
+        {
+            if let AgUiWidget::WorkflowPlan(card) = widget {
+                card.settle(event);
+            }
+        }
+        self.sync_active_thread();
+        if !approved {
+            return None;
+        }
+        // The plan is Sovra's own helper's to build, whoever answers in this
+        // chat by now.
+        self.set_room(crate::teams::TeamRoom::ordinary());
+        self.submit_prompt(crate::workflow_builder::BUILD_IT)
+    }
+
+    /// Whether what is written in the open chat is about a workflow: it is a
+    /// workflow's own chat, or a plan for one is still open in it.
+    pub fn talks_about_a_workflow(&self) -> bool {
+        crate::workflow_chat::is_workflow_chat(&self.session_id)
+            || self.workflow_plans.open_in(&self.session_id)
+    }
+
+    /// Shows the card that helps a person choose an AI in the open chat,
+    /// without taking or sending anything they typed.
+    pub fn offer_ai_setup(&mut self) {
+        let widget = crate::agui::llm_setup_widget_for_stage(
+            &self.setup_stage,
+            self.llm_setup_hint.as_deref(),
+        );
+        // Asked twice, the chat still shows one.
+        self.clear_setup_card();
+        self.attach_agui_widget(widget);
+        self.sync_active_thread();
+    }
+
+    fn attach_agui_widget(&mut self, mut widget: AgUiWidget) {
+        // What happened to a plan can be told before its card arrives.
+        if let AgUiWidget::WorkflowPlan(card) = &mut widget
+            && let Some(standing) = self.workflow_plans.standing(&card.plan)
+        {
+            card.standing.clone_from(standing);
+        }
         if let Some(last) = self.messages.last_mut()
             && last.role == crate::agui::MessageRole::Assistant
             && !last
@@ -2105,20 +2202,27 @@ impl WorkspaceState {
         let (_, prompt) = self
             .prompt_awaiting_setup
             .take_if(|(session_id, _)| *session_id == self.session_id)?;
+        self.clear_setup_card();
+        self.is_generating = true;
+        self.sync_active_thread();
+        Some(prompt)
+    }
+
+    /// Takes the card that asked for an AI off the end of the chat, now that
+    /// there is one.
+    fn clear_setup_card(&mut self) {
         if let Some(last) = self.messages.last_mut()
             && last.role == crate::agui::MessageRole::Assistant
         {
+            let before = last.widgets.len();
             last.widgets.retain(|widget| {
                 !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }
                     if surface_id == crate::agui::LLM_SETUP_SURFACE_ID)
             });
-            if last.widgets.is_empty() && last.text.is_empty() {
+            if last.widgets.len() < before && last.widgets.is_empty() && last.text.is_empty() {
                 self.messages.pop();
             }
         }
-        self.is_generating = true;
-        self.sync_active_thread();
-        Some(prompt)
     }
 
     fn dequeue_next_prompt(&mut self) -> Option<String> {
@@ -2459,13 +2563,13 @@ mod tests {
             context
                 .messages()
                 .iter()
-                .any(|message| message.text == "First half, second half.")
+                .any(|message| message.text() == "First half, second half.")
         );
         assert!(
             context
                 .messages()
                 .iter()
-                .all(|message| !message.text.contains("Second conversation"))
+                .all(|message| !message.text().contains("Second conversation"))
         );
         assert_eq!(stored.updated_at, Timestamp(200));
         assert!(state.select_thread(&first));

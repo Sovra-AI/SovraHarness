@@ -7,6 +7,7 @@ use super::*;
 use crate::time_zone::LocalZone;
 use crate::workflows::store::{RunEnding, RunIndex, RunSummary};
 use crate::workflows::testing::Trial;
+use crate::workflows::trial_report::trial_result;
 use crate::workflows::view::run_view;
 
 fn sams_phone() -> ActedFrom {
@@ -203,7 +204,16 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
                 words: words.clone(),
             }
         );
-        words
+        if !trial {
+            return words;
+        }
+        // The list and the try itself say only that it ended early. Who said
+        // no, and where, is in what the try adds up to.
+        assert_eq!(words, "Ended early. Nothing was changed.");
+        trial_result(&state, &run.definition)
+            .and_then(|result| result.ended_early)
+            .expect("a no ends a try early")
+            .words
     };
     let here = ActedFrom::ThisComputer;
     assert_eq!(
@@ -224,19 +234,23 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(Who::Me, here.clone(), true),
-        "You said no, so it ended. Nothing was changed."
+        "The try ended early, because you said no to \"Go ahead?\". Try it again and answer yes, to \
+         see the rest."
     );
     assert_eq!(
         ends(Who::Me, sams_phone(), true),
-        "You said no from \"Sam's phone\", so it ended. Nothing was changed."
+        "The try ended early, because you said no to \"Go ahead?\", from \"Sam's phone\". Try it \
+         again and answer yes, to see the rest."
     );
     assert_eq!(
         ends(sam(), here, true),
-        "Ended because \"Sam\" said no. Nothing was changed."
+        "The try ended early, because \"Sam\" said no to \"Go ahead?\". Try it again and answer yes, \
+         to see the rest."
     );
     assert_eq!(
         ends(sam(), sams_phone(), true),
-        "Ended because \"Sam\" said no, from \"Sam's phone\". Nothing was changed."
+        "The try ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's phone\". Try it \
+         again and answer yes, to see the rest."
     );
 }
 
@@ -286,10 +300,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
             end: Box::new(Outcome::Stopped { why: why.clone() }),
             would_stop_at: 0,
         };
-        assert_eq!(
-            tried.words(),
-            format!("Stopped. Nothing was changed. {}", why.words())
-        );
+        assert_eq!(tried.words(), "Stopped. Nothing was changed.");
         why.words()
     };
     let here = ActedFrom::ThisComputer;

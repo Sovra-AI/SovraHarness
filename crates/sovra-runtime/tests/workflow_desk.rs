@@ -17,7 +17,7 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
-    Step, StepId, Value, WideningKind, WorkflowId,
+    Step, StepId, TryEnd, Value, WideningKind, WorkflowId,
 };
 use sovra_core::{
     Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim, MemoryError,
@@ -1211,7 +1211,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
     };
     assert_eq!(proposal, waiting[0]);
     assert!(
-        reason.contains("already a step called \"tell-0\""),
+        reason.contains("already has a step with that name"),
         "{reason}"
     );
     assert_eq!(view.proposals.len(), MAX_PROPOSALS - 1);
@@ -1649,17 +1649,19 @@ fn a_refused_change_leaves_the_saved_copy_byte_for_byte_and_gives_the_reason_and
         assert_eq!(refusal.by, by);
         assert_eq!(refusal.kind, Some(RefusalKind::NameTaken));
         assert_eq!(refusal.edit, Some(0));
-        assert_eq!(
-            refusal.reasons,
-            [
-                "There is already a step called \"hello\" in this workflow. Every step needs its \
-              own name."
-            ]
-        );
-        assert_eq!(
-            refusal.fix.as_deref(),
-            Some("Call the new step something else, such as \"hello-2\".")
-        );
+        // The helper chose the name. The person never saw one.
+        let (reason, fix) = match by {
+            Proposer::Helper => (
+                "This workflow already has a step with that name. Every step needs its own name.",
+                Some("Call the new step something else, such as \"hello-2\"."),
+            ),
+            Proposer::Person => (
+                "This workflow changed at the same moment, so this was not done. Try it again.",
+                None,
+            ),
+        };
+        assert_eq!(refusal.reasons, [reason]);
+        assert_eq!(refusal.fix.as_deref(), fix);
         // A batch is all or nothing: the good edit beside the bad one is not made.
         let event = edit_as(
             &client,
@@ -2440,6 +2442,8 @@ impl sovra_core::workflow_files::WorkflowFiles for FourFolders {
         }
     }
 
+    fn clear_away(&self, _: &sovra_core::workflows::ActionCall) {}
+
     fn real_folder(&self, location: &str) -> Result<String, String> {
         match location {
             "/home/sam/Invoices" => Ok(location.to_owned()),
@@ -2740,8 +2744,8 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
         ],
     );
 
-    // The person says no to the try's question, so the try does not get to
-    // the end of the workflow.
+    // The person says no to the try's question, so the try does not show the
+    // rest of the workflow. Nothing is wrong, so nothing is there to fix.
     let tried = try_and_answer(&client, &events, &asking, &Answer::No).expect("the try is noted");
     let noted = tried.tried.clone().expect("the try is in the view");
     assert!(!noted.worked);
@@ -2750,11 +2754,12 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
         panic!("one thing stops it: {words:?}");
     };
     assert!(
-        blocker.starts_with("The last try did not work: ")
-            && blocker.ends_with(". Fix that and try again.")
-            && blocker.contains("You said no"),
+        blocker.starts_with("The try ended early, because you said no to \"")
+            && blocker.ends_with("\". Try it again and answer yes, to see the rest."),
         "{blocker}"
     );
+    assert_eq!(noted.end(), TryEnd::SaidNo);
+    assert_eq!(noted.problem, None);
     assert_eq!(
         refusal(turn_on_as_it_is(&client, &events, &tried)).reasons,
         tried.turn_on_words()

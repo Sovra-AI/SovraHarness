@@ -44,7 +44,9 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{Called, MadeBy, input_name_in, named_in, reference_words};
+use super::summary::{
+    Called, MadeBy, REMOVED_STEP, capitalised, input_name_in, named_in, reference_words,
+};
 use super::timetable::started_by_itself_words;
 use crate::Timestamp;
 use crate::group::ContentHash;
@@ -364,10 +366,15 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lost {
-    /// The action was started and did not answer in the time it was given.
+    /// The action was started and did not answer, and nobody said why. An
+    /// earlier Sovra wrote this for every lost answer.
     NoAnswer,
-    /// Sovra stopped while the action was running.
+    /// Sovra stopped while the action was running, and nobody could be asked
+    /// about it.
     CutOff,
+    /// It was started, and `reason` is why nobody can tell how it went: what
+    /// the action answered, or what the runner found when it was asked.
+    Unclear { reason: String },
     /// The latest try is known not to have happened, and an earlier try may
     /// have. `reason` is why the latest one did not work.
     EarlierTry { reason: String },
@@ -463,6 +470,9 @@ impl Asked {
                         "{cannot_tell} It was started, and Sovra stopped before it heard back. \
                          {twice}"
                     ),
+                    Lost::Unclear { reason } => {
+                        format!("{cannot_tell} {} {twice}", ended(reason))
+                    }
                     Lost::EarlierTry { reason } => format!(
                         "{cannot_tell} An earlier try may have gone through. {twice} The last \
                          try did not work. {reason}"
@@ -493,6 +503,17 @@ impl Asked {
             Self::Question { .. } => &[],
             Self::CannotTell { choices, .. } | Self::Failed { choices, .. } => choices,
         }
+    }
+}
+
+/// `reason` so that a sentence can follow it, however whoever gave it ended
+/// it.
+fn ended(reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.ends_with(['.', '!', '?', '\u{2026}']) {
+        reason.to_owned()
+    } else {
+        format!("{reason}.")
     }
 }
 
@@ -826,9 +847,8 @@ impl StopReason {
 pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the copy of \
                                    the workflow it was trying was not kept. Try it again.";
 
-/// That a person said no, and that the run ended with it. `ended` starts the
-/// sentence about someone else: "It ended", or "Ended" for a trial.
-fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
+/// That a person said no, and that the run ended with it.
+fn said_no_words(by: &Who, from: &ActedFrom) -> String {
     let from = from.words();
     match by {
         Who::Me => {
@@ -837,7 +857,23 @@ fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
         }
         Who::Person { .. } => {
             let from = from.map_or_else(String::new, |from| format!(", {from}"));
-            format!("{ended} because {} said no{from}.", named_in(by, "you"))
+            format!("It ended because {} said no{from}.", named_in(by, "you"))
+        }
+    }
+}
+
+/// That a person said that `what` was done: "this", or one or more of the
+/// steps of a run. Whoever reads it is told next that Sovra did not see it.
+pub(super) fn said_done_words(by: &Who, from: Option<&ActedFrom>, what: &str) -> String {
+    let from = from.and_then(ActedFrom::words);
+    match by {
+        Who::Me => {
+            let from = from.map_or_else(String::new, |from| format!(" {from}"));
+            format!("You said{from} that {what} done.")
+        }
+        Who::Person { .. } => {
+            let from = from.map_or_else(String::new, |from| format!(", {from},"));
+            format!("{} said{from} that {what} done.", named_in(by, "you"))
         }
     }
 }
@@ -946,7 +982,8 @@ impl Outcome {
 
     /// How a trial ended, in sentences that stand under the word
     /// "Simulated": each says that nothing was changed, and none says that
-    /// a step ran.
+    /// a step ran. Who said no, or that nobody answered, is said once, by
+    /// what the trial adds up to ([`trial_result`](super::trial_result)).
     fn trial_words(end: &Self, would_stop_at: u32) -> String {
         let nothing = "Nothing was changed.";
         let mut words = match end {
@@ -955,18 +992,15 @@ impl Outcome {
                 format!("Finished. {nothing} It would say: {}.", in_quotes(message))
             }
             Self::Stopped { why } => match why {
-                StopReason::ByPerson { .. } => format!("Stopped. {nothing} {}", why.words()),
+                StopReason::ByPerson { .. } => format!("Stopped. {nothing}"),
                 StopReason::Limit { limit } => format!(
                     "Stopped. {nothing} {} A real run would stop here too.",
                     limit.words()
                 ),
             },
-            Self::Refused { by, from, .. } => {
-                format!("{} {nothing}", said_no_words("Ended", by, from))
+            Self::Refused { .. } | Self::NobodyAnswered { .. } => {
+                format!("Ended early. {nothing}")
             }
-            Self::NobodyAnswered { .. } => format!(
-                "Ended because nobody answered in time, and no answer counts as a no. {nothing}"
-            ),
             Self::RefusedByGate { reason, .. } => {
                 format!("Ended because a step was not allowed. {reason} {nothing}")
             }
@@ -1013,7 +1047,7 @@ impl Outcome {
                 StopReason::ByPerson { .. } => why.words(),
                 StopReason::Limit { .. } => format!("It was stopped. {}", why.words()),
             },
-            Self::Refused { by, from, .. } => said_no_words("It ended", by, from),
+            Self::Refused { by, from, .. } => said_no_words(by, from),
             Self::NobodyAnswered { .. } => {
                 "It ended because nobody answered in time, and no answer counts as a no.".to_owned()
             }
@@ -1859,6 +1893,21 @@ impl RunState {
         self.steps.get(step).map_or(&[], Vec::as_slice)
     }
 
+    /// Every try that is over and did not finish, of all steps. Its action may
+    /// have left something of Sovra's own behind
+    /// ([`ActionRunner::clear_away`](super::ActionRunner::clear_away)). A try
+    /// Sovra refused is not among them: no runner heard of it.
+    pub fn unfinished_tries(&self) -> impl Iterator<Item = &Attempt> {
+        self.steps
+            .values()
+            .flatten()
+            .filter(|attempt| match &attempt.outcome {
+                None => attempt.owner < self.owner,
+                Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) => true,
+                Some(AttemptOutcome::Finished { .. } | AttemptOutcome::Refused { .. }) => false,
+            })
+    }
+
     /// The step a yes to `wait` lets through, when the files it uses are to
     /// be looked at before the question is asked. A driver has them looked at
     /// ([`ActionRunner::look_at`](super::ActionRunner::look_at)) and asks with
@@ -2193,6 +2242,62 @@ impl RunState {
 
     pub(super) fn decision_on(&self, step: &StepId, attempt: u32) -> Option<Choice> {
         self.trouble(step, attempt).and_then(WaitState::decision)
+    }
+
+    /// Who said, and from where, that the step was done when Sovra could not
+    /// tell. `None` when nobody had to. What a person decided is never
+    /// overwritten by a late word, so this stays true of the step.
+    pub(super) fn said_done(&self, step: &StepId) -> Option<(&Who, &ActedFrom)> {
+        let last = self.attempts(step).last()?;
+        match self.trouble(step, last.planned.attempt)?.end.as_ref()? {
+            WaitEnd::Answered {
+                by,
+                from,
+                answer:
+                    Answer::Decision {
+                        choice: Choice::CarryOn,
+                    },
+            } => Some((by, from)),
+            WaitEnd::Answered { .. } | WaitEnd::Expired | WaitEnd::Settled { .. } => None,
+        }
+    }
+
+    /// How the run ended, in words a person can read, on one line. `None`
+    /// while it goes on. It is [`Outcome::words`], and for a run that came to
+    /// its end it also says when that rests on a person's word: Sovra does
+    /// not know then that every step has run.
+    pub fn ending_words(&self) -> Option<String> {
+        let outcome = self.outcome()?;
+        let said: Vec<_> = self
+            .steps
+            .keys()
+            .filter_map(|step| self.said_done(step))
+            .collect();
+        let Some((by, from)) = said.first().copied() else {
+            return Some(outcome.words());
+        };
+        let and_then = match outcome {
+            Outcome::Done => String::new(),
+            Outcome::StoppedByStep { message, .. } => format!(" It said: {}.", in_quotes(message)),
+            // It ended for another reason, and says that. The step says the
+            // rest.
+            Outcome::Stopped { .. }
+            | Outcome::Refused { .. }
+            | Outcome::NobodyAnswered { .. }
+            | Outcome::RefusedByGate { .. }
+            | Outcome::Failed { .. }
+            | Outcome::WorkflowGone
+            | Outcome::Trial { .. } => return Some(outcome.words()),
+        };
+        let from = said.iter().all(|(_, other)| *other == from).then_some(from);
+        let what = match said.len() {
+            1 => "one of its steps was".to_owned(),
+            steps => format!("{steps} of its steps were"),
+        };
+        Some(on_one_line(&format!(
+            "It finished. {} Sovra did not see that happen itself.{and_then}",
+            said_done_words(by, from, &what)
+        )))
     }
 
     /// How often `action` has been used: every try of it, and in a trial
@@ -3536,9 +3641,9 @@ fn reach(limit: LimitHit) -> Flow {
 enum WentWrong {
     /// The action answered: nothing was done.
     Failed(String),
-    /// No answer came back in the step's time.
-    NoAnswer,
-    /// A driver died while it was running.
+    /// No clear answer came back. What is known about why.
+    NoAnswer(String),
+    /// A driver died while it was running, and nothing is known about it.
     CutOff,
 }
 
@@ -3612,7 +3717,7 @@ impl<'a> Walk<'a> {
                 });
             }
             Some(AttemptOutcome::Failed { reason }) => WentWrong::Failed(reason.clone()),
-            Some(AttemptOutcome::Unknown { .. }) => WentWrong::NoAnswer,
+            Some(AttemptOutcome::Unknown { reason }) => WentWrong::NoAnswer(reason.clone()),
             // No word at all: the driver that started it is gone.
             None => WentWrong::CutOff,
         };
@@ -3625,7 +3730,7 @@ impl<'a> Walk<'a> {
                     step: step.id.clone(),
                     reason: match went {
                         WentWrong::Failed(reason) => reason,
-                        WentWrong::NoAnswer | WentWrong::CutOff => {
+                        WentWrong::NoAnswer(_) | WentWrong::CutOff => {
                             "Sovra could not tell whether this step happened, and it was left as \
                              it is."
                                 .to_owned()
@@ -3644,16 +3749,22 @@ impl<'a> Walk<'a> {
         let asked = if class.may_repeat() {
             // Trying again is safe here: every try carries the key the
             // service already saw.
-            let tried = attempts.len();
+            let tried = match attempts.len() {
+                1 => "once".to_owned(),
+                times => format!("{times} times"),
+            };
             Asked::Failed {
                 action,
                 reason: match went {
                     WentWrong::Failed(reason) => reason,
-                    WentWrong::NoAnswer => {
-                        format!("Sovra tried {tried} times and no answer came back.")
+                    WentWrong::NoAnswer(reason) if reason.trim().is_empty() => {
+                        format!("Sovra tried {tried} and no answer came back.")
+                    }
+                    WentWrong::NoAnswer(reason) => {
+                        format!("Sovra tried {tried}. {}", ended(&reason))
                     }
                     WentWrong::CutOff => {
-                        format!("Sovra tried {tried} times and was stopped before it heard back.")
+                        format!("Sovra tried {tried} and was stopped before it heard back.")
                     }
                 },
                 choices: try_or_leave,
@@ -3676,7 +3787,8 @@ impl<'a> Walk<'a> {
                         ),
                     }]);
                 }
-                WentWrong::NoAnswer => Lost::NoAnswer,
+                WentWrong::NoAnswer(reason) if reason.trim().is_empty() => Lost::NoAnswer,
+                WentWrong::NoAnswer(reason) => Lost::Unclear { reason },
                 WentWrong::CutOff => Lost::CutOff,
             };
             let mut choices = vec![Choice::TryAgain];
@@ -4178,10 +4290,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// "Step 2.1", or the step's own name when it has no number.
+    /// "Step 2.1", or what a step that is not there is called.
     fn called(&self, step: &StepId) -> String {
         self.numbers.get(step).map_or_else(
-            || in_quotes(step.as_str()),
+            || capitalised(REMOVED_STEP),
             |number| format!("Step {number}"),
         )
     }

@@ -16,15 +16,16 @@ use serde::Serialize;
 
 use super::builtin::{BuiltinAction, OutputLabel};
 use super::definition::{
-    ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
-    Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
+    ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep,
+    FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor,
+    When, Who,
 };
 use super::effects::{
     ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
     UndoDeclaration, UndoSource, folder_name,
 };
 use super::run::{Covered, StandIn};
-use super::shown::{in_quotes, inside_quotes, on_one_line};
+use super::shown::{in_quotes, inside_quotes, on_one_line, shortened};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Timestamp, Weekday};
 
@@ -265,12 +266,17 @@ pub(super) fn no_way_back_words() -> String {
     format!("{HAS_NO_WAY_BACK}.")
 }
 
+/// What a step that is not in the workflow is called. The name it was saved
+/// under was never shown to anybody.
+pub(super) const REMOVED_STEP: &str = "a step that was removed";
+
 /// What made an earlier result, as far as that decides what the result is
 /// called.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum MadeBy<'a> {
-    /// An **Ask me first**: its answer, its choice.
-    Question,
+    /// An **Ask me first**, by the kind of answer it takes: its answer, its
+    /// choice, or what was put into one of its boxes.
+    Question(&'a AskKind),
     /// An action, which names what it gives back.
     Action(&'a ActionName),
     /// A step that gives nothing back, or one that is not there.
@@ -280,12 +286,16 @@ pub(super) enum MadeBy<'a> {
 impl<'a> MadeBy<'a> {
     pub(super) fn step(step: Option<&'a Step>) -> Self {
         match step {
-            Some(Step::AskMeFirst(_)) => Self::Question,
+            Some(Step::AskMeFirst(step)) => Self::Question(&step.answer),
             Some(Step::Do(step)) => Self::Action(&step.action),
             Some(Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => Self::Nothing,
         }
     }
 }
+
+/// The longest a sentence writes out the words beside a box of a form, in
+/// letters.
+const MAX_BOX_WORDS_CHARS: usize = 60;
 
 /// What an earlier result is called, in every sentence about it.
 #[derive(Debug)]
@@ -299,22 +309,50 @@ impl Called {
     /// gave a label reads by its own name.
     pub(super) fn of(made_by: MadeBy<'_>, field: &[String]) -> Self {
         let label = match (made_by, field) {
-            (MadeBy::Question, [name]) => match name.as_str() {
-                APPROVED => Some(("the answer", "")),
-                CHOICE => Some(("the choice", "")),
-                ANSWERED => Some(("whether it", "was answered")),
-                _ => None,
-            },
-            (MadeBy::Action(action), [name]) => BuiltinAction::named(action)
-                .and_then(|action| action.output_label(name))
-                .map(|OutputLabel { before, after }| (before, after)),
-            (MadeBy::Question | MadeBy::Action(_) | MadeBy::Nothing, _) => None,
+            (MadeBy::Question(asked), [name]) => return Self::answer(asked, name),
+            (MadeBy::Action(action), [name]) => {
+                BuiltinAction::named(action).and_then(|action| action.output_label(name))
+            }
+            (MadeBy::Question(_) | MadeBy::Action(_) | MadeBy::Nothing, _) => None,
         };
-        let (before, after) = label.map_or_else(
-            || (on_one_line(&field_words(field)), ""),
-            |(before, after)| (before.to_owned(), after),
-        );
-        Self { before, after }
+        match label {
+            Some(OutputLabel { before, after }) => Self {
+                before: before.to_owned(),
+                after,
+            },
+            None => Self::thing(on_one_line(&field_words(field))),
+        }
+    }
+
+    /// What the answer `name` of a question is called.
+    ///
+    /// A box of a form goes by the words beside it, which is all a person
+    /// knows it by: the name its answer is saved under is one the editor made
+    /// up. That name is said only for a box the form does not have, because
+    /// nobody can tell any more what stood beside it.
+    fn answer(asked: &AskKind, name: &str) -> Self {
+        let in_a_box = match asked {
+            AskKind::Form { fields } => box_words(fields, name),
+            AskKind::Approval | AskKind::Choice { .. } => None,
+        };
+        match (name, in_a_box) {
+            (ANSWERED, _) => Self {
+                before: "whether it".to_owned(),
+                after: "was answered",
+            },
+            (_, Some(words)) => Self::thing(words),
+            (APPROVED, None) => Self::thing("the answer".to_owned()),
+            (CHOICE, None) => Self::thing("the choice".to_owned()),
+            (name, None) => Self::thing(format!(
+                "an answer called {}",
+                in_quotes(&shortened(name, MAX_BOX_WORDS_CHARS))
+            )),
+        }
+    }
+
+    /// Something whose name is all said before the step it came from.
+    fn thing(before: String) -> Self {
+        Self { before, after: "" }
     }
 
     /// By itself: "the text", "whether the folder was new".
@@ -348,6 +386,52 @@ impl Called {
     }
 }
 
+/// What was put into the box of `fields` that is saved as `name`: `the answer to
+/// "Who sent it?"`. Of boxes with the same words beside them it says which one,
+/// and a box with no words beside it goes by its place in the form. `None` when
+/// the form has no such box.
+fn box_words(fields: &[FormField], name: &str) -> Option<String> {
+    // As a sentence shows them, so two that read the same count as the same.
+    let beside: Vec<Option<String>> = fields
+        .iter()
+        .map(|field| {
+            let words = field.label.trim();
+            (!words.is_empty()).then(|| in_quotes(&shortened(words, MAX_BOX_WORDS_CHARS)))
+        })
+        .collect();
+    let at = fields.iter().position(|field| field.name == name)?;
+    let (before, from_here) = beside.split_at(at);
+    let Some(words) = from_here.first()?.as_ref() else {
+        return Some(match fields {
+            [_] => "the answer".to_owned(),
+            _ => format!("the {} answer", which_words(at)),
+        });
+    };
+    let alike = |boxes: &[Option<String>]| {
+        boxes
+            .iter()
+            .filter(|others| others.as_ref() == Some(words))
+            .count()
+    };
+    Some(if alike(&beside) > 1 {
+        format!("the answer to the {} {words}", which_words(alike(before)))
+    } else {
+        format!("the answer to {words}")
+    })
+}
+
+/// "first" for 0, "second" for 1: a place in a form. A form the checker lets
+/// through has no more than ten boxes.
+fn which_words(at: usize) -> String {
+    const FIRST: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    FIRST
+        .get(at)
+        .map_or_else(|| format!("number {}", at + 1), |word| (*word).to_owned())
+}
+
 /// "the invoice total": a field of a result, in words made from its name. The
 /// whole result is "the result". [`Called`] uses this for a field that has no
 /// label of its own.
@@ -379,8 +463,9 @@ pub(super) fn field_words(field: &[String]) -> String {
 
 /// What every sentence about `definition` calls an earlier result: "the text
 /// from step 1". It is named for what it is: the answer and the choice of an
-/// **Ask me first**, and what an action calls each thing it gives back
-/// ([`BuiltinAction::output_label`]). A step's sentence puts the same words in
+/// **Ask me first**, the words beside a box of its form, and what an action
+/// calls each thing it gives back ([`BuiltinAction::output_label`]). A step's
+/// sentence puts the same words in
 /// square brackets, so a picker that shows these shows what the sentence will
 /// say.
 pub fn result_words(definition: &Definition, reference: &Reference) -> String {
@@ -395,12 +480,14 @@ pub(super) fn reference_words(
     reference: &Reference,
 ) -> String {
     let from = numbers.get(&reference.step).map_or_else(
-        || in_quotes(reference.step.as_str()),
+        || REMOVED_STEP.to_owned(),
         |number| format!("step {number}"),
     );
     match (made_by, reference.field.as_slice()) {
         // Here the step is what was answered, and nothing came from it.
-        (MadeBy::Question, [field]) if field == ANSWERED => format!("whether {from} was answered"),
+        (MadeBy::Question(_), [field]) if field == ANSWERED => {
+            format!("whether {from} was answered")
+        }
         (made_by, field) => Called::of(made_by, field).with_step(&from),
     }
 }
@@ -777,6 +864,15 @@ impl<'a> Writer<'a> {
 }
 
 impl Covered {
+    /// The folder the input `name` holds, as [`Self::words`] says it:
+    /// `"Invoices"`. `None` when it holds none.
+    pub(crate) fn folder_called(&self, name: &str) -> Option<String> {
+        match self.inputs.get(name)? {
+            Value::Text(location) => Some(in_quotes(folder_name(location))),
+            Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_) => None,
+        }
+    }
+
     /// The action a yes covers, as a sentence with the real values in it:
     /// `send "Stay in" to "Family"`. It is written from the action by the same
     /// fixed rules as the workflow's own sentences, so what a question shows
@@ -1045,7 +1141,7 @@ pub(super) fn value_words(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workflows::definition::{Limits, WaitStep};
+    use crate::workflows::definition::{FieldKind, Limits, WaitStep};
     use crate::workflows::testing::{catalogue, invoices, morning_with_a_yes, one_step};
 
     fn read_aloud(definition: &Definition) -> String {
@@ -1509,7 +1605,7 @@ It will ask:
             ]
         );
         assert_eq!(
-            said(MadeBy::Question, &name(APPROVED)),
+            said(MadeBy::Question(&AskKind::Approval), &name(APPROVED)),
             [
                 "the answer",
                 "the answer from step 1",
@@ -1517,18 +1613,14 @@ It will ask:
             ]
         );
         assert_eq!(
-            said(MadeBy::Question, &name(ANSWERED))[2],
+            said(MadeBy::Question(&AskKind::Approval), &name(ANSWERED))[2],
             "step 1 would say whether it was answered"
         );
-        // An action from outside and a box of a form go by their own names,
-        // and so does a part of a part.
+        // What an action from outside gives back goes by its own name, and so
+        // does a part of a part.
         assert_eq!(
             said(MadeBy::Action(&mail), &name("due_date"))[1],
             "the due date from step 1"
-        );
-        assert_eq!(
-            said(MadeBy::Question, &name("amount"))[1],
-            "the amount from step 1"
         );
         assert_eq!(
             said(
@@ -1538,6 +1630,84 @@ It will ask:
             "the made year from step 1"
         );
         assert_eq!(said(MadeBy::Nothing, &[])[1], "the result from step 1");
+    }
+
+    #[test]
+    fn an_answer_to_a_form_is_called_by_the_words_beside_its_box() {
+        let form = |labels: &[&str]| AskKind::Form {
+            fields: labels
+                .iter()
+                .enumerate()
+                .map(|(at, label)| FormField {
+                    name: format!("detail_{}", at + 1),
+                    label: (*label).to_owned(),
+                    kind: FieldKind::Text,
+                })
+                .collect(),
+        };
+        let said = |asked: &AskKind, name: &str| {
+            Called::of(MadeBy::Question(asked), &[name.to_owned()]).with_step("step 1")
+        };
+        let who = form(&["Who sent it?"]);
+        let called = Called::of(MadeBy::Question(&who), &["detail_1".to_owned()]);
+        assert_eq!(called.alone(), "the answer to \"Who sent it?\"");
+        assert_eq!(
+            called.not_given("step 1"),
+            "the answer to \"Who sent it?\" step 1 would give back"
+        );
+        // Boxes that read the same are told apart, also when only what was cut
+        // off is different.
+        let long = |end: &str| format!("{} {end}", "How much is it? ".repeat(10));
+        let alike = form(&["How much?", &long("a"), "How much?", &long("b"), "Why?"]);
+        assert_eq!(
+            said(&alike, "detail_1"),
+            "the answer to the first \"How much?\" from step 1"
+        );
+        assert_eq!(
+            said(&alike, "detail_3"),
+            "the answer to the second \"How much?\" from step 1"
+        );
+        let cut = "How much is it? How much is it? How much is it? How much is…";
+        assert_eq!(cut.chars().count(), MAX_BOX_WORDS_CHARS);
+        assert_eq!(
+            said(&alike, "detail_4"),
+            format!("the answer to the second \"{cut}\" from step 1")
+        );
+        assert_eq!(
+            said(&alike, "detail_5"),
+            "the answer to \"Why?\" from step 1"
+        );
+        // Nothing beside it: its place in the form, or just the answer when it
+        // is the only one.
+        let bare = form(&["Who sent it?", "", " \n"]);
+        assert_eq!(said(&bare, "detail_2"), "the second answer from step 1");
+        assert_eq!(said(&bare, "detail_3"), "the third answer from step 1");
+        assert_eq!(said(&form(&[""]), "detail_1"), "the answer from step 1");
+        let many = form(&["Why?"; 11]);
+        assert_eq!(
+            said(&many, "detail_11"),
+            "the answer to the number 11 \"Why?\" from step 1"
+        );
+        // Somebody else's words cannot end the quotes they stand in.
+        assert_eq!(
+            said(&form(&["Who? \" from step 2.\nDone"]), "detail_1"),
+            "the answer to \"Who? ' from step 2. ↵ Done\" from step 1"
+        );
+        // A box that is there no more, and one whose question asks for
+        // something else now.
+        let gone = "an answer called \"detail_7\" from step 1";
+        assert_eq!(said(&who, "detail_7"), gone);
+        assert_eq!(said(&AskKind::Approval, "detail_7"), gone);
+        assert_eq!(said(&who, APPROVED), "the answer from step 1");
+        // A box may be saved under a name another kind of question uses.
+        let AskKind::Form { mut fields } = form(&["Which one?"]) else {
+            panic!("it is a form");
+        };
+        fields[0].name = CHOICE.to_owned();
+        assert_eq!(
+            said(&AskKind::Form { fields }, CHOICE),
+            "the answer to \"Which one?\" from step 1"
+        );
     }
 
     #[test]

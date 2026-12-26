@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     CONDUCTOR_TAIL, MAX_REPLIES_PER_TURN, TEAM_DRAFT_TITLE, TeamMember, TranscriptLine, is_pass,
 };
+use crate::SaidBy;
 
 /// How sure the lead is that another round would help, in thousandths.
 ///
@@ -511,8 +512,12 @@ fn expertise_score(member: &TeamMember, lower: &str) -> usize {
 /// Roster order breaks a tie, because `min_by` keeps the earlier equal item.
 fn fairest<'a>(pool: &[&'a TeamMember], history: &[TranscriptLine]) -> Option<&'a TeamMember> {
     pool.iter().copied().min_by_key(|member| {
-        history.iter().rposition(|line| {
-            same_speaker(&line.speaker, &member.name) || same_speaker(&line.speaker, &member.id)
+        history.iter().rposition(|line| match &line.speaker {
+            SaidBy::Helper(Some(spoke)) => {
+                same_speaker(spoke, &member.name) || same_speaker(spoke, &member.id)
+            }
+            // None of these is a turn of a helper who is on the team.
+            SaidBy::Person | SaidBy::Helper(None) | SaidBy::Workflow => false,
         })
     })
 }

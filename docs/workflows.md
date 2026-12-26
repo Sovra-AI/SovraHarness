@@ -15,18 +15,18 @@ A workflow that is on starts at its set time, if it has one
 To have Sovra do one thing at a set time, [Schedules](schedules.md) is
 simpler. What is planned is on the [roadmap](roadmap.md).
 
-Sovra's helper can build a draft from a description: say what you want done
-in an ordinary chat, and it shows a short plan, waits for your answer, then
-builds the steps. The draft is off. You find it on the Workflows page, and
-under **Workflows** on the **Artifacts** page. Open it from the Workflows page
-to see it and change it. On the Artifacts page a workflow is shown as its steps, in
-the sentences its own page uses, and **Open workflow** takes you there.
+The quickest way to start is to [describe the task](#describe-a-task). Sovra's
+helper shows you a short plan on a card, and builds a draft when you press
+**Build it**. The draft is off. It is on the Workflows page, and under
+**Workflows** on the **Artifacts** page. There a workflow is shown as its steps, in
+the sentences its own page uses, and **Open workflow** takes you to it.
 
 ## Open Workflows
 
 - Press **Workflows** in the menu on the left, under **Schedules**.
 - Or type `/workflows` in chat and press Enter, then **Open Workflows**.
-  `/workflow` and `/automate` are the same shortcut.
+  `/workflow` and `/automate` are the same shortcut. With words after it, the
+  shortcut [describes a task](#describe-a-task) instead of opening the page.
 - Or open **Skills** and find **Automate a task**. **Try in chat** puts
   `/workflows ` in the message box for you to finish, and **Try the example**
   fills in an example to send.
@@ -152,6 +152,10 @@ what every step would do and changes nothing. Any change to the workflow means
 it has to be tried again. A workflow that is already on stays on, and a
 workflow that was on can be turned off and on again without a new try, as long
 as it has not changed.
+
+A try that ends because nobody answered its question, or because you said no or
+stopped it, has nothing wrong with it. It did not show the rest, so it says:
+"Try it again and answer, to see the rest."
 
 When Sovra's helper built any part of a workflow that has never been on, the
 pane says so under the switch: "Sovra's helper built parts of this. Read what
@@ -575,8 +579,9 @@ written in full. Below that:
 - **Worth knowing** lists things you may leave as they are.
 
 The words of a question are the workflow's own. A line break in them is shown
-as ↵, and a character that does not show as "[hidden character]", here and
-everywhere else in the pane, so that you see all there is.
+as ↵, and a character that does not show as "[hidden character]", here,
+everywhere else in the pane, and in a name on the Workflows page, so that you
+see all there is.
 
 **Close**, Escape, or pressing the button again closes the card.
 
@@ -696,26 +701,87 @@ time of its own.
 ## Describe a task
 
 1. On the Workflows page, press **Describe a task in chat**. Chat opens with
-   `/workflows ` already in the message box and the cursor after it.
+   `/workflows ` in the message box. Words you had already typed there stay,
+   after it.
 2. Type what you want done, in your own words, and press Enter.
-3. The Workflows page opens again and shows your words under **You asked
-   for**.
+3. Sovra's helper answers with a plan on a card. Nothing is built yet.
+4. Press **Build it**. The helper makes a draft and fills in its steps. You
+   type nothing more.
 
-Typing `/workflows file my invoices` in any chat does the same in one step.
+Typing `/workflows file my invoices` in any chat does the same in one step, and
+so does sending the example from **Skills**. You can also ask in an ordinary
+chat, without the shortcut.
 
-**Change it in chat** puts your words back in the message box so you can edit
-them. Sending them again replaces what the page shows.
+### The plan
 
-Describing a task this way does not build a workflow. The Workflows page
-shows your words back and does not send them to an AI, and it keeps them only
-until you sign out or close Sovra. To have Sovra's helper build a draft, say
-what you want done in an ordinary chat, without the `/workflows` shortcut.
+The card says **Here is the plan** and lists what the workflow will do, in three
+to seven lines. Under **What I assumed** it lists what the helper took for
+granted:
 
-If **Automate a task** is switched off on the Skills page, the Workflows page
-says so and offers **Open Skills** instead of **Describe a task in chat**, and
-`/workflows` in chat answers "/workflows is disabled. Enable it in Skills
-first." Your words stay in the message box. Switch it on again in **Skills**.
-You can still start an empty workflow and open your workflows.
+- **Change** puts one of them in a box to rewrite. **Save** or Enter keeps what
+  you wrote. **Cancel** or Escape leaves it as it was.
+- **Take out** crosses it out, and the helper does not build on it. **Put it
+  back** undoes that.
+
+The card has three buttons:
+
+| Button | What it does |
+| --- | --- |
+| **Build it** | The helper builds this plan, with the assumptions as you left them |
+| **Change the plan** | Puts "Change the plan:" in the message box, with what you rewrote on the card, for you to finish and send. The helper answers with a new plan |
+| **Not now** | Closes the plan. The helper does not bring it up again by itself |
+
+**Only the button starts it.** If you type "yes, build it", the helper asks you
+to press **Build it** on the card. Words in a chat can come from an email or a
+page you pasted, so words alone never start it. One press builds one workflow.
+
+Afterwards the card says what became of the plan:
+
+- **Built.** **Open the workflow** opens it in its own chat.
+- **Not made yet.** You pressed **Build it**, and the reply ended before the
+  workflow was made. **Carry on** sends the helper on again.
+- **Replaced.** A newer plan in the same chat took its place.
+- **From before Sovra was closed.** Sovra does not keep a plan that has not
+  been built after it closes. **Ask for it again** puts the question in the
+  message box.
+
+A plan is written by an AI. The card shows its words exactly as they are, with
+no formatting. A character that does not show is written as "[hidden
+character]", and the card says so.
+
+### The draft
+
+When there is room beside the chat, the draft opens there as soon as it is made,
+and you watch it fill in. You stay in the same chat and on the same page. In a
+smaller window, where it would cover the chat, press **Open the workflow** on
+the card instead. If you are in another chat with a workflow open, that one
+stays.
+
+In the chat where it was built, and in the workflow's own chat, the helper knows
+which workflow you mean: "make it 300 instead of 500" changes that one. Changing
+a workflow needs no plan.
+
+### When it cannot start
+
+- **No AI is chosen yet.** Your words stay in the message box, and the chat
+  offers the way to choose one. Send them after that.
+- **The AI cannot use tools.** Sovra says so. Choose another AI in **Models**.
+- **The chat has files attached.** Sovra starts a new chat for the plan and says
+  so. Files in the old chat are not read for it.
+- **Automate a task is switched off on the Skills page.** The Workflows page
+  says so and offers **Open Skills** instead of **Describe a task in chat**, and
+  `/workflows` in chat answers "/workflows is disabled. Enable it in Skills
+  first." Your words stay in the message box. You can still start an empty
+  workflow and open your workflows.
+
+On a paired phone the plan is written out in the chat. **Build it** is pressed
+on the computer.
+
+The computer can already be asked about workflows by a phone without its window:
+to list them, try, run and stop one, turn it on or off, answer its questions, and
+approve a plan. The phone apps do not show this yet. The one thing that needs
+Sovra's window open is building by chat. See
+[Workflows by message](remote-control.md#workflows-by-message).
 
 ## Related
 

@@ -1,0 +1,209 @@
+{
+  "gone": null,
+  "run": {
+    "ended_at_ms": 1765350003500,
+    "in_progress": false,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "questions": [],
+    "run": "run-6",
+    "same_as_now": true,
+    "simulated": true,
+    "started": "You started it, from \"Sam's phone\".",
+    "started_at_ms": 1765350000000,
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350001000,
+        "number": "1",
+        "started_at_ms": 1765350000500,
+        "state": "done",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "tries": 1,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "2",
+        "started_at_ms": null,
+        "state": "done",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350002000,
+        "number": "2.1",
+        "started_at_ms": 1765350001500,
+        "state": "done",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "tries": 1,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": 1765350002500,
+        "number": "2.2",
+        "started_at_ms": 1765350002500,
+        "state": "would_do",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": "It would change something, so Sovra only shows it.",
+          "covers": null,
+          "cut": false,
+          "given": [
+            {
+              "comes_from": null,
+              "name": "File",
+              "value": "\"a.pdf\""
+            },
+            {
+              "comes_from": null,
+              "name": "Folder to move from",
+              "value": "\"/home/sam/Invoices\""
+            },
+            {
+              "comes_from": null,
+              "name": "Folder to move into",
+              "value": "\"/home/sam/Paid\""
+            }
+          ],
+          "kind": "do",
+          "marks": [
+            {
+              "mark": "asks_you_first",
+              "words": "Asks you first"
+            }
+          ],
+          "put_back": "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".",
+          "text": "Would move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.3",
+        "started_at_ms": null,
+        "state": "skipped",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "tries": 0,
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        },
+        "why": null,
+        "words": "Skipped",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350003000,
+        "number": "3",
+        "started_at_ms": 1765350003000,
+        "state": "would_do",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": "A real run waits here. Sovra did not.",
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "wait",
+          "marks": [],
+          "put_back": null,
+          "text": "Would wait 1 minute."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "4",
+        "started_at_ms": null,
+        "state": "done",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      }
+    ],
+    "trouble": null,
+    "try_result": {
+      "kind": "worked",
+      "not_checked": [
+        {
+          "kind": "really_done",
+          "text": "Step 1 was really done: it only reads, and it stays on this computer."
+        },
+        {
+          "kind": "not_done",
+          "text": "Step 2.2 was not really done, because it would change something. Sovra could not check that it would work."
+        },
+        {
+          "kind": "answered_for_the_try",
+          "text": "What was answered at step 2.1 counted only for this try. A real run asks again, and nothing was allowed by it."
+        },
+        {
+          "kind": "did_not_wait",
+          "text": "A real run would wait at step 3, 1 minute in all. Sovra did not wait."
+        },
+        {
+          "kind": "outcome_not_checked",
+          "text": "Nothing was changed or sent, so Sovra could not check that anything would end up where it should. It did not check that these are there and can be used: \"/home/sam/Invoices\" and \"/home/sam/Paid\"."
+        }
+      ],
+      "problems": [],
+      "words": null,
+      "worked": true
+    },
+    "waiting_its_turn": false,
+    "words": "Finished. Nothing was changed. It would say: \"All done\".",
+    "workflow": "art-1765350000000-4"
+  },
+  "view": "3785000bb342007a"
+}

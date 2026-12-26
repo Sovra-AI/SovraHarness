@@ -501,8 +501,8 @@ async fn disk_reopen_preserves_history_sources_and_embedding_identity() {
     let saved_thread = store.list_chat_threads(1).await.unwrap().remove(0);
     assert_eq!(saved_thread.id, "restored-chat");
     let context = sovra_core::ConversationContext::from_messages(&saved_thread.messages);
-    assert_eq!(context.messages()[0].role, sovra_core::MessageRole::User);
-    assert_eq!(context.messages()[1].text, "We chose an offline design");
+    assert_eq!(context.messages()[0].speaker, sovra_core::SaidBy::Person);
+    assert_eq!(context.messages()[1].text(), "We chose an offline design");
     assert_eq!(
         store.memory_job(&job_id).await.unwrap().state,
         sovra_core::MemoryJobState::Processing

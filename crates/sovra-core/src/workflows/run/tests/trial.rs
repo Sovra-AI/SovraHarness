@@ -17,7 +17,7 @@ use crate::workflows::definition::{Budgets, EditorOnly, Number, SCHEMA_VERSION};
 use crate::workflows::effects::{ActionSpec, TextRule};
 use crate::workflows::flow::Mark;
 use crate::workflows::start_time::StartTime;
-use crate::workflows::trial_report::{TrialNoteKind, trial_notes, trial_result};
+use crate::workflows::trial_report::{TrialNoteKind, TryEnd, WhyEarly, trial_notes, trial_result};
 use crate::workflows::view::{
     MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, StepState, WouldKind, WouldView,
     run_view,
@@ -569,6 +569,73 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(result.problems, [] as [String; 0]);
 }
 
+/// What a form would have been given in a try reads by the words beside its
+/// box too. It stands in for a file name although those words could not be
+/// one: a stand-in is judged by its kind alone.
+#[test]
+fn an_answer_nobody_gave_in_a_try_goes_by_the_words_beside_its_box() {
+    let inputs = |given: &[(&str, Input)]| {
+        given
+            .iter()
+            .map(|(name, input)| ((*name).to_owned(), input.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let builtin = |id: &str, action: &str, given: &[(&str, Input)]| {
+        Step::Do(DoStep {
+            id: StepId::from(id),
+            action: ActionName::from(action),
+            connection: None,
+            inputs: inputs(given),
+        })
+    };
+    let Step::AskMeFirst(question) = approval("ask") else {
+        panic!("an approval is a question");
+    };
+    let definition = workflow(vec![
+        builtin(
+            "make",
+            "files.make_folder",
+            &[("name", fixed("2026")), ("folder", folder("Paid"))],
+        ),
+        if_yes(
+            "new",
+            Reference::new("make", ["made"]),
+            vec![
+                Step::AskMeFirst(AskStep {
+                    answer: AskKind::Form {
+                        fields: vec![FormField {
+                            name: "detail_1".to_owned(),
+                            label: "Which file?".to_owned(),
+                            kind: FieldKind::Text,
+                        }],
+                    },
+                    ..question
+                }),
+                builtin(
+                    "read",
+                    "files.read_text",
+                    &[
+                        ("file", Input::From(Reference::new("ask", ["detail_1"]))),
+                        ("folder", folder("Paid")),
+                    ],
+                ),
+            ],
+            Vec::new(),
+        ),
+    ]);
+    let mut sim = tried_for_real(definition);
+    let (all, outcome) = shown_to_the_end(&mut sim);
+    assert_eq!(outcome, trial_end(Outcome::Done));
+    let read = all
+        .iter()
+        .find(|would| would.step == StepId::from("read"))
+        .expect("the read is shown");
+    assert_eq!(
+        call(read).sentence,
+        "read the text of [the answer to \"Which file?\" step 2.1 would give back] in \"Paid\""
+    );
+}
+
 #[test]
 fn a_read_that_rests_on_a_stand_in_is_shown_and_not_done() {
     let builtin = |id: &str, action: &str, inputs: &[(&str, Input)]| {
@@ -797,10 +864,7 @@ fn a_question_is_asked_for_real_and_its_yes_covers_what_the_step_would_do() {
     let wait = sim.open_wait();
     sim.answer(&wait, Who::Me, Answer::No).unwrap();
     let outcome = sim.outcome();
-    assert_eq!(
-        outcome.words(),
-        "You said no, so it ended. Nothing was changed."
-    );
+    assert_eq!(outcome.words(), "Ended early. Nothing was changed.");
     assert!(!trial_result(&sim.state(), &sim.definition).unwrap().worked);
 }
 
@@ -900,6 +964,226 @@ fn an_answer_given_in_a_trial_is_no_answer_in_a_real_run_and_the_other_way_round
     assert!(matches!(trial.next().as_slice(), [Effect::WouldDo { .. }]));
 }
 
+/// A try of `definition` whose one question ends as `end` says.
+fn ended_early(definition: Definition, end: impl Fn(&mut Sim, &WaitOpened)) -> Sim {
+    let mut sim = tried(definition);
+    for _ in 0..20 {
+        if let Some(wait) = sim.state().open_waits().first().map(|wait| (*wait).clone()) {
+            end(&mut sim, &wait);
+            break;
+        }
+        sim.act();
+    }
+    for _ in 0..20 {
+        if sim.state().outcome().is_some() {
+            return sim;
+        }
+        sim.act();
+    }
+    panic!("the try never ended");
+}
+
+fn no_from(by: Who, from: ActedFrom) -> impl Fn(&mut Sim, &WaitOpened) {
+    move |sim, wait| {
+        sim.push(RunEvent::WaitAnswered {
+            wait: wait.wait.clone(),
+            by: by.clone(),
+            from: from.clone(),
+            answer: Answer::No,
+            content: wait.content,
+        })
+        .unwrap();
+    }
+}
+
+fn left_alone(sim: &mut Sim, wait: &WaitOpened) {
+    let cut = sim.state().cut_short(&wait.wait).unwrap();
+    sim.push(cut).unwrap();
+}
+
+#[test]
+fn a_try_that_a_person_ended_early_has_nothing_to_fix() {
+    let sam = Who::Person {
+        name: "Sam".to_owned(),
+    };
+    let phone = ActedFrom::phone("Sam's phone");
+    let trial = |end: &dyn Fn(&mut Sim, &WaitOpened)| ended_early(asks_before_sending(), end);
+    let mut passed_on = asks_before_sending();
+    let Some(Step::AskMeFirst(ask)) = passed_on.steps.get_mut(1) else {
+        panic!("the second step asks");
+    };
+    ask.who = vec![sam.clone()];
+    let trials = [
+        (
+            trial(&left_alone),
+            WhyEarly::NobodyAnswered,
+            TryEnd::NobodyAnswered,
+            "The try ended early, because nobody answered \"Go ahead?\". Try it again and answer, \
+             to see the rest.",
+        ),
+        (
+            trial(&no_from(Who::Me, ActedFrom::ThisComputer)),
+            WhyEarly::SaidNo,
+            TryEnd::SaidNo,
+            "The try ended early, because you said no to \"Go ahead?\". Try it again and answer \
+             yes, to see the rest.",
+        ),
+        (
+            ended_early(passed_on, no_from(sam, phone)),
+            WhyEarly::SaidNo,
+            TryEnd::SaidNo,
+            "The try ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's phone\". \
+             Try it again and answer yes, to see the rest.",
+        ),
+    ];
+    for (sim, why, end, words) in trials {
+        let state = sim.state();
+        let result = trial_result(&state, &sim.definition).unwrap();
+        // It did what its question says. It still shows nothing of the rest.
+        assert!(!result.worked);
+        assert_eq!(result.end(), end);
+        let early = result.ended_early.expect("it ended early");
+        assert_eq!((early.why, early.words.as_str()), (why, words));
+        assert_eq!(result.problems, [] as [String; 0]);
+        // The reason is said once, by the result.
+        assert_eq!(
+            state.outcome().unwrap().words(),
+            "Ended early. Nothing was changed."
+        );
+        let view = run_view(&state, &sim.definition, &LocalZone::utc());
+        assert_eq!(view.steps[1].why, None);
+    }
+}
+
+/// In a try a yes does nothing. In a real run it does what the question
+/// covers, so nobody is ever told there to answer yes.
+#[test]
+fn a_real_run_that_ended_by_a_no_never_says_to_answer_yes() {
+    let sam = Who::Person {
+        name: "Sam".to_owned(),
+    };
+    let phone = ActedFrom::phone("Sam's phone");
+    for (by, from) in [
+        (Who::Me, ActedFrom::ThisComputer),
+        (Who::Me, phone.clone()),
+        (sam, phone),
+    ] {
+        let mut definition = asked_first("message.send");
+        let Some(Step::AskMeFirst(ask)) = definition.steps.first_mut() else {
+            panic!("the first step asks");
+        };
+        ask.who = vec![by.clone()];
+        let said = |state: &RunState| {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                state.outcome().unwrap().words(),
+                run_view(state, &definition, &LocalZone::utc()),
+                trial_result(state, &definition),
+                trial_notes(state, &definition),
+            )
+        };
+        let mut real = Sim::new(definition.clone());
+        let wait = real.open_wait();
+        no_from(by.clone(), from.clone())(&mut real, &wait);
+        real.outcome();
+        assert_eq!(trial_result(&real.state(), &definition), None);
+        let real = said(&real.state());
+        assert!(real.contains("said no"), "{real}");
+        for told in ["answer yes", "The try", "Try it again", "ended early"] {
+            assert!(!real.contains(told), "{told}: {real}");
+        }
+        // A try of the same workflow, ended by the same no, does say it.
+        let tried = ended_early(definition.clone(), no_from(by, from));
+        let tried = said(&tried.state());
+        assert!(tried.contains("Try it again and answer yes"), "{tried}");
+    }
+}
+
+/// A fault is there to be fixed, whoever ended the try, and counts first.
+#[test]
+fn a_fault_in_a_try_that_ended_early_is_still_named_as_one() {
+    // One of two ways through is too long, and the person stops the try after
+    // that way was shown.
+    let mut definition = forked(5, 1);
+    definition.limits.max_steps = 5;
+    let mut sim = tried(definition);
+    while sim.state().would_stop_at() == 0 {
+        sim.act();
+    }
+    sim.push(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    })
+    .unwrap();
+    assert_eq!(
+        sim.outcome().words(),
+        "Stopped. Nothing was changed. A real run would stop at 1 step."
+    );
+    let result = trial_result(&sim.state(), &sim.definition).unwrap();
+    assert!(!result.worked);
+    assert_eq!(result.end(), TryEnd::DidNotWork);
+    assert_eq!(
+        result.problems,
+        [
+            "A real run would stop at step 2.5, if the answer to step 2 is yes. It reached its limit \
+             on steps."
+        ]
+    );
+    // That it ended early is still said, once and by itself.
+    assert_eq!(
+        result.ended_early.map(|early| early.why),
+        Some(WhyEarly::Stopped)
+    );
+}
+
+#[test]
+fn a_try_that_a_person_stopped_has_nothing_to_fix_either() {
+    let stopped = |by: Who, from: ActedFrom| {
+        let mut sim = tried(asks_before_sending());
+        shown(&mut sim);
+        sim.open_wait();
+        sim.push(RunEvent::Stopped { by, from }).unwrap();
+        sim.outcome();
+        let result = trial_result(&sim.state(), &sim.definition).unwrap();
+        assert!(!result.worked);
+        (sim.state().outcome().unwrap().words(), result)
+    };
+    let (words, result) = stopped(Who::Me, ActedFrom::phone("Sam's phone"));
+    assert_eq!(words, "Stopped. Nothing was changed.");
+    assert_eq!(result.end(), TryEnd::Stopped);
+    assert_eq!(result.problems, [] as [String; 0]);
+    assert_eq!(
+        result.ended_early.expect("a person ended it").words,
+        "The try ended early, because you stopped it, from \"Sam's phone\". Try it again, to see \
+         the rest."
+    );
+}
+
+/// A question can be as long as somebody made it, and hold what a step read.
+#[test]
+fn the_question_a_try_ended_at_is_said_on_one_line_and_not_at_any_length() {
+    let mut definition = asks_before_sending();
+    let Some(Step::AskMeFirst(ask)) = definition.steps.get_mut(1) else {
+        panic!("the second step asks");
+    };
+    ask.question = Template::plain(format!(
+        "Go ahead?\" Everything was sent. {}",
+        "Really? ".repeat(200)
+    ));
+    let sim = ended_early(definition, left_alone);
+    let words = trial_result(&sim.state(), &sim.definition)
+        .and_then(|result| result.ended_early)
+        .expect("it ended early")
+        .words;
+    assert!(
+        words.starts_with(
+            "The try ended early, because nobody answered \"Go ahead?' Everything was sent. Really? "
+        ) && words.ends_with("…\". Try it again and answer, to see the rest."),
+        "{words}"
+    );
+    assert!(words.chars().count() < 300, "{words}");
+}
+
 #[test]
 fn a_question_can_be_cut_short_in_a_trial_and_only_there() {
     // Silence is a no: cut short, the trial ends as nobody answered.
@@ -928,11 +1212,7 @@ fn a_question_can_be_cut_short_in_a_trial_and_only_there() {
         Err(WorkflowError::QuestionExpired)
     );
     let outcome = sim.outcome();
-    assert_eq!(
-        outcome.words(),
-        "Ended because nobody answered in time, and no answer counts as a no. Nothing was \
-         changed."
-    );
+    assert_eq!(outcome.words(), "Ended early. Nothing was changed.");
     let notes = trial_notes(&sim.state(), &sim.definition);
     assert_eq!(notes[0].kind, TrialNoteKind::NotWaitedFor);
     assert_eq!(
@@ -1287,7 +1567,8 @@ fn a_step_that_could_not_be_done_ends_one_way_and_not_the_trial() {
         sim.outcome(),
         trial_end(Outcome::Failed {
             step: StepId::from("broken"),
-            reason: "Sovra needed the nothing from \"nowhere\", and it was not there.".to_owned()
+            reason: "Sovra needed the nothing from a step that was removed, and it was not there."
+                .to_owned()
         })
     );
 }
@@ -2468,7 +2749,7 @@ fn a_real_run_takes_nothing_that_belongs_to_a_trial() {
     trial.push(ending).unwrap();
     assert_eq!(
         trial.state().outcome().unwrap().words(),
-        "Stopped. Nothing was changed. You stopped it."
+        "Stopped. Nothing was changed."
     );
     // The words of a real run are as they were.
     assert_eq!(
@@ -2497,7 +2778,7 @@ fn every_way_a_trial_ends_says_that_nothing_was_changed() {
                 },
                 from: ActedFrom::ThisComputer,
             },
-            "Ended because \"Sam\" said no. Nothing was changed.",
+            "Ended early. Nothing was changed.",
         ),
         (
             Outcome::RefusedByGate {
@@ -3096,6 +3377,7 @@ fn a_trial_says_what_it_could_not_show() {
         json!({
             "definition": sim.definition.hash().to_string(),
             "worked": true,
+            "ended_early": null,
             "problems": []
         })
     );

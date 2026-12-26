@@ -32,8 +32,10 @@ mod read;
 mod record;
 #[cfg(test)]
 mod tests;
+mod unfinished;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
@@ -84,7 +86,16 @@ fn out_of_time() -> Halt {
 /// change something under: whatever this call found, that one may have done
 /// more.
 fn started_earlier(reason: &str) -> String {
-    format!("Sovra started this step earlier and cannot tell whether it finished. {reason}")
+    format!("Sovra started this step earlier and did not hear how it ended. {reason}")
+}
+
+/// `reason`, and what is left of a file that was being written, if anything.
+fn and_left(reason: String, left: Option<String>) -> String {
+    match left {
+        // The reason may be that very thing.
+        Some(left) if !reason.contains(&left) => format!("{reason} {left}"),
+        Some(_) | None => reason,
+    }
 }
 
 /// What the folders showed about an earlier start, said as that.
@@ -154,11 +165,20 @@ impl<'a> Given<'a> {
 }
 
 /// The name Sovra writes a file under while it is still writing it, in the
-/// folder the file is going to. It is made from the call's key, so a second
-/// try of the same call finds what the first left and clears it away.
-fn working_name(key: &RepeatKey) -> String {
-    let key = key.to_string();
-    format!(".sovra-{}.part", &key[..key.len().min(32)])
+/// folder the file is going to.
+///
+/// It belongs to this one start of this one call on this computer. The call's
+/// key does not: a workflow that starts at a set time on two computers has the
+/// same key on both, and both may write into one shared folder. So the name
+/// is new each time, and the note of the call holds it.
+fn new_working_name(key: &RepeatKey) -> String {
+    let mut name = blake3::Hasher::new();
+    name.update(key.to_string().as_bytes());
+    // Each of these begins with random numbers of the system's own.
+    for part in 0..2_u8 {
+        name.update(&RandomState::new().hash_one(part).to_le_bytes());
+    }
+    format!(".sovra-{}.part", &name.finalize().to_hex()[..32])
 }
 
 /// Whether `name` is one Sovra keeps for a file it is still writing. No step
@@ -279,13 +299,6 @@ impl LocalWorkflowFiles {
         }
     }
 
-    fn is_running(&self, key: &RepeatKey) -> bool {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(key)
-    }
-
     /// The record an earlier call with this key left, when it is this
     /// action's.
     fn earlier(&self, call: &ActionCall) -> Result<Option<Record>, Halt> {
@@ -306,14 +319,33 @@ impl LocalWorkflowFiles {
 
     /// Writes down, before anything is changed, that this call is about to
     /// change something. A call that cannot write this down changes nothing.
-    fn note_started(&self, call: &ActionCall, mark: Option<&Fingerprint>) -> Result<(), Halt> {
-        let record = Record::started(call.action.as_str(), mark.map(Fingerprint::text));
-        self.records.write(&call.key, &record).map_err(|error| {
+    ///
+    /// `working` is the name of the file it has written, when it wrote one.
+    fn note_started(
+        &self,
+        call: &ActionCall,
+        mark: Option<&Fingerprint>,
+        working: Option<&str>,
+    ) -> Result<(), Halt> {
+        self.note(
+            call,
+            &Record::started(call.action.as_str(), mark.map(Fingerprint::text), working),
+        )
+    }
+
+    fn note(&self, call: &ActionCall, record: &Record) -> Result<(), Halt> {
+        self.records.write(&call.key, record).map_err(|error| {
             tracing::warn!(kind = ?error.kind(), key = %call.key, "a workflow file record could not be written");
             Halt::Refused(
                 "Sovra could not write down what it was about to do, so it did nothing.".to_owned(),
             )
         })
+    }
+
+    /// Writes down that this call is about to write a file under the working
+    /// name `working`. This is on the disk before the first byte of that file.
+    fn note_writing(&self, call: &ActionCall, working: &str) -> Result<(), Halt> {
+        self.note(call, &Record::writing(call.action.as_str(), working))
     }
 
     /// Writes down that this call finished and what it gave back. The call
@@ -359,6 +391,21 @@ impl LocalWorkflowFiles {
         {
             return Ok(result.clone());
         }
+        // One that was cut off while it wrote its file gave nothing a name.
+        // Once what it wrote is gone, this is a first start like any other.
+        let earlier = match earlier {
+            Some(Record {
+                stage: Stage::Writing,
+                working,
+                ..
+            }) => {
+                self.clear_cut_off(kind, call, working.as_deref())
+                    .map_err(Halt::Refused)?;
+                self.take_back_note(call);
+                None
+            }
+            other => other,
+        };
         let started = earlier.is_some();
         let ended = match kind {
             Changing::Copy => self.copy(call, given, watch, earlier.as_ref()),
@@ -367,16 +414,29 @@ impl LocalWorkflowFiles {
             Changing::MoveBack => self.move_back(call, given, watch, earlier.as_ref()),
             Changing::MakeFolder => self.make_folder(call, given, watch, started),
         };
-        match ended {
+        match (ended, &earlier) {
             // An earlier call with this key had begun to change something.
-            // That this one was refused does not say what that one did.
-            Err(Halt::Refused(reason)) if started => Err(Halt::Unsure(started_earlier(&reason))),
-            other => other,
+            // That this one was refused does not say what that one did, and
+            // the note of that one stays.
+            (Err(Halt::Refused(reason)), Some(earlier)) => {
+                // What that one left was cleared away before this one wrote
+                // anything. A file this one could not clear away is named in
+                // the last note, and has to be named in this one too.
+                let last = self.records.read(&call.key).ok().flatten();
+                let earlier = &match last.and_then(|note| note.working) {
+                    Some(name) => earlier.clone().with_working(name),
+                    None => earlier.clone(),
+                };
+                let _ = self.note(call, earlier);
+                let left = self.left_by(kind, call, earlier);
+                Err(Halt::Unsure(started_earlier(&and_left(reason, left))))
+            }
+            (ended, Some(_) | None) => ended,
         }
     }
 
-    /// Looks at the folders to see what a call that started, and never said
-    /// it finished, left behind. It changes nothing.
+    /// Looks at the folders to see how far a call got that started and never
+    /// said it finished. It changes nothing.
     fn settle(&self, kind: Changing, given: &Given<'_>, started: &Record) -> Result<Value, Halt> {
         // Nobody is waiting on a deadline here that this could outlast: the
         // caller holds its own.
@@ -467,6 +527,43 @@ impl WorkflowFiles for LocalWorkflowFiles {
         self.real_place(location)
     }
 
+    fn clear_away(&self, call: &ActionCall) {
+        // Nothing was written for a trial run.
+        if call.trial {
+            return;
+        }
+        let Ok((FileAction::Change(kind), _)) = file_action(call) else {
+            return;
+        };
+        // A call that is still going clears up after itself.
+        let Some(_running) = self.enter(call.key) else {
+            return;
+        };
+        let cleared = match self.earlier(call) {
+            Ok(Some(Record {
+                stage: Stage::Writing,
+                working,
+                ..
+            })) => self.clear_cut_off(kind, call, working.as_deref()),
+            Ok(Some(record)) => match self.left_by(kind, call, &record) {
+                Some(left) => Err(left),
+                // The note of a start stays: it may have done more.
+                None => return,
+            },
+            // Without its record nobody knows what the call was doing, and
+            // whose a file in the folder is.
+            Ok(None) | Err(_) => return,
+        };
+        match cleared {
+            Ok(()) => self.take_back_note(call),
+            // Never what is in it: the names of a person's files stay out of
+            // the log.
+            Err(_) => {
+                tracing::info!(key = %call.key, "a part of a workflow file is still there");
+            }
+        }
+    }
+
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         // Nothing was changed for a trial run, so no record of it is looked
         // for and no folder is opened.
@@ -490,14 +587,24 @@ impl WorkflowFiles for LocalWorkflowFiles {
         let cannot_tell = |reason: &str| ActionOutcome::CannotTell {
             reason: reason.to_owned(),
         };
-        if self.is_running(&call.key) {
+        let Some(_running) = self.enter(call.key) else {
             return cannot_tell(STILL_RUNNING);
-        }
+        };
         let started = match self.earlier(call) {
             // Written before the first change, so no note means no change.
             Ok(None) => {
                 return ActionOutcome::DidNotHappen {
                     reason: NEVER_STARTED.to_owned(),
+                };
+            }
+            // Written before the file was given its name.
+            Ok(Some(Record {
+                stage: Stage::Writing,
+                working,
+                ..
+            })) => {
+                return ActionOutcome::DidNotHappen {
+                    reason: self.cut_off(kind, call, working.as_deref()),
                 };
             }
             Ok(Some(Record {
@@ -514,10 +621,12 @@ impl WorkflowFiles for LocalWorkflowFiles {
         }
         // A call that started may have changed something. Whatever the
         // folders show, short of the finished thing, is "cannot tell".
-        match self.settle(kind, &Given(&call.inputs), &started) {
+        let settled = self.settle(kind, &Given(&call.inputs), &started);
+        let left = self.left_by(kind, call, &started);
+        match settled {
             Ok(result) => ActionOutcome::happened(&spec, result),
             Err(Halt::Refused(reason) | Halt::Unsure(reason)) => {
-                cannot_tell(&started_earlier(&reason))
+                cannot_tell(&started_earlier(&and_left(reason, left)))
             }
             Err(Halt::Crashed) => cannot_tell("This step was stopped part-way."),
         }

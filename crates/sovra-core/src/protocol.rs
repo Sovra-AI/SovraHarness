@@ -60,6 +60,9 @@ pub enum Command {
     /// Workflows as saved things: make one, change it by checked edits, keep
     /// and restore versions, turn it on and off.
     WorkflowDesk(crate::workflow_desk::DeskCommand),
+    /// What the person does with a plan for a new workflow on its card. Only a
+    /// screen sends this: the helper has no way to say it.
+    WorkflowPlan(crate::workflow_builder::PlanCommand),
     /// Running workflows: start one now, stop, answer a question, look at a
     /// run. Every one of these is a person's.
     Workflow(crate::workflow_runs::WorkflowCommand),
@@ -176,6 +179,8 @@ pub enum Event {
     /// What happened to a saved workflow. Each change is saved before its
     /// event is sent.
     WorkflowDesk(crate::workflow_desk::DeskEvent),
+    /// Where a plan for a new workflow stands now, in the chat it was shown in.
+    WorkflowPlan(crate::workflow_builder::PlanEvent),
     /// What happened to a run, a question or a stop.
     Workflow(crate::workflow_runs::WorkflowEvent),
     /// Groups of people and their computers. Boxed: a roster is large next to the
@@ -266,6 +271,7 @@ impl Event {
             | Self::ChatTitleGenerated { session_id, .. }
             | Self::Memory(crate::MemoryEvent::SourceSaved { session_id, .. }) => Some(session_id),
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
+            Self::WorkflowPlan(event) => Some(&event.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::PhoneInstall(_)

@@ -630,7 +630,7 @@ fn old_records_of_finished_calls_are_cleared_when_sovra_starts_and_no_others() {
     let desk = Desk::new();
     assert_eq!(FINISHED_RECORD_KEPT_MS, 90 * 24 * 60 * 60 * 1000);
     let done = |action: &str| Record::done(action, None, nothing());
-    let started = |action: &str| Record::started(action, Some(mark(b"x")));
+    let started = |action: &str| Record::started(action, Some(mark(b"x")), None);
     old_record(&desk, 1, &done("files.remove_copy"), 91);
     old_record(&desk, 2, &done("files.remove_copy"), 89);
     old_record(&desk, 3, &started("files.copy"), 400);
@@ -674,7 +674,7 @@ fn old_records_of_finished_calls_are_cleared_when_sovra_starts_and_no_others() {
     let copy = copy_call(&desk, 3, "a.pdf", "Inbox", "Archive", "a.pdf");
     assert!(
         cannot_tell(restarted.already_happened(&copy))
-            .starts_with("Sovra started this step earlier and cannot tell whether it finished.")
+            .starts_with("Sovra started this step earlier and did not hear how it ended.")
     );
     // Starting once more clears nothing more.
     desk.restarted();

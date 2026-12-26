@@ -13,6 +13,7 @@ use super::builtin::builtin_actions;
 use super::definition::Value;
 use super::shown::unseen_in;
 use super::testing::{Trial, approval, asked_first, catalogue, invoices, one_step};
+use super::trial_report::EndedEarly;
 use super::*;
 use crate::time_zone::LocalZone;
 
@@ -1109,11 +1110,20 @@ fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() 
             Outcome::Stopped { why },
         ] {
             said.push(outcome.words());
+            // Who ended a try, and where, is in what the try adds up to, and
+            // not in how it ended as well.
+            let early = EndedEarly::of(&RunState::default(), &outcome);
             let tried = Outcome::Trial {
                 end: Box::new(outcome),
                 would_stop_at: 0,
             };
-            said.push(tried.words());
+            match early {
+                Some(early) => {
+                    assert!(!tried.words().contains(SWEARS), "{}", tried.words());
+                    said.push(early.words);
+                }
+                None => said.push(tried.words()),
+            }
         }
     }
     for line in said {
@@ -1123,7 +1133,7 @@ fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() 
 }
 
 #[test]
-fn what_is_refused_is_named_in_quotes() {
+fn what_is_refused_is_named_in_quotes_and_a_steps_own_name_not_at_all() {
     let definition = asked_first("notify.show");
     let Step::Do(only) = &definition.steps[1] else {
         panic!("expected a Do step");
@@ -1149,26 +1159,21 @@ fn what_is_refused_is_named_in_quotes() {
             with: called(PUT_IN_ITS_MOUTH),
         },
     ];
-    let mut said: Vec<String> = edits
-        .iter()
-        .map(|edit| {
-            apply_edit(&definition, edit, &catalogue())
-                .expect_err("the edit is refused")
-                .to_string()
-        })
-        .collect();
+    for edit in &edits {
+        let refused = apply_edit(&definition, edit, &catalogue()).expect_err("the edit is refused");
+        assert!(!refused.reason.contains(SWEARS), "{refused}");
+        // What to call it instead is the helper's to read.
+        let said = refused.to_string();
+        assert!(!in_sovras_voice(&said).contains(SWEARS), "{said}");
+    }
     // A file with a part of that name.
     let mut file = serde_json::to_value(&definition).unwrap();
     file[PUT_IN_ITS_MOUTH] = true.into();
-    said.push(
-        Definition::from_json(&file.to_string())
-            .expect_err("the file is refused")
-            .to_string(),
-    );
-    for line in said {
-        assert!(line.contains(SWEARS), "{line}");
-        assert!(!in_sovras_voice(&line).contains(SWEARS), "{line}");
-    }
+    let refused = Definition::from_json(&file.to_string())
+        .expect_err("the file is refused")
+        .to_string();
+    assert!(refused.contains(SWEARS), "{refused}");
+    assert!(!in_sovras_voice(&refused).contains(SWEARS), "{refused}");
 }
 
 /// A file's name that would end its quotes and name another folder.

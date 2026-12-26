@@ -1182,13 +1182,13 @@ mod tests {
         assert_eq!(refusal.kind, RefusalKind::UndoOnlyAction);
         assert_eq!(
             refusal.reason,
-            "The new step \"back\" would use \"files.move_back\", which exists only to put \
+            "The new step would use \"files.move_back\", which exists only to put \
              another step back. It is given what that step made, so it cannot be a step of its \
              own."
         );
         assert_eq!(
             refusal.fix.as_deref(),
-            Some("Pick another action for the new step \"back\".")
+            Some("Pick another action for the new step.")
         );
         assert_eq!(refusal.steps, [StepId::from("back")]);
         // A workflow from a file that already has one can still be mended.
@@ -1465,7 +1465,7 @@ mod tests {
         assert_eq!(
             moving(Some(Input::From(Reference::new("earlier", ["replace"])))),
             "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
-             already there if [the replace from \"earlier\"] is yes."
+             already there if [the replace from a step that was removed] is yes."
         );
         assert_eq!(
             moving(Some(Input::Blank {
@@ -2427,7 +2427,8 @@ mod tests {
             }
         }
 
-        // A step called like a field, and a file called like another one.
+        // A step called like a field, and a file called like another one. The
+        // step's name is in no sentence: nobody but the helper knows it.
         let mut definition = one_step(BuiltinAction::FilesMove);
         let step = only(&mut definition);
         step.inputs
@@ -2442,7 +2443,7 @@ mod tests {
             .filter(|finding| finding.kind == FindingKind::Reference)
             .collect();
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].message.contains("\"Folder to move from\""));
+        assert!(!found[0].message.contains("Folder to move from"));
         assert_eq!(found[0].input.as_deref(), Some("replace"));
         only(&mut definition).inputs.remove("into");
         let missing: Vec<Option<String>> = check(&definition, &catalogue)

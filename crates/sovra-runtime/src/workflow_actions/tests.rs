@@ -215,6 +215,8 @@ struct SeenByWorker {
 struct StandInFiles {
     carried_out: Mutex<Vec<ActionCall>>,
     asked: Mutex<Vec<ActionCall>>,
+    /// The actions it was to clear up after.
+    cleared: Mutex<Vec<String>>,
     /// The steps whose files it was asked to look at.
     looked_at: Mutex<Vec<Covered>>,
     answer: Mutex<Option<ActionOutcome>>,
@@ -286,6 +288,14 @@ impl WorkflowFiles for StandInFiles {
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         self.asked.lock().unwrap().push(call.clone());
         self.answer()
+    }
+
+    fn clear_away(&self, call: &ActionCall) {
+        assert!(
+            !self.falls_over.load(Ordering::SeqCst),
+            "the worker fell over"
+        );
+        self.cleared.lock().unwrap().push(call.action.to_string());
     }
 
     fn real_folder(&self, location: &str) -> Result<String, String> {
@@ -2041,4 +2051,31 @@ async fn a_trial_run_that_asks_whether_a_call_happened_is_answered_without_a_loo
     // A real run that asks about a file action still reaches the port.
     bench.runner.already_happened(&file_calls().remove(2)).await;
     assert_eq!(bench.everything().asked_of_the_files, 1);
+}
+
+#[tokio::test]
+async fn only_an_action_that_writes_a_file_is_cleared_up_after() {
+    let bench = Bench::new();
+    let calls = || {
+        file_calls().into_iter().chain([
+            notify(1, "Hello", "There"),
+            say(2, "Hello"),
+            save_note(3, "Hello", "There"),
+            remove_note("run-1", 4, "note-1"),
+        ])
+    };
+    for call in calls() {
+        bench.runner.clear_away(&call).await;
+        // Nothing was written for a trial run.
+        bench.runner.clear_away(&tried(call)).await;
+    }
+    assert_eq!(
+        *bench.files.cleared.lock().unwrap(),
+        ["files.copy", "files.move", "files.move_back"]
+    );
+    // What falls over there does not reach the run.
+    bench.files.falls_over.store(true, Ordering::SeqCst);
+    for call in calls() {
+        bench.runner.clear_away(&call).await;
+    }
 }

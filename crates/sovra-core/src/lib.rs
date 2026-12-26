@@ -62,6 +62,7 @@ mod schedules;
 pub mod screens;
 pub mod secrets;
 pub mod server;
+pub mod shown_words;
 pub mod skills;
 pub mod specialists;
 mod status;
@@ -129,7 +130,7 @@ pub use context_budget::{
 };
 pub use conversation_context::{
     ContextMessage, ConversationContext, ConversationInput, MAX_CONTEXT_MESSAGES,
-    MAX_CONTEXT_TEXT_BYTES,
+    MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
     BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,
@@ -218,4 +219,6 @@ pub use web_search::{
     is_explicit_web_search, parse_and_rank_searxng, parse_mwmbl, parse_wikipedia,
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
-pub use workspace::{NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title};
+pub use workspace::{
+    MessageWaits, NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title,
+};

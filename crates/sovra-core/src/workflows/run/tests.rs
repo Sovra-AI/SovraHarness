@@ -459,7 +459,7 @@ fn a_safe_step_that_keeps_failing_stops_and_asks() {
         wait.asked,
         Asked::Failed {
             action: ActionName::from("weather.today"),
-            reason: "Sovra tried 3 times and no answer came back.".to_owned(),
+            reason: "Sovra tried 3 times. No answer came back.".to_owned(),
             choices: vec![Choice::TryAgain, Choice::LeaveIt],
         }
     );
@@ -543,6 +543,109 @@ fn a_step_that_can_be_undone_is_not_repeated_after_a_crash() {
     assert_eq!(sim.state().cannot_tell(), [] as [&StepId; 0]);
     // The run's time ran out while it was parked, and it says so now.
     assert_eq!(sim.outcome(), hit(LimitHit::RunTime));
+}
+
+/// A person decides on the question, so why nobody knows stands there and not
+/// only beside the step.
+#[test]
+fn a_question_about_a_lost_step_says_why_nobody_knows() {
+    let not_the_file = "What is called \"film.bin\" in \"Invoice 17\" is not the file Sovra was \
+                        copying";
+    for (said, reads) in [
+        (format!("{not_the_file}."), format!("{not_the_file}.")),
+        // Whoever gave the reason did not end it.
+        (format!(" {not_the_file} "), format!("{not_the_file}.")),
+        // Nobody gave one.
+        (
+            "  ".to_owned(),
+            "It was started, and no answer came back.".to_owned(),
+        ),
+    ] {
+        let mut sim = at_step("mail.move");
+        let planned = sim.run_step();
+        sim.push(RunEvent::unknown(&planned, said)).unwrap();
+        let wait = sim.open_wait();
+        assert_eq!(
+            wait.asked.words(),
+            format!(
+                "Sovra cannot tell whether this happened. {reads} Trying again may do it twice."
+            )
+        );
+        // The same choices as ever.
+        sim.decide(&wait, Choice::CarryOn);
+        assert_eq!(sim.outcome(), Outcome::Done);
+    }
+}
+
+/// A Sovra before this one wrote only that no answer came, or that it was
+/// stopped. Its question is read, says what it said, and is answered.
+#[test]
+fn a_question_an_earlier_sovra_asked_without_the_reason_is_still_answered() {
+    for (why, reads) in [
+        ("no_answer", "It was started, and no answer came back."),
+        (
+            "cut_off",
+            "It was started, and Sovra stopped before it heard back.",
+        ),
+    ] {
+        let asked: Asked = serde_json::from_value(serde_json::json!({
+            "cannot_tell": {
+                "action": "mail.move",
+                "why": why,
+                "choices": ["try_again", "carry_on", "leave_it"],
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            asked.words(),
+            format!(
+                "Sovra cannot tell whether this happened. {reads} Trying again may do it twice."
+            )
+        );
+        let mut sim = at_step("mail.move");
+        let planned = sim.run_step();
+        if why == "no_answer" {
+            sim.lose_step(&planned);
+        } else {
+            sim.crash();
+        }
+        let state = sim.state();
+        let wait = WaitOpened::new(
+            state.run_id().unwrap(),
+            state.definition_hash().unwrap(),
+            WaitId::trouble(&planned.step, planned.attempt),
+            asked,
+            vec![Who::Me],
+            None,
+            Some(Covered::of(&planned)),
+        );
+        sim.push(RunEvent::WaitOpened(wait.clone())).unwrap();
+        sim.crash();
+        assert_eq!(sim.next(), []);
+        assert_eq!(sim.state().open_waits(), [&wait]);
+        sim.decide(&wait, Choice::TryAgain);
+        assert_eq!(sim.run_step().attempt, 2);
+    }
+}
+
+#[test]
+fn a_step_that_is_tried_only_once_is_not_said_to_be_tried_1_times() {
+    let mut definition = one_step("weather.today");
+    definition.limits.tries_per_step = 1;
+    let mut sim = Sim::new(definition.clone());
+    let planned = sim.run_step();
+    sim.lose_step(&planned);
+    assert_eq!(
+        sim.open_wait().asked.words(),
+        "This step did not work. Sovra tried once. No answer came back."
+    );
+    let mut sim = Sim::new(definition);
+    sim.run_step();
+    sim.crash();
+    assert_eq!(
+        sim.open_wait().asked.words(),
+        "This step did not work. Sovra tried once and was stopped before it heard back."
+    );
 }
 
 #[test]
@@ -3094,7 +3197,7 @@ fn silent_send() -> (Sim, StepPlanned, WaitOpened) {
     assert!(matches!(
         wait.asked,
         Asked::CannotTell {
-            why: Lost::NoAnswer,
+            why: Lost::Unclear { .. },
             ..
         }
     ));

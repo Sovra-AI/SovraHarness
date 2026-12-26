@@ -1,0 +1,210 @@
+{
+  "gone": null,
+  "view": "11116c3087d59dc3",
+  "workflow": {
+    "can_do": {
+      "asks": [
+        "At step 2.1, it asks me: \"Is this invoice paid?\" If nobody answers within 30 minutes, the workflow stops."
+      ],
+      "changes": [
+        "Files in a folder you choose: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
+        "Files in a folder you choose: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet",
+        "Notifications on this computer. This cannot be put back"
+      ],
+      "reads": [
+        "Files in a folder you choose: \"/home/sam/Invoices\""
+      ],
+      "sends": []
+    },
+    "can_now_do_more": [],
+    "changed_at_ms": 1765350000000,
+    "changes_not_in_use": true,
+    "description": {
+      "quoted": "Files each invoice once it is paid"
+    },
+    "hash": "ce1983a33b423c474f7419c363bd9b9c8f0c032c87f95c052e077b928eb31b27",
+    "helper_built": false,
+    "id": "art-1765350000000-4",
+    "in_use": {
+      "at_ms": 1765350000000,
+      "hash": "c7698a2238124dd98e95f07e58928f1817e559d9b4873df2e2141c9bff9d0dbc",
+      "lines": [
+        {
+          "cut": false,
+          "depth": 0,
+          "number": null,
+          "text": "When: I press Run."
+        },
+        {
+          "cut": false,
+          "depth": 0,
+          "number": "1",
+          "text": "Do: read the text of \"a.pdf\" in \"Invoices\"."
+        },
+        {
+          "cut": false,
+          "depth": 0,
+          "number": "2",
+          "text": "If [the text from step 1] contains \"paid\":"
+        },
+        {
+          "cut": false,
+          "depth": 1,
+          "number": "2.1",
+          "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+        },
+        {
+          "cut": false,
+          "depth": 0,
+          "number": null,
+          "text": "Otherwise:"
+        },
+        {
+          "cut": false,
+          "depth": 1,
+          "number": "2.2",
+          "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\"."
+        },
+        {
+          "cut": false,
+          "depth": 0,
+          "number": "3",
+          "text": "Wait 1 minute."
+        },
+        {
+          "cut": false,
+          "depth": 0,
+          "number": "4",
+          "text": "Stop and say: \"All done\"."
+        }
+      ],
+      "not_read": null,
+      "words": "You turned it on, from \"Sam's phone\"."
+    },
+    "more_notes": 0,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "notes": [],
+    "on": true,
+    "questions": [],
+    "run": {
+      "ask": null,
+      "can": false,
+      "reason": "What you are looking at is not the version of this workflow that is in use. Turn it on as it is now, then run it.",
+      "to_fix": []
+    },
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "1",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "2",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [],
+        "notes": [],
+        "number": "2.1",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [
+          {
+            "mark": "asks_you_first",
+            "words": "Asks you first"
+          }
+        ],
+        "notes": [],
+        "number": "2.2",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [],
+        "notes": [],
+        "number": "2.3",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "3",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "4",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "under": null
+      }
+    ],
+    "suggestions": 0,
+    "tried": {
+      "at_ms": 1765350000000,
+      "kind": "worked",
+      "problem": null,
+      "words": null,
+      "worked": true
+    },
+    "try": {
+      "can": true,
+      "reason": null,
+      "to_fix": []
+    },
+    "turn_on": {
+      "ask": null,
+      "can": true,
+      "reasons": []
+    },
+    "when": {
+      "at_a_time": false,
+      "cut": false,
+      "text": "When: I press Run."
+    }
+  }
+}

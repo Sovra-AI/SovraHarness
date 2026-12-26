@@ -571,12 +571,12 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering waiting terminal and messaging cards, only with a choice that card offers |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
-| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and only a person's press starts a run ([Workflows](#workflows)) |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -953,6 +953,26 @@ Three of these only put another back and cannot be steps.
   `nothing_leaves_this_computer_or_needs_a_connection`,
   `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`. This is a
   refusal of everything, not a judgment of what may go where.
+- **What Sovra removes by itself is only its own unfinished file.** A file step that was cut
+  off can leave part of a file in the person's folder. Its name is new for each start and
+  noted on the disk before the first byte. Sovra removes that one name in that one
+  folder, only while it is an ordinary file, and never by a pattern: a link, a folder, the
+  file of another run or another computer, and a part whose note was lost stay
+  ([`unfinished.rs`](../crates/sovra-files/src/workflow_files/unfinished.rs)). Tests:
+  `a_copy_is_written_down_before_its_first_byte`,
+  `what_stands_in_no_note_of_this_sovras_is_never_touched`,
+  `what_another_computer_is_writing_is_not_cleared_away`,
+  `what_is_not_the_file_sovra_was_writing_stays`,
+  `a_run_clears_away_what_its_own_call_left_and_nothing_else`,
+  `a_copy_that_is_still_being_written_is_left_alone`.
+- **An original is removed only when what Sovra wrote has arrived.** In a move between two
+  disks the file is written under its working name, compared with the open file directly
+  before it gets its own name, and compared again before the original goes. So two computers
+  that carry out the same step in one shared folder never leave half a file in place of a
+  whole one ([`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). Tests:
+  `a_move_between_two_disks_never_loses_the_file_to_another_computers_half`,
+  `a_move_between_two_disks_that_lost_what_it_wrote_leaves_the_original`,
+  `an_original_is_removed_only_while_what_arrived_is_what_was_written`.
 - **The helper cannot decide for the person.** Its requests have no form for turning on,
   accepting, restoring, deleting, running, stopping or answering
   ([`workflow_desk.rs`](../crates/sovra-core/src/workflow_desk.rs),
@@ -963,6 +983,17 @@ Three of these only put another back and cannot be steps.
   `a_model_that_tries_everything_changes_nothing_it_may_not`,
   `a_chat_that_comes_over_a_phone_service_is_not_given_the_tools`,
   `the_tools_go_with_the_skill_in_the_persons_own_attended_chat`.
+- **A workflow is made only after a press.** The helper's request to make one is refused
+  unless the person pressed **Build it** on the latest plan in the same chat, and one press
+  makes one workflow. The approval is a command that only a screen sends; the helper has no
+  tool for it, and what is typed in a chat never counts as one
+  ([`plan.rs`](../crates/sovra-core/src/workflow_builder/plan.rs)). It is kept in memory, so
+  closing Sovra forgets it. It covers the plan, not each step built from it: the steps the
+  helper then adds are its own reading of the plan, on a draft that is off. Tests:
+  `only_an_approved_plan_makes_a_workflow_and_only_once`,
+  `a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once`,
+  `two_calls_at_once_on_one_approval_make_one_workflow`,
+  `a_model_that_wants_to_build_without_the_press_never_does`.
 - **A change that is counted as doing more waits.** Once a workflow has been on, such a
   change by the helper becomes a suggestion that only the person accepts
   ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:
@@ -976,6 +1007,22 @@ Three of these only put another back and cannot be steps.
   never been on, where the helper's changes are made at once. Tests:
   `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
   `the_helper_changes_nothing_it_could_not_keep_first`.
+- **A phone acts on what it was shown, once, and cannot edit.** The workflow requests of the
+  phone protocol have no act that makes, changes, accepts a suggestion for or deletes a
+  workflow ([`workflows.rs`](../crates/sovra-core/src/remote_control/workflows.rs)). Trying,
+  running and turning on name the workflow's hash, an answer names the question's, and
+  letting workflows run again names the stop. One press has one name and is carried out
+  once ([`workflows.rs`](../crates/sovra-runtime/src/remote_control/workflows.rs)). It is
+  recorded under the name in the list of paired phones, and a request that names a phone
+  cannot be read. Words of a workflow's own are marked in the message. Tests:
+  `one_press_is_done_once_however_often_it_is_sent`,
+  `what_a_phone_was_not_looking_at_is_not_acted_on`,
+  `a_stranger_and_an_old_request_reach_nothing`,
+  `a_question_that_was_not_sent_whole_cannot_be_answered`,
+  `a_workflows_own_words_are_marked_as_such_wherever_they_are`. Presses are remembered
+  while Sovra is open. After a restart, only a run and a try still know theirs; every other
+  act is judged by what is there then. The phone app has to show what it is sent: the
+  computer cannot check that it did.
 - **A shortcut is for a person.** A workflow that is on has a name under `/`, and it is no
   `Skill`: what a model, a schedule or a prompt can find has none of them
   ([`workflows.rs`](../crates/sovra-core/src/skills/workflows.rs)). The runtime refuses a
@@ -1239,18 +1286,27 @@ Tests: `a_forgotten_run_leaves_nothing_but_the_event_it_used`,
 
 **What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
 folder locations when the helper reads or builds it. In a workflow's own chat, the AI
-gets the lines a run wrote there as earlier replies by "Workflow", without a mark that
-their text may come from a file. A paired phone can read workflows, their chats, notes
-and notices. **Artifacts** can share a saved workflow with a group. An online or shared
-folder is treated as an ordinary folder.
+gets the lines a run wrote there, which can hold a file's name or text. Each goes as a
+user message that says a workflow wrote it, and that it is neither the person's request
+nor an instruction; the words follow in one quote they cannot end themselves
+(`SaidBy::as_sent` in
+[conversation_context.rs](../crates/sovra-core/src/conversation_context.rs)). A line is
+never sent as something the AI said, never counts as an earlier request, and is never
+remembered as something the person said. The quote is a label a model reads, not an
+enforced barrier: a model can still be misled by it, and what a tool may do is decided
+by the permission checks, not by the label. A paired phone can read workflows, their
+chats, notes and notices; it is told the name "Workflow" beside such a line, on Sovra's
+side of the chat. Sharing a project's chat with a group shares these lines too, each
+beginning with "A workflow:". **Artifacts** can share a saved workflow with a group. An
+online or shared folder is treated as an ordinary folder.
 
 **Not protected in this version:**
 
 - The words of a question, a message and a notice are the workflow's own, and nothing
   judges what they say. The card that asks marks them as the workflow's, and Sovra says
   which workflow a notice or a question is from. The pane shows a line break or a character
-  that does not show as a mark. What stands under a notice's title, a line in the chat and a
-  workflow's name on the Workflows page are drawn as they are.
+  that does not show as a mark, and so do the Workflows page and the card with a plan. What
+  stands under a notice's title and a line in the chat are drawn as they are.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, a shorter wait, and two changing steps that trade places are made at once. The

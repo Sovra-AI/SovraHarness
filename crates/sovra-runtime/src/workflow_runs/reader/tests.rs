@@ -2,7 +2,7 @@
 //! memory: the answer goes to whoever asked, the screens hear what they
 //! always hear, and nothing the window watches is moved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,9 +13,9 @@ use sovra_core::workflow_runs::StartAnswer;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
     Definition, DueTimer, Edit, EndedRun, Forget, Forgotten, JournalEntry, JournalHead, OnExpiry,
-    OpenWait, RunIndex, RunListing, SequenceRef, Slot, StartClaim, StartTime, StartedBy, Step,
-    StepId, StoredJournal, Template, TriggerEventId, TurnWent, Value, When, Who, WhyNotStarted,
-    WorkflowError, WorkflowStore, builtin_actions,
+    OpenWait, RunEvent, RunIndex, RunListing, SequenceRef, Slot, StartClaim, StartTime, StartedBy,
+    Step, StepId, StoredJournal, Template, TriggerEventId, TurnWent, Value, When, Who,
+    WhyNotStarted, WorkflowError, WorkflowStore, builtin_actions,
 };
 use sovra_core::{Event, Timestamp};
 
@@ -24,9 +24,13 @@ use crate::artifacts::ArtifactRuntime;
 use crate::workflow_desk::WorkflowDesk;
 use crate::workflow_runs::set_times::{DueStart, DueWent};
 use crate::workflow_runs::{
-    BringUp, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+    BringUp, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
 };
 use crate::workflows::DriverSettings;
+
+mod rows;
+mod stopping;
+mod watching;
 
 // ---------------------------------------------------------------------------
 // A store, a runner and a Sovra to ask
@@ -39,8 +43,50 @@ struct Kept {
     index: RunIndex,
 }
 
+/// What the store cannot do, until the test says that it can again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Down {
+    /// No run can be read.
+    Runs,
+    /// Nobody can be told which questions are open.
+    Questions,
+    /// Which runs are going can be told to whoever has just asked for the
+    /// newest runs, as the rows do, and to nobody else.
+    Overall,
+}
+
+/// Holds back whoever comes, for as long as the test keeps it shut.
+#[derive(Default)]
+struct Gate(tokio::sync::watch::Sender<bool>);
+
+impl Gate {
+    fn shut(&self) {
+        self.0.send_replace(true);
+    }
+
+    fn open(&self) {
+        self.0.send_replace(false);
+    }
+
+    async fn pass(&self) {
+        let _ = self.0.subscribe().wait_for(|shut| !shut).await;
+    }
+
+    /// Returns once somebody is held back.
+    async fn holds_somebody(&self) {
+        while self.0.receiver_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Rows {
+    down: BTreeSet<Down>,
+    /// How often somebody asked for what the store could not give.
+    asked_in_vain: usize,
+    /// The newest runs were asked for a moment ago.
+    just_listed: bool,
     owners: u64,
     runs: BTreeMap<RunId, Kept>,
     used: BTreeMap<(WorkflowId, TriggerEventId), RunId>,
@@ -48,11 +94,51 @@ struct Rows {
 
 /// Keeps runs in memory, as the port asks.
 #[derive(Default)]
-struct InMemory(Mutex<Rows>);
+struct InMemory {
+    rows: Mutex<Rows>,
+    /// While it is shut the end of a run waits here. That end is then
+    /// written, the store says that it was not, and no run can be read.
+    ends: Gate,
+    /// While it is shut no run is started: whoever starts one waits here.
+    starts: Gate,
+    /// While it is shut no question is asked: the run waits here with it.
+    asks: Gate,
+    /// While it is shut no run is read: whoever reads one waits here.
+    reads: Gate,
+    /// What becomes of reading runs as soon as a run waits for its time.
+    once_it_waits: Mutex<Option<Unread>>,
+}
+
+/// How a run that is there is not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    /// The store says that it cannot.
+    Refused,
+    /// The store says nothing.
+    Unanswered,
+}
 
 impl InMemory {
     fn rows(&self) -> MutexGuard<'_, Rows> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn goes_down(&self, what: Down) {
+        self.rows().down.insert(what);
+    }
+
+    fn works_again(&self) {
+        self.rows().down.clear();
+    }
+
+    /// Fails while `what` is down.
+    fn give(&self, what: Down) -> Result<(), WorkflowError> {
+        let mut rows = self.rows();
+        if rows.down.contains(&what) {
+            rows.asked_in_vain += 1;
+            return Err(WorkflowError::Backend("the test broke it".to_owned()));
+        }
+        Ok(())
     }
 
     fn listed(&self, workflow: &WorkflowId) -> Vec<RunListing> {
@@ -81,6 +167,7 @@ impl WorkflowStore for InMemory {
         first: JournalEntry,
         index: RunIndex,
     ) -> Result<StartClaim, WorkflowError> {
+        self.starts.pass().await;
         let mut rows = self.rows();
         let claim = (workflow.clone(), trigger.clone());
         if let Some(run) = rows.used.get(&claim) {
@@ -107,6 +194,14 @@ impl WorkflowStore for InMemory {
         entry: JournalEntry,
         index: RunIndex,
     ) -> Result<(), WorkflowError> {
+        if matches!(entry.event, RunEvent::WaitOpened(_)) {
+            self.asks.pass().await;
+        }
+        let loses_it = *self.ends.0.borrow() && matches!(entry.event, RunEvent::Finished { .. });
+        if loses_it {
+            self.ends.pass().await;
+            self.goes_down(Down::Runs);
+        }
         let mut rows = self.rows();
         let kept = rows
             .runs
@@ -122,12 +217,31 @@ impl WorkflowStore for InMemory {
             count: kept.head.count + 1,
             last: Some(entry.hash()),
         };
+        let waits = matches!(entry.event, RunEvent::TimerSet(_));
         kept.entries.push(entry);
         kept.index = index;
+        drop(rows);
+        if waits {
+            let from_now_on = self
+                .once_it_waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            match from_now_on {
+                Some(Unread::Refused) => self.goes_down(Down::Runs),
+                Some(Unread::Unanswered) => self.reads.shut(),
+                None => {}
+            }
+        }
+        if loses_it {
+            self.give(Down::Runs)?;
+        }
         Ok(())
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.reads.pass().await;
+        self.give(Down::Runs)?;
         self.rows()
             .runs
             .get(run)
@@ -139,6 +253,10 @@ impl WorkflowStore for InMemory {
     }
 
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
+        let for_the_rows = std::mem::take(&mut self.rows().just_listed);
+        if !for_the_rows {
+            self.give(Down::Overall)?;
+        }
         Ok(self
             .rows()
             .runs
@@ -167,6 +285,7 @@ impl WorkflowStore for InMemory {
         limit: usize,
         before: Option<&RunCursor>,
     ) -> Result<Vec<RunListing>, WorkflowError> {
+        self.rows().just_listed = true;
         Ok(RunListing::page(self.listed(workflow), limit, before))
     }
 
@@ -214,6 +333,7 @@ impl WorkflowStore for InMemory {
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
+        self.give(Down::Questions)?;
         Ok(self
             .rows()
             .runs
@@ -267,8 +387,11 @@ impl ActionRunner for SaysYes {
 struct Sovra {
     desk: WorkflowDesk,
     runs: WorkflowRuns,
-    /// What the screens are told.
+    /// What the screens are told, and the way it goes to them.
     events: Receiver<Event>,
+    /// While it is shut nobody hears what the desk says to the screens, so
+    /// the desk gets no further than saying it.
+    desk_is_heard: Arc<Gate>,
     _folder: tempfile::TempDir,
 }
 
@@ -298,13 +421,22 @@ impl Sovra {
         let (sender, events) = async_channel::unbounded();
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
         let (turned_off, told_off) = async_channel::unbounded();
+        let desk_is_heard = Arc::<Gate>::default();
+        let (desk_says, said) = async_channel::bounded(1);
+        let (gate, screens) = (Arc::clone(&desk_is_heard), sender.clone());
+        handle.spawn(async move {
+            while let Ok(event) = said.recv().await {
+                gate.pass().await;
+                let _ = screens.send(event).await;
+            }
+        });
         let desk = WorkflowDesk::start(
             None,
             artifacts,
             None,
             true,
             crate::workflow_desk::DeskTells {
-                events: sender.clone(),
+                events: desk_says,
                 turned_off,
                 shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
             },
@@ -316,6 +448,7 @@ impl Sovra {
             settings: DriverSettings {
                 longest_nap: Duration::from_millis(40),
                 retry_nap: Duration::from_millis(20),
+                save_pause: Duration::from_millis(2),
                 ..DriverSettings::default()
             },
             clock: None,
@@ -326,21 +459,39 @@ impl Sovra {
             desk,
             runs,
             events,
+            desk_is_heard,
             _folder: folder,
         }
     }
 
     /// One that has read back what was left, which is nothing.
     async fn ready() -> Self {
-        let sovra = Self::start(Some(WorkflowStoreTaker::ready(Arc::new(
-            InMemory::default(),
-        ))));
+        Self::ready_with(Arc::default()).await
+    }
+
+    /// The same, with a store the test holds too.
+    async fn ready_with(store: Arc<InMemory>) -> Self {
+        let sovra = Self::start(Some(WorkflowStoreTaker::ready(store)));
         sovra
             .told(|event| {
                 matches!(event, Event::Workflow(WorkflowEvent::Standing(_))).then_some(())
             })
             .await;
         sovra
+    }
+
+    /// From now on the desk answers nobody, until [`Self::desk_answers`].
+    fn desk_is_late(&self) {
+        self.desk_is_heard.shut();
+        // One is on its way to the screens, one waits behind it, and the desk
+        // stands there with the third.
+        for _ in 0..3 {
+            self.desk.send(DeskCommand::List);
+        }
+    }
+
+    fn desk_answers(&self) {
+        self.desk_is_heard.open();
     }
 
     async fn told<T>(&self, pick: impl Fn(&Event) -> Option<T>) -> T {
@@ -370,10 +521,20 @@ impl Sovra {
 
     /// A workflow that is on, starts by hand and asks "Go ahead?".
     async fn asking(&self) -> Box<WorkflowView> {
-        self.asking_from(When::ByHand).await
+        self.on_with(ask("ask")).await
     }
 
+    /// The same, started from `when`.
     async fn asking_from(&self, when: When) -> Box<WorkflowView> {
+        self.on_from(when, ask("ask")).await
+    }
+
+    /// A workflow that is on and does `step`.
+    async fn on_with(&self, step: Step) -> Box<WorkflowView> {
+        self.on_from(When::ByHand, step).await
+    }
+
+    async fn on_from(&self, when: When, step: Step) -> Box<WorkflowView> {
         let made = self
             .person(DeskCommand::CreateDraft {
                 request_id: 1,
@@ -389,7 +550,7 @@ impl Sovra {
                     Edit::SetWhen { when },
                     Edit::AddStep {
                         at: Slot::new(SequenceRef::Top, 0),
-                        step: ask("ask"),
+                        step,
                     },
                 ],
                 by: Proposer::Person,

@@ -392,15 +392,22 @@ refused before it is carried out. What a workflow holds can still leave in other
 - When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
   its name, its steps and the full location of its folders.
 - When you type in a workflow's own chat, the lines already there go to the AI too.
-  That includes lines a run wrote, which can hold text from your files.
+  That includes lines a run wrote, which can hold text from your files. The AI is told
+  that a workflow wrote those lines, and that they are text to read and not something
+  you asked for. It can still be misled.
+- When you share a project's chat with a group, the lines a workflow wrote in that chat
+  are shared too. Each begins with "A workflow:".
 - A paired phone can see workflows, their chats, their notes and their notices.
 - You can share a saved workflow with a group from **Artifacts**.
 - A folder that another program copies to an online service is an ordinary folder to
   Sovra. What a step saves there can leave.
 
-**Only a person can turn a workflow on.** Sovra's helper can build a draft and suggest
-changes. It has no way to turn a workflow on, accept its own suggestion, delete or
-restore a workflow, start or stop a run, or answer a question. Before it changes
+**Only a person can have a workflow made, or turn one on.** Sovra's helper shows a plan
+first, and can make the workflow only after you press **Build it** on the card with that
+plan. One press makes one workflow. Words in a chat are not that press, because they can
+come from an email or a page you pasted. What the helper makes is a draft that is off. The
+helper can suggest changes. It has no way to turn a workflow on, accept its own suggestion,
+delete or restore a workflow, start or stop a run, or answer a question. Before it changes
 something you made or changed yourself, Sovra keeps your workflow as a version, which you
 can bring back. Once a workflow has
 been on, a change by the helper that Sovra counts as doing more waits for you. Other
@@ -434,8 +441,15 @@ that someone gave already, does nothing.
 **Stop everything** on the Workflows page stops every run, and none starts until you
 press **Let workflows run again**.
 
-A paired phone counts as you here. It can change a workflow, try it, turn it on or off,
-run it, stop it, answer its questions and delete it. Sovra writes down which phone
+A paired phone counts as you here. Through the window it can change a workflow, try it,
+turn it on or off, run it, stop it, answer its questions and delete it. By message, also
+while Sovra's window is closed, it can read your
+workflows, their runs and their questions, and it can try, run and stop them, turn them on
+and off, answer a question and approve a plan. It cannot change or delete a workflow by
+message. Each press on the phone is done once, names what was on the phone's screen, and is
+refused when that is no longer what is there. A question is sent with the exact thing a yes
+lets through, or without what an answer needs. Anyone holding your unlocked phone can do
+all of this; remove a lost phone under **Remote control**. Sovra writes down which phone
 changed a workflow, said yes to a suggestion, turned it on or off, deleted it, started or
 stopped a run, or answered. It does not write down where a workflow was made, an undo or
 a redo, a version kept or brought back, or a suggestion declined.

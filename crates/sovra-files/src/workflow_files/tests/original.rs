@@ -9,8 +9,7 @@ use crate::workflow_files::faults::Point;
 const BOTH_CHANGED: &str = "\"a.pdf\" is now in both \"Inbox\" and \"Paid\": Sovra put it in the \
                             second and could not then take it out of the first, because the first \
                             one changed while it was being moved.";
-const NO_LONGER_THE_FILE: &str = "Sovra started this step earlier and cannot tell whether it \
-                                  finished. What is called \"a.pdf\" in \"Inbox\" or in \"Paid\" \
+const NO_LONGER_THE_FILE: &str = "Sovra started this step earlier and did not hear how it ended. What is called \"a.pdf\" in \"Inbox\" or in \"Paid\" \
                                   is no longer the file Sovra was moving.";
 
 /// An inbox with one invoice in it, on another disk than everything else, and

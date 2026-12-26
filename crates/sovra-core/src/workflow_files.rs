@@ -96,11 +96,17 @@ pub const fn is_file_action(action: BuiltinAction) -> bool {
 /// that was there when they were asked: a copy and a move. Both take what is
 /// in a file somewhere else, and its name in the question does not say what
 /// that is. No other file action a yes lets through works on a file that was
-/// there before. A new built-in action must be sorted here before this
-/// compiles.
+/// there before.
 pub const fn is_held_to_its_file(action: BuiltinAction) -> bool {
+    folder_of_its_file(action).is_some()
+}
+
+/// The input that names the folder the file is in, for an action that
+/// [`is_held_to_its_file`]. A new built-in action must be sorted here before
+/// this compiles.
+const fn folder_of_its_file(action: BuiltinAction) -> Option<&'static str> {
     match action {
-        BuiltinAction::FilesCopy | BuiltinAction::FilesMove => true,
+        BuiltinAction::FilesCopy | BuiltinAction::FilesMove => Some("from"),
         // These two only put a step back, and know their file by its mark.
         BuiltinAction::FilesRemoveCopy
         | BuiltinAction::FilesMoveBack
@@ -110,7 +116,22 @@ pub const fn is_held_to_its_file(action: BuiltinAction) -> bool {
         | BuiltinAction::NotifyShow
         | BuiltinAction::ChatSay
         | BuiltinAction::NoteSave
-        | BuiltinAction::NoteRemove => false,
+        | BuiltinAction::NoteRemove => None,
+    }
+}
+
+/// What a person is told beside a question about the step `covers`, when
+/// `files` says that there was no file to look at
+/// ([`FilesSeen::told`]). `went_wrong` when the question is what to do about
+/// that step, which was tried already.
+pub fn told_of_its_file(covers: &Covered, files: &FilesSeen, went_wrong: bool) -> Option<String> {
+    let folder = BuiltinAction::named(&covers.action)
+        .and_then(folder_of_its_file)
+        .and_then(|input| covers.folder_called(input));
+    if went_wrong {
+        files.told_after_it_went_wrong(folder.as_deref())
+    } else {
+        files.told(folder.as_deref())
     }
 }
 
@@ -153,9 +174,21 @@ pub trait WorkflowFiles: Send + Sync {
     /// nothing.
     fn look(&self, covers: &Covered, watch: &CallWatch) -> Option<FilesSeen>;
 
-    /// Whether a call with `call.key` has already been carried out. It
-    /// changes nothing in any folder.
+    /// Whether a call with `call.key` has already been carried out.
+    ///
+    /// It changes nothing in any folder but one thing: the part of a file
+    /// this very call was writing when it was cut off is cleared away, as
+    /// [`Self::clear_away`] does it. "Did not happen" is only said once that
+    /// is gone, or names the file that is still there.
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome;
+
+    /// Clears away the part of a file `call` left when it was cut off: only
+    /// the one file whose name is made from its key, in the folder the call
+    /// was writing into, and only while it is an ordinary file. It does
+    /// nothing for a call that is still going, for one of a trial run, and
+    /// for one that left nothing. What cannot be cleared away stays, and
+    /// [`Self::already_happened`] is what says so.
+    fn clear_away(&self, call: &ActionCall);
 
     /// Where the folder at `location` really is on this computer, with every
     /// link on the way to it resolved, or why a workflow cannot be pointed at

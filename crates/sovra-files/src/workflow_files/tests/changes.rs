@@ -6,7 +6,6 @@ use sovra_core::workflows::{BuiltinAction, Value};
 
 use super::*;
 use crate::workflow_files::faults::Point;
-use crate::workflow_files::working_name;
 
 const OUT_OF_TIME: &str =
     "The time this step was given ran out before it was finished, and nothing was changed.";
@@ -190,7 +189,12 @@ fn a_copy_never_lands_on_anything_that_is_there() {
     desk.files.faults.clear();
     assert_eq!(desk.read("Archive", "late.pdf"), b"got there first");
     // Nothing of the try is left, in the folder or in Sovra's own record.
-    assert!(!desk.has("Archive", &working_name(&key(5))));
+    assert!(
+        !desk
+            .names("Archive")
+            .iter()
+            .any(|name| is_working_name(name))
+    );
     assert_eq!(
         did_not_happen(desk.files.already_happened(&racing)),
         "Sovra has no record of starting this step, so nothing was changed."
@@ -721,7 +725,7 @@ fn a_folder_is_not_made_where_something_else_has_the_name() {
         assert_eq!(desk.names("Elsewhere"), [] as [&str; 0]);
     }
     // A name of Sovra's own.
-    let working = working_name(&key(7));
+    let working = a_working_name();
     assert_eq!(
         did_not_happen(desk.run(&make_folder_call(&desk, 3, &working, "Paid"))),
         format!(

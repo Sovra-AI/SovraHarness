@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
 use crate::workflows::{
-    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen, Input,
-    Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
+    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen,
+    FilesSeen, Input, Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened,
+    builtin_actions, check,
 };
 use crate::{Command, Event, WorkspaceState};
 
@@ -59,7 +60,7 @@ fn a_set_time_counts_only_while_the_workflow_is_on() {
 
 #[test]
 fn a_run_says_on_the_persons_clock_what_started_it() {
-    let zone = crate::LocalZone::utc();
+    let zone = LocalZone::utc();
     let by_hand = StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,
@@ -371,9 +372,9 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
     assert!(row.covers.unwrap().cannot_be_undone);
 }
 
-#[test]
-fn a_question_says_so_when_there_was_no_file_to_look_at() {
-    let moving = Covered {
+/// What a step that moves a file was going to do.
+fn a_move() -> Covered {
+    Covered {
         step: StepId::from("move"),
         occurrence: Occurrence::default(),
         action: ActionName::from("files.move"),
@@ -387,13 +388,17 @@ fn a_question_says_so_when_there_was_no_file_to_look_at() {
         leaves_computer: false,
         undo: None,
         stand_ins: BTreeMap::new(),
-    };
+    }
+}
+
+#[test]
+fn a_question_says_so_when_there_was_no_file_to_look_at() {
     let mut open = opened(
         Asked::Question {
             text: "File it?".into(),
             answer: AskKind::Approval,
         },
-        Some(moving),
+        Some(a_move()),
         None,
     );
     let covers = |open: &OpenWait| {
@@ -418,11 +423,11 @@ fn a_question_says_so_when_there_was_no_file_to_look_at() {
     for (file, sentence) in [
         (
             FileSeen::NotThere,
-            "There was no file of that name there when this was asked.",
+            "There was no file of that name in the folder \"Inbox\" when this was asked.",
         ),
         (
             FileSeen::NotRead,
-            "Sovra could not read the file when this was asked.",
+            "Sovra could not read that file in the folder \"Inbox\" when this was asked.",
         ),
     ] {
         open.wait.files = found(file);
@@ -1361,11 +1366,74 @@ fn a_reason_a_workflow_stays_off_is_one_kind_of_no_for_a_phone() {
         (StaysOff::MoreToFix, WhyNot::NotReady),
         (StaysOff::NotTried, WhyNot::NotTried),
         (StaysOff::TryFailed, WhyNot::NotTried),
+        (StaysOff::TryEndedEarly, WhyNot::NotTried),
         (StaysOff::CannotTry, WhyNot::NotTried),
         (StaysOff::SuggestionWaiting, WhyNot::SuggestionWaiting),
     ] {
         assert_eq!(WhyNot::from(&reason), kind, "{reason:?}");
     }
+}
+
+/// Every screen shows this sentence under the question, a phone's too, so it
+/// is made in one place.
+#[test]
+fn what_helps_to_decide_depends_on_whether_anybody_knows() {
+    let covered = a_move();
+    let row = |why: Option<Lost>, choices: Vec<Choice>, covers: Option<Covered>| {
+        let action = ActionName::from("files.move");
+        let asked = match why {
+            Some(why) => Asked::CannotTell {
+                action,
+                why,
+                choices,
+            },
+            None => Asked::Failed {
+                action,
+                reason: "The file is not there.".into(),
+                choices,
+            },
+        };
+        let open = opened(asked, covers, None);
+        QuestionRow::of(&open, "File".into(), false, &builtin_actions())
+    };
+    let unclear = || {
+        Some(Lost::Unclear {
+            reason: "The answer was lost.".into(),
+        })
+    };
+    let all = || vec![Choice::TryAgain, Choice::CarryOn, Choice::LeaveIt];
+    let again = || vec![Choice::TryAgain, Choice::LeaveIt];
+    for covers in [Some(covered.clone()), None] {
+        assert_eq!(
+            row(unclear(), all(), covers).advice().unwrap().words(),
+            "If you can, check whether it was done before you answer. If it was, choose \
+             \u{201c}It did happen: carry on\u{201d}."
+        );
+    }
+    for why in [unclear(), None] {
+        let shown = row(why.clone(), again(), Some(covered.clone()));
+        assert_eq!(shown.advice(), Some(Advice::SameAgain));
+        assert_eq!(
+            Advice::SameAgain.words(),
+            "Trying again does exactly this once more."
+        );
+        // "This" would be nothing the person can see.
+        assert_eq!(row(why, again(), None).advice(), None);
+    }
+    assert_eq!(
+        row(None, vec![Choice::LeaveIt], Some(covered)).advice(),
+        None
+    );
+    let own = opened(
+        Asked::Question {
+            text: "Save it?".into(),
+            answer: AskKind::Approval,
+        },
+        None,
+        None,
+    );
+    let own = QuestionRow::of(&own, "File".into(), false, &builtin_actions());
+    assert_eq!(own.advice(), None);
 }
 
 #[test]

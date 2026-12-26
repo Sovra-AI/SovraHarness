@@ -99,6 +99,9 @@ pub enum AgUiWidget {
     /// In-chat prompt and live step-by-step progress card for installing or
     /// connecting a required connector or official plugin.
     ConnectorSetup(crate::skills::ConnectorSetup),
+    /// The plan for a new workflow, with **Build it**, **Change the plan** and
+    /// **Not now**. Only a press of **Build it** lets the helper build.
+    WorkflowPlan(crate::workflow_builder::PlanCard),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).
@@ -358,7 +361,7 @@ pub fn llm_setup_widget_for_stage(
                 version: 2,
                 components: vec![UiComponent::Card {
                     title: "Step 2 of 2 · Pick the AI you want to talk to".to_owned(),
-                    description: "Choose one of our suggestions. You'll come straight back here to chat, and your message will be ready to send again.".to_owned(),
+                    description: "Choose one of our suggestions. You'll come straight back here to chat, and a message that is waiting is sent by itself.".to_owned(),
                     children: vec![
                         UiComponent::Alert {
                             title: "Almost there".to_owned(),

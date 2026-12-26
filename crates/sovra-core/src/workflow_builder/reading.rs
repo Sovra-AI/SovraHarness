@@ -16,7 +16,8 @@ use crate::connected_text::clip_text;
 use crate::text_search::Needle;
 use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
-    Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId, that_fit,
+    Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId, in_quotes,
+    that_fit,
 };
 
 /// Which part of a workflow is asked for.
@@ -261,15 +262,19 @@ pub fn reading(view: &WorkflowView, ask: &ReadAsk<'_>) -> Json {
     if let Some(wanted) = ask.step {
         match definition.find(wanted) {
             None => more.push(format!(
-                "There is no step called \"{}\" in this workflow.",
-                clipped(wanted.as_str())
+                "There is no step called {} in this workflow.",
+                in_quotes(&clipped(wanted.as_str()))
             )),
             Some(step) => match serde_json::to_value(step) {
                 Ok(saved) if saved.to_string().len() <= MAX_SAVED_FORM_BYTES => {
                     quoted["step_saved_form"] = saved;
                 }
                 Ok(_) | Err(_) => {
-                    let ids: Vec<&str> = inside(step).into_iter().take(MAX_READ_DEPTH).collect();
+                    let ids: Vec<String> = inside(step)
+                        .into_iter()
+                        .take(MAX_READ_DEPTH)
+                        .map(in_quotes)
+                        .collect();
                     more.push(format!(
                         "That step is too large to give whole. Ask for the steps under it one \
                          at a time: {}.",

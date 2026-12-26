@@ -8,8 +8,8 @@
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
-//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, and says
-//!   what this version does not do yet.
+//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, says how
+//!   one is built, and what can be done with it then.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,

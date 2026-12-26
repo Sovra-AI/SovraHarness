@@ -2406,6 +2406,7 @@ async fn pre_hello_connections_expire_after_ten_seconds_while_established_stay_o
                     relay: None,
                     addrs: Vec::new(),
                 },
+                features: Vec::new(),
             })
             .unwrap();
     };

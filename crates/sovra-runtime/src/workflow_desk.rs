@@ -404,13 +404,6 @@ impl WorkflowDesk {
     /// The desk for a person who is not at a screen of this window: on a
     /// paired phone. Whoever holds it acts as that person, so nothing that
     /// acts for Sovra's helper is ever given one.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the phone's messages are its caller, and arrive later"
-        )
-    )]
     pub(crate) fn person(&self) -> PersonDesk {
         PersonDesk {
             reader: self.reader(),
@@ -605,24 +598,10 @@ impl DeskReader {
 /// neither holds one nor gives one away, and only [`WorkflowDesk::person`]
 /// makes one.
 #[derive(Clone)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the phone's messages are its caller, and arrive later"
-    )
-)]
 pub(crate) struct PersonDesk {
     reader: DeskReader,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the phone's messages are its caller, and arrive later"
-    )
-)]
 impl PersonDesk {
     /// Does what the person asked and says how it went: the event that
     /// answers the command, whole. The screens are told of what it changed,
@@ -2643,7 +2622,7 @@ mod tests {
         assert_eq!(refusal.by, Proposer::Helper);
         assert_eq!(
             refusal.reasons,
-            ["There is no step called \"nobody\" in this workflow."]
+            ["This workflow has no such step. It may have been removed."]
         );
         // And a draft it may not make is refused to it too: a name that
         // looks like a key is never saved.

@@ -1,13 +1,13 @@
 //! A copy and a move, stopped as a crash would stop them between each two of
 //! their steps. Afterwards the folders are as they were or as they were meant
-//! to be, never with half a file under the name the step was asked for, and
-//! the same call made again after a restart finishes the work.
+//! to be, never with half a file under the name the step was asked for. Asking
+//! how the call ended clears away the part Sovra had written, and the same call
+//! made again after a restart finishes the work.
 
 use sovra_core::workflow_files::WorkflowFiles as _;
 
 use super::*;
 use crate::workflow_files::faults::Point;
-use crate::workflow_files::working_name;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 const STOPPED: &str = "This step was stopped part-way.";
@@ -35,7 +35,8 @@ enum Left {
 /// What Sovra says when asked, after a restart, whether the call happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
-    NeverStarted,
+    /// It was still writing the file, and nothing of that is left.
+    CutOff,
     CannotTell,
     Happened,
 }
@@ -74,16 +75,31 @@ fn whole(path: &Path, content: &[u8]) -> bool {
     }
 }
 
-fn assert_asked(files: &LocalWorkflowFiles, call: &ActionCall, expected: Asked, result: &Value) {
+fn assert_asked(
+    files: &LocalWorkflowFiles,
+    call: &ActionCall,
+    into: &str,
+    expected: Asked,
+    result: &Value,
+) {
     let asked = files.already_happened(call);
     match expected {
-        Asked::NeverStarted => assert_eq!(did_not_happen(asked), NEVER_STARTED),
+        Asked::CutOff => {
+            assert_eq!(
+                did_not_happen(asked),
+                format!(
+                    "Sovra was stopped while it was writing \"large.bin\" into \"{into}\". \
+                     Nothing of it is left there."
+                )
+            );
+            // Nothing is, so asked again there is nothing to tell.
+            assert_eq!(did_not_happen(files.already_happened(call)), NEVER_STARTED);
+        }
         Asked::CannotTell => {
             let reason = cannot_tell(asked);
             assert!(
-                reason.starts_with(
-                    "Sovra started this step earlier and cannot tell whether it finished. "
-                ),
+                reason
+                    .starts_with("Sovra started this step earlier and did not hear how it ended. "),
                 "{reason}"
             );
         }
@@ -100,7 +116,6 @@ fn copy_crashes(disk: Disk, cases: &[(Point, Left, Asked)]) {
         let copy = copy_call(&desk, 1, "large.bin", "Inbox", "Archive", "copy.bin");
         let result = copied("copy.bin", &content);
         let made = desk.path("Archive").join("copy.bin");
-        let working = working_name(&copy.key);
 
         set(&desk.files, disk);
         desk.files.faults.crash_at(point);
@@ -114,19 +129,25 @@ fn copy_crashes(disk: Disk, cases: &[(Point, Left, Asked)]) {
         assert_eq!(there, left == Left::New, "{point:?}");
         // Nothing but the copy and Sovra's own working file is in the folder.
         for name in desk.names("Archive") {
-            assert!(name == "copy.bin" || name == working, "{point:?}: {name}");
+            assert!(
+                name == "copy.bin" || is_working_name(&name),
+                "{point:?}: {name}"
+            );
         }
 
         // Sovra is opened again.
         let restarted = desk.restarted();
         set(&restarted, disk);
-        assert_asked(&restarted, &copy, asked, &result);
+        assert_asked(&restarted, &copy, "Archive", asked, &result);
+        let mut left = desk.names("Archive");
+        left.retain(|name| is_working_name(name));
+        assert_eq!(left, [] as [&str; 0], "{point:?}");
         // The same call again finishes the work and leaves nothing behind.
         assert_eq!(happened(run(&restarted, &copy)), result, "{point:?}");
         assert_eq!(desk.names("Archive"), ["copy.bin"], "{point:?}");
         assert!(whole(&made, &content));
         assert_eq!(desk.read("Inbox", "large.bin"), content);
-        assert_asked(&restarted, &copy, Asked::Happened, &result);
+        assert_asked(&restarted, &copy, "Archive", Asked::Happened, &result);
     }
 }
 
@@ -135,10 +156,11 @@ fn a_crash_at_any_step_of_a_copy_leaves_no_copy_or_the_whole_copy() {
     copy_crashes(
         Disk::AsItIs,
         &[
-            (Point::TempCreated, Left::Old, Asked::NeverStarted),
-            (Point::TempPartWritten, Left::Old, Asked::NeverStarted),
-            (Point::BeforePermissions, Left::Old, Asked::NeverStarted),
-            (Point::TempSynced, Left::Old, Asked::NeverStarted),
+            (Point::RecordWriting, Left::Old, Asked::CutOff),
+            (Point::TempCreated, Left::Old, Asked::CutOff),
+            (Point::TempPartWritten, Left::Old, Asked::CutOff),
+            (Point::BeforePermissions, Left::Old, Asked::CutOff),
+            (Point::TempSynced, Left::Old, Asked::CutOff),
             (Point::RecordStarted, Left::Old, Asked::CannotTell),
             (Point::BeforePublish, Left::Old, Asked::CannotTell),
             (Point::Published, Left::New, Asked::Happened),
@@ -152,7 +174,7 @@ fn a_crash_at_any_step_of_a_copy_on_a_disk_that_cannot_rename_without_replacing(
     copy_crashes(
         Disk::LinkOnly,
         &[
-            (Point::TempPartWritten, Left::Old, Asked::NeverStarted),
+            (Point::TempPartWritten, Left::Old, Asked::CutOff),
             (Point::BeforePublish, Left::Old, Asked::CannotTell),
             // The copy has its name, and Sovra's working name is still
             // beside it.
@@ -179,7 +201,6 @@ fn move_crashes(disk: Disk, replace: bool, cases: &[(Point, Left, Asked)]) {
         let result = copied("large.bin", &content);
         let source = desk.path("Inbox").join("large.bin");
         let arrived = desk.path("Paid").join("large.bin");
-        let working = working_name(&moving.key);
 
         set(&desk.files, disk);
         desk.files.faults.crash_at(point);
@@ -205,18 +226,24 @@ fn move_crashes(disk: Disk, replace: bool, cases: &[(Point, Left, Asked)]) {
         };
         assert_eq!(found, left, "{point:?}");
         for name in desk.names("Paid") {
-            assert!(name == "large.bin" || name == working, "{point:?}: {name}");
+            assert!(
+                name == "large.bin" || is_working_name(&name),
+                "{point:?}: {name}"
+            );
         }
         assert!(desk.names("Inbox").len() <= 1, "{point:?}");
 
         let restarted = desk.restarted();
         set(&restarted, disk);
-        assert_asked(&restarted, &moving, asked, &result);
+        assert_asked(&restarted, &moving, "Paid", asked, &result);
+        let mut left = desk.names("Paid");
+        left.retain(|name| is_working_name(name));
+        assert_eq!(left, [] as [&str; 0], "{point:?}");
         assert_eq!(happened(run(&restarted, &moving)), result, "{point:?}");
         assert_eq!(desk.names("Inbox"), [] as [&str; 0], "{point:?}");
         assert_eq!(desk.names("Paid"), ["large.bin"], "{point:?}");
         assert!(whole(&arrived, &content));
-        assert_asked(&restarted, &moving, Asked::Happened, &result);
+        assert_asked(&restarted, &moving, "Paid", Asked::Happened, &result);
     }
 }
 
@@ -273,10 +300,11 @@ fn a_crash_at_any_step_of_a_move_between_two_disks() {
             &[
                 (Point::RecordStarted, Left::Old, Asked::CannotTell),
                 (Point::BeforePlace, Left::Old, Asked::CannotTell),
-                (Point::TempCreated, Left::Old, Asked::CannotTell),
-                (Point::TempPartWritten, Left::Old, Asked::CannotTell),
-                (Point::BeforePermissions, Left::Old, Asked::CannotTell),
-                (Point::TempSynced, Left::Old, Asked::CannotTell),
+                (Point::RecordWriting, Left::Old, Asked::CutOff),
+                (Point::TempCreated, Left::Old, Asked::CutOff),
+                (Point::TempPartWritten, Left::Old, Asked::CutOff),
+                (Point::BeforePermissions, Left::Old, Asked::CutOff),
+                (Point::TempSynced, Left::Old, Asked::CutOff),
                 (Point::BeforePublish, Left::Old, Asked::CannotTell),
                 // The file is in its new folder and has not yet been taken
                 // out of the old one. No disk can do both at once.
@@ -308,7 +336,7 @@ fn a_move_between_two_disks_that_cannot_take_the_file_out_again_says_what_is_kno
     assert_eq!(desk.names("Paid"), ["a.pdf"]);
     assert_eq!(
         cannot_tell(desk.files.already_happened(&moving)),
-        "Sovra started this step earlier and cannot tell whether it finished. \"a.pdf\" is in \
+        "Sovra started this step earlier and did not hear how it ended. \"a.pdf\" is in \
          both \"Inbox\" and \"Paid\"."
     );
     // The same call again, once the disk lets it, finishes the move.

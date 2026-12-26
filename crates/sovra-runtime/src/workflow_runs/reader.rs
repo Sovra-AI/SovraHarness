@@ -12,6 +12,8 @@
 //! form for running, stopping or answering, and nothing of the helper's may
 //! hold a [`RunsReader`].
 
+use std::collections::BTreeMap;
+
 use async_channel::Sender;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_RUNS_SHOWN, MadeFrom, NotRunRow, QuestionRow, RunRow, RunWatch, RunsStanding,
@@ -111,6 +113,8 @@ pub(crate) struct OpenQuestions {
 pub(crate) struct RunsOverview {
     pub(crate) standing: RunsStanding,
     pub(crate) latest: Vec<LatestRun>,
+    /// When each workflow that is on and has a set time starts next.
+    pub(crate) next_starts: BTreeMap<WorkflowId, String>,
 }
 
 /// Why nothing was read. Each has the sentence a person reads.
@@ -151,10 +155,6 @@ pub(crate) struct RunsReader {
     messages: Sender<Message>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "a paired phone's messages are what this is for")
-)]
 impl RunsReader {
     pub(super) const fn new(messages: Sender<Message>) -> Self {
         Self { messages }

@@ -884,7 +884,8 @@ async fn serve(
         },
         &handle,
     );
-    let workflow_builders = workflow_builder::ChatBuilders::new(workflow_desk.reader());
+    let workflow_builders =
+        workflow_builder::ChatBuilders::new(workflow_desk.reader(), events.clone(), &handle);
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
@@ -1148,6 +1149,17 @@ async fn serve(
             }
         })
     };
+    // What a phone does with workflows works while the window is closed, and
+    // building one by chat does not: the window tells the runtime which it is.
+    let window_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let phone_workflows = remote_control::workflows::PhoneWorkflows::new(
+        workflow_desk.reader(),
+        workflow_desk.person(),
+        workflow_runs.reader(),
+        workflow_builders.clone(),
+        Arc::clone(&window_open),
+        handle.clone(),
+    );
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -1169,6 +1181,7 @@ async fn serve(
             approvals: terminal.phone_bridge(),
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
+            workflows: Some(phone_workflows.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1247,6 +1260,16 @@ async fn serve(
                 .web_search_enabled
                 .load(std::sync::atomic::Ordering::Relaxed)
         });
+        // Planning and building a workflow need the helper's workflow tools,
+        // which answering from attached files does not have.
+        let for_workflows = |session_id: &str, prompt: &str| {
+            workflow_builders.takes(
+                session_id,
+                &skill_catalog,
+                schedules.is_unattended(session_id),
+                prompt,
+            )
+        };
         let command = match command {
             Command::RunPrompt {
                 session_id,
@@ -1254,6 +1277,7 @@ async fn serve(
                 context,
             } if inherit_files
                 && session_files.contains_key(&session_id)
+                && !for_workflows(&session_id, &prompt)
                 && !(web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
             {
                 let attachment_ids = session_files.get(&session_id).cloned().unwrap_or_default();
@@ -1269,7 +1293,9 @@ async fn serve(
                 session_id,
                 prompt,
                 attachment_ids,
-            } if web_search_enabled && skills::web_without_files(&skill_catalog, &prompt) => {
+            } if for_workflows(&session_id, &prompt)
+                || (web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
+            {
                 session_files.insert(session_id.clone(), attachment_ids);
                 Command::RunPrompt {
                     session_id,
@@ -1311,6 +1337,10 @@ async fn serve(
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::WorkflowDesk(command) => workflow_desk.send(command),
+            Command::WorkflowPlan(command) => {
+                // The screens are told where the plan stands, whoever asked.
+                let _ = workflow_builders.answer(command).await;
+            }
             Command::Workflow(command) => workflow_runs.send(command),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
@@ -1500,6 +1530,12 @@ async fn serve(
                 if command == PresenceCommand::Window(WindowState::Closed) {
                     projects.window_closed();
                 }
+                if let PresenceCommand::Window(state) = &command {
+                    window_open.store(
+                        *state == WindowState::Open,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                }
                 if let Some(presence) = &presence {
                     presence.send(command);
                 }
@@ -1661,6 +1697,7 @@ async fn serve(
                 session_files.remove(&session_id);
                 // The chat's Raspberry Pi choice goes with it.
                 mcp.forget_session(&session_id);
+                workflow_builders.forget(&session_id);
                 chat_history.delete(session_id);
             }
             Command::UpdateRouting {
@@ -1863,17 +1900,22 @@ async fn serve(
                 } else {
                     None
                 };
+                // The workflow tools need what is true of this chat's plan and
+                // workflow as the turn begins, so the prompt's task adds them.
+                let workflows = if private_access {
+                    workflow_builders.for_turn(
+                        &session_id,
+                        &skill_catalog,
+                        schedules.is_unattended(&session_id),
+                        &prompt,
+                    )
+                } else {
+                    None
+                };
                 // Gives whichever AI answers the owner's own tools. Applied in
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
                     let saver = artifact_library.saver(&session_id, memory_control.projects());
-                    // This message is the person's: the turn it starts is what
-                    // "they have answered since the plan" is counted by.
-                    let workflow_tools = workflow_builders.for_turn(
-                        &session_id,
-                        &skill_catalog,
-                        schedules.is_unattended(&session_id),
-                    );
                     let screen_maker = screens.maker();
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
@@ -1897,10 +1939,6 @@ async fn serve(
                         };
                         let base = base.with_chrome(chrome_bridge).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
-                        let base = match workflow_tools {
-                            Some(builder) => base.with_workflow_builder(&builder).unwrap_or(base),
-                            None => base,
-                        };
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })
                 } else {
@@ -1914,6 +1952,7 @@ async fn serve(
                         harness: selected,
                         router,
                         equip,
+                        workflows,
                         session_id: session_id.clone(),
                         prompt,
                         events,
@@ -2031,8 +2070,12 @@ async fn serve(
     code.stop().await;
     training.stop().await;
     screens.stop();
-    // The runs first: a run asks the desk for its version of the workflow.
+    // What a phone asked for first: it asks the runs, the desk and the plans.
+    phone_workflows.stop().await;
+    // Then the runs: a run asks the desk for its version of the workflow.
     workflow_runs.stop().await;
+    // A draft that is being made still asks the desk.
+    workflow_builders.stop().await;
     // Before the library: a change being saved goes through it.
     workflow_desk.stop().await;
     artifact_library.stop().await;
@@ -2168,6 +2211,8 @@ struct PromptJob {
     /// Chooses the AI by the message's difficulty, in the prompt's own task.
     router: Option<models::Router>,
     equip: Equip,
+    /// The workflow tools of this turn, when this chat's helper has them.
+    workflows: Option<workflow_builder::WorkflowTurn>,
     session_id: String,
     prompt: String,
     events: Sender<Event>,
@@ -2197,6 +2242,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         harness,
         router,
         equip,
+        workflows,
         session_id,
         prompt,
         events,
@@ -2225,10 +2271,15 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let runtime = handle.clone();
     let task = handle.spawn(async move {
         let _interactive = interactive;
-        // The message as it was typed decides its difficulty. A tier that has
-        // no AI ready leaves the message with the chat model.
+        // The message as it was typed decides its difficulty, or the plan when
+        // the message only says to build it. A tier that has no AI ready
+        // leaves the message with the chat model.
+        let judged = workflows
+            .as_ref()
+            .and_then(workflow_builder::WorkflowTurn::judged_by)
+            .unwrap_or_else(|| prompt.clone());
         let (harness, timeout) = match router {
-            Some(router) => match router.route(&prompt).await {
+            Some(router) => match router.route(&judged).await {
                 Some(models::ModelExecution::Selected { harness, timeout }) => {
                     (Some(*harness), Some(timeout))
                 }
@@ -2246,7 +2297,34 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 return;
             }
         };
-        let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
+        let builds = workflows.as_ref().is_some_and(workflow_builder::WorkflowTurn::builds);
+        let about_a_workflow = workflows
+            .as_ref()
+            .is_some_and(workflow_builder::WorkflowTurn::about_a_workflow);
+        // What the person wrote after the shortcut is the message.
+        let described = workflows
+            .as_ref()
+            .and_then(|turn| turn.words().map(str::to_owned));
+        let harness = match (harness, &workflows) {
+            (Some(base), Some(turn)) => {
+                if builds && !base.can_build_workflows() {
+                    let _ = events
+                        .send(Event::AgentError {
+                            session_id,
+                            message: "The AI you chose cannot build a workflow, because it \
+                                      cannot use Sovra’s tools. Choose another AI in Models, \
+                                      then send your message again."
+                                .into(),
+                        })
+                        .await;
+                    return;
+                }
+                let facts = turn.facts().await;
+                Some(base.with_workflow_builder(&turn.port(), &facts).unwrap_or(base))
+            }
+            (harness, _) => harness,
+        };
+        let (skill, prompt) = match if let Some(words) = described { Ok((None, words)) } else if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
             Ok(resolved) => resolved,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
@@ -2285,8 +2363,8 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             Some(skill) => (Some(skill.name.as_str()), skill.tools.as_slice()),
             None => (None, [].as_slice()),
         };
-        let documents_only=project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
-        let coding = !documents_only && sovra_core::starts_coding_run(
+        let documents_only=!builds && project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
+        let coding = !documents_only && !about_a_workflow && sovra_core::starts_coding_run(
             skill_name,
             skill_tools,
             coding_enabled,

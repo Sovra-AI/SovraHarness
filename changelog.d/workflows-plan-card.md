@@ -1,0 +1,23 @@
+- **Describe a task, press Build it, and Sovra makes the workflow.** Say what you
+  want done and Sovra's helper answers with a short plan on a card. Change or
+  take out anything it assumed, then press **Build it**: the helper builds that
+  plan, and you type nothing more. **Change the plan** starts a message for you to
+  finish, and **Not now** closes the plan. See
+  [Workflows](docs/workflows.md#describe-a-task).
+- **Only the button starts the building.** The helper can no longer make a
+  workflow because you wrote something after its plan. Typed words, a pasted email
+  and the AI itself cannot approve a plan, and one press makes one workflow. A
+  plan from before Sovra was closed says so and has to be asked for again.
+- **Every way to describe a task now builds one.** `/workflows`, `/workflow` and
+  `/automate` with words after them, the example on the **Automate a task** card,
+  and **Describe a task in chat** all send your words to the helper. Before, they
+  only showed your words back. With no AI chosen yet, your words stay in the
+  message box.
+- **The draft opens beside the chat and fills in as you watch.** You stay in the
+  same chat and on the same page. In a small window the card has **Open the
+  workflow** instead.
+- **The helper knows which workflow you mean.** In a workflow's own chat, and in
+  the chat where it was built, "make it 300 instead of 500" changes that one.
+- **Enter pressed twice on a plan's button sends no half-written message.** With
+  words waiting in the message box, press Tab to go on writing after **Build
+  it**, **Change the plan**, **Not now** or **Carry on**.

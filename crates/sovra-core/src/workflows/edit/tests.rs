@@ -596,12 +596,12 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     let refusal = refused(&invoices(), &[remove("nobody")]);
     assert_eq!(
         saved(&refusal),
-        r#"{"kind":"no_such_step","reason":"There is no step called \"nobody\" in this workflow.","steps":[],"edit":0}"#
+        r#"{"kind":"no_such_step","reason":"This workflow has no such step. It may have been removed.","steps":["nobody"],"edit":0}"#
     );
     let refusal: Refusal = refused(&invoices(), &[add(top(3), act("send", "message.send"))]);
     assert_eq!(
         saved(&refusal),
-        r#"{"kind":"needs_ask_first","reason":"The new step \"send\" cannot be undone once it is done, so it needs a yes-or-no question directly before it, and one that stops the workflow when nobody answers. This change would leave it without one.","fix":"Put a yes-or-no question directly before the new step \"send\".","steps":["send"]}"#
+        r#"{"kind":"needs_ask_first","reason":"The new step cannot be undone once it is done, so it needs a yes-or-no question directly before it, and one that stops the workflow when nobody answers. This change would leave it without one.","fix":"Put a yes-or-no question directly before the new step.","steps":["send"]}"#
     );
     assert_eq!(
         saved(&[
@@ -1128,12 +1128,12 @@ fn an_edit_that_names_something_that_is_not_there_is_refused() {
         said(&refusal),
         (
             RefusalKind::NoSuchStep,
-            "There is no step called \"ghost\" in this workflow.",
+            "This workflow has no such step. It may have been removed.",
             None
         )
     );
     assert_eq!(refusal.edit, Some(0));
-    assert_eq!(refusal.steps, []);
+    assert_eq!(refusal.steps, [id("ghost")]);
     for edit in [
         move_to("ghost", top(0)),
         replace(wait("ghost")),
@@ -1168,8 +1168,8 @@ fn an_edit_that_names_something_that_is_not_there_is_refused() {
         )),
         (
             RefusalKind::NoSuchPlace,
-            "There is no \"If\" step called \"ghost\" in this workflow, so nothing can be put \
-             under it.",
+            "The \"If\" step this would go under is not in this workflow. It may have been \
+             removed.",
             None
         )
     );
@@ -1269,8 +1269,7 @@ fn a_step_cannot_be_moved_into_itself_or_given_what_it_cannot_take() {
         )),
         (
             RefusalKind::NameMustStay,
-            "A step keeps its name when what it does is changed. Step 2.2 is called \"tell\", \
-             and the new one is called \"other\".",
+            "A step keeps its name when what it does is changed. Step 2.2 would get another one.",
             Some("Call the new one \"tell\".")
         )
     );
@@ -1281,8 +1280,7 @@ fn a_name_that_is_taken_or_cannot_be_used_is_refused() {
     let definition = invoices();
     let taken = (
         RefusalKind::NameTaken,
-        "There is already a step called \"read\" in this workflow. Every step needs its own \
-         name.",
+        "This workflow already has a step with that name. Every step needs its own name.",
         Some("Call the new step something else, such as \"read-2\"."),
     );
     assert_eq!(
@@ -1338,8 +1336,8 @@ fn a_name_that_is_taken_or_cannot_be_used_is_refused() {
         said(&refused(&definition, &[add(top(0), wait("Send Email"))])),
         (
             RefusalKind::BadName,
-            "\"Send Email\" cannot be used as a step's name. A step's name can only use small \
-             letters, digits, \"-\" and \"_\", and at most 40 of them.",
+            "Sovra cannot use the name of the new step. A step's name can only use small letters, \
+             digits, \"-\" and \"_\", and at most 40 of them.",
             Some("Use a name such as \"send-email\".")
         )
     );
@@ -1385,7 +1383,7 @@ fn too_many_steps_and_too_deep_are_refused() {
         said(&refused(&deep, &[add(under("if6", 0), wait("new"))])),
         (
             RefusalKind::TooDeep,
-            "The new step \"new\" would sit inside too many \"If\" steps. The most Sovra allows \
+            "The new step would sit inside too many \"If\" steps. The most Sovra allows \
              inside one another is 5.",
             Some("Put it in a place that is less deep.")
         )
@@ -1412,10 +1410,10 @@ fn a_step_that_cannot_be_undone_keeps_a_yes_or_no_question_directly_before_it() 
     // A new step.
     let refusal = refused(&invoices(), &[add(top(3), act("send", "message.send"))]);
     assert_eq!(refusal.kind, RefusalKind::NeedsAskFirst);
-    assert_eq!(refusal.reason, reason("The new step \"send\""));
+    assert_eq!(refusal.reason, reason("The new step"));
     assert_eq!(
         refusal.fix.as_deref(),
-        Some("Put a yes-or-no question directly before the new step \"send\".")
+        Some("Put a yes-or-no question directly before the new step.")
     );
     assert_eq!(refusal.steps, [id("send")]);
     assert_eq!(refusal.edit, None);
@@ -1479,9 +1477,9 @@ fn nothing_that_can_end_the_run_may_follow_a_step_that_cannot_be_undone() {
         (
             RefusalKind::AfterFinal,
             "Once step 2 is done it cannot be undone, so nothing after it may be able to end \
-             the workflow early. With this change, the new step \"again\" could.",
+             the workflow early. With this change, the new step could.",
             Some(
-                "Put the new step \"again\" before step 2, or move step 2 and its question to \
+                "Put the new step before step 2, or move step 2 and its question to \
                  the end."
             )
         )

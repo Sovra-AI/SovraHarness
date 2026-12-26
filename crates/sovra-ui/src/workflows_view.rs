@@ -1,10 +1,15 @@
 //! The Workflows page: where a person's workflows live.
 //!
 //! The page says what a workflow is, lists the person's workflows, starts an
-//! empty one, and keeps the way into chat to describe a task. The list is read
-//! from [`sovra_core::workflow_desk::DeskState`], which the shell folds from
+//! empty one, and opens the chat to describe a task. The list is read from
+//! [`sovra_core::workflow_desk::DeskState`], which the shell folds from
 //! events; the page keeps only what a person is in the middle of here: a name
 //! being typed, and which request it is waiting on.
+//!
+//! Describing a task is a message to Sovra's helper, wherever it starts
+//! ([`Shell::describe_workflow`]). The helper answers with a plan on a card
+//! (`workflow_plan_card.rs`), and the draft it makes once the person presses
+//! **Build it** is shown beside that chat as it fills in.
 //!
 //! Opening a workflow is the pane beside the chat (`workflow_panel/pane.rs`).
 
@@ -17,9 +22,12 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
+use sovra_core::models::SetupStage;
+use sovra_core::skills::{SkillAction, SkillKind};
+use sovra_core::workflow_builder::{PlanEvent, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
-use sovra_core::workflows::RunId;
+use sovra_core::workflows::{RunId, WorkflowId};
 use sovra_core::{Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
@@ -38,21 +46,22 @@ const SKILL: &str = "workflows";
 const WHAT: &str = "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.";
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
-// Temporary (plan wave 2): remove this line, and `status` which shows it, once
-// Describe a task in chat builds a workflow.
-const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
+const HOW: &str = "Describe a task and Sovra's helper shows you a short plan. Press Build it on the plan and it makes a draft for you, or build one here by hand: its steps, what each one says and when it starts. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
-// Temporary (plan wave 2): the second sentence goes once a description builds one.
-const EMPTY: &str =
-    "You have no workflows yet. Press Start an empty workflow to build one step by step.";
+const EMPTY: &str = "You have no workflows yet. Describe a task in chat, or press Start an empty workflow to build one step by step.";
+/// Said beside the message box when there is no AI to answer yet.
+const NO_AI: &str =
+    "Choose an AI first. Your words are kept in the message box, ready to send after that.";
+/// The same, said to a phone.
+const NO_AI_PHONE: &str = "Nothing was sent, because Sovra has no AI to answer it yet. Choose one in Sovra on your computer. Your words are kept in the message box there, ready to send.";
+/// Said when a chat with files could not be used.
+const NEW_CHAT: &str =
+    "Started a new chat for this, because a workflow is planned in a chat without files.";
 
 /// What the Workflows page keeps between frames.
 pub(crate) struct WorkflowsPage {
-    /// The words that came with `/workflows`, shown back so none are lost. They
-    /// are kept until the person signs out or Sovra closes.
-    asked: Option<String>,
     /// The box for a new workflow's name, shown in place when it is asked for.
     name_input: Entity<InputState>,
     naming: bool,
@@ -90,7 +99,6 @@ impl WorkflowsPage {
             }
         });
         Self {
-            asked: None,
             name_input,
             naming: false,
             creating: None,
@@ -108,14 +116,8 @@ impl WorkflowsPage {
         }
     }
 
-    /// What the person asked for last.
-    pub(crate) fn asked(&self) -> Option<&str> {
-        self.asked.as_deref()
-    }
-
     /// Signing out: what one person asked for is not shown to the next.
     pub(crate) fn forget(&mut self) {
-        self.asked = None;
         self.naming = false;
         self.creating = None;
         self.create_problem = None;
@@ -204,14 +206,117 @@ fn send(command: DeskCommand, cx: &gpui_kit::App) -> bool {
 }
 
 impl Shell {
-    /// Opens Workflows. Words that came with the shortcut are kept on the page;
-    /// opening it with none leaves what was asked before.
-    pub(crate) fn open_workflows(&mut self, asked: &str, cx: &mut Context<Self>) {
-        let asked = asked.trim();
-        if !asked.is_empty() {
-            self.workflows.asked = Some(asked.to_owned());
+    /// The one way a described task reaches Sovra's helper: `/workflows` and
+    /// its other names with words after them, the example on Skills, and
+    /// **Describe a task in chat** all end here. The words go to chat as the
+    /// person's own message, and the helper answers with a plan on a card.
+    ///
+    /// With no AI ready nothing is sent: the words stay in the message box, and
+    /// the chat offers the way to choose one.
+    pub(crate) fn describe_workflow(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = format!("/{SKILL} {}", words.trim());
+        if crate::chat_view::needs_setup(&self.state) {
+            self.select_tab(NavTab::Chat, cx);
+            // From chat the box still holds them, as they were typed. From
+            // another page they go in, in front of what was being written.
+            let typed = self.composer_input.read(cx).value().to_string();
+            let holds_them = self.skills.resolve(&typed).is_ok_and(|found| {
+                found.is_some_and(|found| {
+                    found.skill.kind == SkillKind::Action(SkillAction::Workflows)
+                        && found.arguments == words.trim()
+                })
+            });
+            if !holds_them {
+                let draft = if typed.trim().is_empty() {
+                    message
+                } else {
+                    format!("{message}\n{typed}")
+                };
+                self.offer_words(&draft, window, cx);
+            }
+            if matches!(self.state.setup_stage, SetupStage::NeedsModelKey { .. }) {
+                self.handle_llm_setup_action("selected-key", window, cx);
+                return;
+            }
+            self.state.offer_ai_setup();
+            self.chat.follow_latest();
+            let by_phone = crate::remote_control_view::is_remote_input(cx);
+            self.skill_menu.notice = Some(if by_phone { NO_AI_PHONE } else { NO_AI }.to_owned());
+            self.composer_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+            self.refresh(cx);
+            return;
         }
-        self.select_tab(NavTab::Workflows, cx);
+        self.clear_composer(window, cx);
+        // Questions about a chat's files are answered from the files, by an
+        // answer that has no workflow tools, so the plan gets a chat of its own.
+        let session = &self.state.session_id;
+        let with_files = self
+            .state
+            .messages
+            .iter()
+            .any(|message| !message.attachments.is_empty())
+            || self
+                .state
+                .file_drafts
+                .get(session)
+                .is_some_and(|draft| !draft.files.is_empty());
+        if with_files {
+            self.start_new_chat(window, cx);
+        }
+        // Sovra's own helper plans it, also in a chat with other helpers.
+        self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
+        self.select_tab(NavTab::Chat, cx);
+        self.send_prompt_text(&message, window, cx);
+        if with_files {
+            self.skill_menu.notice = Some(NEW_CHAT.to_owned());
+            cx.notify();
+        }
+    }
+
+    /// Takes in where a plan stands, after the state has folded it into the
+    /// plan's card.
+    pub(crate) fn workflow_plan_event(&mut self, event: &PlanEvent, cx: &mut Context<Self>) {
+        self.plan_heard(&event.plan, &event.standing);
+        if let PlanStanding::Built { workflow } = &event.standing {
+            self.show_draft(&event.session_id, workflow, cx);
+        }
+    }
+
+    /// Puts the draft the helper has just made beside the chat it was asked for
+    /// in, so the person watches it fill in.
+    ///
+    /// Nobody is moved by it. No page or chat is changed, and the keyboard
+    /// stays where it is. For a person who is in another chat it waits beside
+    /// the one it belongs to, unless they have a workflow open already. Where a
+    /// pane would cover the chat it does not open by itself, because the
+    /// helper may be asking something there: the plan's card opens it.
+    fn show_draft(&mut self, session: &str, workflow: &WorkflowId, cx: &mut Context<Self>) {
+        let here = self.state.session_id == session;
+        if !self.side.docked() || (!here && self.workflow_pane.read(cx).shows()) {
+            return;
+        }
+        // Opened by itself: it takes its turn behind a pane the person opened.
+        self.side.open(SidePane::Workflow);
+        let sent = send(
+            DeskCommand::Open {
+                id: workflow.clone(),
+            },
+            cx,
+        );
+        let zone = self.state.local_zone_or_utc();
+        let desk = &self.state.workflow_desk;
+        let (id, beside) = (workflow.clone(), session.to_owned());
+        self.workflow_pane
+            .update(cx, |pane, cx| pane.show(id, beside, sent, desk, &zone, cx));
+        cx.notify();
     }
 
     /// Asks for the list of workflows. The page shows what it has meanwhile.
@@ -441,12 +546,6 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .gap(t.space.large)
         .child(intro(cx))
         .child(note("workflows-example", EXAMPLE, Surface::Subtle, cx))
-        .children(
-            shell
-                .workflows
-                .asked()
-                .map(|asked| asked_for(asked, skill_on, cx)),
-        )
         .child(start(shell, skill_on, cx))
         .child(list(shell, cx));
     v_flex()
@@ -517,51 +616,17 @@ fn note(
         .sovra_surface(surface, cx)
 }
 
-/// What came with `/workflows`, in the person's own words, with the way back to
-/// chat to change it.
-fn asked_for(asked: &str, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let words = asked.to_owned();
-    let again = words.clone();
-    v_flex()
-        .id("workflows-asked")
-        .test_support()
-        .role(Role::Group)
-        .aria_label("You asked for")
-        .w_full()
-        .min_w_0()
-        .p(t.space.medium)
-        .gap(t.space.small)
-        .sovra_surface(Surface::Matte, cx)
-        .child(parts::heading("workflows-asked-title", "You asked for", cx))
-        .child(parts::words(
-            "workflows-asked-text",
-            words,
-            Role::Note,
-            TextRole::Reading,
-            Tone::Plain,
-            cx,
-        ))
-        .children(skill_on.then(|| {
-            h_flex().w_full().min_w_0().flex_wrap().child(
-                design::button("workflows-asked-change", "Change it in chat", cx)
-                    .accessibility_label("Change what you asked for in chat")
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.stage_skill(SKILL, &again, window, cx);
-                    }))
-                    .map(design::in_sight),
-            )
-        }))
-}
-
-/// The two ways to begin, and what this version can and cannot do with them.
+/// The two ways to begin, and what each of them does.
 fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let action = if skill_on {
-        // The same path as Try in chat on the Skills page: Chat opens with the
-        // shortcut in the message box and the keyboard there.
+        // Chat opens with the shortcut in the message box, in front of words
+        // that were already there, and the keyboard after it.
         design::primary_button("workflows-describe", "Describe a task in chat", cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.stage_skill(SKILL, "", window, cx)))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.select_tab(NavTab::Chat, cx);
+                shell.start_composer_command(&format!("/{SKILL} "), window, cx);
+            }))
             .map(design::in_sight)
     } else {
         // A button that started nothing would look like it worked.
@@ -604,7 +669,14 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
                 cx,
             )
         }))
-        .child(status(cx))
+        .child(parts::words(
+            "workflows-status",
+            HOW,
+            Role::Note,
+            TextRole::Body,
+            Tone::Quiet,
+            cx,
+        ))
 }
 
 /// The name of a new workflow, asked for in place: a box, Create and Cancel.
@@ -683,19 +755,6 @@ fn new_workflow(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 ),
         )
         .into_any_element()
-}
-
-// Temporary (plan wave 2): says what is not here yet. Remove this function, its
-// call in `start` and `NOT_YET` together.
-fn status(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    parts::words(
-        "workflows-status",
-        NOT_YET,
-        Role::Note,
-        TextRole::Body,
-        Tone::Quiet,
-        cx,
-    )
 }
 
 /// The person's workflows, or what stands in for them: looking, none yet, or
@@ -953,12 +1012,13 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
     let t = design::tokens(cx);
     let marks = words::row_marks(one);
     let going = runs.going;
-    let mut called = words::row_name(one);
+    let called = words::visible(&one.shown_as);
+    let mut read = words::row_name(one);
     if let Some(going) = going {
-        called = format!("{called} {going}.");
+        read = format!("{read} {going}.");
     }
     for (_, line) in &runs.lines {
-        called = format!("{called} {line}");
+        read = format!("{read} {line}");
     }
     let about = h_flex()
         .w_full()
@@ -990,7 +1050,12 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
         .text_left()
         .whitespace_normal()
         .sovra_text(TextRole::SectionTitle, cx)
-        .child(one.shown_as.clone());
+        .child(
+            // A name can hold a line break or characters that do not show.
+            // What goes through `parts` is made fit to read there; the rest is
+            // made so here.
+            called.to_string(),
+        );
     let lines: Vec<_> = runs
         .lines
         .iter()
@@ -1010,7 +1075,7 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
         let id = one.id.clone();
         return design::button(("workflows-row", at), "", cx)
             .ghost()
-            .accessibility_label(format!("{called} Open this workflow"))
+            .accessibility_label(format!("{read} Open this workflow"))
             .w_full()
             .h_auto()
             .p(t.space.medium)
@@ -1043,7 +1108,7 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
         .id(("workflows-row", at))
         .test_support()
         .role(Role::Group)
-        .aria_label(called)
+        .aria_label(read)
         .w_full()
         .min_w_0()
         .p(t.space.medium)
@@ -1068,7 +1133,7 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
                 .gap(t.space.small)
                 .children(one.on.then(|| {
                     design::button(("workflows-row-off", at), "Turn off", cx)
-                        .accessibility_label(format!("Turn off {}", one.shown_as))
+                        .accessibility_label(format!("Turn off {called}"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             let by = crate::workflow_panel::person_at(shell.workspace(), cx);
                             let id = off.clone();
@@ -1087,9 +1152,9 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
                         cx,
                     )
                     .accessibility_label(if armed {
-                        format!("Click again to delete {}", one.shown_as)
+                        format!("Click again to delete {called}")
                     } else {
-                        format!("Delete {}", one.shown_as)
+                        format!("Delete {called}")
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.delete_unreadable_workflow(&gone, cx);
@@ -1107,52 +1172,4 @@ fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -
             )
         }))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::Shell;
-    use gpui_kit::component::Root;
-    use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, px, size};
-    use sovra_core::NavTab;
-    use sovra_runtime::Client;
-
-    #[gpui_kit::test]
-    fn what_was_asked_is_kept_across_pages_and_forgotten_on_sign_out(cx: &mut TestAppContext) {
-        let (client, _commands, _events) = Client::loopback();
-        cx.update(|cx| crate::init(client, cx));
-        let mut view = None;
-        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
-            let shell = cx.new(|cx| Shell::new(0, window, cx));
-            view = Some(shell.clone());
-            Root::new(shell, window, cx)
-        });
-        let shell = view.unwrap();
-        cx.update_window(window.into(), |_, window, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.open_workflows("  file my invoices \n", cx);
-            });
-            window.render_frame(cx);
-            assert_eq!(shell.read(cx).state.active_tab, NavTab::Workflows);
-            assert_eq!(shell.read(cx).workflows.asked(), Some("file my invoices"));
-            assert!(window.find("workflows-asked").visible());
-
-            // Another page and back, and opening it again with no words: still there.
-            shell.update(cx, |shell, cx| {
-                shell.select_tab(NavTab::Chat, cx);
-                shell.open_workflows("   ", cx);
-            });
-            window.render_frame(cx);
-            assert_eq!(shell.read(cx).workflows.asked(), Some("file my invoices"));
-
-            // New words take the place of the old ones.
-            shell.update(cx, |shell, cx| shell.open_workflows("water the plants", cx));
-            assert_eq!(shell.read(cx).workflows.asked(), Some("water the plants"));
-
-            shell.update(cx, Shell::logout);
-            assert_eq!(shell.read(cx).workflows.asked(), None);
-        })
-        .unwrap();
-    }
 }

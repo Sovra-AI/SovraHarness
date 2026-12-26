@@ -155,7 +155,10 @@ pub use timetable::{
     TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look, started_by_itself_words,
     time_on_the_clock,
 };
-pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
+pub(crate) use trial_report::try_end;
+pub use trial_report::{
+    EndedEarly, TrialNote, TrialNoteKind, TrialResult, TryEnd, WhyEarly, trial_notes, trial_result,
+};
 pub use view::{
     MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView,
     StepState, StepView, WouldInput, WouldKind, WouldView, run_view,
