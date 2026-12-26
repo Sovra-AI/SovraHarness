@@ -57,7 +57,7 @@
       "author": "AA",
       "from": "sovra",
       "id": "plan-approved",
-      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nPress Build it on this plan in Sovra on your computer. Nothing is built until you do.",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it. Sovra's helper is building it.",
       "timestamp": "10:01",
       "workflow_plans": {
         "plans": [
@@ -213,7 +213,7 @@
       "author": "AA",
       "from": "sovra",
       "id": "plan-before",
-      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nPress Build it on this plan in Sovra on your computer. Nothing is built until you do.",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nSovra no longer keeps this plan. Ask for it again.",
       "timestamp": "10:01",
       "workflow_plans": {
         "plans": [

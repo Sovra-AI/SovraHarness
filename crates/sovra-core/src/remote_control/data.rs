@@ -433,7 +433,7 @@ pub fn messages(
 
 /// The message, with the screen form and the plan for a workflow written out: a
 /// phone has neither to press.
-fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
+pub(super) fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
     let mut text = if message.role == MessageRole::Assistant {
         crate::hide_memory_citation_tokens(&message.text)
     } else {

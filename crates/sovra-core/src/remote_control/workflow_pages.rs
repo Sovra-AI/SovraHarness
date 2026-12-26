@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
+use super::data::text_for_phone;
 use super::workflows::is_name;
 use crate::agui::AgUiWidget;
 use crate::chat_history::ChatThread;
@@ -113,7 +114,7 @@ fn as_sentence(say: &str) -> String {
 ///
 /// Whether `serde_json` keeps them as they were written is decided by what
 /// else is built into the program, so the same answer can read in two ways.
-fn with_keys_in_order(value: &Value) -> Value {
+pub(super) fn with_keys_in_order(value: &Value) -> Value {
     match value {
         Value::Object(fields) => {
             let fields: BTreeMap<&String, &Value> = fields.iter().collect();
@@ -712,7 +713,8 @@ fn would(would: &WouldView) -> Value {
             .iter()
             .map(|input| json!({
                 "name": input.name,
-                "value": quoted_whole(&input.shown),
+                // Sovra's own words, with somebody else's in quotes in them.
+                "value": visible(&input.shown),
                 "comes_from": input.comes_from,
             }))
             .collect::<Vec<_>>(),
@@ -996,11 +998,23 @@ pub const fn stopped_words(what: &StopWhat) -> &'static str {
 // The plan for a new workflow
 // ---------------------------------------------------------------------------
 
-/// The plans on one message, for a phone that draws them as cards.
+/// Where the plan on `card` stands now.
 ///
 /// `known` is what this run of Sovra knows of a plan. A saved card that still
 /// waits, or was approved and not built, is from before Sovra was closed when
 /// nothing is known of it, and can no longer be answered.
+fn stands_now(card: &PlanCard, known: impl Fn(&PlanId) -> Option<PlanStanding>) -> PlanStanding {
+    known(&card.plan).unwrap_or_else(|| match &card.standing {
+        PlanStanding::Waiting | PlanStanding::Approved => PlanStanding::Forgotten,
+        settled @ (PlanStanding::Built { .. }
+        | PlanStanding::Declined
+        | PlanStanding::Replaced
+        | PlanStanding::Forgotten) => settled.clone(),
+    })
+}
+
+/// The plans on one message, for a phone that draws them as cards. `known` is
+/// what this run of Sovra knows of a plan ([`stands_now`]).
 pub fn plans<'a>(
     reply: &str,
     cards: impl Iterator<Item = &'a PlanCard>,
@@ -1010,13 +1024,7 @@ pub fn plans<'a>(
         |lines: &[String]| -> Vec<Value> { lines.iter().map(|line| quoted_whole(line)).collect() };
     let cards: Vec<Value> = cards
         .map(|card| {
-            let standing = known(&card.plan).unwrap_or_else(|| match &card.standing {
-                PlanStanding::Waiting | PlanStanding::Approved => PlanStanding::Forgotten,
-                settled @ (PlanStanding::Built { .. }
-                | PlanStanding::Declined
-                | PlanStanding::Replaced
-                | PlanStanding::Forgotten) => settled.clone(),
-            });
+            let standing = stands_now(card, &known);
             let (kind, words, workflow) = match &standing {
                 PlanStanding::Waiting => ("waiting", PlanFace::Waiting.said(), None),
                 PlanStanding::Approved => ("approved", PLAN_APPROVED, None),
@@ -1046,7 +1054,9 @@ pub fn plans<'a>(
 }
 
 /// Adds the plans in `thread` to a page of its messages, each to the message
-/// it is on. A message without one is left as it is, for every phone.
+/// it is on. The plans written out in its text, for a phone that draws no
+/// cards, then say where they stand now too. A message without one is left as
+/// it is, for every phone.
 pub fn add_plans(
     page: &mut Value,
     thread: &ChatThread,
@@ -1079,6 +1089,13 @@ pub fn add_plans(
         if !cards.is_empty() {
             let reply = crate::hide_memory_citation_tokens(&message.text);
             row["workflow_plans"] = plans(&reply, cards.iter().copied(), &known);
+            let mut now = message.clone();
+            for widget in &mut now.widgets {
+                if let AgUiWidget::WorkflowPlan(card) = widget {
+                    card.standing = stands_now(card, &known);
+                }
+            }
+            row["text"] = text_for_phone(&now).into();
         }
     }
 }

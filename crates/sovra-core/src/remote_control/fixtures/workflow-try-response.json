@@ -1,15 +1,13 @@
 {
   "gone": null,
   "run": {
-    "ended_at_ms": 1765350002000,
+    "ended_at_ms": 1765350005000,
     "in_progress": false,
     "name": {
-      "quoted": "File my invoices"
+      "quoted": "File the next invoice"
     },
-    "questions": [
-      "run-7c21:ask/ask/1"
-    ],
-    "run": "run-7c21",
+    "questions": [],
+    "run": "run-5",
     "same_as_now": true,
     "simulated": true,
     "started": "You started it, from \"Sam's phone\".",
@@ -18,13 +16,13 @@
       {
         "cut": false,
         "depth": 0,
-        "ended_at_ms": null,
+        "ended_at_ms": 1765350001000,
         "number": "1",
-        "started_at_ms": null,
+        "started_at_ms": 1765350000500,
         "state": "done",
         "step": "read",
-        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
-        "tries": 0,
+        "text": "Do: read the text of \"next.txt\" in \"Invoices\".",
+        "tries": 1,
         "under": null,
         "why": null,
         "words": "Done",
@@ -33,19 +31,55 @@
       {
         "cut": false,
         "depth": 0,
-        "ended_at_ms": null,
+        "ended_at_ms": 1765350001500,
         "number": "2",
-        "started_at_ms": null,
+        "started_at_ms": 1765350001500,
         "state": "would_do",
-        "step": "paid",
-        "text": "If [the text from step 1] contains \"paid\":",
+        "step": "folder",
+        "text": "Do: make a folder called \"Paid\" in \"sam\".",
         "tries": 0,
         "under": null,
         "why": null,
         "words": "Would do",
         "would": {
           "assuming": [],
-          "because": null,
+          "because": "It would change something, so Sovra only shows it.",
+          "covers": null,
+          "cut": false,
+          "given": [
+            {
+              "comes_from": null,
+              "name": "Folder to make it in",
+              "value": "\"/home/sam\""
+            },
+            {
+              "comes_from": null,
+              "name": "Name",
+              "value": "\"Paid\""
+            }
+          ],
+          "kind": "do",
+          "marks": [],
+          "put_back": "This cannot be put back.",
+          "text": "Would make a folder called \"Paid\" in \"sam\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": 1765350002000,
+        "number": "3",
+        "started_at_ms": 1765350002000,
+        "state": "would_do",
+        "step": "new",
+        "text": "If [whether the folder from step 2 was new] is yes:",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": "Its answer depends on something step 2 would have made, and that was not really done.",
           "covers": null,
           "cut": false,
           "given": [],
@@ -58,23 +92,25 @@
       {
         "cut": false,
         "depth": 1,
-        "ended_at_ms": null,
-        "number": "2.1",
-        "started_at_ms": null,
+        "ended_at_ms": 1765350002500,
+        "number": "3.1",
+        "started_at_ms": 1765350002500,
         "state": "would_do",
         "step": "ask",
         "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
         "tries": 0,
         "under": {
           "part": "then",
-          "step": "paid",
+          "step": "new",
           "words": "Then"
         },
         "why": null,
         "words": "Would do",
         "would": {
-          "assuming": [],
-          "because": null,
+          "assuming": [
+            "If the answer to step 3 is yes."
+          ],
+          "because": "Sovra cannot tell whether a real run would ask this, so it is shown and not asked.",
           "covers": "A yes would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\".",
           "cut": false,
           "given": [],
@@ -87,23 +123,23 @@
       {
         "cut": false,
         "depth": 1,
-        "ended_at_ms": null,
-        "number": "2.2",
-        "started_at_ms": null,
+        "ended_at_ms": 1765350003000,
+        "number": "3.2",
+        "started_at_ms": 1765350003000,
         "state": "would_do",
         "step": "move",
         "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
         "tries": 0,
         "under": {
           "part": "then",
-          "step": "paid",
+          "step": "new",
           "words": "Then"
         },
         "why": null,
         "words": "Would do",
         "would": {
           "assuming": [
-            "If the answer to step 2.1 is yes."
+            "If the answer to step 3 is yes."
           ],
           "because": "It would change something, so Sovra only shows it.",
           "covers": null,
@@ -111,10 +147,18 @@
           "given": [
             {
               "comes_from": null,
+              "name": "File",
+              "value": "\"a.pdf\""
+            },
+            {
+              "comes_from": null,
+              "name": "Folder to move from",
+              "value": "\"/home/sam/Invoices\""
+            },
+            {
+              "comes_from": null,
               "name": "Folder to move into",
-              "value": {
-                "quoted": "/home/sam/Paid"
-              }
+              "value": "\"/home/sam/Paid\""
             }
           ],
           "kind": "do",
@@ -131,22 +175,24 @@
       {
         "cut": false,
         "depth": 1,
-        "ended_at_ms": null,
-        "number": "2.3",
-        "started_at_ms": null,
+        "ended_at_ms": 1765350003500,
+        "number": "3.3",
+        "started_at_ms": 1765350003500,
         "state": "would_do",
-        "step": "tell",
-        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "step": "look",
+        "text": "Do: read the text of [the text from step 1] in \"Invoices\".",
         "tries": 0,
         "under": {
           "part": "otherwise",
-          "step": "paid",
+          "step": "new",
           "words": "Otherwise"
         },
         "why": null,
         "words": "Would do",
         "would": {
-          "assuming": [],
+          "assuming": [
+            "If the answer to step 3 is no."
+          ],
           "because": null,
           "covers": null,
           "cut": false,
@@ -154,15 +200,15 @@
           "kind": "would_stop_here",
           "marks": [],
           "put_back": null,
-          "text": "A real run would stop here. There is no file called \"a.pdf\" in \"Invoices\"."
+          "text": "A real run would stop here. Step 3.3 could not use its \"File\": a file name may not be empty or name a folder."
         }
       },
       {
         "cut": false,
         "depth": 0,
-        "ended_at_ms": null,
-        "number": "3",
-        "started_at_ms": null,
+        "ended_at_ms": 1765350004000,
+        "number": "4",
+        "started_at_ms": 1765350004000,
         "state": "would_do",
         "step": "pause",
         "text": "Wait 1 minute.",
@@ -171,8 +217,10 @@
         "why": null,
         "words": "Would do",
         "would": {
-          "assuming": [],
-          "because": null,
+          "assuming": [
+            "After step 3, whichever way it goes."
+          ],
+          "because": "A real run waits here. Sovra did not.",
           "covers": null,
           "cut": false,
           "given": [],
@@ -185,9 +233,9 @@
       {
         "cut": false,
         "depth": 0,
-        "ended_at_ms": null,
-        "number": "4",
-        "started_at_ms": null,
+        "ended_at_ms": 1765350004500,
+        "number": "5",
+        "started_at_ms": 1765350004500,
         "state": "would_do",
         "step": "end",
         "text": "Stop and say: \"All done\".",
@@ -196,7 +244,9 @@
         "why": null,
         "words": "Would do",
         "would": {
-          "assuming": [],
+          "assuming": [
+            "After step 3, whichever way it goes."
+          ],
           "because": null,
           "covers": null,
           "cut": false,
@@ -210,20 +260,42 @@
     ],
     "trouble": null,
     "try_result": {
-      "kind": "worked",
+      "kind": "did_not_work",
       "not_checked": [
         {
+          "kind": "really_done",
+          "text": "Step 1 was really done: it only reads, and it stays on this computer."
+        },
+        {
           "kind": "not_done",
-          "text": "Step 2.2 was not really done, because it would change something. Sovra could not check that it would work."
+          "text": "Steps 2 and 3.2 were not really done, because they would change something. Sovra could not check that they would work."
+        },
+        {
+          "kind": "assumed_both_ways",
+          "text": "The answer to step 3 was assumed both ways, because it depends on something a step that was not really done would have made. Everything after it was shown and not done."
+        },
+        {
+          "kind": "not_asked",
+          "text": "The question at step 3.1 was shown and not asked, because Sovra cannot tell whether a real run would ask it."
+        },
+        {
+          "kind": "did_not_wait",
+          "text": "A real run would wait at step 4, 1 minute in all. Sovra did not wait."
+        },
+        {
+          "kind": "outcome_not_checked",
+          "text": "Nothing was changed or sent, so Sovra could not check that anything would end up where it should. It did not check that these are there and can be used: \"/home/sam\", \"/home/sam/Invoices\" and \"/home/sam/Paid\"."
         }
       ],
-      "problems": [],
+      "problems": [
+        "A real run would stop at step 3.3, if the answer to step 3 is no. Step 3.3 could not use its \"File\": a file name may not be empty or name a folder."
+      ],
       "words": null,
-      "worked": true
+      "worked": false
     },
     "waiting_its_turn": false,
-    "words": "Needs you: a step did not work.",
-    "workflow": "art-1765350000000-4"
+    "words": "Finished. Nothing was changed. A real run would stop at 1 step.",
+    "workflow": "art-1765350000000-5"
   },
-  "view": "cc6b39ca2b936a44"
+  "view": "87c5e3240931218c"
 }

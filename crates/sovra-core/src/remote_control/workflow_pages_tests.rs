@@ -5,12 +5,16 @@ use super::*;
 use crate::agui::{ChatMessage, MessageRole};
 use crate::artifacts::ArtifactVersion;
 use crate::workflow_builder::Plan;
-use crate::workflow_desk::{DeskRecord, NextStep, StaysOff, Tried, TurnOnReason, ViewParts, view};
-use crate::workflow_runs::{CoveredRow, DecisionChoice, EverythingStopped, MAX_RUNS_SHOWN};
+use crate::workflow_desk::{
+    DeskRecord, NextStep, ProposalId, StoredProposal, Tried, ViewParts, evaluate_proposal, view,
+};
+use crate::workflow_runs::{CoveredRow, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
-    ActionName, AskKind, AskStep, Choice, Comparison, DoStep, FormField, IfStep, Input, OnExpiry,
-    Reference, StartedBy, Step, StepState, StopStep, Template, TrialNote, TrialNoteKind,
-    TrialResult, Value, WaitFor, WaitId, WaitStep, WouldInput, WouldKind, builtin_actions,
+    ActionName, Answer, AskKind, AskStep, Comparison, DoStep, Edit, Effect, FileSeen, FilesSeen,
+    FormField, IfStep, Input, JournalEntry, OnExpiry, OpenWait, Outcome, Reference, RunEvent,
+    RunState, StartedBy, Step, StepPlanned, StepState, StopStep, Template, TriggerEventId, Value,
+    WaitFor, WaitId, WaitStep, WouldKind, builtin_actions, fold, next, run_view, start,
+    start_trial, trial_notes, trial_result, wake_at,
 };
 
 const AT: Timestamp = Timestamp(1_765_350_000_000);
@@ -178,9 +182,17 @@ fn by_a_phone() -> StartedBy {
 }
 
 fn run_row_of(run: &str, trial: bool) -> RunRow {
+    let ended = if trial {
+        Outcome::Trial {
+            end: Box::new(Outcome::Done),
+            would_stop_at: 0,
+        }
+    } else {
+        Outcome::Done
+    };
     RunRow {
         run: RunId::from(run),
-        status: "It finished. Every step that should run has run.".into(),
+        status: ended.words(),
         started_by: Some(by_a_phone()),
         started_at: Some(AT),
         ended_at: Some(after(4_000)),
@@ -534,16 +546,52 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     assert_eq!(fresh["turn_on"]["reasons"][0]["kind"], "not_tried");
 
     // Everything that stops it has a kind, a suggestion last.
-    let mut waiting = seen(&definition, &DeskRecord::default());
-    waiting.turn_on_blockers.push(TurnOnReason {
-        kind: StaysOff::SuggestionWaiting,
-        text: "A suggestion is waiting for your answer.".into(),
-    });
-    let kinds: Vec<WhyNot> = reasons_it_stays_off(&waiting)
+    let suggested = StoredProposal {
+        id: ProposalId(0),
+        edits: vec![Edit::SetInput {
+            step: StepId::from("tell"),
+            input: "text".into(),
+            give: text("Not paid yet. Ask again tomorrow"),
+        }],
+        made_at: AT,
+    };
+    let suggested = [evaluate_proposal(
+        &suggested,
+        &definition,
+        &builtin_actions(),
+        &LocalZone::utc(),
+    )
+    .unwrap()];
+    let with_a_suggestion = |record: &DeskRecord| {
+        view(
+            &ViewParts {
+                proposals: &suggested,
+                ..parts(&definition, record)
+            },
+            &builtin_actions(),
+            &LocalZone::utc(),
+        )
+    };
+    let kinds: Vec<WhyNot> = reasons_it_stays_off(&with_a_suggestion(&DeskRecord::default()))
         .into_iter()
         .map(|reason| reason.kind)
         .collect();
     assert_eq!(kinds, [WhyNot::NotTried, WhyNot::SuggestionWaiting]);
+    // It was tried and nothing else is in the way. The button is there, and
+    // cannot be pressed until the suggestion is answered.
+    let page = shown(&with_a_suggestion(&tried(&definition)));
+    let waiting = &page["workflow"];
+    assert_eq!(waiting["suggestions"], 1);
+    assert_eq!(waiting["turn_on"]["can"], false);
+    assert_eq!(
+        waiting["turn_on"]["reasons"],
+        json!([{
+            "kind": "suggestion_waiting",
+            "text": "A suggestion from Sovra's helper is waiting for your answer. Accept or \
+                     decline it first.",
+        }])
+    );
+    is_the_example("workflow-suggestion-response.json", &with_view(page, None));
 
     // The helper made parts of it: the person is asked first.
     let mut record = tried(&definition);
@@ -570,9 +618,11 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     assert_eq!(ready["run"]["can"], false, "it is off");
     is_the_example("workflow-turn-on-response.json", &with_view(page, None));
 
-    let used = shown(&seen(&definition, &on(&definition)));
-    let used = &used["workflow"];
+    let page = shown(&seen(&definition, &on(&definition)));
+    is_the_example("workflow-on-response.json", &with_view(page.clone(), None));
+    let used = &page["workflow"];
     assert_eq!(used["run"]["can"], true);
+    assert_eq!(used["turn_on"]["can"], false);
     assert_eq!(
         used["in_use"]["words"],
         "You turned it on, from \"Sam's phone\"."
@@ -666,6 +716,16 @@ fn a_changed_workflow_says_how_the_version_in_use_reads() {
             .is_some_and(|why| why.contains("can no longer be found"))
     );
     assert_eq!(one["turn_on"]["ask"], ASK_NOT_KNOWN);
+    // Turned off, it still says so: turning on is what would use it again.
+    record.on = false;
+    let off = shown(&seen(&now, &record));
+    assert_eq!(off["workflow"]["on"], false);
+    assert_eq!(off["workflow"]["changes_not_in_use"], false);
+    assert_eq!(
+        off["workflow"]["in_use"]["not_read"],
+        page["workflow"]["in_use"]["not_read"]
+    );
+    is_the_example("workflow-not-read-response.json", &with_view(off, None));
 
     // The version shown is the one in use: there is no other to read.
     let same = shown(&seen(&now, &on(&now)));
@@ -1037,15 +1097,211 @@ fn watched(definition: &Definition, steps: Vec<StepView>) -> RunWatch {
     }
 }
 
-fn read_back(watch: &RunWatch, from: &MadeFrom, now: Option<&Definition>) -> Json {
+fn read_back(
+    watch: &RunWatch,
+    from: &MadeFrom,
+    now: Option<&Definition>,
+    asks: &[QuestionRow],
+) -> Json {
     workflow_run(
         watch,
         from,
         now.map(Definition::hash),
-        &[a_question("b", "run-7c21")],
+        asks,
         &builtin_actions(),
         &LocalZone::utc(),
     )
+}
+
+/// A run, or a try, that goes exactly as Sovra's own rules say, so what an
+/// example shows of it is what a phone is sent of a real one. Made up are only
+/// what the files hold and what the person answers.
+struct Carried {
+    run: RunId,
+    definition: Definition,
+    entries: Vec<JournalEntry>,
+    now: i64,
+}
+
+impl Carried {
+    /// Started from a phone.
+    fn out(definition: &Definition, run: &str, trial: bool) -> Self {
+        let run = RunId::from(run);
+        let first = if trial {
+            start_trial(
+                definition,
+                &builtin_actions(),
+                run.clone(),
+                "press-1",
+                BTreeMap::new(),
+                Who::Me,
+                ActedFrom::phone("Sam's phone"),
+            )
+        } else {
+            start(
+                definition,
+                &builtin_actions(),
+                run.clone(),
+                TriggerEventId::by_hand("press-1"),
+                BTreeMap::new(),
+                by_a_phone(),
+            )
+        };
+        let mut carried = Self {
+            run,
+            definition: definition.clone(),
+            entries: Vec::new(),
+            now: AT.0,
+        };
+        carried.write(first.unwrap());
+        carried
+    }
+
+    fn state(&self) -> RunState {
+        fold(&self.entries)
+    }
+
+    fn write(&mut self, event: RunEvent) {
+        let state = self.state();
+        let entry = state.entry(1, Timestamp(self.now), event);
+        state.check(&entry).unwrap();
+        self.entries.push(entry);
+        self.now += 500;
+    }
+
+    /// Goes on until it asks somebody something, or is over. `does` says what
+    /// came of each step that was really carried out. A question that is open
+    /// already runs out of time.
+    fn goes_on(
+        &mut self,
+        does: impl Fn(&StepPlanned) -> Result<Value, &'static str>,
+    ) -> Option<QuestionRow> {
+        for _ in 0..200 {
+            let effects = next(&self.state(), &self.definition, Timestamp(self.now)).unwrap();
+            if effects.is_empty() {
+                self.now = wake_at(&self.state(), &self.definition).unwrap().0;
+            }
+            for effect in effects {
+                let effect = self.having_looked(effect);
+                self.write(effect.event());
+                match effect {
+                    Effect::RunStep { planned } => self.write(match does(&planned) {
+                        Ok(result) => RunEvent::finished(&planned, result),
+                        Err(reason) => RunEvent::StepFailed {
+                            step: planned.step.clone(),
+                            occurrence: planned.occurrence.clone(),
+                            attempt: planned.attempt,
+                            reason: reason.into(),
+                        },
+                    }),
+                    Effect::OpenWait { wait } => {
+                        let open = OpenWait {
+                            run: self.run.clone(),
+                            workflow: self.definition.id.clone(),
+                            wait,
+                        };
+                        return Some(QuestionRow::of(
+                            &open,
+                            self.definition.title.clone(),
+                            self.state().is_trial(),
+                            &builtin_actions(),
+                        ));
+                    }
+                    Effect::Finish { .. } => return None,
+                    Effect::GiveUpWaiting { .. }
+                    | Effect::SetTimer { .. }
+                    | Effect::FireTimer { .. }
+                    | Effect::ExpireWait { .. }
+                    | Effect::ReachLimit { .. }
+                    | Effect::WouldDo { .. } => {}
+                }
+            }
+        }
+        panic!("the run goes on for ever")
+    }
+
+    /// A question about a step that works on a file is asked once Sovra has
+    /// looked at the file. It is there until the step could not find it.
+    fn having_looked(&self, effect: Effect) -> Effect {
+        let state = self.state();
+        let Effect::OpenWait { wait } = &effect else {
+            return effect;
+        };
+        let Some(covers) = state.to_look_at(wait) else {
+            return effect;
+        };
+        let file = if state.attempts(&covers.step).is_empty() {
+            FileSeen::There {
+                mark: "first".into(),
+            }
+        } else {
+            FileSeen::NotThere
+        };
+        let files = FilesSeen {
+            file: Some(file),
+            replaces: None,
+        };
+        Effect::OpenWait {
+            wait: state.with_files(wait.clone(), files).unwrap(),
+        }
+    }
+
+    fn is_answered(&mut self, asked: &QuestionRow, answer: Answer) {
+        self.write(RunEvent::WaitAnswered {
+            wait: asked.wait.clone(),
+            by: Who::Me,
+            from: ActedFrom::phone("Sam's phone"),
+            answer,
+            content: asked.content,
+        });
+    }
+
+    fn watch(&self) -> RunWatch {
+        let state = self.state();
+        let view = run_view(&state, &self.definition, &LocalZone::utc());
+        RunWatch {
+            run: self.run.clone(),
+            status: view.status,
+            in_progress: state.is_in_progress(),
+            entries: state.position(),
+            started_by: state.started_by().cloned(),
+            started_at: state.started_at(),
+            ended_at: state.ended_at(),
+            trial: state.is_trial(),
+            trial_result: trial_result(&state, &self.definition),
+            trial_notes: trial_notes(&state, &self.definition),
+            ..watched(&self.definition, view.steps)
+        }
+    }
+}
+
+const NO_SUCH_FILE: &str = "There is no file called \"a.pdf\" in \"Invoices\".";
+
+/// Reading a file gives `text`. The file to move has gone in the meantime.
+fn reads(text: &'static str) -> impl Fn(&StepPlanned) -> Result<Value, &'static str> {
+    move |planned| match planned.action.as_str() {
+        "files.read_text" => Ok(Value::record([
+            ("text", Value::text(text)),
+            ("shortened", Value::YesNo(false)),
+        ])),
+        "files.move" => Err(NO_SUCH_FILE),
+        other => panic!("{other} was carried out"),
+    }
+}
+
+/// A run of [`finished`] that needs the person because the move did not work,
+/// and what it asks them.
+fn a_run_that_went_wrong(run: &str) -> (Carried, QuestionRow) {
+    let mut carried = Carried::out(&finished(), run, false);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    // The question the other examples hold is the one a run really asks.
+    let example = a_question("b", run);
+    assert_eq!(asked.words, example.words);
+    assert_eq!(asked.covers, example.covers);
+    assert_eq!(asked.key(), example.key());
+    carried.is_answered(&asked, Answer::Yes);
+    let trouble = carried.goes_on(reads("paid on 3 May")).unwrap();
+    (carried, trouble)
 }
 
 #[test]
@@ -1053,44 +1309,42 @@ fn a_run_is_drawn_from_the_version_it_was_made_from() {
     let made_from = finished();
     let mut now = made_from.clone();
     now.steps.pop();
-    let watch = watched(
-        &made_from,
-        vec![
-            StepView {
-                tries: 1,
-                started_at: Some(AT),
-                ended_at: Some(after(1_000)),
-                ..stands("read", StepState::Done)
-            },
-            stands("paid", StepState::Done),
-            stands("ask", StepState::Done),
-            StepView {
-                tries: 1,
-                why: Some("There is no file called \"a.pdf\" in \"Invoices\".".into()),
-                ..stands("move", StepState::NeedsYou)
-            },
-            stands("tell", StepState::Skipped),
-            stands("pause", StepState::NotReached),
-            stands("end", StepState::NotReached),
-        ],
-    );
+    let (carried, trouble) = a_run_that_went_wrong("run-7c21");
+    let watch = carried.watch();
+    let asks = [trouble];
     let kept = MadeFrom::Kept(std::sync::Arc::new(made_from.clone()));
-    let page = read_back(&watch, &kept, Some(&now));
+    let page = read_back(&watch, &kept, Some(&now), &asks);
     let run = &page["run"];
-    assert_eq!(run["steps"].as_array().map(Vec::len), Some(7));
+    let stands: Vec<&str> = run["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|step| step["state"].as_str())
+        .collect();
+    assert_eq!(
+        stands,
+        [
+            "done",
+            "done",
+            "done",
+            "needs_you",
+            "skipped",
+            "not_yet",
+            "not_yet"
+        ]
+    );
+    assert_eq!(run["words"], "Needs you: a step did not work.");
     assert_eq!(run["same_as_now"], false);
     assert_eq!(run["steps"][3]["words"], "Needs you");
-    assert_eq!(
-        run["steps"][3]["why"],
-        "There is no file called \"a.pdf\" in \"Invoices\"."
-    );
+    assert_eq!(run["steps"][3]["why"], NO_SUCH_FILE);
     assert_eq!(run["steps"][3]["number"], "2.2");
-    assert_eq!(run["questions"], json!(["run-7c21:ask/ask/1"]));
+    assert_eq!(run["steps"][5]["words"], "Not yet");
+    assert_eq!(run["questions"], json!(["run-7c21:move/trouble/1"]));
     assert_eq!(run["trouble"], Json::Null);
     assert_eq!(run["try_result"], Json::Null);
     is_the_example("workflow-run-response.json", &with_view(page.clone(), None));
     assert_eq!(
-        read_back(&watch, &kept, Some(&made_from))["run"]["same_as_now"],
+        read_back(&watch, &kept, Some(&made_from), &asks)["run"]["same_as_now"],
         true
     );
 
@@ -1100,13 +1354,13 @@ fn a_run_is_drawn_from_the_version_it_was_made_from() {
     let gone = MadeFrom::NotKept {
         words: words.into(),
     };
-    let page = read_back(&watch, &gone, Some(&now));
+    let page = read_back(&watch, &gone, Some(&now), &asks);
     assert_eq!(page["run"]["steps"], json!([]));
     assert_eq!(page["run"]["trouble"], words);
     let mut damaged = watch;
     damaged.damage = Some("Part of this run's history is missing.".into());
     assert_eq!(
-        read_back(&damaged, &gone, None)["run"]["trouble"],
+        read_back(&damaged, &gone, None, &asks)["run"]["trouble"],
         "Part of this run's history is missing."
     );
 }
@@ -1114,6 +1368,7 @@ fn a_run_is_drawn_from_the_version_it_was_made_from() {
 #[test]
 fn every_state_of_a_step_has_its_name_and_its_word() {
     let states = [
+        (StepState::NotYet, "not_yet"),
         (StepState::NotReached, "not_reached"),
         (StepState::Waiting, "waiting"),
         (StepState::Running, "running"),
@@ -1123,6 +1378,8 @@ fn every_state_of_a_step_has_its_name_and_its_word() {
         (StepState::PutBack, "put_back"),
         (StepState::CannotTell, "cannot_tell"),
         (StepState::Refused, "refused"),
+        (StepState::SaidNo, "said_no"),
+        (StepState::NobodyAnswered, "nobody_answered"),
         (StepState::Skipped, "skipped"),
         (StepState::WouldDo, "would_do"),
     ];
@@ -1132,116 +1389,137 @@ fn every_state_of_a_step_has_its_name_and_its_word() {
         .iter()
         .map(|(_, name)| act(name, "chat.say", &[("text", text(name))]))
         .collect();
-    let steps = states.iter().map(|(state, name)| stands(name, *state));
+    // What the core says of a question that was not answered with a yes.
+    let ended = |answer: Option<Answer>, state: StepState| {
+        let mut carried = Carried::out(&finished(), "run-1", false);
+        let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+        if let Some(answer) = answer {
+            carried.is_answered(&asked, answer);
+        }
+        assert_eq!(carried.goes_on(reads("paid on 3 May")), None);
+        let ask = carried.watch().steps.swap_remove(2);
+        assert_eq!(ask.state, state);
+        ask.why
+    };
+    let steps = states.iter().map(|(state, name)| StepView {
+        why: match state {
+            StepState::Failed | StepState::NeedsYou | StepState::Waiting => {
+                Some(NO_SUCH_FILE.into())
+            }
+            StepState::CannotTell => {
+                Some("No answer came back in the time this step was given.".into())
+            }
+            StepState::Refused => {
+                Some("This version of Sovra has nothing that can carry out this step.".into())
+            }
+            StepState::SaidNo => ended(Some(Answer::No), *state),
+            StepState::NobodyAnswered => ended(None, *state),
+            StepState::NotYet
+            | StepState::NotReached
+            | StepState::Running
+            | StepState::Done
+            | StepState::PutBack
+            | StepState::Skipped
+            | StepState::WouldDo => None,
+        },
+        ..stands(name, *state)
+    });
     let watch = watched(&definition, steps.collect());
     let from = MadeFrom::Kept(std::sync::Arc::new(definition.clone()));
-    let page = read_back(&watch, &from, Some(&definition));
+    let page = read_back(&watch, &from, Some(&definition), &[]);
     for (at, (state, name)) in states.iter().enumerate() {
         let line = &page["run"]["steps"][at];
         assert_eq!(line["state"], *name);
         assert_eq!(line["words"], state.words());
     }
+    let why = |at: usize| &page["run"]["steps"][at]["why"];
+    assert_eq!(*why(10), "You said no from \"Sam's phone\".");
+    assert_eq!(
+        *why(11),
+        "Nobody answered in time, and no answer counts as a no."
+    );
     is_the_example("workflow-run-states-response.json", &with_view(page, None));
+}
+
+/// Reads which file is next, and files it when it had no folder for it yet.
+/// Whether the folder was there already is something a try cannot know.
+fn next_invoice() -> Definition {
+    let mut definition = Definition::draft(id("art-1765350000000-5"), "File the next invoice");
+    definition.steps = vec![
+        act(
+            "read",
+            "files.read_text",
+            &[
+                ("folder", text("/home/sam/Invoices")),
+                ("file", text("next.txt")),
+            ],
+        ),
+        act(
+            "folder",
+            "files.make_folder",
+            &[("folder", text("/home/sam")), ("name", text("Paid"))],
+        ),
+        Step::If(IfStep {
+            id: StepId::from("new"),
+            left: Reference::new("folder", ["made"]),
+            test: Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            },
+            then: vec![
+                Step::AskMeFirst(AskStep {
+                    id: StepId::from("ask"),
+                    question: Template::plain("Is this invoice paid?"),
+                    answer: AskKind::Approval,
+                    who: vec![Who::Me],
+                    expires_after_ms: 1_800_000,
+                    on_expiry: OnExpiry::Refuse,
+                }),
+                act(
+                    "move",
+                    "files.move",
+                    &[
+                        ("from", text("/home/sam/Invoices")),
+                        ("file", text("a.pdf")),
+                        ("into", text("/home/sam/Paid")),
+                    ],
+                ),
+            ],
+            otherwise: vec![act(
+                "look",
+                "files.read_text",
+                &[
+                    ("folder", text("/home/sam/Invoices")),
+                    ("file", Input::From(Reference::new("read", ["text"]))),
+                ],
+            )],
+        }),
+        Step::Wait(WaitStep {
+            id: StepId::from("pause"),
+            wait: WaitFor::Duration { ms: 60_000 },
+        }),
+        Step::Stop(StopStep {
+            id: StepId::from("end"),
+            message: Template::plain("All done"),
+        }),
+    ];
+    definition
 }
 
 #[test]
 fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
-    let definition = finished();
-    let only = |kind: WouldKind, sentence: &str| WouldView {
-        kind,
-        sentence: sentence.into(),
-        because: String::new(),
-        assuming: Vec::new(),
-        given: Vec::new(),
-        put_back: None,
-        covers: None,
-        marks: Vec::new(),
-        shortened: false,
-    };
-    let would_do = |step: &str, would: WouldView| StepView {
-        would: Some(would),
-        ..stands(step, StepState::WouldDo)
-    };
-    let would = WouldView {
-        kind: WouldKind::Do,
-        sentence: "Would move \"a.pdf\" from \"Invoices\" into \"Paid\".".into(),
-        because: "It would change something, so Sovra only shows it.".into(),
-        assuming: vec!["If the answer to step 2.1 is yes.".into()],
-        given: vec![WouldInput {
-            name: "Folder to move into".into(),
-            shown: "/home/sam/Paid".into(),
-            comes_from: None,
-        }],
-        put_back: Some(
-            "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".".into(),
-        ),
-        covers: None,
-        marks: vec![Mark::AsksYouFirst],
-        shortened: false,
-    };
-    let mut watch = watched(
-        &definition,
-        vec![
-            stands("read", StepState::Done),
-            would_do(
-                "paid",
-                only(
-                    WouldKind::EitherWay,
-                    "Sovra cannot tell which way this goes, so it shows both.",
-                ),
-            ),
-            would_do(
-                "ask",
-                WouldView {
-                    covers: Some(
-                        "A yes would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\"."
-                            .into(),
-                    ),
-                    ..only(WouldKind::Ask, "Would ask you: \"Is this invoice paid?\"")
-                },
-            ),
-            would_do("move", would),
-            would_do(
-                "tell",
-                only(
-                    WouldKind::WouldStopHere,
-                    "A real run would stop here. There is no file called \"a.pdf\" in \"Invoices\".",
-                ),
-            ),
-            would_do("pause", only(WouldKind::Wait, "Would wait 1 minute.")),
-            would_do(
-                "end",
-                only(WouldKind::Stop, "Would stop and say: \"All done\"."),
-            ),
-        ],
-    );
-    watch.trial = true;
-    watch.in_progress = false;
-    watch.ended_at = Some(after(2_000));
-    watch.trial_result = Some(TrialResult {
-        definition: definition.hash(),
-        worked: true,
-        ended_early: None,
-        problems: Vec::new(),
-    });
-    watch.trial_notes = vec![TrialNote {
-        kind: TrialNoteKind::NotDone,
-        steps: vec![StepId::from("move")],
-        text: "Step 2.2 was not really done, because it would change something. Sovra could not \
-               check that it would work."
-            .into(),
-    }];
-    let from = MadeFrom::Kept(std::sync::Arc::new(definition.clone()));
-    let page = read_back(&watch, &from, Some(&definition));
+    // The file holds more than a name, so one way through would not work.
+    let mut carried = Carried::out(&next_invoice(), "run-5", true);
+    assert_eq!(carried.goes_on(reads("Old/a.pdf")), None);
+    let from = MadeFrom::Kept(std::sync::Arc::new(carried.definition.clone()));
+    let page = read_back(&carried.watch(), &from, Some(&carried.definition), &[]);
     let run = &page["run"];
     assert_eq!(run["simulated"], true);
-    let step = &run["steps"][3];
-    assert_eq!(step["state"], "would_do");
+    assert_eq!(run["questions"], json!([]));
     assert_eq!(
-        step["would"]["given"][0]["value"],
-        json!({"quoted": "/home/sam/Paid"})
+        run["words"],
+        "Finished. Nothing was changed. A real run would stop at 1 step."
     );
-    assert_eq!(step["would"]["marks"][0]["mark"], "asks_you_first");
+    assert_eq!(run["steps"][0]["state"], "done", "it only reads");
     let kinds: Vec<&str> = run["steps"]
         .as_array()
         .unwrap()
@@ -1250,11 +1528,211 @@ fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
         .collect();
     assert_eq!(
         kinds,
-        ["either_way", "ask", "do", "would_stop_here", "wait", "stop"]
+        [
+            "do",
+            "either_way",
+            "ask",
+            "do",
+            "would_stop_here",
+            "wait",
+            "stop"
+        ]
     );
-    assert_eq!(run["steps"][5]["would"]["because"], Json::Null);
-    assert_eq!(run["try_result"]["not_checked"][0]["kind"], "not_done");
-    is_the_example("workflow-try-response.json", &with_view(page.clone(), None));
+    let step = &run["steps"][4];
+    assert_eq!(step["state"], "would_do");
+    assert_eq!(step["would"]["given"][2]["value"], "\"/home/sam/Paid\"");
+    assert_eq!(step["would"]["marks"][0]["mark"], "asks_you_first");
+    let result = &run["try_result"];
+    assert_eq!(result["worked"], false);
+    assert_eq!(result["kind"], "did_not_work");
+    assert_eq!(result["words"], Json::Null);
+    assert_eq!(
+        result["problems"],
+        json!([
+            "A real run would stop at step 3.3, if the answer to step 3 is no. Step 3.3 could not \
+             use its \"File\": a file name may not be empty or name a folder."
+        ])
+    );
+    assert!(
+        result["not_checked"]
+            .as_array()
+            .is_some_and(|notes| !notes.is_empty())
+    );
+    is_the_example("workflow-try-response.json", &with_view(page, None));
+}
+
+/// One that worked: there is nothing wrong to list, and what was not checked
+/// is said all the same.
+#[test]
+fn a_try_that_worked_still_says_what_it_did_not_check() {
+    let mut carried = Carried::out(&finished(), "run-6", true);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    assert!(asked.trial, "the question is asked, for the try only");
+    carried.is_answered(&asked, Answer::Yes);
+    assert_eq!(carried.goes_on(reads("paid on 3 May")), None);
+    let from = MadeFrom::Kept(std::sync::Arc::new(carried.definition.clone()));
+    let page = read_back(&carried.watch(), &from, Some(&carried.definition), &[]);
+    let run = &page["run"];
+    assert_eq!(
+        run["words"],
+        "Finished. Nothing was changed. It would say: \"All done\"."
+    );
+    assert_eq!(run["steps"][4]["state"], "skipped");
+    assert_eq!(run["try_result"]["worked"], true);
+    assert_eq!(run["try_result"]["kind"], "worked");
+    assert_eq!(run["try_result"]["problems"], json!([]));
+    assert!(
+        run["try_result"]["not_checked"]
+            .as_array()
+            .is_some_and(|notes| !notes.is_empty())
+    );
+    is_the_example("workflow-try-worked-response.json", &with_view(page, None));
+}
+
+/// A try of [`finished`] that a person ended at its question.
+fn a_try_that_ended_early(run: &str, end: impl Fn(&mut Carried, &QuestionRow)) -> Carried {
+    let mut carried = Carried::out(&finished(), run, true);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    end(&mut carried, &asked);
+    assert_eq!(carried.goes_on(reads("paid on 3 May")), None);
+    carried
+}
+
+/// Nothing is wrong with a workflow whose try nobody answered, said no in or
+/// stopped. Each is a kind of its own, with one sentence that says why.
+#[test]
+fn a_try_that_ended_early_is_no_failure_and_says_why_once() {
+    let from = ActedFrom::phone("Sam's phone");
+    let nobody = a_try_that_ended_early("run-7", |try_, asked| {
+        // **Go on without an answer**, pressed on the phone.
+        let cut = try_.state().cut_short(&asked.wait).unwrap();
+        try_.write(cut);
+    });
+    let said_no = a_try_that_ended_early("run-8", |try_, asked| {
+        try_.is_answered(asked, Answer::No);
+    });
+    let stopped = a_try_that_ended_early("run-9", |try_, _| {
+        try_.write(RunEvent::Stopped {
+            by: Who::Me,
+            from: from.clone(),
+        });
+    });
+    let ends = [
+        (
+            nobody,
+            "nobody_answered",
+            "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again \
+             and answer, to see the rest.",
+            "Ended early. Nothing was changed.",
+            "nobody_answered",
+            "workflow-try-nobody-answered-response.json",
+        ),
+        (
+            said_no,
+            "said_no",
+            "The try ended early, because you said no to \"Is this invoice paid?\", from \"Sam's \
+             phone\". Try it again and answer yes, to see the rest.",
+            "Ended early. Nothing was changed.",
+            "said_no",
+            "workflow-try-said-no-response.json",
+        ),
+        (
+            stopped,
+            "stopped",
+            "The try ended early, because you stopped it, from \"Sam's phone\". Try it again, to see \
+             the rest.",
+            "Stopped. Nothing was changed.",
+            "not_reached",
+            "workflow-try-stopped-response.json",
+        ),
+    ];
+    for (carried, kind, words, status, stands, example) in ends {
+        let from = MadeFrom::Kept(std::sync::Arc::new(carried.definition.clone()));
+        let page = read_back(&carried.watch(), &from, Some(&carried.definition), &[]);
+        let run = &page["run"];
+        let result = &run["try_result"];
+        assert_eq!(result["worked"], false);
+        assert_eq!(result["kind"], kind);
+        assert_eq!(result["words"], words);
+        assert_eq!(result["problems"], json!([]));
+        assert_eq!(run["words"], status);
+        assert_eq!(run["steps"][2]["state"], stands);
+        is_the_example(example, &with_view(page, None));
+    }
+}
+
+/// A yes in a real run does what the question covers. A phone is never told to
+/// give one after a no, or that there is anything to try again.
+#[test]
+fn a_real_run_that_ended_by_a_no_never_tells_a_phone_to_answer_yes() {
+    let mut carried = Carried::out(&finished(), "run-8", false);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    carried.is_answered(&asked, Answer::No);
+    assert_eq!(carried.goes_on(reads("paid on 3 May")), None);
+    let from = MadeFrom::Kept(std::sync::Arc::new(carried.definition.clone()));
+    let page = read_back(&carried.watch(), &from, Some(&carried.definition), &[]);
+    assert_eq!(page["run"]["try_result"], Json::Null);
+    assert_eq!(page["run"]["steps"][2]["state"], "said_no");
+    let page = page.to_string();
+    for told in ["answer yes", "The try", "Try it again", "ended early"] {
+        assert!(!page.contains(told), "{told}: {page}");
+    }
+}
+
+/// The workflow then says the same where it says what keeps it off.
+#[test]
+fn a_workflow_whose_try_ended_early_says_so_and_is_still_one_to_try() {
+    let definition = finished();
+    let carried = a_try_that_ended_early("run-8", |try_, asked| {
+        try_.is_answered(asked, Answer::No);
+    });
+    let state = carried.state();
+    let result = trial_result(&state, &definition).unwrap();
+    let mut record = DeskRecord::default();
+    record.note_try(Tried::of(&result, state.ended_at().unwrap()));
+    let view = seen(&definition, &record);
+    assert_eq!(view.next, Some(NextStep::Try));
+    let page = shown(&view);
+    let workflow = &page["workflow"];
+    assert_eq!(workflow["tried"]["kind"], "said_no");
+    assert_eq!(workflow["tried"]["problem"], Json::Null);
+    assert_eq!(
+        workflow["turn_on"]["reasons"],
+        json!([{"kind": "not_tried", "text": workflow["tried"]["words"]}])
+    );
+    is_the_example("workflow-tried-early-response.json", &with_view(page, None));
+}
+
+/// The phone apps are built on these files, so each is made again by a test and
+/// compared with what is there. One written by hand would belong to no test.
+#[test]
+fn every_example_about_workflows_is_made_by_a_test() {
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/remote_control/fixtures");
+    let tests = [
+        include_str!("workflow_pages_tests.rs"),
+        include_str!("workflows_tests.rs"),
+    ];
+    let mut seen = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let file = file.unwrap().file_name().into_string().unwrap();
+        if !file.starts_with("workflow") {
+            continue;
+        }
+        seen += 1;
+        // The requests are made in two loops, each from its own short name.
+        let named = file.strip_suffix("-request.json").map_or_else(
+            || file.clone(),
+            |name| name.trim_start_matches("workflow-act-").to_owned(),
+        );
+        assert!(
+            tests
+                .iter()
+                .any(|test| test.contains(&format!("\"{named}\""))),
+            "no test makes {file}"
+        );
+    }
+    assert!(seen > 30, "{seen}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1305,24 +1783,8 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     form.when_expired = Some(WhenExpired::AskSomeoneElse);
     form.asked_next = vec![Who::Person { name: "Kim".into() }];
     form.expires_at = Some(after(2_000));
-    let mut trouble = a_question("b", "run-4");
-    trouble.wait = WaitId::trouble(&StepId::from("move"), 1);
-    trouble.words =
-        "This step did not work. There is no file called \"a.pdf\" in \"Invoices\".".into();
-    trouble.kind = QuestionKind::Decision {
-        choices: vec![
-            DecisionChoice {
-                choice: Choice::TryAgain,
-                label: "Try again from here".into(),
-            },
-            DecisionChoice {
-                choice: Choice::LeaveIt,
-                label: "Leave it".into(),
-            },
-        ],
-    };
-    trouble.expires_at = None;
-    trouble.when_expired = None;
+    let (_, mut trouble) = a_run_that_went_wrong("run-4");
+    trouble.workflow = id("b");
     let mut for_sam = a_question("b", "run-5");
     for_sam.who = vec![Who::Person { name: "Sam".into() }];
     let rows = [
@@ -1367,7 +1829,11 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert_eq!(of(2)["who_may_answer"], "You can answer.");
     assert_eq!(of(3)["you_may_answer"], false);
     assert_eq!(of(5)["asks"], Json::Null);
-    assert!(of(5)["trouble"].is_string());
+    assert!(
+        of(5)["trouble"]
+            .as_str()
+            .is_some_and(|why| why.contains(NO_SUCH_FILE))
+    );
     assert_eq!(of(5)["then"], Json::Null);
     assert_eq!(of(5)["answer"]["choices"][0]["choice"], "try_again");
     assert_eq!(page["more"], 3);
@@ -1543,10 +2009,20 @@ fn a_plan_is_sent_as_a_card_with_where_it_stands_now() {
         "Here is what I would build."
     );
 
-    // A phone that knows nothing of plans reads what it always did: every
-    // other field is as it was, with the plan written out in the text.
+    // A phone that knows nothing of plans reads them written out, with where
+    // each stands now. The saved chat still says that two of them wait.
+    let text = |at: usize| page["messages"][at]["text"].as_str().unwrap();
+    let press = "Press Build it on this plan in Sovra on your computer.";
+    assert!((1..7).all(|at| text(at).contains(press) == (at == 1)));
+    assert!(text(2).ends_with("You pressed Build it. Sovra's helper is building it."));
+    assert!(text(6).ends_with("Sovra no longer keeps this plan. Ask for it again."));
+    // Every other field is as it was.
     assert!(page["messages"][0].get("workflow_plans").is_none());
-    let mut older = page.clone();
+    let (mut older, mut before) = (page.clone(), before);
+    for at in [2, 6] {
+        older["messages"][at]["text"] = Json::Null;
+        before["messages"][at]["text"] = Json::Null;
+    }
     for row in older["messages"].as_array_mut().unwrap() {
         row.as_object_mut().unwrap().remove("workflow_plans");
     }

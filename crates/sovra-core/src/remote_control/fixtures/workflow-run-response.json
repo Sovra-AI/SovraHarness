@@ -7,7 +7,7 @@
       "quoted": "File my invoices"
     },
     "questions": [
-      "run-7c21:ask/ask/1"
+      "run-7c21:move/trouble/1"
     ],
     "run": "run-7c21",
     "same_as_now": false,
@@ -20,7 +20,7 @@
         "depth": 0,
         "ended_at_ms": 1765350001000,
         "number": "1",
-        "started_at_ms": 1765350000000,
+        "started_at_ms": 1765350000500,
         "state": "done",
         "step": "read",
         "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
@@ -48,13 +48,13 @@
       {
         "cut": false,
         "depth": 1,
-        "ended_at_ms": null,
+        "ended_at_ms": 1765350002000,
         "number": "2.1",
-        "started_at_ms": null,
+        "started_at_ms": 1765350001500,
         "state": "done",
         "step": "ask",
         "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
-        "tries": 0,
+        "tries": 1,
         "under": {
           "part": "then",
           "step": "paid",
@@ -67,9 +67,9 @@
       {
         "cut": false,
         "depth": 1,
-        "ended_at_ms": null,
+        "ended_at_ms": 1765350003000,
         "number": "2.2",
-        "started_at_ms": null,
+        "started_at_ms": 1765350002500,
         "state": "needs_you",
         "step": "move",
         "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
@@ -108,13 +108,13 @@
         "ended_at_ms": null,
         "number": "3",
         "started_at_ms": null,
-        "state": "not_reached",
+        "state": "not_yet",
         "step": "pause",
         "text": "Wait 1 minute.",
         "tries": 0,
         "under": null,
         "why": null,
-        "words": "Not reached",
+        "words": "Not yet",
         "would": null
       },
       {
@@ -123,13 +123,13 @@
         "ended_at_ms": null,
         "number": "4",
         "started_at_ms": null,
-        "state": "not_reached",
+        "state": "not_yet",
         "step": "end",
         "text": "Stop and say: \"All done\".",
         "tries": 0,
         "under": null,
         "why": null,
-        "words": "Not reached",
+        "words": "Not yet",
         "would": null
       }
     ],
@@ -139,5 +139,5 @@
     "words": "Needs you: a step did not work.",
     "workflow": "art-1765350000000-4"
   },
-  "view": "cbd4aed3fbd9809f"
+  "view": "f851a6e3fa32abcf"
 }

@@ -33,7 +33,7 @@
       "started": "You started it, from \"Sam's phone\".",
       "started_at_ms": 1765350000000,
       "waiting_its_turn": false,
-      "words": "It finished. Every step that should run has run."
+      "words": "Finished. Nothing was changed."
     },
     {
       "ended_at_ms": 1765350004000,
@@ -47,5 +47,5 @@
       "words": "It finished. Every step that should run has run."
     }
   ],
-  "view": "a5440bb4b7112695"
+  "view": "d4fd053897345d33"
 }

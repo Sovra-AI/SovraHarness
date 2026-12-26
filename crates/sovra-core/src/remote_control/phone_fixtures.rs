@@ -8,13 +8,16 @@
 
 use serde_json::Value;
 
+use super::workflow_pages::with_keys_in_order;
+
 /// Compares `made` with the example called `name`, or writes it.
 pub(super) fn is_the_example(name: &str, made: &Value) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/remote_control/fixtures")
         .join(name);
     if std::env::var_os("SOVRA_WRITE_PHONE_FIXTURES").is_some() {
-        let mut text = serde_json::to_string_pretty(made).unwrap();
+        // In one order in every build, so that only what changed is written.
+        let mut text = serde_json::to_string_pretty(&with_keys_in_order(made)).unwrap();
         text.push('\n');
         std::fs::write(&path, text).unwrap();
         return;

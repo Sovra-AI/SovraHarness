@@ -192,7 +192,7 @@
           "Folder to move from: it can change things in \"/home/sam/Invoices\".",
           "Folder to move into: it can change things in \"/home/sam/Paid\"."
         ],
-        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\". There was no file of that name in the folder \"Invoices\" when this was asked."
       },
       "answer": {
         "choices": [
@@ -208,7 +208,7 @@
         "kind": "decision"
       },
       "asks": null,
-      "content": "4141414141414141414141414141414141414141414141414141414141414141",
+      "content": "9f35852c4aa74173485cf0eeba86de44de62dce2f1cfd96bc84e336d4b748a72",
       "expires_at_ms": null,
       "name": {
         "quoted": "File my invoices"
@@ -225,5 +225,5 @@
       "you_may_answer": true
     }
   ],
-  "view": "37783a7cce3dc843"
+  "view": "8099ed28ab47eea2"
 }
