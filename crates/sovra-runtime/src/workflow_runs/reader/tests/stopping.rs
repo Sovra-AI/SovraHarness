@@ -219,6 +219,9 @@ async fn a_stop_also_stops_the_run_that_a_set_time_was_starting() {
         (1, stop_workflow(&on, on_the_phone())),
         (2, WorkflowCommand::StopEverything { by: on_the_phone() }),
     ] {
+        // Nothing is left to be told: telling waits for the driver, and the
+        // driver waits for the store.
+        tokio::time::sleep(GATHER * 2).await;
         store.starts.shut();
         let due_at = Timestamp(since.0 + after * 60_000);
         let (went, ()) = tokio::join!(sovra.due(&on.id, since, due_at), async {
