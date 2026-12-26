@@ -860,7 +860,14 @@ fn question(row: &QuestionRow) -> Value {
         "step": row.wait.step,
         "simulated": row.trial,
         "asks": (!trouble).then(|| quoted_whole(&row.words)),
-        "trouble": trouble.then(|| visible(&row.words)),
+        // A phone that meets a field it does not know leaves the question to
+        // the computer, so what helps to decide ends the sentence it has.
+        "trouble": trouble.then(|| match row.advice() {
+            Some(advice) => {
+                visible(&format!("{} {}", row.words.trim_end(), advice.words())).into_owned()
+            }
+            None => visible(&row.words).into_owned(),
+        }),
         "about": row.covers.as_ref().map(|covers| json!({
             "text": as_sentence(&visible(&covers.words)),
             "places": covers.places,

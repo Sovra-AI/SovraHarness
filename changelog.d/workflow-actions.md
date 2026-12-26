@@ -4,3 +4,7 @@
   starts again, when you press **Try again** and when you press **Leave it**,
   and says that the step was stopped while it was writing. If it cannot, it
   names the file and the folder.
+- **A question about a step that went wrong says why.** When nobody knows whether
+  a step was done, the question now gives the reason, for example that the file in
+  the folder is not the one Sovra was copying. On a phone it also says to look
+  first, and which answer is right if the step was done.

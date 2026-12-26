@@ -347,10 +347,15 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lost {
-    /// The action was started and did not answer in the time it was given.
+    /// The action was started and did not answer, and nobody said why. An
+    /// earlier Sovra wrote this for every lost answer.
     NoAnswer,
-    /// Sovra stopped while the action was running.
+    /// Sovra stopped while the action was running, and nobody could be asked
+    /// about it.
     CutOff,
+    /// It was started, and `reason` is why nobody can tell how it went: what
+    /// the action answered, or what the runner found when it was asked.
+    Unclear { reason: String },
     /// The latest try is known not to have happened, and an earlier try may
     /// have. `reason` is why the latest one did not work.
     EarlierTry { reason: String },
@@ -446,6 +451,9 @@ impl Asked {
                         "{cannot_tell} It was started, and Sovra stopped before it heard back. \
                          {twice}"
                     ),
+                    Lost::Unclear { reason } => {
+                        format!("{cannot_tell} {} {twice}", ended(reason))
+                    }
                     Lost::EarlierTry { reason } => format!(
                         "{cannot_tell} An earlier try may have gone through. {twice} The last \
                          try did not work. {reason}"
@@ -476,6 +484,17 @@ impl Asked {
             Self::Question { .. } => &[],
             Self::CannotTell { choices, .. } | Self::Failed { choices, .. } => choices,
         }
+    }
+}
+
+/// `reason` so that a sentence can follow it, however whoever gave it ended
+/// it.
+fn ended(reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.ends_with(['.', '!', '?', '\u{2026}']) {
+        reason.to_owned()
+    } else {
+        format!("{reason}.")
     }
 }
 
@@ -3531,9 +3550,9 @@ fn reach(limit: LimitHit) -> Flow {
 enum WentWrong {
     /// The action answered: nothing was done.
     Failed(String),
-    /// No answer came back in the step's time.
-    NoAnswer,
-    /// A driver died while it was running.
+    /// No clear answer came back. What is known about why.
+    NoAnswer(String),
+    /// A driver died while it was running, and nothing is known about it.
     CutOff,
 }
 
@@ -3607,7 +3626,7 @@ impl<'a> Walk<'a> {
                 });
             }
             Some(AttemptOutcome::Failed { reason }) => WentWrong::Failed(reason.clone()),
-            Some(AttemptOutcome::Unknown { .. }) => WentWrong::NoAnswer,
+            Some(AttemptOutcome::Unknown { reason }) => WentWrong::NoAnswer(reason.clone()),
             // No word at all: the driver that started it is gone.
             None => WentWrong::CutOff,
         };
@@ -3620,7 +3639,7 @@ impl<'a> Walk<'a> {
                     step: step.id.clone(),
                     reason: match went {
                         WentWrong::Failed(reason) => reason,
-                        WentWrong::NoAnswer | WentWrong::CutOff => {
+                        WentWrong::NoAnswer(_) | WentWrong::CutOff => {
                             "Sovra could not tell whether this step happened, and it was left as \
                              it is."
                                 .to_owned()
@@ -3639,16 +3658,22 @@ impl<'a> Walk<'a> {
         let asked = if class.may_repeat() {
             // Trying again is safe here: every try carries the key the
             // service already saw.
-            let tried = attempts.len();
+            let tried = match attempts.len() {
+                1 => "once".to_owned(),
+                times => format!("{times} times"),
+            };
             Asked::Failed {
                 action,
                 reason: match went {
                     WentWrong::Failed(reason) => reason,
-                    WentWrong::NoAnswer => {
-                        format!("Sovra tried {tried} times and no answer came back.")
+                    WentWrong::NoAnswer(reason) if reason.trim().is_empty() => {
+                        format!("Sovra tried {tried} and no answer came back.")
+                    }
+                    WentWrong::NoAnswer(reason) => {
+                        format!("Sovra tried {tried}. {}", ended(&reason))
                     }
                     WentWrong::CutOff => {
-                        format!("Sovra tried {tried} times and was stopped before it heard back.")
+                        format!("Sovra tried {tried} and was stopped before it heard back.")
                     }
                 },
                 choices: try_or_leave,
@@ -3671,7 +3696,8 @@ impl<'a> Walk<'a> {
                         ),
                     }]);
                 }
-                WentWrong::NoAnswer => Lost::NoAnswer,
+                WentWrong::NoAnswer(reason) if reason.trim().is_empty() => Lost::NoAnswer,
+                WentWrong::NoAnswer(reason) => Lost::Unclear { reason },
                 WentWrong::CutOff => Lost::CutOff,
             };
             let mut choices = vec![Choice::TryAgain];

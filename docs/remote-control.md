@@ -1257,7 +1257,7 @@ be read by name either until others are answered: say "3 more on your computer".
 | --- | --- |
 | `step` | The step that asks, as in the run's `steps` |
 | `asks` | The workflow's own question. Null when a step went wrong |
-| `trouble` | What went wrong, in Sovra's words. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
+| `trouble` | What went wrong, why, and at its end what helps to decide, all in Sovra's words. Show all of it: it can be several sentences. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
 | `about` | Sovra's own description of the action the question is about, written from what is really there: the real file, the real words, the real person. With `asks`, it is what a yes lets Sovra do. With `trouble`, it is what the step was going to do, and what **Try again** does. Null when there is no such action |
 | `about.text` | The exact content, all of it. **It is never cut**. A sentence can follow about a file that Sovra looked for as it asked: `There was no file of that name in the folder "Invoices" when this was asked.` |
 | `about.places` | Every folder or address the action can reach, in full, with the part it plays |
@@ -1270,6 +1270,13 @@ be read by name either until others are answered: say "3 more on your computer".
 **Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
 "What this step does" beside `trouble`. The workflow's own question can say anything;
 `about` is what is really done.
+
+**`trouble` ends with what helps to decide.** When `carry_on` is one of the choices,
+nobody knows whether the step was done, and it ends "If you can, check whether it was
+done before you answer. If it was, choose “It did happen: carry on”." Otherwise, when
+`try_again` is one and `about` is there, it ends "Trying again does exactly this once
+more.", where "this" is what `about` says. It is part of the text and has no field of
+its own. Do not take it out or write it again.
 
 `answer.kind` says what to draw:
 
@@ -1656,6 +1663,7 @@ sorted, and mean nothing by their order.
 | `workflow-try-nobody-answered-response.json`, `workflow-try-said-no-response.json`, `workflow-try-stopped-response.json` | A try that ended early, one of each `kind` |
 | `workflow-questions-request.json`, `workflow-questions-response.json` | One question of each kind, one from a try, one that is not whole |
 | `workflow-question-request.json`, `workflow-question-response.json` | One question, whole |
+| `workflow-question-nobody-knows-response.json` | A step that was cut off: why nobody knows whether it was done, what helps to decide, and all three choices |
 | `workflow-act-<act>-request.json` | One for each `act`, with `_` written as `-`. `answer` has one for each kind: `workflow-act-answer-yes-request.json` and so on |
 | `workflow-done-response.json`, `workflow-refused-response.json` | The two outcomes |
 | `messages-plan-response.json` | A chat with a plan in each standing |

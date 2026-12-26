@@ -85,7 +85,7 @@ fn out_of_time() -> Halt {
 /// change something under: whatever this call found, that one may have done
 /// more.
 fn started_earlier(reason: &str) -> String {
-    format!("Sovra started this step earlier and cannot tell whether it finished. {reason}")
+    format!("Sovra started this step earlier and did not hear how it ended. {reason}")
 }
 
 /// `reason`, and what is left of a file that was being written, if anything.

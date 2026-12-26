@@ -875,6 +875,30 @@ pub struct QuestionRow {
     pub trial: bool,
 }
 
+/// What helps a person decide about a step that went wrong. It stands under
+/// the question on every screen, a phone's included, in these words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advice {
+    /// Nobody knows whether the step was done. The person can look, and then
+    /// knows which answer is right: the one whose button reads `choose`.
+    LookFirst { choose: String },
+    /// The step is known not to have been done, and what it was going to do is
+    /// shown beside the question.
+    SameAgain,
+}
+
+impl Advice {
+    pub fn words(&self) -> String {
+        match self {
+            Self::LookFirst { choose } => format!(
+                "If you can, check whether it was done before you answer. If it was, choose \
+                 \u{201c}{choose}\u{201d}."
+            ),
+            Self::SameAgain => "Trying again does exactly this once more.".to_owned(),
+        }
+    }
+}
+
 impl QuestionRow {
     /// The row for an open question of the workflow called `title`. `trial`
     /// says the run that asks is a try.
@@ -937,6 +961,22 @@ impl QuestionRow {
     pub fn then_asks(mut self, next: Vec<Who>) -> Self {
         self.asked_next = next;
         self
+    }
+
+    /// What helps to decide about a step that went wrong. `None` for a
+    /// question of the workflow's own, and where there is nothing to say.
+    pub fn advice(&self) -> Option<Advice> {
+        let QuestionKind::Decision { choices } = &self.kind else {
+            return None;
+        };
+        let offered = |wanted| choices.iter().find(|one| one.choice == wanted);
+        match (offered(Choice::CarryOn), offered(Choice::TryAgain)) {
+            (Some(carry_on), Some(_) | None) => Some(Advice::LookFirst {
+                choose: carry_on.label.clone(),
+            }),
+            (None, Some(_)) => self.covers.is_some().then_some(Advice::SameAgain),
+            (None, None) => None,
+        }
     }
 
     /// Who may answer, in a sentence: `You or "Sam" can answer.`

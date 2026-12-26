@@ -1,0 +1,48 @@
+{
+  "gone": null,
+  "question": {
+    "about": {
+      "cannot_be_undone": false,
+      "leaves_this_computer": false,
+      "places": [
+        "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+        "Folder to move into: it can change things in \"/home/sam/Paid\"."
+      ],
+      "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\". There was no file of that name in the folder \"Invoices\" when this was asked."
+    },
+    "answer": {
+      "choices": [
+        {
+          "choice": "try_again",
+          "label": "Try again. If it did happen, it may happen twice"
+        },
+        {
+          "choice": "carry_on",
+          "label": "It did happen: carry on"
+        },
+        {
+          "choice": "leave_it",
+          "label": "Leave it"
+        }
+      ],
+      "kind": "decision"
+    },
+    "asks": null,
+    "content": "273949d9662af85880c9329e4acaf2dac975d28a09170d0f4bd4bb1597e51ad0",
+    "expires_at_ms": null,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "question": "run-7c21:move/trouble/1",
+    "run": "run-7c21",
+    "simulated": false,
+    "step": "move",
+    "then": null,
+    "trouble": "Sovra cannot tell whether this happened. Sovra started this step earlier and did not hear how it ended. \"a.pdf\" is in both \"Invoices\" and \"Paid\". Trying again may do it twice. If you can, check whether it was done before you answer. If it was, choose “It did happen: carry on”.",
+    "who_may_answer": "You can answer.",
+    "whole": true,
+    "workflow": "art-1765350000000-4",
+    "you_may_answer": true
+  },
+  "view": "1010b0b848c371f2"
+}

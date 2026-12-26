@@ -10,11 +10,11 @@ use crate::workflow_desk::{
 };
 use crate::workflow_runs::{CoveredRow, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
-    ActionName, Answer, AskKind, AskStep, Comparison, DoStep, Edit, Effect, FileSeen, FilesSeen,
-    FormField, IfStep, Input, JournalEntry, OnExpiry, OpenWait, Outcome, Reference, RunEvent,
-    RunState, StartedBy, Step, StepPlanned, StepState, StopStep, Template, TriggerEventId, Value,
-    WaitFor, WaitId, WaitStep, WouldKind, builtin_actions, fold, next, run_view, start,
-    start_trial, trial_notes, trial_result, wake_at,
+    ActionName, ActionOutcome, Answer, AskKind, AskStep, Comparison, DoStep, Edit, Effect,
+    FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, OnExpiry, OpenWait, Outcome,
+    Reference, RunEvent, RunState, StartedBy, Step, StepPlanned, StepState, StopStep, Template,
+    TriggerEventId, Value, WaitFor, WaitId, WaitStep, WouldKind, builtin_actions, fold, next,
+    run_view, start, start_trial, trial_notes, trial_result, wake_at,
 };
 
 const AT: Timestamp = Timestamp(1_765_350_000_000);
@@ -1172,10 +1172,7 @@ impl Carried {
     /// Goes on until it asks somebody something, or is over. `does` says what
     /// came of each step that was really carried out. A question that is open
     /// already runs out of time.
-    fn goes_on(
-        &mut self,
-        does: impl Fn(&StepPlanned) -> Result<Value, &'static str>,
-    ) -> Option<QuestionRow> {
+    fn goes_on(&mut self, does: impl Fn(&StepPlanned) -> ActionOutcome) -> Option<QuestionRow> {
         for _ in 0..200 {
             let effects = next(&self.state(), &self.definition, Timestamp(self.now)).unwrap();
             if effects.is_empty() {
@@ -1185,15 +1182,7 @@ impl Carried {
                 let effect = self.having_looked(effect);
                 self.write(effect.event());
                 match effect {
-                    Effect::RunStep { planned } => self.write(match does(&planned) {
-                        Ok(result) => RunEvent::finished(&planned, result),
-                        Err(reason) => RunEvent::StepFailed {
-                            step: planned.step.clone(),
-                            occurrence: planned.occurrence.clone(),
-                            attempt: planned.attempt,
-                            reason: reason.into(),
-                        },
-                    }),
+                    Effect::RunStep { planned } => self.write(does(&planned).event(&planned)),
                     Effect::OpenWait { wait } => {
                         let open = OpenWait {
                             run: self.run.clone(),
@@ -1278,15 +1267,51 @@ impl Carried {
 const NO_SUCH_FILE: &str = "There is no file called \"a.pdf\" in \"Invoices\".";
 
 /// Reading a file gives `text`. The file to move has gone in the meantime.
-fn reads(text: &'static str) -> impl Fn(&StepPlanned) -> Result<Value, &'static str> {
+fn reads(text: &'static str) -> impl Fn(&StepPlanned) -> ActionOutcome {
+    reads_and_moves(
+        text,
+        ActionOutcome::DidNotHappen {
+            reason: NO_SUCH_FILE.into(),
+        },
+    )
+}
+
+/// Reading a file gives `text`, and `moved` is what comes of moving it.
+fn reads_and_moves(
+    text: &'static str,
+    moved: ActionOutcome,
+) -> impl Fn(&StepPlanned) -> ActionOutcome {
     move |planned| match planned.action.as_str() {
-        "files.read_text" => Ok(Value::record([
-            ("text", Value::text(text)),
-            ("shortened", Value::YesNo(false)),
-        ])),
-        "files.move" => Err(NO_SUCH_FILE),
+        "files.read_text" => ActionOutcome::Happened {
+            result: Value::record([
+                ("text", Value::text(text)),
+                ("shortened", Value::YesNo(false)),
+            ]),
+        },
+        "files.move" => moved.clone(),
         other => panic!("{other} was carried out"),
     }
+}
+
+/// What Sovra says of a move between two disks that was cut off after the file
+/// was in its new folder and before it was taken out of the old one.
+const IN_BOTH: &str = "Sovra started this step earlier and did not hear how it ended. \"a.pdf\" is \
+                       in both \"Invoices\" and \"Paid\".";
+
+/// A run of [`finished`] whose move was cut off, and what it asks about that.
+fn a_run_that_lost_its_answer(run: &str) -> (Carried, QuestionRow) {
+    let mut carried = Carried::out(&finished(), run, false);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    carried.is_answered(&asked, Answer::Yes);
+    let trouble = carried
+        .goes_on(reads_and_moves(
+            "paid on 3 May",
+            ActionOutcome::CannotTell {
+                reason: IN_BOTH.into(),
+            },
+        ))
+        .unwrap();
+    (carried, trouble)
 }
 
 /// A run of [`finished`] that needs the person because the move did not work,
@@ -1838,6 +1863,50 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert_eq!(of(5)["answer"]["choices"][0]["choice"], "try_again");
     assert_eq!(page["more"], 3);
     is_the_example("workflow-questions-response.json", &with_view(page, None));
+}
+
+/// Nobody knows whether the step was done. The person can look, and is told
+/// so, with why nobody knows and what the answer is when it was.
+#[test]
+fn a_question_nobody_knows_the_answer_to_says_why_and_to_look_first() {
+    let (_, asked) = a_run_that_lost_its_answer("run-7c21");
+    let page = workflow_question(std::slice::from_ref(&asked), &asked.key());
+    let question = &page["question"];
+    assert_eq!(
+        question["trouble"],
+        format!(
+            "Sovra cannot tell whether this happened. {IN_BOTH} Trying again may do it twice. If \
+             you can, check whether it was done before you answer. If it was, choose \u{201c}It \
+             did happen: carry on\u{201d}."
+        )
+    );
+    assert_eq!(
+        question["answer"],
+        json!({"kind": "decision", "choices": [
+            {"choice": "try_again", "label": "Try again. If it did happen, it may happen twice"},
+            {"choice": "carry_on", "label": "It did happen: carry on"},
+            {"choice": "leave_it", "label": "Leave it"},
+        ]})
+    );
+    is_the_example(
+        "workflow-question-nobody-knows-response.json",
+        &with_view(page.clone(), None),
+    );
+    // In the list it is the same, and whole.
+    let listed = workflow_questions(std::slice::from_ref(&asked), 0);
+    assert_eq!(listed["questions"][0], *question);
+
+    // Known not to have been done: there is nothing to look for.
+    let (_, asked) = a_run_that_went_wrong("run-7c21");
+    let page = workflow_question(std::slice::from_ref(&asked), &asked.key());
+    assert_eq!(
+        page["question"]["trouble"],
+        format!("This step did not work. {NO_SUCH_FILE} Trying again does exactly this once more.")
+    );
+    // The workflow's own question gets no advice from Sovra.
+    let asked = a_question("b", "run-7c21");
+    let page = workflow_question(std::slice::from_ref(&asked), &asked.key());
+    assert_eq!(page["question"]["asks"], json!({"quoted": asked.words}));
 }
 
 /// What is too long for the list is there without anything to answer it by,

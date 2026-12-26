@@ -229,7 +229,7 @@ fn a_file_that_was_written_whole_goes_only_while_there_is_another() {
     assert_eq!(
         cannot_tell(restarted.already_happened(&copy)),
         format!(
-            "Sovra started this step earlier and cannot tell whether it finished. There is no \
+            "Sovra started this step earlier and did not hear how it ended. There is no \
              file called \"film.bin\" in \"Invoice 17\" now. What Sovra had written is still in \
              \"Invoice 17\", as \"{part}\"."
         )

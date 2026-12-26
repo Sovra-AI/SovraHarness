@@ -99,9 +99,8 @@ fn assert_asked(
         Asked::CannotTell => {
             let reason = cannot_tell(asked);
             assert!(
-                reason.starts_with(
-                    "Sovra started this step earlier and cannot tell whether it finished. "
-                ),
+                reason
+                    .starts_with("Sovra started this step earlier and did not hear how it ended. "),
                 "{reason}"
             );
         }
@@ -330,7 +329,7 @@ fn a_move_between_two_disks_that_cannot_take_the_file_out_again_says_what_is_kno
     assert_eq!(desk.names("Paid"), ["a.pdf"]);
     assert_eq!(
         cannot_tell(desk.files.already_happened(&moving)),
-        "Sovra started this step earlier and cannot tell whether it finished. \"a.pdf\" is in \
+        "Sovra started this step earlier and did not hear how it ended. \"a.pdf\" is in \
          both \"Inbox\" and \"Paid\"."
     );
     // The same call again, once the disk lets it, finishes the move.

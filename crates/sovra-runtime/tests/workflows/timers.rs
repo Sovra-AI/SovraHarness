@@ -185,8 +185,8 @@ async fn a_step_that_cannot_be_put_back_and_never_answers_is_asked_about_not_cal
     .await;
     assert_eq!(
         trouble.asked.words(),
-        "Sovra cannot tell whether this happened. It was started, and no answer came back. \
-         Trying again may do it twice."
+        "Sovra cannot tell whether this happened. No answer came back in the time this step was \
+         given. Trying again may do it twice."
     );
     // The question shows what would be sent, as the yes before it did.
     assert_eq!(trouble.covers, asked.covers);

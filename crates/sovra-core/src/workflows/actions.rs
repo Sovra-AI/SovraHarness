@@ -353,7 +353,9 @@ pub trait ActionRunner: Send + Sync {
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         let _ = call;
         ActionOutcome::CannotTell {
-            reason: "This action has no way to ask whether it already happened.".to_owned(),
+            reason: "Sovra did not hear back, and this action cannot be asked whether it \
+                     happened."
+                .to_owned(),
         }
     }
 
@@ -784,7 +786,9 @@ mod tests {
         assert_eq!(
             asked,
             ActionOutcome::CannotTell {
-                reason: "This action has no way to ask whether it already happened.".to_owned()
+                reason: "Sovra did not hear back, and this action cannot be asked whether it \
+                         happened."
+                    .to_owned()
             }
         );
         // Still not known, so the journal keeps what it has and asks.

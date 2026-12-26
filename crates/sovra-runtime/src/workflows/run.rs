@@ -732,7 +732,9 @@ impl Carrier {
     }
 
     /// Before a person is asked whether a step happened, the runner is: it
-    /// may keep a record of the keys it has seen. True when that settled it.
+    /// may keep a record of the keys it has seen. When it cannot tell either,
+    /// what it found is written down for a try nothing is written about, so
+    /// the question can say it. True when something was written.
     async fn settle_a_lost_try(&mut self) -> Result<bool, Halt> {
         let Some(planned) = self.lost_try() else {
             return Ok(false);
@@ -762,7 +764,18 @@ impl Carrier {
             return Ok(false);
         };
         match self.checked(&planned.action, outcome) {
-            ActionOutcome::CannotTell { .. } => Ok(false),
+            unsure @ ActionOutcome::CannotTell { .. } => {
+                let nothing_written = self
+                    .state
+                    .attempts(&planned.step)
+                    .last()
+                    .is_some_and(|last| last.outcome.is_none());
+                if nothing_written {
+                    self.write_if_it_fits(unsure.event(&planned)).await
+                } else {
+                    Ok(false)
+                }
+            }
             settled @ (ActionOutcome::Happened { .. } | ActionOutcome::DidNotHappen { .. }) => {
                 tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, "workflow runner settled a try nobody could vouch for");
                 self.write_if_it_fits(settled.event(&planned)).await

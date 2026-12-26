@@ -200,7 +200,10 @@ it. A store keeps those to 1,024 bytes.
 - **A question about a step that went wrong shows the step too.** It records
   the try in `covers`, in the same form: a person who decides about "Try
   again" sees the file and the folders. When Sovra cannot tell whether the
-  step happened, the question says "Trying again may do it twice." The journal
+  step happened, the question says why nobody knows (`Lost::Unclear`: what the
+  action answered, or what the runner found when it was asked) and "Trying
+  again may do it twice." A question an earlier Sovra asked has no reason in
+  it, still reads, and is answered as before. The journal
   takes such a question only when what it shows is exactly the try it is
   about. One asked before this was recorded shows nothing and still reads. It
   is never taken for the approval of a step.
@@ -1615,7 +1618,10 @@ A run has a task only while it has something to do. The task:
 - **Before a person is asked whether a step happened, the runner is.** For a
   try nobody can vouch for, of a step that is not safe to repeat, the driver
   calls `already_happened` with the same call and waits a short time. A clear
-  answer is written. Without one, the question the core opens stands.
+  answer is written. "Cannot tell" is written too, when nothing is written yet
+  about how the try ended, so the question the core opens says what the runner
+  found. When the runner does not answer in time, the question says that Sovra
+  was stopped before it heard back.
 - **What a try left is cleared away.** The driver calls `clear_away` for every
   try that did not finish (`RunState::unfinished_tries`): when it takes a run
   up again, before the next try of that step, and before the run ends, however
@@ -3782,6 +3788,12 @@ of the workflow, tries included, ended ones too, the newest first.
   reason, that it was cut off, who said no, or that nobody answered. It is one
   line of at most 500 bytes, and is there for a step that did not work, was
   refused, cannot be told, or is about to be tried again.
+- **A question about a step that went wrong comes with advice**
+  (`QuestionRow::advice`). Where **It did happen: carry on** is offered, nobody
+  knows whether the step was done, and the person is told to look first and
+  which button is right if it was. Otherwise, where trying again is offered and
+  the step is shown, it says that trying again does exactly this once more. The
+  sentence is written once, here: a phone gets it at the end of `trouble`.
 - **Who is asked next is read from the run's own workflow**, once for each run
   that asks, with whether it is a try. Nothing about it is in the journal.
 - **One small row for every workflow** (`LatestRun`): its newest run as a row, a

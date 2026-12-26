@@ -9,7 +9,7 @@ use crate::workflow_files::faults::Point;
 use crate::workflow_files::working_name;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
-const EARLIER: &str = "Sovra started this step earlier and cannot tell whether it finished. ";
+const EARLIER: &str = "Sovra started this step earlier and did not hear how it ended. ";
 const UNREADABLE: &str = "Sovra could not read its own record of this step, so it cannot tell \
                           whether the step was already carried out.";
 
