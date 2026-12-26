@@ -3622,3 +3622,81 @@ fn expanding_agent_details_preserves_a_draft_and_shows_the_request(cx: &mut Test
         prompt: "Keep this draft".into()
     })));
 }
+
+/// Goes to a control of Code with Tab.
+fn tab_to(desk: &Desk, id: &str, cx: &mut TestAppContext) {
+    let id = gpui_kit::SharedString::from(id.to_owned());
+    for _ in 0..120 {
+        let there = desk.draw(cx, |window, cx| {
+            let there = window
+                .try_find(id.clone())
+                .is_some_and(|control| control.focused() == Some(true));
+            if !there {
+                window.press("tab", cx);
+            }
+            there
+        });
+        if there {
+            return;
+        }
+    }
+    panic!("Tab never reaches {id}");
+}
+
+fn enter_twice(desk: &Desk, cx: &mut TestAppContext) {
+    for _ in 0..2 {
+        desk.draw(cx, |window, cx| window.press("enter", cx));
+    }
+}
+
+/// A line of the menu under `/` only puts its name into the box of a session, however
+/// long Enter is held and also when it is pressed twice.
+#[gpui_kit::test]
+fn enter_held_on_a_line_of_the_menu_of_a_session_sends_nothing(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("/codin", cx);
+        });
+        desk.drain();
+        tab_to(&desk, "code-slash-coding", cx);
+        let enter = gpui_kit::Keystroke::parse("enter").unwrap();
+        for _ in 0..4 {
+            desk.draw(cx, |window, cx| {
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                        keystroke: enter.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            });
+        }
+        desk.draw(cx, |window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent {
+                    keystroke: enter.clone(),
+                }),
+                cx,
+            );
+        });
+        enter_twice(&desk, cx);
+        assert_eq!(desk.drain(), Vec::<Command>::new(), "at {at:?}");
+        // The name is in the box, and Enter there sends it with what is written after it.
+        desk.draw(cx, |window, cx| {
+            assert!(window.try_find("code-slash-menu").is_none(), "at {at:?}");
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("a todo app", cx);
+            window.press("enter", cx);
+        });
+        let sent = desk.drain().into_iter().find_map(|command| match command {
+            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt),
+            _ => None,
+        });
+        assert_eq!(sent.as_deref(), Some("@coding a todo app"), "at {at:?}");
+    }
+}

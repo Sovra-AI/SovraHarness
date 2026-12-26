@@ -672,6 +672,8 @@ button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard
 lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,
 such as a line of such a list, does not send them while it stays down:
 `Shell::enter_in_message_box`.
+The box of **New session** in Code starts a session on Enter. It follows the same rule:
+`CodeView::keyboard_to_prompt`.
 
 ### Verification
 
