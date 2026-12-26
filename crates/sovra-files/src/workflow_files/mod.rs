@@ -500,6 +500,42 @@ impl WorkflowFiles for LocalWorkflowFiles {
         self.real_place(location)
     }
 
+    fn clear_away(&self, call: &ActionCall) {
+        // Nothing was written for a trial run.
+        if call.trial {
+            return;
+        }
+        let Ok((FileAction::Change(kind), _)) = file_action(call) else {
+            return;
+        };
+        // A call that is still going clears up after itself.
+        let Some(_running) = self.enter(call.key) else {
+            return;
+        };
+        let cleared = match self.earlier(call) {
+            Ok(None) => self.clear_cut_off(kind, call, false),
+            Ok(Some(Record {
+                stage: Stage::Writing,
+                ..
+            })) => self.clear_cut_off(kind, call, true),
+            Ok(Some(record)) => match self.left_by(kind, call, &record) {
+                Some(left) => Err(left),
+                // The note of a start stays: it may have done more.
+                None => return,
+            },
+            // Without its record nobody knows what the call was doing.
+            Err(_) => return,
+        };
+        match cleared {
+            Ok(_) => self.take_back_note(call),
+            // Never what is in it: the names of a person's files stay out of
+            // the log.
+            Err(_) => {
+                tracing::info!(key = %call.key, "a part of a workflow file is still there");
+            }
+        }
+    }
+
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         // Nothing was changed for a trial run, so no record of it is looked
         // for and no folder is opened.

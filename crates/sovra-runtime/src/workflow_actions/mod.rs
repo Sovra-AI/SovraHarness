@@ -518,6 +518,37 @@ impl ActionRunner for BuiltinActionRunner {
         }
     }
 
+    async fn clear_away(&self, call: &ActionCall) {
+        if call.trial {
+            return;
+        }
+        match BuiltinAction::named(&call.action) {
+            Some(
+                BuiltinAction::FilesCopy | BuiltinAction::FilesMove | BuiltinAction::FilesMoveBack,
+            ) => {}
+            // None of these writes a file in a person's folder.
+            None
+            | Some(
+                BuiltinAction::NotifyShow
+                | BuiltinAction::ChatSay
+                | BuiltinAction::NoteSave
+                | BuiltinAction::NoteRemove
+                | BuiltinAction::FilesList
+                | BuiltinAction::FilesReadText
+                | BuiltinAction::FilesRemoveCopy
+                | BuiltinAction::FilesMakeFolder,
+            ) => return,
+        }
+        let clearing = tokio::task::spawn_blocking({
+            let files = Arc::clone(&self.files);
+            let call = call.clone();
+            move || files.clear_away(&call)
+        });
+        if clearing.await.is_err() {
+            tracing::warn!(key = %call.key, "clearing up after a workflow step stopped half-way");
+        }
+    }
+
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         // A trial run had nothing changed for it, so there is nothing to
         // find, and nothing is opened to look.

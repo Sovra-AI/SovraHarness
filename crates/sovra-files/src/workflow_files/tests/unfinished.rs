@@ -183,3 +183,84 @@ fn what_is_not_the_file_sovra_was_writing_stays() {
     assert_eq!(did_not_happen(restarted.already_happened(&copy)), left);
     assert!(place.is_dir());
 }
+
+#[test]
+fn a_run_clears_away_what_its_own_call_left_and_nothing_else() {
+    let (desk, copy, part) = cut_off();
+    let restarted = desk.restarted();
+    // The same step of a trial run, and another call into the same folder.
+    restarted.clear_away(&tried(copy.clone()));
+    restarted.clear_away(&copy_call(
+        &desk,
+        2,
+        "film.bin",
+        "Films",
+        "Invoice 17",
+        "film.bin",
+    ));
+    assert_eq!(desk.names("Invoice 17"), [part.as_str()]);
+    restarted.clear_away(&copy);
+    assert_eq!(desk.names("Invoice 17"), [] as [&str; 0]);
+    assert_eq!(
+        did_not_happen(restarted.already_happened(&copy)),
+        NEVER_STARTED
+    );
+    // A copy that was made is not what a call left behind.
+    happened(run(&restarted, &copy));
+    restarted.clear_away(&copy);
+    assert_eq!(desk.names("Invoice 17"), ["film.bin"]);
+    assert_eq!(
+        happened(restarted.already_happened(&copy)),
+        copied("film.bin", b"a long film")
+    );
+}
+
+#[test]
+fn a_file_that_was_written_whole_goes_only_while_there_is_another() {
+    let (desk, copy) = a_film();
+    desk.files.faults.crash_at(Point::BeforePublish);
+    cannot_tell(desk.run(&copy));
+    let part = working_name(&copy.key);
+    let restarted = desk.restarted();
+    // Somebody deleted the film. What Sovra wrote is all there is.
+    fs::remove_file(desk.path("Films").join("film.bin")).unwrap();
+    restarted.clear_away(&copy);
+    assert_eq!(desk.read("Invoice 17", &part), b"a long film");
+    assert_eq!(
+        cannot_tell(restarted.already_happened(&copy)),
+        format!(
+            "Sovra started this step earlier and cannot tell whether it finished. There is no \
+             file called \"film.bin\" in \"Invoice 17\" now. What Sovra had written is still in \
+             \"Invoice 17\", as \"{part}\"."
+        )
+    );
+    desk.write("Films", "film.bin", b"a long film");
+    restarted.clear_away(&copy);
+    assert_eq!(desk.names("Invoice 17"), [] as [&str; 0]);
+}
+
+#[test]
+fn a_copy_that_is_still_being_written_is_left_alone() {
+    let (desk, copy) = a_film();
+    let part = working_name(&copy.key);
+    let (reached, half_way) = std::sync::mpsc::channel();
+    let (go_on, waits) = std::sync::mpsc::channel::<()>();
+    desk.files.faults.on_reach(move |point| {
+        if point == Point::TempPartWritten {
+            reached.send(()).unwrap();
+            waits.recv().unwrap();
+        }
+    });
+    std::thread::scope(|scope| {
+        let copying = scope.spawn(|| desk.run(&copy));
+        half_way.recv().unwrap();
+        desk.files.clear_away(&copy);
+        assert!(desk.has("Invoice 17", &part));
+        go_on.send(()).unwrap();
+        assert_eq!(
+            happened(copying.join().unwrap()),
+            copied("film.bin", b"a long film")
+        );
+    });
+    assert_eq!(desk.names("Invoice 17"), ["film.bin"]);
+}

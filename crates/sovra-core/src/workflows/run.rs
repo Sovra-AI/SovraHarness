@@ -1839,6 +1839,21 @@ impl RunState {
         self.steps.get(step).map_or(&[], Vec::as_slice)
     }
 
+    /// Every try that is over and did not finish, of all steps. Its action may
+    /// have left something of Sovra's own behind
+    /// ([`ActionRunner::clear_away`](super::ActionRunner::clear_away)). A try
+    /// Sovra refused is not among them: no runner heard of it.
+    pub fn unfinished_tries(&self) -> impl Iterator<Item = &Attempt> {
+        self.steps
+            .values()
+            .flatten()
+            .filter(|attempt| match &attempt.outcome {
+                None => attempt.owner < self.owner,
+                Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) => true,
+                Some(AttemptOutcome::Finished { .. } | AttemptOutcome::Refused { .. }) => false,
+            })
+    }
+
     /// The step a yes to `wait` lets through, when the files it uses are to
     /// be looked at before the question is asked. A driver has them looked at
     /// ([`ActionRunner::look_at`](super::ActionRunner::look_at)) and asks with

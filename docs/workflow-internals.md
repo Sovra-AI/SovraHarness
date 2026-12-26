@@ -789,6 +789,11 @@ lists the actions. What carries them out is described under
   try nobody could vouch for before it asks a person. Most places cannot be
   asked, so the method says "cannot tell" unless a runner does better. "It is
   not there now" is not "it did not happen".
+- **A runner clears away what is its own.** `clear_away` is given a call that
+  was cut off or did not work, and removes the working file it left. It is not
+  an undo: nothing a person or the step itself put there is touched. Only
+  copying, moving and moving back leave anything, so every other action does
+  nothing here.
 - **A runner looks at a file before a person is asked about it.** `look_at`
   gives back what was in the files of a step
   ([A yes covers what is in the file](#a-yes-covers-what-is-in-the-file)), and
@@ -1611,6 +1616,13 @@ A run has a task only while it has something to do. The task:
   try nobody can vouch for, of a step that is not safe to repeat, the driver
   calls `already_happened` with the same call and waits a short time. A clear
   answer is written. Without one, the question the core opens stands.
+- **What a try left is cleared away.** The driver calls `clear_away` for every
+  try that did not finish (`RunState::unfinished_tries`): when it takes a run
+  up again, before the next try of that step, and before the run ends, however
+  it ends. The next try may have another key and would never meet what this one
+  left. It waits only a short time and gives way to a stop or an answer, so a
+  disk that does not answer holds up no run. A trial leaves nothing and is
+  never cleared up after.
 - **Before a person is asked about a step on a file, the runner looks at the
   file.** Its answer is written into the question. A stop does not wait for the
   look.
@@ -3347,7 +3359,9 @@ own records as they were.
 - **What is left of a file that was being written is cleared away.** Sovra
   writes down that it is writing before the first byte, so a part that was left
   when Sovra was ended is known by its exact name. It goes when Sovra asks how
-  the call ended, and before the same call is made again. Only that one name in
+  the call ended, before the same call is made again, when Sovra starts again,
+  and at **Try again** and **Leave it**. A call that is still going is left
+  alone. Only that one name in
   that one folder is looked at, never every `.sovra-*.part`: two runs, or two
   computers, may use the folder. Only an ordinary file is removed. A link, a
   folder or anything else of that name stays. Whatever stays is named, with its

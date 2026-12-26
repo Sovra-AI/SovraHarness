@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Covered, Definition, DefinitionHash,
-    Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState, StepId,
-    StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
+    ActionCall, ActionName, ActionOutcome, Attempt, AttemptOutcome, Covered, Definition,
+    DefinitionHash, Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState,
+    StepId, StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
 };
 use tokio::sync::broadcast;
 
@@ -408,6 +408,11 @@ impl Carrier {
 
     /// The loop: what arrived for the run, then what the core says is next.
     async fn drive(&mut self) -> Result<RunEnd, Halt> {
+        // What could not be cleared away before may be now. A try nobody can
+        // vouch for is asked about first, below: that clears up as well, and
+        // says what was there.
+        self.clear_away(|attempt| matches!(attempt.outcome, Some(AttemptOutcome::Failed { .. })))
+            .await;
         loop {
             self.take_mail().await?;
             if !self.state.is_in_progress() {
@@ -469,6 +474,7 @@ impl Carrier {
                 }));
             }
         };
+        self.clear_away(|_| true).await;
         // A trial ends as a trial and a real run as what it is.
         let end = self.state.ending(outcome);
         if self.write_if_it_fits(end).await? {
@@ -483,7 +489,17 @@ impl Carrier {
 
     async fn perform(&mut self, effect: Effect) -> Result<(), Halt> {
         match effect {
-            Effect::RunStep { planned } => self.run_step(planned).await,
+            Effect::RunStep { planned } => {
+                // What arrived is looked at first, and the step worked out
+                // again from it.
+                if !self
+                    .clear_away(|attempt| attempt.planned.step == planned.step)
+                    .await
+                {
+                    return Ok(());
+                }
+                self.run_step(planned).await
+            }
             Effect::OpenWait { wait } => self.ask(wait).await,
             // Each of these is one entry and nothing else: a wait is kept by
             // the store's index, not by this task.
@@ -498,8 +514,48 @@ impl Carrier {
             | Effect::SetTimer { .. }
             | Effect::FireTimer { .. }
             | Effect::ExpireWait { .. }
-            | Effect::ReachLimit { .. }
-            | Effect::Finish { .. } => self.write(effect.event()).await,
+            | Effect::ReachLimit { .. } => self.write(effect.event()).await,
+            Effect::Finish { .. } => {
+                if !self.clear_away(|_| true).await {
+                    return Ok(());
+                }
+                self.write(effect.event()).await
+            }
+        }
+    }
+
+    /// Has the runner clear away what the tries among `these` left of Sovra's
+    /// own, of all that did not finish. It is given a short time and no
+    /// longer, so nothing waits for a disk that does not answer. False when
+    /// something arrived for the run meanwhile, which comes first.
+    async fn clear_away(&self, these: impl Fn(&Attempt) -> bool) -> bool {
+        // Nothing is written anywhere for a trial.
+        if self.state.is_trial() {
+            return true;
+        }
+        let calls: Vec<ActionCall> = self
+            .state
+            .unfinished_tries()
+            .filter(|attempt| these(attempt))
+            .filter_map(|attempt| ActionCall::for_step(&self.state, &attempt.planned).ok())
+            .collect();
+        if calls.is_empty() {
+            return true;
+        }
+        let runner = Arc::clone(&self.shared.ports.runner);
+        let clearing = async {
+            for call in &calls {
+                runner.clear_away(call).await;
+            }
+        };
+        tokio::select! {
+            cleared = tokio::time::timeout(self.shared.ports.settings.settle_wait, clearing) => {
+                if cleared.is_err() {
+                    tracing::info!(run = %self.run, "clearing up after a workflow step took too long");
+                }
+                true
+            }
+            () = self.mail.arrived() => false,
         }
     }
 

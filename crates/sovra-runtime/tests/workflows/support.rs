@@ -689,6 +689,9 @@ struct Happened {
     done: BTreeMap<RepeatKey, (String, Value)>,
     /// Every time the runner was asked whether a call had already happened.
     asked: Vec<Seen>,
+    /// Every call the runner was to clear up after, by its key, with how many
+    /// calls had been made by then.
+    cleared: Vec<(RepeatKey, usize)>,
     cues: BTreeMap<String, VecDeque<Cue>>,
     results: BTreeMap<String, Value>,
     /// Every action the runner was asked to look at the files of.
@@ -708,6 +711,8 @@ pub(crate) struct World {
     /// Whether a look at a file takes until the test lets it go.
     holds_looks: AtomicBool,
     look_let_go: Notify,
+    /// Whether clearing up after a call never ends.
+    clearing_hangs: AtomicBool,
 }
 
 impl World {
@@ -744,6 +749,15 @@ impl World {
 
     pub(crate) fn let_go_of_a_look(&self) {
         self.look_let_go.notify_one();
+    }
+
+    /// Clearing up after a call takes for ever from now on.
+    pub(crate) fn hang_when_clearing(&self) {
+        self.clearing_hangs.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn cleared(&self) -> Vec<(RepeatKey, usize)> {
+        lock(&self.happened).cleared.clone()
     }
 
     pub(crate) fn looks(&self) -> Vec<String> {
@@ -921,6 +935,23 @@ impl ActionRunner for Runner {
             self.world.look_let_go.notified().await;
         }
         Some(found)
+    }
+
+    async fn clear_away(&self, call: &ActionCall) {
+        self.life.alive().await;
+        {
+            let mut happened = lock(&self.world.happened);
+            if call.trial {
+                happened
+                    .fatal
+                    .push("a trial run had the runner clear up after a call".to_owned());
+            }
+            let calls = happened.calls.len();
+            happened.cleared.push((call.key, calls));
+        }
+        if self.world.clearing_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
     }
 
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {

@@ -2427,6 +2427,8 @@ impl sovra_core::workflow_files::WorkflowFiles for FourFolders {
         }
     }
 
+    fn clear_away(&self, _: &sovra_core::workflows::ActionCall) {}
+
     fn real_folder(&self, location: &str) -> Result<String, String> {
         match location {
             "/home/sam/Invoices" => Ok(location.to_owned()),

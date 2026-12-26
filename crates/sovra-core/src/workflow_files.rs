@@ -169,9 +169,21 @@ pub trait WorkflowFiles: Send + Sync {
     /// nothing.
     fn look(&self, covers: &Covered, watch: &CallWatch) -> Option<FilesSeen>;
 
-    /// Whether a call with `call.key` has already been carried out. It
-    /// changes nothing in any folder.
+    /// Whether a call with `call.key` has already been carried out.
+    ///
+    /// It changes nothing in any folder but one thing: the part of a file
+    /// this very call was writing when it was cut off is cleared away, as
+    /// [`Self::clear_away`] does it. "Did not happen" is only said once that
+    /// is gone, or names the file that is still there.
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome;
+
+    /// Clears away the part of a file `call` left when it was cut off: only
+    /// the one file whose name is made from its key, in the folder the call
+    /// was writing into, and only while it is an ordinary file. It does
+    /// nothing for a call that is still going, for one of a trial run, and
+    /// for one that left nothing. What cannot be cleared away stays, and
+    /// [`Self::already_happened`] is what says so.
+    fn clear_away(&self, call: &ActionCall);
 
     /// Where the folder at `location` really is on this computer, with every
     /// link on the way to it resolved, or why a workflow cannot be pointed at

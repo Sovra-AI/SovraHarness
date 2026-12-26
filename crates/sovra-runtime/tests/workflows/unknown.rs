@@ -68,6 +68,107 @@ async fn a_lost_answer_to_a_step_that_cannot_be_put_back_becomes_a_question() {
     assert_eq!(rig.world.calls_of("test.send").len(), 1);
 }
 
+/// The question about a step that did not work.
+async fn did_not_work(
+    driver: &sovra_runtime::workflows::WorkflowDriver,
+) -> sovra_core::workflows::WaitOpened {
+    until("Sovra to say that the step did not work", async || {
+        let open = driver.open_questions().await.unwrap();
+        open.into_iter()
+            .map(|open| open.wait)
+            .find(|wait| matches!(wait.asked, Asked::Failed { .. }))
+    })
+    .await
+}
+
+/// Part of a file under a working name, say. The next try has a key of its
+/// own and would never meet it.
+#[tokio::test]
+async fn what_a_try_left_is_cleared_away_before_the_next_try_and_when_the_run_ends() {
+    for (choice, end) in [
+        (Choice::TryAgain, None),
+        (
+            Choice::LeaveIt,
+            Some("The test said this could not be done."),
+        ),
+    ] {
+        let rig = Rig::with(read_ask_send("pay"));
+        rig.world.cue("test.send", [Cue::Refuse]);
+        let driver = rig.driver().await;
+        let run = sent(&rig, &driver).await;
+        let trouble = did_not_work(&driver).await;
+        let first = rig.world.calls_of("test.send")[0].key;
+        let calls = rig.world.calls().len();
+
+        let decision = Answer::Decision { choice };
+        say(&driver, &run, &trouble, decision).await.unwrap();
+        match (ended(&driver, &run).await, end) {
+            (Outcome::Done, None) => {}
+            (Outcome::Failed { reason, .. }, Some(words)) => assert_eq!(reason, words),
+            (other, _) => panic!("{choice:?}: {other:?}"),
+        }
+        // Before anything more was called.
+        assert!(
+            rig.world.cleared().contains(&(first, calls)),
+            "{choice:?}: {:?}",
+            rig.world.cleared()
+        );
+        // The try that worked left nothing to clear.
+        for call in rig.world.calls_of("test.send").iter().skip(1) {
+            assert_ne!(call.key, first);
+            assert!(rig.world.cleared().iter().all(|(key, _)| *key != call.key));
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_a_try_left_is_cleared_away_when_sovra_starts_again() {
+    let rig = Rig::with(read_ask_send("pay"));
+    rig.world.cue("test.send", [Cue::Refuse]);
+    let driver = rig.driver().await;
+    let run = sent(&rig, &driver).await;
+    did_not_work(&driver).await;
+    all_waiting(&driver).await;
+    drop(driver);
+    let key = rig.world.calls_of("test.send")[0].key;
+    let before = rig.world.cleared().len();
+
+    let driver = rig.driver().await;
+    until("the new driver to clear up", async || {
+        rig.world.cleared()[before..]
+            .iter()
+            .any(|(cleared, _)| *cleared == key)
+            .then_some(())
+    })
+    .await;
+    // Nothing was called, and the question is still there to answer.
+    assert_eq!(rig.world.calls_of("test.send").len(), 1);
+    let trouble = did_not_work(&driver).await;
+    let leave = Answer::Decision {
+        choice: Choice::LeaveIt,
+    };
+    say(&driver, &run, &trouble, leave).await.unwrap();
+    ended(&driver, &run).await;
+}
+
+/// A folder on a computer that does not answer holds up no run.
+#[tokio::test]
+async fn clearing_up_that_never_ends_holds_up_no_run() {
+    let rig = Rig::with(read_ask_send("pay"));
+    rig.world.cue("test.send", [Cue::Refuse]);
+    rig.world.hang_when_clearing();
+    let driver = rig.driver().await;
+    let run = sent(&rig, &driver).await;
+    let trouble = did_not_work(&driver).await;
+    let again = Answer::Decision {
+        choice: Choice::TryAgain,
+    };
+    say(&driver, &run, &trouble, again).await.unwrap();
+    assert_eq!(ended(&driver, &run).await, Outcome::Done);
+    assert_ne!(rig.world.cleared(), []);
+    assert_eq!(rig.world.calls_of("test.send").len(), 2);
+}
+
 #[tokio::test]
 async fn a_runner_that_keeps_its_keys_settles_a_lost_answer_and_nobody_is_asked() {
     let rig = Rig::with(read_ask_send("pay"));

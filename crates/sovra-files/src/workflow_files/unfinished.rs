@@ -4,8 +4,10 @@
 //! A file is written under a working name first. That name is made from the
 //! call's key, and the note that the call is writing is on the disk before
 //! the first byte is ([`Stage::Writing`]), so what is left is always known by
-//! its exact name. It is cleared away when Sovra is asked how the call ended
-//! and before the same call is made again.
+//! its exact name. It is cleared away when Sovra is asked how the call ended,
+//! before the same call is made again, and whenever the run asks for it
+//! (`clear_away`): the next try of a step may have another key, and would
+//! never meet what this one left.
 //!
 //! Only that one name in that one folder is looked at, never every name of
 //! its kind: two runs, or two computers, may be using the folder. And only an

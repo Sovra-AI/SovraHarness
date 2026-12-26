@@ -959,7 +959,9 @@ Three of these only put another back and cannot be steps.
   ([`unfinished.rs`](../crates/sovra-files/src/workflow_files/unfinished.rs)). Tests:
   `a_copy_is_written_down_before_its_first_byte`,
   `what_an_earlier_sovra_left_without_writing_it_down_is_cleared_away_too`,
-  `what_is_not_the_file_sovra_was_writing_stays`.
+  `what_is_not_the_file_sovra_was_writing_stays`,
+  `a_run_clears_away_what_its_own_call_left_and_nothing_else`,
+  `a_copy_that_is_still_being_written_is_left_alone`.
 - **The helper cannot decide for the person.** Its requests have no form for turning on,
   accepting, restoring, deleting, running, stopping or answering
   ([`workflow_desk.rs`](../crates/sovra-core/src/workflow_desk.rs),
