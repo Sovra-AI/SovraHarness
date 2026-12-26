@@ -27,7 +27,7 @@ use meetings::Write;
 mod chat;
 mod files;
 pub(crate) mod phone;
-mod reader;
+pub(crate) mod reader;
 #[cfg(test)]
 mod tests;
 
@@ -1002,19 +1002,35 @@ impl ProjectsRuntime {
                 artifact_id,
                 linked,
             } => {
+                // Load the artifact library before acquiring the project write
+                // lock so an unloaded or busy library never causes a lock error.
+                let held = artifacts.library().await;
+                let Some(library) = held.as_ref() else {
+                    shared
+                        .failed(
+                            Some(&id),
+                            "Artifacts couldn’t be opened on this computer.".into(),
+                        )
+                        .await;
+                    return;
+                };
                 // A retry may already have succeeded. Acknowledge it without
                 // queuing another write or leaving the confirmation pending.
                 let _in_order = shared.telling.lock().await;
                 let mut result = shared.apply(|book| {
-                    Ok(vec![artifacts.set_project_link(
-                        book,
-                        &id,
-                        &artifact_id,
-                        linked,
-                        None,
-                        now,
-                    )?])
+                    Ok(vec![
+                        crate::artifacts::ArtifactRuntime::set_project_link_in(
+                            library,
+                            book,
+                            &id,
+                            &artifact_id,
+                            linked,
+                            None,
+                            now,
+                        )?,
+                    ])
                 });
+                drop(held);
                 if let Ok(changed) = &mut result
                     && changed.is_empty()
                     && let Some(current) = shared.gate.current()
@@ -1134,9 +1150,11 @@ impl ProjectsRuntime {
                     .await;
             }
             ProjectCommand::Delete { id } => {
+                self.recorder.cancel_for(&id);
                 shared
                     .run(Some(&id), |book| Ok(vec![book.delete(&id, now)?]))
                     .await;
+                self.recorder.refresh();
             }
             ProjectCommand::Restore { id } => {
                 shared

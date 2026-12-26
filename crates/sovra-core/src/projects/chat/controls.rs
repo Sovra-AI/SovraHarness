@@ -79,11 +79,31 @@ fn source_action(raw: &str) -> Option<ProjectAction> {
             after_any(noun, &["folder", "directory"])?,
         )
     };
+    let had_colon = path.starts_with(':');
     let path = path.strip_prefix(':').unwrap_or(path).trim();
     if matches!(path, "" | "!" | "." | "?") {
         return Some(picker);
     }
+    if !looks_like_path_or_url(path, had_colon) {
+        return None;
+    }
     Some(ProjectAction::ReviewSource(review_path(path)))
+}
+
+fn looks_like_path_or_url(text: &str, had_colon: bool) -> bool {
+    if had_colon {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    let drive_letter = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    text.starts_with(['/', '\\', '~', '.', '"', '\'', '`'])
+        || drive_letter
+        || text.contains("://")
+        || text.contains('/')
+        || text.contains('\\')
+        || text.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
 }
 
 fn review_path(text: &str) -> Result<PathBuf, &'static str> {
@@ -301,6 +321,14 @@ mod tests {
         assert_eq!(project_action("Add note: add folder /tmp/private"), None);
         assert_eq!(project_action("Don't add this folder /tmp/private"), None);
         assert_eq!(project_action("add filetype checks to the code"), None);
+        for prose in [
+            "Add a file called config.rs with default settings",
+            "Add files for the unit tests",
+            "Add a folder for components",
+            "Upload a file to S3",
+        ] {
+            assert_eq!(project_action(prose), None, "{prose}");
+        }
     }
 
     #[test]

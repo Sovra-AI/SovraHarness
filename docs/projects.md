@@ -183,11 +183,12 @@ need it. Allow the relevant system permissions and try again if prompted.
 Sovra does not switch to another source if your selection is unavailable.
 Recording stops at two hours or about 1 GB, whichever comes first.
 
-After **Stop and save**, choose **View in Artifacts**. The recording belongs to
-the project where you started it, even if you switch projects before stopping.
-Choose **Play** to use your computer's media player. Later, type **Show recordings**
-in the project or choose **Record → View recordings**. You can also open
-**Artifacts → Recordings** from the main navigation and filter by project.
+After **Stop and save**, choose **View in Artifacts** to open the project's
+**Artifacts** tab filtered to **Recordings**. The recording belongs to the
+project where you started it, even if you switch projects before stopping.
+Press the recording row to play it in your computer's media player (or choose
+**Play** from the main **Artifacts → Recordings** page). Later, type
+**Show recordings** in the project or choose **Record → View recordings**.
 Earlier recordings in Sovra's original format appear there too.
 
 Choose **Record → Open folder** to manage the files. They stay in
@@ -288,8 +289,9 @@ looks up to the AI you chose, as any chat does.
 
 ## Take things out, or delete a project
 
-- Press a file, folder or note to open it in the app your computer uses for it. That is
-  how to read or change a note, including one that came from a group.
+- Press an enabled file, folder or note under **Context** to open it in the
+  built-in read-only reader inside the project. To add text to a note, use
+  `Append to note …` in project chat.
 - The cross beside a thing asks once more, then takes it out. Your own files and
   folders are never touched. A folder that only this project used is also
   disconnected from search.

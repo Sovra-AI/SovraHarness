@@ -47,9 +47,20 @@ pub(in crate::projects) fn scan(
     root: &Path,
     book: &ProjectBook,
 ) -> (Vec<SavedRecording>, Option<String>) {
+    scan_scoped(root, book, None)
+}
+
+pub(in crate::projects) fn scan_scoped(
+    root: &Path,
+    book: &ProjectBook,
+    only: Option<&str>,
+) -> (Vec<SavedRecording>, Option<String>) {
     let mut items = Vec::new();
     let mut notice = None;
     for project in book.active() {
+        if only.is_some_and(|id| project.id != id) {
+            continue;
+        }
         let dir = match recording_dir(root, &project.id, false) {
             Ok(Some(path)) => path,
             Ok(None) => continue,
@@ -98,7 +109,15 @@ pub(in crate::projects) fn scan(
 pub(super) fn media_path(root: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
     let (source, _) = SavedRecording::parse_name(name).ok_or(MISSING)?;
     let path = recording_dir(root, id, false)?.ok_or(MISSING)?.join(name);
-    let metadata = fs::symlink_metadata(&path).map_err(|_| MISSING)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+    }
+    let mut file = options.open(&path).map_err(|_| MISSING)?;
+    let metadata = file.metadata().map_err(|_| MISSING)?;
     if !metadata.is_file() || metadata.len() > sovra_core::projects::MAX_RECORDING_BYTES {
         return Err(MISSING.into());
     }
@@ -109,7 +128,7 @@ pub(super) fn media_path(root: &Path, id: &str, name: &str) -> Result<PathBuf, S
             return Err(MISSING.into());
         }
     }
-    if !external::has_data(&path, source) {
+    if !external::has_data_file(&mut file, source) {
         return Err(MISSING.into());
     }
     Ok(path)

@@ -6,7 +6,11 @@ use crate::{
     projects::{Project, ProjectsState, SavedRecording, SourceKind},
     text_search::{Needle, cmp_ignore_case},
 };
-use std::{borrow::Cow, collections::BTreeMap, path::Path};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
@@ -55,7 +59,7 @@ impl SavedRecording {
 pub enum Destination<'a> {
     Saved(&'a Artifact),
     Recording(&'a SavedRecording),
-    Source(SourceKind, &'a Path),
+    Source(SourceKind, usize, &'a Path),
     Meeting(&'a str),
 }
 
@@ -73,8 +77,8 @@ impl Entry<'_> {
         match self.destination {
             Destination::Saved(_) => Section::Saved,
             Destination::Recording(_) => Section::Recordings,
-            Destination::Source(SourceKind::Note, _) => Section::Notes,
-            Destination::Source(_, _) => Section::Files,
+            Destination::Source(SourceKind::Note, _, _) => Section::Notes,
+            Destination::Source(_, _, _) => Section::Files,
             Destination::Meeting(_) => Section::Meetings,
         }
     }
@@ -97,7 +101,17 @@ impl ArtifactLibrary {
             .filter(|p| p.is_active())
             .map(|p| p.sources.iter().filter(|s| s.on).count() + p.meetings.len())
             .sum::<usize>();
-        self.artifacts.len() + project_items + state.recordings.len()
+        let recordings = state
+            .recordings
+            .iter()
+            .filter(|r| {
+                state
+                    .book
+                    .get(&r.project_id)
+                    .is_some_and(Project::is_active)
+            })
+            .count();
+        self.artifacts.len() + project_items + recordings
     }
 
     /// Associate a saved answer once, even if several projects refer to it.
@@ -133,105 +147,148 @@ impl ArtifactLibrary {
     ) -> Results<'a> {
         let mut results = Results::default();
         let needle = Needle::new(&filter.query);
-        let mut include = |entry: Entry<'a>, other: &[&str]| {
-            results.total += 1;
-            if scope.is_some_and(|id| !entry.projects.iter().any(|p| p.id == id)) {
-                return;
-            }
-            let group = entry.section();
-            *results.counts.entry(group).or_default() += 1;
-            if section.is_some_and(|s| s != group) {
-                return;
-            }
-            if let Destination::Saved(a) = entry.destination {
-                if (filter.favorites_only && !a.pinned)
-                    || filter.kind.is_some_and(|k| k != a.kind)
-                    || filter
-                        .collection
-                        .as_ref()
-                        .is_some_and(|f| f != &a.collection)
-                {
-                    return;
-                }
-            } else if filter.favorites_only || filter.kind.is_some() || filter.collection.is_some()
-            {
-                return;
-            }
-            if needle.is_empty()
-                || needle.found_in(&entry.title)
-                || needle.found_in(group.label())
-                || entry.projects.iter().any(|p| needle.found_in(&p.name))
-                || other.iter().any(|s| needle.found_in(s))
-            {
-                results.items.push(entry);
-            }
-        };
-        let mut by_chat = BTreeMap::new();
-        let mut linked: BTreeMap<&str, Vec<&Project>> = BTreeMap::new();
+        let saved_only_filters =
+            filter.favorites_only || filter.kind.is_some() || filter.collection.is_some();
+        let need_saved_maps = section.is_none_or(|s| s == Section::Saved) || scope.is_some();
+        let mut by_chat: HashMap<&str, &Project> = HashMap::new();
+        let mut linked: HashMap<&str, Vec<&Project>> = HashMap::new();
+        let mut active_projects: HashMap<&str, &Project> = HashMap::new();
+
         for project in book.active() {
-            for id in &project.chats {
-                by_chat.insert(id.as_str(), project);
+            active_projects.insert(project.id.as_str(), project);
+            if need_saved_maps {
+                for id in &project.chats {
+                    by_chat.insert(id.as_str(), project);
+                }
+                for id in &project.artifact_ids {
+                    linked.entry(id.as_str()).or_default().push(project);
+                }
             }
-            for id in &project.artifact_ids {
-                linked.entry(id).or_default().push(project);
-            }
-            for source in project.sources.iter().filter(|s| s.on) {
-                // Existing source rows don't record timestamps. Sort by their
-                // project's activity without claiming the file itself changed.
-                include(
-                    Entry {
-                        title: source.label().into(),
+            let in_scope = scope.is_none_or(|id| project.id == id);
+            for (index, source) in project.sources.iter().enumerate().filter(|(_, s)| s.on) {
+                results.total += 1;
+                if !in_scope {
+                    continue;
+                }
+                let group = if source.kind == SourceKind::Note {
+                    Section::Notes
+                } else {
+                    Section::Files
+                };
+                *results.counts.entry(group).or_default() += 1;
+                if saved_only_filters || section.is_some_and(|s| s != group) {
+                    continue;
+                }
+                let title = source.label();
+                if needle.is_empty()
+                    || needle.found_in(&title)
+                    || needle.found_in(group.label())
+                    || needle.found_in(&project.name)
+                {
+                    // Existing source rows don't record timestamps. Sort by their
+                    // project's activity without claiming the file itself changed.
+                    results.items.push(Entry {
+                        title: Cow::Owned(title),
                         projects: vec![project],
-                        destination: Destination::Source(source.kind, &source.path),
+                        destination: Destination::Source(source.kind, index, &source.path),
                         created: project.created_at,
                         updated: project.updated_at,
-                    },
-                    &[],
-                );
+                    });
+                }
             }
             for meeting in &project.meetings {
-                include(
-                    Entry {
+                results.total += 1;
+                if !in_scope {
+                    continue;
+                }
+                *results.counts.entry(Section::Meetings).or_default() += 1;
+                if saved_only_filters || section.is_some_and(|s| s != Section::Meetings) {
+                    continue;
+                }
+                if needle.is_empty()
+                    || needle.found_in(&meeting.title)
+                    || needle.found_in(Section::Meetings.label())
+                    || needle.found_in(&project.name)
+                    || needle.found_in(&meeting.notes)
+                {
+                    results.items.push(Entry {
                         title: Cow::Borrowed(&meeting.title),
                         projects: vec![project],
                         destination: Destination::Meeting(&meeting.id),
                         created: meeting.created_at,
                         updated: meeting.updated_at,
-                    },
-                    &[&meeting.notes],
-                );
+                    });
+                }
             }
         }
         for recording in recordings {
-            if let Some(project) = book.get(&recording.project_id).filter(|p| p.is_active()) {
-                include(
-                    Entry {
-                        title: recording.title_in(zone).into(),
-                        projects: vec![project],
-                        destination: Destination::Recording(recording),
-                        created: recording.recorded_at,
-                        updated: recording.recorded_at,
-                    },
-                    &[&recording.name],
-                );
+            let Some(&project) = active_projects.get(recording.project_id.as_str()) else {
+                continue;
+            };
+            results.total += 1;
+            if scope.is_some_and(|id| project.id != id) {
+                continue;
+            }
+            *results.counts.entry(Section::Recordings).or_default() += 1;
+            if saved_only_filters || section.is_some_and(|s| s != Section::Recordings) {
+                continue;
+            }
+            let title = recording.title_in(zone);
+            if needle.is_empty()
+                || needle.found_in(&title)
+                || needle.found_in(Section::Recordings.label())
+                || needle.found_in(&project.name)
+                || needle.found_in(&recording.name)
+            {
+                results.items.push(Entry {
+                    title: Cow::Owned(title),
+                    projects: vec![project],
+                    destination: Destination::Recording(recording),
+                    created: recording.recorded_at,
+                    updated: recording.recorded_at,
+                });
             }
         }
         for a in artifacts {
+            results.total += 1;
+            if !need_saved_maps {
+                continue;
+            }
             let mut projects = linked.remove(a.id.as_str()).unwrap_or_default();
             if let Some(&origin) = by_chat.get(a.source.session_id.as_str()) {
                 projects.retain(|p| p.id != origin.id);
                 projects.insert(0, origin);
             }
-            include(
-                Entry {
+            if scope.is_some_and(|id| !projects.iter().any(|p| p.id == id)) {
+                continue;
+            }
+            *results.counts.entry(Section::Saved).or_default() += 1;
+            if section.is_some_and(|s| s != Section::Saved)
+                || (filter.favorites_only && !a.pinned)
+                || filter.kind.is_some_and(|k| k != a.kind)
+                || filter
+                    .collection
+                    .as_ref()
+                    .is_some_and(|f| f != &a.collection)
+            {
+                continue;
+            }
+            if needle.is_empty()
+                || needle.found_in(&a.title)
+                || needle.found_in(Section::Saved.label())
+                || projects.iter().any(|p| needle.found_in(&p.name))
+                || needle.found_in(&a.collection)
+                || needle.found_in(&a.source.author)
+                || needle.found_in(&a.content)
+            {
+                results.items.push(Entry {
                     title: Cow::Borrowed(&a.title),
                     projects,
                     destination: Destination::Saved(a),
                     created: a.created_at,
                     updated: a.updated_at,
-                },
-                &[&a.collection, &a.source.author, &a.content],
-            );
+                });
+            }
         }
         results.items.sort_by(|a, b| {
             let order = match filter.sort {
@@ -341,5 +398,6 @@ mod tests {
         );
         assert_eq!(filtered.items.len(), 2);
         assert_eq!(filtered.items[0].projects.len(), 1);
+        assert_eq!(library.library_count(&state), filtered.items.len());
     }
 }

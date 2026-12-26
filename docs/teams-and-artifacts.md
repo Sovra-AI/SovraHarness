@@ -72,10 +72,10 @@ Chat replies also offer **Record a decision**. See [Decision records](decisions.
 
 ## Organize project work
 
-Open **Artifacts** in the main navigation. Use **All projects** to pick one,
+Open **Artifacts → Library** in the main navigation. Use **All projects** to pick one,
 or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
-to narrow the list. Categories appear when they contain items. Search by
-name. To look inside the files of a folder, use **Ask files** in its project.
+to narrow the list. Categories appear when they contain items. Search by name,
+text or project. To look inside the files of a folder, use **Ask files** in its project.
 Use **Sort & filter** for more choices. Favorites, folders and document types
 apply to saved work. Open a recording with **Play** in your computer's player.
 

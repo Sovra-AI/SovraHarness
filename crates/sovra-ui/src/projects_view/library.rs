@@ -103,7 +103,7 @@ impl Row {
                     target: Target::Meeting(id.to_owned()),
                 }
             }
-            Destination::Source(kind, path) => {
+            Destination::Source(kind, _, path) => {
                 let detail = match kind {
                     SourceKind::Note => "Note",
                     SourceKind::File => "File",
@@ -226,7 +226,8 @@ impl Row {
                     ),
                     Target::Source(path) => {
                         if project.sources.iter().any(|s| &s.path == path && s.on) {
-                            view.read_source(&project.clone(), path, cx);
+                            let scope = project.file_scope();
+                            view.read_source(&id, scope, path, cx);
                         } else {
                             view.sources_now(cx);
                             view.say(
@@ -249,7 +250,7 @@ impl Row {
                         if kind.previews_as_source() || *kind == ArtifactKind::Screen {
                             shell.update(cx, |shell, cx| shell.open_artifact(key, cx));
                         } else {
-                            view.read_project_artifact(&project.clone(), key, cx);
+                            view.read_project_artifact(&id, key, cx);
                         }
                     }
                 }

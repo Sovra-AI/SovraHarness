@@ -36,35 +36,41 @@ impl Reader {
 }
 
 impl ProjectsView {
-    pub(crate) fn read_source(&mut self, project: &Project, path: &Path, cx: &mut Context<Self>) {
+    pub(crate) fn read_source(
+        &mut self,
+        project_id: &str,
+        scope: FileScope,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
         self.reader = Reader {
-            id: project.id.clone(),
+            id: project_id.to_owned(),
             library: self.panel == Panel::Saved,
             path: path.to_owned(),
             request: self.reader.request,
-            scope: Some(project.file_scope()),
+            scope: Some(scope),
             ..Default::default()
         };
         self.panel = Panel::Reader;
-        self.seen = Some(project.id.clone());
+        self.seen = Some(project_id.to_owned());
         self.read_page(SourcePage::Open, cx);
     }
 
     pub(crate) fn read_project_artifact(
         &mut self,
-        project: &Project,
+        project_id: &str,
         id: &str,
         cx: &mut Context<Self>,
     ) {
         self.reader = Reader {
-            id: project.id.clone(),
+            id: project_id.to_owned(),
             request: self.reader.request + 1,
             library: true,
             artifact: Some(id.to_owned()),
             ..Default::default()
         };
         self.panel = Panel::Reader;
-        self.seen = Some(project.id.clone());
+        self.seen = Some(project_id.to_owned());
         self.scroll.set_offset(gpui_kit::Point::default());
         self.focus = PageFocus::Wanted;
         cx.notify();
@@ -159,7 +165,7 @@ impl ProjectsView {
                     .accessibility_label(if reader.library {
                         "Back to project artifacts"
                     } else {
-                        "Back to project sources"
+                        "Back to project context"
                     })
                     .on_click(cx.listener(|view, _, _, cx| {
                         let library = view.reader.library;
@@ -228,7 +234,7 @@ impl ProjectsView {
         let Some(source) = project.sources.iter().find(|s| {
             s.path == reader.path && s.on && project.id == reader.id && reader.scope.is_some()
         }) else {
-            return panel.child(caption("project-reader-changed", "The project’s sources changed or this item is off. Check Sources and open it again.", cx)).into_any_element();
+            return panel.child(caption("project-reader-changed", "The project’s context changed or this item is off. Check Context and open it again.", cx)).into_any_element();
         };
         let title = source.label();
         panel = panel.child(
@@ -448,6 +454,10 @@ impl ProjectsView {
             } else {
                 rows = rows.child(
                     div()
+                        .id(("project-reader-unreadable", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(format!("{name} · No readable text"))
                         .min_w_0()
                         .w_full()
                         .sovra_text(TextRole::Caption, cx)

@@ -5,9 +5,18 @@ use sovra_core::projects::{
 };
 
 pub(super) fn local(action: Action, cx: &mut App) {
-    if !crate::remote_control_view::is_remote_input(cx) {
-        send(ProjectCommand::Recording(action), cx);
+    if crate::remote_control_view::is_remote_input(cx) {
+        return;
     }
+    send(ProjectCommand::Recording(action), cx);
+}
+
+fn local_in(action: Action, view: &mut ProjectsView, cx: &mut Context<ProjectsView>) {
+    if crate::remote_control_view::is_remote_input(cx) {
+        view.say("Use your computer to record or play recordings.".into(), cx);
+        return;
+    }
+    send(ProjectCommand::Recording(action), cx);
 }
 
 impl ProjectsView {
@@ -60,13 +69,13 @@ impl ProjectsView {
                 .child(design::button("record-start",format!("Start recording · {}",selected.label()),cx).primary().disabled(active)
                     .on_click(cx.listener(move|view,_,_,cx|{
                         if view.recording_source==selected && view.open_id(cx).as_deref()==Some(&id){
-                            local(Action::Start{id:id.clone(),source:selected},cx);
+                            local_in(Action::Start{id:id.clone(),source:selected},view,cx);
                         }
                     })))
                 .child(design::button("record-library","View recordings",cx)
                     .on_click(cx.listener(move|view,_,_,cx| view.recordings_now(&library,cx))))
                 .child(design::button("record-folder","Open folder",cx).ghost()
-                    .on_click(cx.listener(move|_,_,_,cx| local(Action::OpenFolder{id:open.clone()},cx)))))
+                    .on_click(cx.listener(move|view,_,_,cx| local_in(Action::OpenFolder{id:open.clone()},view,cx)))))
             .into_any_element()
     }
 }

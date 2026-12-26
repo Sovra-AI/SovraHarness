@@ -7,7 +7,7 @@ use sovra_core::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-pub(super) struct Library {
+pub(crate) struct Library {
     items: BTreeMap<String, Artifact>,
     search: Option<Postings>,
 }

@@ -54,11 +54,17 @@ impl Shell {
     }
 
     pub(crate) fn read_project_source(&mut self, id: &str, path: &Path, cx: &mut Context<Self>) {
-        let Some(project) = self.state.projects.opened().filter(|p| p.id == id) else {
+        let Some(scope) = self
+            .state
+            .projects
+            .opened()
+            .filter(|p| p.id == id && p.sources.iter().any(|s| s.path == path && s.on))
+            .map(sovra_core::projects::Project::file_scope)
+        else {
             return;
         };
         self.projects_view
-            .update(cx, |view, cx| view.read_source(project, path, cx));
+            .update(cx, |view, cx| view.read_source(id, scope, path, cx));
         self.reveal_project_tools();
         self.refresh(cx);
     }

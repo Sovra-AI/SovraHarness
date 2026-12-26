@@ -125,12 +125,12 @@ impl Shell {
                     self.read_project_source(id, &source.path, cx);
                 }
                 Ok(source) if source.kind != kind => self.project_draft_notice(
-                    "That name matches a different kind of item. Check the name under Sources.",
+                    "That name matches a different kind of item. Check the name under Context.",
                     window,
                     cx,
                 ),
                 Ok(_) => self.project_draft_notice(
-                    "That source is off. Turn it on under Sources first.",
+                    "That item is off. Turn it on under Context first.",
                     window,
                     cx,
                 ),
@@ -186,7 +186,7 @@ impl Shell {
                     }) {
                         self.reveal_project_tools();
                         self.projects_view.update(cx, |view, cx| {
-                            view.read_project_artifact(&project, &item, cx);
+                            view.read_project_artifact(&project.id, &item, cx);
                         });
                     } else {
                         self.open_artifact(&item, cx);

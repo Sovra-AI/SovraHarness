@@ -182,76 +182,126 @@ struct Shown {
 }
 
 impl Shown {
-    fn of(shell: &Shell, cx: &App) -> Self {
+    fn of(shell: &Shell, panel: Panel, filing: bool, cx: &App) -> Self {
         let state = &shell.state;
         let book = &state.projects.book;
+        let opened = state.projects.opened();
+        let showing_list = opened.is_none() || filing;
+        let need_chats = showing_list
+            || matches!(
+                panel,
+                Panel::Closed | Panel::Conversations | Panel::Chats | Panel::Share
+            );
+        let need_saved = !showing_list && matches!(panel, Panel::Closed | Panel::Share);
+        let need_reading = !showing_list && matches!(panel, Panel::Closed | Panel::Sources);
+        let need_groups = showing_list || matches!(panel, Panel::Closed | Panel::Share);
         let groups = &shell.groups(cx).project_groups;
-        let mut chats: Vec<_> = state
-            .threads
-            .iter()
-            .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
-            .map(|thread| ChatRow {
-                id: thread.id.clone(),
-                title: thread.title.clone(),
-                updated_at: thread.updated_at,
-                pinned: thread.pinned,
-                current: state.session_id == thread.id,
-                in_project: book.of_chat(&thread.id).is_some(),
-            })
-            .collect();
-        chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated_at));
+        let chats = if need_chats {
+            let mut assigned = std::collections::HashSet::new();
+            for project in book.all() {
+                for chat_id in &project.chats {
+                    assigned.insert(chat_id.as_str());
+                }
+            }
+            let mut chats: Vec<_> = state
+                .threads
+                .iter()
+                .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
+                .map(|thread| ChatRow {
+                    id: thread.id.clone(),
+                    title: thread.title.clone(),
+                    updated_at: thread.updated_at,
+                    pinned: thread.pinned,
+                    current: state.session_id == thread.id,
+                    in_project: assigned.contains(thread.id.as_str()),
+                })
+                .collect();
+            chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated_at));
+            chats
+        } else {
+            Vec::new()
+        };
         Self {
             loaded: state.projects.loaded,
             adding: state.projects.adding.clone(),
-            opened: state.projects.opened().cloned(),
-            active: book.active().into_iter().cloned().collect(),
-            deleted: book.deleted().into_iter().cloned().collect(),
+            opened: opened.cloned(),
+            active: if showing_list {
+                book.active().into_iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            deleted: if showing_list {
+                book.deleted().into_iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
             chats,
-            saved: state
-                .artifacts
-                .artifacts
-                .iter()
-                .filter(|artifact| {
-                    state
-                        .projects
-                        .opened()
-                        .is_some_and(|project| project.includes_artifact(artifact))
-                })
-                .map(|artifact| SavedRow {
-                    id: artifact.id.clone(),
-                    title: artifact.title.clone(),
-                    kind: artifact.kind,
-                    session_id: artifact.source.session_id.clone(),
-                })
-                .collect(),
-            last_recording: state
-                .projects
-                .recordings
-                .iter()
-                .find(|r| state.projects.open.as_ref() == Some(&r.project_id))
-                .cloned(),
+            saved: if need_saved {
+                state
+                    .artifacts
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| {
+                        opened.is_some_and(|project| project.includes_artifact(artifact))
+                    })
+                    .map(|artifact| SavedRow {
+                        id: artifact.id.clone(),
+                        title: artifact.title.clone(),
+                        kind: artifact.kind,
+                        session_id: artifact.source.session_id.clone(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            last_recording: if !showing_list && panel == Panel::Closed {
+                state
+                    .projects
+                    .recordings
+                    .iter()
+                    .find(|r| state.projects.open.as_ref() == Some(&r.project_id))
+                    .cloned()
+            } else {
+                None
+            },
             recording_notice: state.projects.recording_notice.clone(),
             recordings_loaded: state.projects.recordings_loaded,
-            reading: source_statuses(shell),
-            groups: groups
-                .iter()
-                .map(|group| sharing::Target::of(group, groups, state.projects.open.as_deref()))
-                .collect(),
-            offers: groups
-                .iter()
-                .flat_map(|group| {
-                    offered_projects(book, &group.me, &group.projects)
-                        .into_iter()
-                        .map(|offer| (sharing::group_label(group, groups), offer))
-                })
-                .collect(),
+            reading: if need_reading {
+                source_statuses(shell)
+            } else {
+                BTreeMap::new()
+            },
+            groups: if need_groups {
+                groups
+                    .iter()
+                    .map(|group| sharing::Target::of(group, groups, state.projects.open.as_deref()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            offers: if need_groups {
+                groups
+                    .iter()
+                    .flat_map(|group| {
+                        offered_projects(book, &group.me, &group.projects)
+                            .into_iter()
+                            .map(|offer| (sharing::group_label(group, groups), offer))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             preparing_share: state.projects.preparing_share,
-            share_text: state
-                .projects
-                .share
-                .as_ref()
-                .filter(|(id, _)| state.projects.open.as_ref() == Some(id))
-                .map(|(_, text)| text.clone()),
+            share_text: if panel == Panel::Share {
+                state
+                    .projects
+                    .share
+                    .as_ref()
+                    .filter(|(id, _)| state.projects.open.as_ref() == Some(id))
+                    .map(|(_, text)| text.clone())
+            } else {
+                None
+            },
         }
     }
 
@@ -411,8 +461,13 @@ fn source_row(
                 .flex_1()
                 .min_w_0()
                 .justify_start()
+                .disabled(!source.on)
                 .accessibility_label(format!("Open {label}"))
-                .tooltip("Read in this project")
+                .tooltip(if source.on {
+                    "Read in this project"
+                } else {
+                    "Switch this item on to read it"
+                })
                 .child(icon)
                 .child(name.text_left())
                 .on_click(move |_, _, cx| {
@@ -585,10 +640,9 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                             })),
                     )
             }))
-            .when(!shell.short_window || adding, |view| {
-                view.child(bar.when(adding, |bar| {
-                    bar.child(caption("chat-project-adding", "Adding to the project…", cx))
-                }))
+            .when(!shell.short_window, |view| view.child(bar))
+            .when(adding, |view| {
+                view.child(caption("chat-project-adding", "Adding to the project…", cx))
             })
             .into_any_element(),
     )
@@ -870,14 +924,39 @@ impl ProjectsView {
         shell.state.projects.opened().map(|p| p.id.clone())
     }
 
+    pub(crate) fn close_open_panel(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.panel == Panel::Closed && !self.more {
+            return false;
+        }
+        if self.panel == Panel::Reader {
+            self.reader.clear();
+        }
+        // What was typed stays for the next time the panel opens.
+        self.panel = Panel::Closed;
+        self.more = false;
+        self.moved.clear();
+        cx.notify();
+        true
+    }
+
     fn toggle(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.more = false;
         self.moved.clear();
-        self.panel = if self.panel == panel {
+        let next = if self.panel == panel {
             Panel::Closed
         } else {
             panel
         };
+        if self.panel == Panel::Reader && next != Panel::Reader {
+            self.reader.clear();
+        }
+        self.panel = next;
+        if !matches!(
+            next,
+            Panel::Closed | Panel::Name | Panel::About | Panel::Note
+        ) {
+            self.focus = PageFocus::Wanted;
+        }
         cx.notify();
     }
 
@@ -1488,6 +1567,7 @@ impl ProjectsView {
                             .small()
                             .ghost()
                             .selected(self.panel == Panel::Conversations)
+                            .toggled(self.panel == Panel::Conversations)
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.toggle(Panel::Conversations, cx)),
                             ),
@@ -1501,6 +1581,10 @@ impl ProjectsView {
                                 self.panel == Panel::Sources
                                     || (self.panel == Panel::Reader && !self.reader.library),
                             )
+                            .toggled(
+                                self.panel == Panel::Sources
+                                    || (self.panel == Panel::Reader && !self.reader.library),
+                            )
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.toggle(Panel::Sources, cx)),
                             ),
@@ -1511,6 +1595,10 @@ impl ProjectsView {
                             .ghost()
                             .tooltip("Recordings, files, notes, meetings and saved work")
                             .selected(
+                                self.panel == Panel::Saved
+                                    || (self.panel == Panel::Reader && self.reader.library),
+                            )
+                            .toggled(
                                 self.panel == Panel::Saved
                                     || (self.panel == Panel::Reader && self.reader.library),
                             )
@@ -1536,6 +1624,7 @@ impl ProjectsView {
                                     .small()
                                     .icon(IconName::Bot)
                                     .selected(self.panel == Panel::Agents)
+                                    .toggled(self.panel == Panel::Agents)
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.toggle(Panel::Agents, cx);
                                     })),
@@ -1829,7 +1918,7 @@ impl ProjectsView {
                     .children(chats.into_iter().enumerate().map(|(index, thread)| {
                         let (pin_id, rename_id) = (thread.id.clone(), thread.id.clone());
                         if let Some((_,input)) = rename.as_ref().filter(|(id,_)| *id == thread.id) {
-                            return h_flex().w_full().min_w_0().gap(t.space.compact)
+                            return h_flex().w_full().min_w_0().flex_wrap().gap(t.space.compact)
                                 .child(div().min_w_0().flex_1().child(Input::new(input).id("project-rename-chat-input").aria_label("Chat title")))
                                 .child(design::button("project-rename-chat-save","Save",cx).small()
                                     .on_click(cx.listener(move |view,_,_,cx|{
@@ -2114,13 +2203,19 @@ impl Render for ProjectsView {
             self.find_chat
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.reader.clear();
+            let composing = open.is_some()
+                && self.filing.is_none()
+                && gpui_kit::Focusable::focus_handle(shell.read(cx).composer_input.read(cx), cx)
+                    .is_focused(window);
             self.seen = open;
             self.board.archived = false;
             self.recording_source = RecordingSource::Microphone;
             self.panel = Panel::Closed;
             self.more = false;
             self.moved.clear();
-            self.focus = PageFocus::Wanted;
+            if !composing {
+                self.focus = PageFocus::Wanted;
+            }
         }
         // A panel that closes takes the pressed control with it, and so does a
         // row that is removed. The keyboard keeps a place to go on from.
@@ -2159,7 +2254,7 @@ impl Render for ProjectsView {
             .notice
             .clone()
             .filter(|_| shell.read(cx).project_drop.is_none());
-        let shown = Shown::of(shell.read(cx), cx);
+        let shown = Shown::of(shell.read(cx), self.panel, self.filing.is_some(), cx);
         let project = shown.opened.as_ref().filter(|_| self.filing.is_none());
 
         self.board
@@ -2195,13 +2290,8 @@ impl Render for ProjectsView {
                 t.space.large
             })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && (view.panel != Panel::Closed || view.more) {
-                    // What was typed stays for the next time the panel opens.
-                    view.panel = Panel::Closed;
-                    view.more = false;
-                    view.moved.clear();
+                if event.keystroke.key == "escape" && view.close_open_panel(cx) {
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .when(accepts, |page| {

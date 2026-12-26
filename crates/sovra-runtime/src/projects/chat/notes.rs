@@ -354,12 +354,35 @@ impl Shared {
         let id = p.id.clone();
         let home = p.home.clone().ok_or(UNREADABLE)?;
         let path = source.path.clone();
+        let is_joined = p.joined.as_ref().is_some_and(|j| j.note == source.path);
+        let max_bytes = if is_joined {
+            sovra_core::group::MAX_SHARED_ARTIFACT_BYTES
+        } else {
+            4 * MAX_PROJECT_NOTE
+        };
+        let max_chars = if is_joined {
+            sovra_core::group::MAX_SHARED_ARTIFACT_BYTES
+        } else {
+            MAX_PROJECT_NOTE
+        };
         tokio::task::spawn_blocking(move || {
             use std::io::Read as _;
-            if shared.home(&id)? != home || path.parent() != Some(home.as_path()) {
+            let root = shared.services.directory.as_deref().ok_or(UNREADABLE)?;
+            if !sovra_core::projects::valid_id(&id)
+                || path.parent() != Some(home.as_path())
+                || home != root.join(&id)
+            {
                 return Err(UNREADABLE.into());
             }
-            let metadata = std::fs::symlink_metadata(&path).map_err(|_| UNREADABLE)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+            }
+            let file = options.open(&path).map_err(|_| UNREADABLE)?;
+            let metadata = file.metadata().map_err(|_| UNREADABLE)?;
             if !metadata.is_file() {
                 return Err(UNREADABLE.into());
             }
@@ -370,13 +393,18 @@ impl Shared {
                     return Err(UNREADABLE.into());
                 }
             }
-            let mut text = String::new();
-            std::fs::File::open(path)
-                .map_err(|_| UNREADABLE)?
-                .take(4 * MAX_PROJECT_NOTE as u64 + 1)
-                .read_to_string(&mut text)
+            if metadata.len() > max_bytes as u64 {
+                return Err(TOO_LONG.into());
+            }
+            let mut bytes = Vec::new();
+            file.take(max_bytes as u64 + 1)
+                .read_to_end(&mut bytes)
                 .map_err(|_| UNREADABLE)?;
-            if text.chars().count() > MAX_PROJECT_NOTE {
+            if bytes.len() > max_bytes {
+                return Err(TOO_LONG.into());
+            }
+            let text = String::from_utf8(bytes).map_err(|_| UNREADABLE)?;
+            if text.chars().count() > max_chars {
                 return Err(TOO_LONG.into());
             }
             Ok(text)

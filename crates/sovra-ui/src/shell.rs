@@ -2147,7 +2147,7 @@ impl Shell {
             self.choose_project_helpers(ask, window, cx);
             return;
         }
-        self.select_tab(NavTab::Chat, cx);
+        self.open_regular_chat(window, cx);
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {

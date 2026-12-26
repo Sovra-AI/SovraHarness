@@ -337,6 +337,7 @@ impl Render for TeamView {
         });
         let mut page = v_flex()
             .w_full()
+            .min_w_0()
             .max_w(t.layout.page_width)
             .mx_auto()
             .gap(t.space.large)

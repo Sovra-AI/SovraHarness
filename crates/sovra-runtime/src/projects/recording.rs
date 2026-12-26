@@ -30,6 +30,8 @@ pub(super) struct Recorder {
 }
 
 struct Active {
+    project_id: String,
+    cancelled: Arc<AtomicBool>,
     control: Option<tokio::sync::oneshot::Sender<AudioControl>>,
     job: tokio::task::JoinHandle<()>,
 }
@@ -76,7 +78,7 @@ fn recording_dir(root: &Path, id: &str, create: bool) -> Result<Option<PathBuf>,
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    if meta.permissions().mode() & 0o022 != 0 {
+                    if meta.permissions().mode() & 0o077 != 0 {
                         return Err(STORAGE.into());
                     }
                 }
@@ -102,10 +104,13 @@ impl Capture {
         self,
         controls: &mpsc::Receiver<AudioControl>,
         ready: Arc<AtomicBool>,
-    ) -> Result<String, String> {
+        cancelled: &AtomicBool,
+        shared: &Shared,
+    ) -> Result<Option<String>, String> {
         let dir = folder(&self.root, &self.id)?;
         let stage = tempfile::tempdir_in(&dir).map_err(|_| STORAGE)?;
-        let name = self.source.file_name(crate::now());
+        let mut stamp = crate::now();
+        let name = self.source.file_name(stamp);
         let path = stage.path().join(&name);
         let status = Box::new(move |s| {
             if matches!(s, AudioInputStatus::Ready { .. }) {
@@ -126,19 +131,45 @@ impl Capture {
                 self.selector.as_deref(),
             )?;
         }
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        while let Ok(action) = controls.try_recv() {
+            if action == AudioControl::Cancel {
+                cancelled.store(true, Ordering::Release);
+                return Ok(None);
+            }
+        }
+        if !shared
+            .gate
+            .current()
+            .is_some_and(|b| b.get(&self.id).is_some_and(super::Project::is_active))
+        {
+            return Ok(None);
+        }
         if !path
             .symlink_metadata()
             .is_ok_and(|m| m.is_file() && m.len() > 0)
         {
             return Err("No recording was saved. Check the source and try again.".into());
         }
-        fs::hard_link(&path, dir.join(&name)).map_err(|_| STORAGE)?;
-        Ok(name)
+        for _ in 0..100 {
+            let final_name = self.source.file_name(stamp);
+            match fs::hard_link(&path, dir.join(&final_name)) {
+                Ok(()) => return Ok(Some(final_name)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    stamp = sovra_core::Timestamp(stamp.0.saturating_add(1));
+                }
+                Err(_) => return Err(STORAGE.into()),
+            }
+        }
+        Err(STORAGE.into())
     }
 
     async fn run(
         self,
         shared: Arc<Shared>,
+        cancelled: Arc<AtomicBool>,
         mut control: tokio::sync::oneshot::Receiver<AudioControl>,
         refresh: tokio::sync::mpsc::Sender<()>,
     ) {
@@ -155,26 +186,47 @@ impl Capture {
         let (tx, rx) = mpsc::channel();
         let ready = Arc::new(AtomicBool::new(false));
         let flag = ready.clone();
-        let mut worker = tokio::task::spawn_blocking(move || self.save(&rx, flag));
+        let cancel_worker = cancelled.clone();
+        let worker_shared = shared.clone();
+        let worker_root = self.root.clone();
+        let worker_id = self.id.clone();
+        let mut worker = tokio::task::spawn_blocking(move || {
+            self.save(&rx, flag, &cancel_worker, &worker_shared)
+        });
         let mut started = None;
         let mut ticker = tokio::time::interval(Duration::from_millis(250));
         let mut last = None;
         let mut stopping = false;
-        let mut cancelled = false;
+        let mut is_cancelled = false;
         let phase = loop {
             tokio::select! {
-                result=&mut worker => break match result {
-                    Ok(Ok(name)) => Phase::Saved(name),
-                    _ if cancelled => Phase::Cancelled,
-                    Ok(Err(error)) => Phase::Failed(error),
-                    Err(_) => Phase::Failed("Recording stopped unexpectedly. Try again.".into()),
+                result=&mut worker => {
+                    if is_cancelled || cancelled.load(Ordering::Acquire) {
+                        if let Ok(Ok(Some(name))) = result
+                            && let Ok(Some(dir)) = recording_dir(&worker_root, &worker_id, false)
+                        {
+                            let _ = fs::remove_file(dir.join(name));
+                        }
+                        break Phase::Cancelled;
+                    }
+                    break match result {
+                        Ok(Ok(Some(name))) => Phase::Saved(name),
+                        Ok(Ok(None)) => Phase::Cancelled,
+                        Ok(Err(error)) => Phase::Failed(error),
+                        Err(_) => Phase::Failed("Recording stopped unexpectedly. Try again.".into()),
+                    };
                 },
                 action=&mut control, if !stopping => {
                     stopping=true;
                     let action=action.unwrap_or(AudioControl::Cancel);
-                    cancelled=action==AudioControl::Cancel;
+                    is_cancelled=action==AudioControl::Cancel;
+                    if is_cancelled {
+                        cancelled.store(true, Ordering::Release);
+                    }
                     let _=tx.send(action);
-                    shared.say(event(Phase::Saving)).await;
+                    if !is_cancelled {
+                        shared.say(event(Phase::Saving)).await;
+                    }
                 },
                 _=ticker.tick(), if !stopping => {
                     if ready.load(Ordering::Acquire) {
@@ -215,9 +267,25 @@ impl Recorder {
         let _ = self.refresh.try_send(());
     }
 
+    pub(super) fn cancel_for(&mut self, project_id: &str) {
+        if let Some(active) = self.active.as_mut()
+            && active.project_id == project_id
+        {
+            active.cancelled.store(true, Ordering::Release);
+            if let Some(tx) = active.control.take() {
+                let _ = tx.send(AudioControl::Cancel);
+            }
+        }
+    }
+
     fn finish(&mut self, action: AudioControl) {
-        if let Some(tx) = self.active.as_mut().and_then(|a| a.control.take()) {
-            let _ = tx.send(action);
+        if let Some(active) = self.active.as_mut() {
+            if action == AudioControl::Cancel {
+                active.cancelled.store(true, Ordering::Release);
+            }
+            if let Some(tx) = active.control.take() {
+                let _ = tx.send(action);
+            }
         }
     }
     pub(super) async fn shutdown(&mut self) {
@@ -242,58 +310,87 @@ impl Recorder {
             RecordingCommand::Refresh => return self.refresh(),
             RecordingCommand::Start { id, .. }
             | RecordingCommand::Open { id, .. }
-            | RecordingCommand::OpenFolder { id } => id,
+            | RecordingCommand::OpenFolder { id } => id.clone(),
         };
-        if !valid_id(id)
-            || !shared
-                .gate
-                .book()
-                .await
-                .is_ok_and(|b| b.get(id).is_some_and(super::Project::is_active))
-        {
+        if !valid_id(&id) {
             return shared
-                .failed(Some(id), "Open an active project first.".into())
+                .failed(Some(&id), "Open an active project first.".into())
                 .await;
         }
         let Some(root) = shared.services.directory.clone() else {
-            return shared.failed(Some(id), STORAGE.into()).await;
+            return shared.failed(Some(&id), STORAGE.into()).await;
         };
         if let RecordingCommand::Start { id, source } = action {
+            if !shared
+                .gate
+                .book()
+                .await
+                .is_ok_and(|b| b.get(&id).is_some_and(super::Project::is_active))
+            {
+                return shared
+                    .failed(Some(&id), "Open an active project first.".into())
+                    .await;
+            }
             if self.active.as_ref().is_some_and(|a| !a.job.is_finished()) {
                 return shared
                     .failed(Some(&id), "Stop the current recording first.".into())
                     .await;
             }
+            let cancelled = Arc::new(AtomicBool::new(false));
             let capture = Capture {
                 root,
-                id,
+                id: id.clone(),
                 source,
                 audio: self.audio.clone(),
                 selector: self.selector.clone(),
             };
             let (tx, rx) = tokio::sync::oneshot::channel();
             self.active = Some(Active {
+                project_id: id,
+                cancelled: cancelled.clone(),
                 control: Some(tx),
-                job: handle.spawn(capture.run(shared, rx, self.refresh.clone())),
+                job: handle.spawn(capture.run(shared, cancelled, rx, self.refresh.clone())),
             });
         } else {
-            let key = id.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                if let RecordingCommand::Open { name, .. } = action {
-                    let path = library::media_path(&root, &key, &name)?;
-                    open::that_detached(path).map_err(|_| {
-                        "Couldn’t open the recording. Choose a media player on this computer."
-                            .to_owned()
-                    })
-                } else {
-                    open::that_detached(folder(&root, &key)?)
-                        .map_err(|_| "Couldn’t open the recordings folder.".to_owned())
+            // Spawn Open/OpenFolder off serve()'s main command loop so slow
+            // disk or OS launcher calls never stall unrelated commands.
+            let refresh = self.refresh.clone();
+            handle.spawn(async move {
+                if !shared
+                    .gate
+                    .book()
+                    .await
+                    .is_ok_and(|b| b.get(&id).is_some_and(super::Project::is_active))
+                {
+                    return shared
+                        .failed(Some(&id), "Open an active project first.".into())
+                        .await;
                 }
-            })
-            .await;
-            if let Err(message) = result.unwrap_or_else(|_| Err(STORAGE.into())) {
-                shared.say(ProjectEvent::RecordingProblem(message)).await;
-            }
+                let missing_real_clip = matches!(
+                    &action,
+                    RecordingCommand::Open { name, .. }
+                        if sovra_core::projects::SavedRecording::parse_name(name).is_some()
+                );
+                let result = tokio::task::spawn_blocking(move || {
+                    if let RecordingCommand::Open { name, .. } = action {
+                        let path = library::media_path(&root, &id, &name)?;
+                        open::that_detached(path).map_err(|_| {
+                            "Couldn’t open the recording. Choose a media player on this computer."
+                                .to_owned()
+                        })
+                    } else {
+                        open::that_detached(folder(&root, &id)?)
+                            .map_err(|_| "Couldn’t open the recordings folder.".to_owned())
+                    }
+                })
+                .await;
+                if let Err(message) = result.unwrap_or_else(|_| Err(STORAGE.into())) {
+                    if missing_real_clip {
+                        let _ = refresh.try_send(());
+                    }
+                    shared.say(ProjectEvent::RecordingProblem(message)).await;
+                }
+            });
         }
     }
 }
@@ -311,8 +408,13 @@ mod tests {
         assert!(folder(&root, "../B").is_err());
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt as _;
             std::os::unix::fs::symlink(dir.path(), a.with_file_name("project-C")).unwrap();
             assert!(folder(&root, "C").is_err());
+            let open_dir = a.with_file_name("project-D");
+            fs::create_dir(&open_dir).unwrap();
+            fs::set_permissions(&open_dir, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(folder(&root, "D").is_err());
         }
     }
 }

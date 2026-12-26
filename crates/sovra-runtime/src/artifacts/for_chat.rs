@@ -9,8 +9,48 @@ use sovra_core::{
 use std::collections::HashSet;
 
 impl ArtifactRuntime {
-    /// The UI has a loaded library when offering a link. Validate against
-    /// that library without waiting on storage inside the project write lock.
+    /// Validate and apply a link change against an already-loaded library snapshot.
+    pub(crate) fn set_project_link_in(
+        library: &std::collections::BTreeMap<String, sovra_core::artifacts::Artifact>,
+        book: &mut ProjectBook,
+        project: &str,
+        id: &str,
+        linked: bool,
+        expected: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        if !linked {
+            if let (Some(stamp), Some(item)) = (expected, library.get(id))
+                && stamp != item.updated_at.0
+            {
+                return Err(ProjectError(crate::projects::phone::STALE.into()));
+            }
+            // Unlinking must work even after deletion so a missing item cannot
+            // trap a project at its link limit.
+            return book
+                .set_artifact_link(project, id, false, now, |key| library.contains_key(key));
+        }
+        let item = library.get(id).ok_or_else(|| {
+            ProjectError(if expected.is_some() {
+                crate::projects::phone::STALE.into()
+            } else {
+                "This item is no longer in Artifacts. Choose another one.".into()
+            })
+        })?;
+        if expected.is_some_and(|stamp| stamp != item.updated_at.0) {
+            return Err(ProjectError(crate::projects::phone::STALE.into()));
+        }
+        if book.get(project).is_some_and(|p| {
+            p.chats.contains(&item.source.session_id) && !p.artifact_ids.contains(&item.id)
+        }) {
+            return Err(ProjectError(
+                "This item already belongs to the project through its chat.".into(),
+            ));
+        }
+        book.set_artifact_link(project, id, true, now, |key| library.contains_key(key))
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_project_link(
         &self,
         book: &mut ProjectBook,
@@ -20,31 +60,13 @@ impl ArtifactRuntime {
         expected: Option<i64>,
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
-        if !linked && expected.is_none() {
-            return book.set_artifact_link(project, id, false, now, |_| false);
-        }
         let library = self.inner.library.try_lock().map_err(|_| {
             ProjectError("Artifacts is updating. Try linking this item again in a moment.".into())
         })?;
         let library = library
             .as_ref()
             .ok_or_else(|| ProjectError(COULD_NOT_OPEN.into()))?;
-        let item = library.get(id).ok_or_else(|| {
-            ProjectError("This item is no longer in Artifacts. Choose another one.".into())
-        })?;
-        if expected.is_some_and(|stamp| stamp != item.updated_at.0) {
-            return Err(ProjectError(
-                "The document changed. Refresh the library before confirming.".into(),
-            ));
-        }
-        if book.get(project).is_some_and(|p| {
-            p.chats.contains(&item.source.session_id) && !p.artifact_ids.contains(&item.id)
-        }) {
-            return Err(ProjectError(
-                "This item already belongs to the project through its chat.".into(),
-            ));
-        }
-        book.set_artifact_link(project, id, linked, now, |key| library.contains_key(key))
+        Self::set_project_link_in(library, book, project, id, linked, expected, now)
     }
 
     pub(crate) async fn project_items(
@@ -54,6 +76,9 @@ impl ArtifactRuntime {
         limit: usize,
         excerpt: usize,
     ) -> Result<Vec<Value>, String> {
+        if !project.is_active() {
+            return Ok(Vec::new());
+        }
         let chats: HashSet<_> = project.chats.iter().map(String::as_str).collect();
         let linked: HashSet<_> = project.artifact_ids.iter().map(String::as_str).collect();
         let library = self.library().await;
@@ -61,9 +86,7 @@ impl ArtifactRuntime {
         let mut items: Vec<_> = library
             .values()
             .filter(|a| {
-                project.is_active()
-                    && (chats.contains(a.source.session_id.as_str())
-                        || linked.contains(a.id.as_str()))
+                chats.contains(a.source.session_id.as_str()) || linked.contains(a.id.as_str())
             })
             .collect();
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));

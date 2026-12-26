@@ -809,6 +809,8 @@ impl WorkspaceState {
             thread.messages.is_empty()
                 && thread.room.is_ordinary()
                 && (thread.title == NEW_CHAT_TITLE || thread.title.trim().is_empty())
+                && self.projects.book.of_chat(&thread.id).is_none()
+                && !self.project_previews.contains_key(&thread.id)
         });
         if !adopt {
             self.open_another_chat();
@@ -874,7 +876,12 @@ impl WorkspaceState {
                     && (project.chats.contains(&chat.id)
                         || self.project_previews.get(&chat.id).is_some_and(|p| p == id))
             })
-            .max_by_key(|chat| chat.updated_at)
+            .max_by_key(|chat| {
+                (
+                    !self.project_previews.contains_key(&chat.id),
+                    chat.updated_at,
+                )
+            })
             .map(|chat| chat.id.clone());
         if let Some(recent) = recent {
             return self.select_thread(&recent);
@@ -896,6 +903,7 @@ impl WorkspaceState {
             .iter()
             .find(|thread| {
                 thread.is_active()
+                    && thread.is_untouched_draft()
                     && self
                         .project_previews
                         .get(&thread.id)
@@ -909,6 +917,13 @@ impl WorkspaceState {
                 })
             })
             .map(|t| t.id.clone());
+        if waiting.is_none() && project.chats.len() >= crate::projects::MAX_PROJECT_CHATS {
+            self.projects.notice = Some(format!(
+                "This project holds up to {} chats. Remove one chat first.",
+                crate::projects::MAX_PROJECT_CHATS
+            ));
+            return None;
+        }
         let thread = if let Some(waiting) = waiting {
             self.select_thread(&waiting);
             self.active_thread()?.clone()
@@ -1108,6 +1123,7 @@ impl WorkspaceState {
             return false;
         };
         thread.deleted_at = Some(deleted_at.max(thread.updated_at));
+        self.project_previews.remove(session_id);
         self.background_conversations.remove(session_id);
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != session_id);
@@ -1118,7 +1134,11 @@ impl WorkspaceState {
             let next_active = self
                 .threads
                 .iter()
-                .filter(|t| t.is_active())
+                .filter(|t| {
+                    t.is_active()
+                        && !self.project_previews.contains_key(&t.id)
+                        && !self.projects.hides_chat(&t.id)
+                })
                 .max_by_key(|t| t.updated_at)
                 .cloned();
             if let Some(next) = next_active {
@@ -1706,6 +1726,17 @@ impl WorkspaceState {
             }
             Event::Projects(event) => {
                 self.projects.apply(event);
+                if matches!(
+                    event,
+                    crate::projects::ProjectEvent::Loaded(_)
+                        | crate::projects::ProjectEvent::Changed(_)
+                ) {
+                    let book = &self.projects.book;
+                    self.project_previews.retain(|thread_id, project_id| {
+                        book.get(project_id).is_some_and(crate::projects::Project::is_active)
+                            && book.of_chat(thread_id).is_none()
+                    });
+                }
                 None
             }
             Event::Connections(connection_event) => {
@@ -3588,5 +3619,60 @@ mod tests {
                 .collect::<Vec<_>>(),
             text.iter().map(String::as_str).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn project_preview_drafts_stay_isolated_from_rooms_and_deletes() {
+        use crate::teams::{TeamEvent, TeamRoom, default_team};
+
+        let mut state = WorkspaceState::new_at(21, Timestamp(1_000));
+        state.team.apply(&TeamEvent::Loaded {
+            members: default_team(),
+        });
+        state
+            .projects
+            .book
+            .create("alpha", "Alpha", Timestamp(1_000))
+            .unwrap();
+        let ordinary = state.session_id.clone();
+        state.submit_prompt("Regular message");
+        assert!(state.visit_project_chat("alpha"));
+        let preview = state.session_id.clone();
+        assert_ne!(preview, ordinary);
+        assert_eq!(state.chat_project().map(|p| p.id.as_str()), Some("alpha"));
+
+        // Starting a distinct helper room must not adopt the project preview.
+        let room_chat = state.open_distinct_room(TeamRoom::direct("sam"));
+        assert_ne!(room_chat.id, preview);
+        assert!(state.chat_project().is_none());
+
+        // Deleting the active regular chat must not land inside a project preview.
+        state.observed_at = Timestamp(2_000);
+        assert!(state.delete_thread(&room_chat.id));
+        assert_ne!(state.session_id, preview);
+        assert!(state.chat_project().is_none());
+
+        // Deleting the project prunes its preview reservation.
+        state.fold_event(&Event::Projects(crate::projects::ProjectEvent::Changed(
+            Box::new({
+                let mut deleted = state.projects.book.get("alpha").unwrap().clone();
+                deleted.deleted_at = Some(Timestamp(2_500));
+                deleted
+            }),
+        )));
+        assert!(!state.project_previews.contains_key(&preview));
+
+        // start_project_chat refuses full projects without mutating active_tab or threads.
+        let mut full = state.projects.book.get("alpha").unwrap().clone();
+        full.deleted_at = None;
+        full.chats = (0..crate::projects::MAX_PROJECT_CHATS)
+            .map(|i| format!("c-{i}"))
+            .collect();
+        state.projects.book.put(full);
+        state.active_tab = NavTab::Projects;
+        let before_threads = state.threads.len();
+        assert!(state.start_project_chat("alpha").is_none());
+        assert_eq!(state.threads.len(), before_threads);
+        assert_eq!(state.active_tab, NavTab::Projects);
     }
 }

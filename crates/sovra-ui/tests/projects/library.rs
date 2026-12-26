@@ -201,3 +201,56 @@ fn project_library_fits_its_panel_in_either_theme(cx: &mut TestAppContext) {
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn escape_closes_project_panel_and_switched_off_source_cannot_open(cx: &mut TestAppContext) {
+    let mut project = kitchen();
+    project.sources[0].on = false;
+    let page = open(cx, 1440., 1000., vec![project]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, "project-context");
+    assert!(page.shows(cx, "project-sources"));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        let open_btn = window.find(("project-source-open", 0usize));
+        assert_eq!(
+            open_btn.disabled(),
+            Some(true),
+            "switched-off source must be disabled"
+        );
+        window.click("project-saved-tab", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("project-artifact-search").is_some());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("project-artifact-search").is_none(),
+            "escape must close the open project panel"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn staging_a_skill_from_skills_tab_leaves_project_chat_for_regular_chat(cx: &mut TestAppContext) {
+    let page = open(cx, 2560., 1440., vec![kitchen()]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        page.shell.update(cx, |shell, cx| {
+            assert!(shell.workspace().chat_project().is_some());
+            shell.select_tab(NavTab::Skills, cx);
+        });
+        window.render_frame(cx);
+        window.click("skill-search", cx);
+        window.input("easy questions", cx);
+        window.render_frame(cx);
+        window.click(("skill-use", 0usize), cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let state = page.shell.read(cx).workspace();
+        assert_eq!(state.active_tab, NavTab::Chat);
+        assert!(state.chat_project().is_none());
+    })
+    .unwrap();
+}

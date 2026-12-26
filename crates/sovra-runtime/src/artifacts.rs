@@ -671,13 +671,30 @@ impl ArtifactRuntime {
 
     pub(crate) async fn phone_library(
         &self,
-        book: &sovra_core::projects::ProjectBook,
-        recordings: &[sovra_core::projects::SavedRecording],
-        page: sovra_core::remote_control::data::library::Page<'_>,
+        book: Arc<sovra_core::projects::ProjectBook>,
+        recordings: Vec<sovra_core::projects::SavedRecording>,
+        project: Option<String>,
+        filter: Option<String>,
+        query: String,
+        offset: usize,
     ) -> Result<serde_json::Value, String> {
         let held = self.library().await;
-        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
-        Ok(page.list(book, library.values(), recordings, &crate::user_zone()))
+        if held.is_none() {
+            return Err(COULD_NOT_OPEN.into());
+        }
+        let zone = crate::user_zone();
+        tokio::task::spawn_blocking(move || {
+            let library = held.as_ref().expect("checked above");
+            let page = sovra_core::remote_control::data::library::Page {
+                project: project.as_deref(),
+                filter: filter.as_deref(),
+                query: &query,
+                offset,
+            };
+            page.list(&book, library.values(), &recordings, &zone)
+        })
+        .await
+        .map_err(|_| COULD_NOT_OPEN.to_owned())
     }
 
     pub(crate) async fn phone_saved_text(
@@ -693,8 +710,21 @@ impl ArtifactRuntime {
             .ok_or(COULD_NOT_OPEN)?
             .get(id)
             .filter(|a| a.updated_at.0 == updated && project.is_none_or(|p| p.includes_artifact(a)))
+            .cloned()
             .ok_or(crate::projects::phone::STALE)?;
-        sovra_core::remote_control::data::library::saved_text(item, offset)
+        drop(held);
+        if matches!(
+            item.kind,
+            ArtifactKind::Table | ArtifactKind::Screen | ArtifactKind::Picture
+        ) {
+            tokio::task::spawn_blocking(move || {
+                sovra_core::remote_control::data::library::saved_text(&item, offset)
+            })
+            .await
+            .map_err(|_| COULD_NOT_OPEN.to_owned())?
+        } else {
+            sovra_core::remote_control::data::library::saved_text(&item, offset)
+        }
     }
 
     pub(crate) async fn phone_outputs(&self, chat: &str) -> Result<serde_json::Value, String> {
@@ -771,7 +801,7 @@ impl ArtifactRuntime {
 
     /// The library, read from the store once. Left `None` when the read
     /// failed, so the next call tries again rather than showing an empty one.
-    async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
+    pub(crate) async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
         let mut library = self.inner.library.clone().lock_owned().await;
         if library.is_none() {
             let loaded = match &self.inner.store {

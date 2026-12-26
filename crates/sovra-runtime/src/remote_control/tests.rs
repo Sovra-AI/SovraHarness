@@ -2357,22 +2357,45 @@ async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board()
             ..
         }
     ));
-    let RemoteResponse::Result { value } = phone.call(data(13, list())).await else {
+    // Stale document updated_at_ms must also map to StaleObservation.
+    let stale_doc = phone
+        .call(data(
+            13,
+            DataQuery::LibraryLink {
+                project: "test".into(),
+                id: item.id.clone(),
+                revision: new_revision,
+                linked: false,
+                updated_at_ms: item.updated_at.0 + 1,
+            },
+        ))
+        .await;
+    assert!(
+        matches!(
+            stale_doc,
+            RemoteResponse::Error {
+                code: ErrorCode::StaleObservation,
+                ..
+            }
+        ),
+        "expected StaleObservation, got {stale_doc:?}"
+    );
+    let RemoteResponse::Result { value } = phone.call(data(14, list())).await else {
         panic!("list linked")
     };
     assert_eq!(value["items"].as_array().unwrap().len(), 2);
     assert!(matches!(
-        phone.call(data(14, link(new_revision, false))).await,
+        phone.call(data(15, link(new_revision, false))).await,
         RemoteResponse::Result { .. }
     ));
     assert_eq!(changed().await.artifact_ids.len(), 0);
     assert!(matches!(
-        phone.call(data(15, saved())).await,
+        phone.call(data(16, saved())).await,
         RemoteResponse::Error { .. }
     ));
     let RemoteResponse::Result { value } = phone
         .call(data(
-            16,
+            17,
             DataQuery::ProjectChats {
                 project: "test".into(),
             },

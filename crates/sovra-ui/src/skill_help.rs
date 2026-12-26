@@ -17,7 +17,9 @@ use crate::{
 
 impl Shell {
     pub(crate) fn show_skill_help(&mut self, name: String, cx: &mut Context<Self>) {
-        self.select_tab(NavTab::Chat, cx);
+        if !self.state.showing_chat() {
+            self.select_tab(NavTab::Chat, cx);
+        }
         self.skill_menu.help = Some(name);
         cx.notify();
     }

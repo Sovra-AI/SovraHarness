@@ -224,10 +224,24 @@ fn started(prefix: &[u8], source: RecordingSource) -> bool {
 }
 
 pub(super) fn has_data(path: &Path, source: RecordingSource) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    has_data_file(&mut file, source)
+}
+
+pub(super) fn has_data_file(file: &mut File, source: RecordingSource) -> bool {
     let mut prefix = [0u8; 8192];
-    File::open(path)
-        .and_then(|mut f| f.read(&mut prefix))
-        .is_ok_and(|n| started(&prefix[..n], source))
+    let mut filled = 0;
+    while filled < prefix.len() {
+        match file.read(&mut prefix[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    started(&prefix[..filled], source)
 }
 
 /// The blocking worker is the sole owner of the recorder. Cancellation,

@@ -66,6 +66,7 @@ impl ArtifactsView {
                     .accessibility_label(format!("Filter by project. {label}"))
                     .tooltip(label.to_owned())
                     .selected(self.projects.choose_scope || scope.is_some())
+                    .toggled(self.projects.choose_scope || scope.is_some())
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.projects.choose_scope = !view.projects.choose_scope;
                         cx.notify();
@@ -78,6 +79,7 @@ impl ArtifactsView {
                     cx,
                 )
                 .selected(self.projects.section.is_none() && !self.has_file_filters())
+                .toggled(self.projects.section.is_none() && !self.has_file_filters())
                 .on_click(cx.listener(|view, _, _, cx| view.section(None, cx))),
             );
         for (section, id) in [
@@ -94,6 +96,7 @@ impl ArtifactsView {
             row = row.child(
                 library_control(id, format!("{} ({count})", section.label()), cx)
                     .selected(self.projects.section == Some(section))
+                    .toggled(self.projects.section == Some(section))
                     .on_click(cx.listener(move |view, _, _, cx| view.section(Some(section), cx))),
             );
         }
@@ -108,6 +111,7 @@ impl ArtifactsView {
                 cx,
             )
             .selected(self.projects.filters || self.has_file_filters())
+            .toggled(self.projects.filters || self.has_file_filters())
             .on_click(cx.listener(|view, _, _, cx| {
                 view.projects.filters = !view.projects.filters;
                 cx.notify();
@@ -169,26 +173,40 @@ impl ArtifactsView {
 
     pub(super) fn recording_error(message: String, cx: &Context<Self>) -> AnyElement {
         h_flex()
+            .w_full()
+            .min_w_0()
             .flex_wrap()
             .gap(design::tokens(cx).space.small)
-            .child(design::paragraph(message))
+            .child(
+                div()
+                    .id("library-recording-error")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(message.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .child(design::paragraph(message)),
+            )
             .child(
                 library_control("library-retry", "Refresh recordings", cx).on_click(cx.listener(
-                    |_, _, _, cx| {
-                        Self::recording(RecordingCommand::Refresh, cx);
+                    |view, _, _, cx| {
+                        view.recording(RecordingCommand::Refresh, cx);
                     },
                 )),
             )
             .into_any_element()
     }
 
-    fn recording(action: RecordingCommand, cx: &mut Context<Self>) {
-        if !is_remote_input(cx) {
-            let _ = cx
-                .global::<RuntimeClient>()
-                .0
-                .send(Command::Projects(ProjectCommand::Recording(action)));
+    fn recording(&mut self, action: RecordingCommand, cx: &mut Context<Self>) {
+        if is_remote_input(cx) {
+            self.projects.problem = Some("Use your computer to record or play recordings.".into());
+            cx.notify();
+            return;
         }
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Projects(ProjectCommand::Recording(action)));
     }
 
     pub(super) fn project_links(&self, a: &Artifact, cx: &Context<Self>) -> AnyElement {
@@ -261,7 +279,6 @@ impl ArtifactsView {
                 let name = p.name.clone();
                 let id = p.id.clone();
                 let artifact = a.id.clone();
-                let review = pending.is_some_and(|req| req.project == id);
                 let action = if present { "Remove link" } else { "Add" };
                 let mut line = h_flex()
                     .w_full()
@@ -274,6 +291,7 @@ impl ArtifactsView {
                             .min_w_0()
                             .child(design::paragraph(name.clone())),
                     );
+                let review = pending.is_some_and(|req| req.project == id && req.linked != present);
                 if origin && !present {
                     line = line.child(div().sovra_text(TextRole::Caption, cx).child("Saved here"));
                 } else {
@@ -295,16 +313,17 @@ impl ArtifactsView {
                 }
                 list = list.child(line);
                 if review {
-                    let explanation = if present && origin {
+                    let target_linked = pending.is_some_and(|req| req.linked);
+                    let explanation = if !target_linked && origin {
                         "This item will still appear here through its original chat."
-                    } else if present {
+                    } else if !target_linked {
                         "The original stays in Artifacts. Earlier chat replies will stay in the project."
                     } else {
                         "This links one item. No group receives a copy."
                     };
                     let confirm = if sending {
                         "Saving…"
-                    } else if present {
+                    } else if !target_linked {
                         "Remove link"
                     } else {
                         "Add to project"
@@ -347,7 +366,7 @@ impl ArtifactsView {
     }
 
     fn submit_link(&mut self, cx: &mut Context<Self>) {
-        let Some(req) = self.projects.pending.as_mut() else {
+        let Some(req) = self.projects.pending.as_ref() else {
             return;
         };
         if req.sending || self.open.as_ref() != Some(&req.artifact) {
@@ -355,21 +374,56 @@ impl ArtifactsView {
         }
         if is_remote_input(cx) {
             self.projects.problem = Some("Confirm project access on your computer.".into());
+            cx.notify();
+            return;
+        }
+        let current_present = self.shell.upgrade().is_some_and(|shell| {
+            shell
+                .read(cx)
+                .workspace()
+                .projects
+                .book
+                .get(&req.project)
+                .is_some_and(|p| p.artifact_ids.contains(&req.artifact))
+        });
+        if current_present == req.linked {
+            self.projects.pending = None;
+            self.projects.problem = Some("This project changed. Choose again.".into());
+            cx.notify();
+            return;
+        }
+        let command = ProjectCommand::SetArtifactLink {
+            id: req.project.clone(),
+            artifact_id: req.artifact.clone(),
+            linked: req.linked,
+        };
+        let sent = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Projects(command))
+            .is_ok();
+        if let Some(req) = self.projects.pending.as_mut() {
+            req.sending = sent;
+        }
+        if sent {
+            self.projects.problem = None;
+            self.wait_for_answer(cx);
         } else {
-            let command = ProjectCommand::SetArtifactLink {
-                id: req.project.clone(),
-                artifact_id: req.artifact.clone(),
-                linked: req.linked,
-            };
-            req.sending = cx
-                .global::<RuntimeClient>()
-                .0
-                .send(Command::Projects(command))
-                .is_ok();
-            self.projects.problem =
-                (!req.sending).then(|| "Couldn’t update the project. Try again.".into());
+            self.projects.problem = Some("Couldn’t update the project. Try again.".into());
         }
         cx.notify();
+    }
+
+    pub(super) fn project_link_timed_out(&mut self) {
+        if let Some(req) = self.projects.pending.as_mut()
+            && req.sending
+        {
+            req.sending = false;
+            self.projects.problem = Some(
+                "Sovra has not confirmed the project link change yet. Check the project and try again."
+                    .into(),
+            );
+        }
     }
 
     pub(crate) fn project_event(
@@ -382,6 +436,10 @@ impl ArtifactsView {
             return;
         };
         match event {
+            ProjectEvent::Changed(p) if p.id == req.project && !p.is_active() => {
+                self.projects.pending = None;
+                self.projects.problem = Some("This project is no longer available.".into());
+            }
             ProjectEvent::Changed(p)
                 if p.id == req.project && p.artifact_ids.contains(&req.artifact) == req.linked =>
             {
@@ -393,6 +451,11 @@ impl ArtifactsView {
                 self.projects.problem = Some(format!("{verb} {}.", p.name));
                 self.projects.linking = false;
                 self.projects.pending = None;
+            }
+            ProjectEvent::Loaded(_) => {
+                req.sending = false;
+                self.projects.problem =
+                    Some("Projects reloaded. Check the link and try again.".into());
             }
             ProjectEvent::Failed { id, message }
                 if id.as_ref().is_none_or(|id| id == &req.project) =>
@@ -466,7 +529,7 @@ pub(super) fn card(
         .accessibility_label(format!("Open {title} in {}", project.name));
     let (icon, description, action) = match entry.destination {
         Destination::Saved(_) => unreachable!("saved work uses its original card"),
-        Destination::Source(kind, path) => {
+        Destination::Source(kind, _, path) => {
             let path = path.to_owned();
             let (icon, label) = match kind {
                 SourceKind::Note => (IconName::StickyNote, "Project note"),
@@ -501,10 +564,10 @@ pub(super) fn card(
             )
         }
         Destination::Recording(recording) => {
-            let icon = if recording.source == RecordingSource::Screen {
-                IconName::Video
-            } else {
-                IconName::Mic
+            let icon = match recording.source {
+                RecordingSource::Screen => IconName::Video,
+                RecordingSource::Microphone => IconName::Mic,
+                RecordingSource::System => IconName::Music,
             };
             let name = recording.name.clone();
             (
@@ -513,8 +576,8 @@ pub(super) fn card(
                 library_control(("library-play", index), "Play", cx)
                     .accessibility_label(format!("Play {title} from {}", project.name))
                     .tooltip("Open in your computer’s media player")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        ArtifactsView::recording(
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.recording(
                             RecordingCommand::Open {
                                 id: id.clone(),
                                 name: name.clone(),

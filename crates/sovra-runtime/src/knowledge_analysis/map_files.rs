@@ -43,14 +43,9 @@ fn predicate_key(predicate: Option<&RelationKind>) -> String {
     )
 }
 
-pub(super) fn overview(
-    store: &dyn FileIndex,
-    history: bool,
-    projects: &sovra_core::projects::ProjectBook,
-) -> Result<MapPage> {
+pub(super) fn overview(store: &dyn FileIndex, history: bool) -> Result<MapPage> {
     let mut page = MapPage::default();
     for root in store.list()? {
-        page.project_root(projects, &root.path, &root.id);
         let path = root.path.display().to_string();
         let id = page.node(
             Layer::Files,

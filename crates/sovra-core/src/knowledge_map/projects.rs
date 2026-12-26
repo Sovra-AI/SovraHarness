@@ -11,24 +11,29 @@ use std::path::Path;
 const PAGE: usize = 64;
 
 struct Entry<'a> {
-    key: String,
+    id: EntryId<'a>,
     kind: &'static str,
     title: &'a str,
     text: &'a str,
     updated: Timestamp,
-    actions: &'a [crate::projects::MeetingAction],
+    is_meeting: bool,
+}
+
+enum EntryId<'a> {
+    Meeting(&'a str),
+    Card(u64),
 }
 
 // Both the drawing and local search use exactly the same record keys and
 // visibility. A renamed card keeps its original meeting connection.
 fn entries(project: &Project) -> impl Iterator<Item = Entry<'_>> {
     let meetings = project.meetings.iter().map(move |meeting| Entry {
-        key: format!("project:{}:meeting:{}", project.id, meeting.id),
+        id: EntryId::Meeting(&meeting.id),
         kind: "Meeting",
         title: &meeting.title,
         text: &meeting.notes,
         updated: meeting.updated_at,
-        actions: &meeting.actions,
+        is_meeting: true,
     });
     let cards = project
         .board
@@ -36,58 +41,80 @@ fn entries(project: &Project) -> impl Iterator<Item = Entry<'_>> {
         .iter()
         .filter(|c| !c.archived)
         .map(move |card| Entry {
-            key: format!("project:{}:card:{}", project.id, card.id),
+            id: EntryId::Card(card.id),
             kind: card.column.label(),
             title: &card.title,
             text: &card.details,
             updated: project.updated_at,
-            actions: &[],
+            is_meeting: false,
         });
     meetings.chain(cards)
+}
+
+impl Entry<'_> {
+    fn key(&self, project_id: &str) -> String {
+        match self.id {
+            EntryId::Meeting(id) if self.is_meeting => format!("project:{project_id}:meeting:{id}"),
+            EntryId::Card(id) => format!("project:{project_id}:card:{id}"),
+            EntryId::Meeting(id) => format!("project:{project_id}:meeting:{id}"),
+        }
+    }
 }
 
 impl ProjectBook {
     /// Owner search reads the project book locally. No new training or recall
     /// records are written. Notes and file contents use the existing file index.
     pub fn project_excerpts(&self, query: &str) -> Vec<Excerpt> {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
             return vec![];
         }
-        let identifier = is_identifier(&query);
+        let lower = trimmed.to_lowercase();
+        let identifier = is_identifier(&lower);
+        let needle = crate::text_search::Needle::new(trimmed);
         let matches = |text: &str| {
             if identifier {
-                contains_identifier(text, &query)
+                contains_identifier(text, &lower)
             } else {
-                text.to_lowercase().contains(&query)
+                needle.found_in(text)
             }
         };
         self.active()
             .into_iter()
             .flat_map(|project| {
-                let summary = Entry {
-                    key: format!("project:{}", project.id),
-                    kind: "Project",
-                    title: &project.name,
-                    text: &project.about,
-                    updated: project.updated_at,
-                    actions: &[],
-                };
-                std::iter::once(summary)
-                    .chain(entries(project))
+                let summary_hit = matches(&project.name) || matches(&project.about);
+                let summary = summary_hit.then(|| Excerpt {
+                    mask: None,
+                    citation: Citation::Project {
+                        id: project.id.clone(),
+                        node: format!("project:{}", project.id),
+                        updated: project.updated_at,
+                    },
+                    title: project.name.clone(),
+                    provenance: format!("{} · Project", project.name),
+                    wording: if project.about.is_empty() {
+                        &project.name
+                    } else {
+                        &project.about
+                    }
+                    .to_owned(),
+                    first_line: 1,
+                });
+                let items = entries(project)
                     .filter(|e| matches(e.title) || matches(e.text))
                     .map(move |e| Excerpt {
                         mask: None,
                         citation: Citation::Project {
                             id: project.id.clone(),
-                            node: e.key,
+                            node: e.key(&project.id),
                             updated: e.updated,
                         },
                         title: e.title.to_owned(),
                         provenance: format!("{} · {}", project.name, e.kind),
                         wording: if e.text.is_empty() { e.title } else { e.text }.to_owned(),
                         first_line: 1,
-                    })
+                    });
+                summary.into_iter().chain(items)
             })
             .take(6)
             .collect()
@@ -111,7 +138,20 @@ impl ProjectBook {
             })
             .map(|p| p.name.as_str())
             .collect();
-        (!names.is_empty() || self.files_for(None).allows(root, relative)).then_some(names)
+        if !names.is_empty() {
+            return Some(names);
+        }
+        let blocked = self.all().iter().any(|p| {
+            p.home
+                .as_deref()
+                .is_some_and(|h| h == root || path.starts_with(h))
+                || p.sources.iter().any(|s| {
+                    s.kind == SourceKind::Folder
+                        && !s.shared
+                        && (s.path == root || path.starts_with(&s.path))
+                })
+        });
+        (!blocked).then_some(names)
     }
 }
 
@@ -180,8 +220,9 @@ impl MapPage {
     fn project_rows(&mut self, project: &Project, after: usize, limit: usize) -> usize {
         let hub = format!("project:{}", project.id);
         let entries = entries(project).map(|entry| {
+            let key = entry.key(&project.id);
             let label = entry.title.to_owned();
-            (entry.key, entry.kind, label, entry.text, entry.actions)
+            (key, entry.kind, label, entry.text, DetailLevel::Full)
         });
         let sources = project
             .sources
@@ -194,7 +235,13 @@ impl MapPage {
                     SourceKind::Folder => "Folder",
                     SourceKind::Note => "Note",
                 };
-                (format!("{hub}:source:{i}"), kind, s.label(), "", &[][..])
+                (
+                    format!("{hub}:source:{i}"),
+                    kind,
+                    s.label(),
+                    "",
+                    DetailLevel::Record,
+                )
             });
         let chats = project.chats.iter().enumerate().map(|(i, session)| {
             (
@@ -202,12 +249,12 @@ impl MapPage {
                 "Chat",
                 format!("Conversation {}", i + 1),
                 "",
-                &[][..],
+                DetailLevel::Reference,
             )
         });
         let mut rows = entries.chain(sources).chain(chats).skip(after).peekable();
         let mut count = 0;
-        for (key, kind, title, text, actions) in rows.by_ref().take(limit) {
+        for (key, kind, title, text, level) in rows.by_ref().take(limit) {
             // A fact may already have supplied the conversation name.
             let title = self
                 .nodes
@@ -219,26 +266,31 @@ impl MapPage {
                 key,
                 title,
                 format!("{} · {kind}\n{text}", project.name),
-                DetailLevel::Full,
+                level,
             );
             self.link(&hub, &key, kind, true);
-            self.project_ids.insert(key.clone(), project.id.clone());
-            for action in actions {
+            self.project_ids.insert(key, project.id.clone());
+            count += 1;
+        }
+        // Only link meetings to cards when both nodes exist on this page so
+        // paginated boundaries never emit dangling edges.
+        for meeting in &project.meetings {
+            let from = format!("{hub}:meeting:{}", meeting.id);
+            if !self.nodes.contains_key(&from) {
+                continue;
+            }
+            for action in &meeting.actions {
+                let to = format!("{hub}:card:{}", action.card_id);
                 if project
                     .board
                     .cards
                     .iter()
                     .any(|c| c.id == action.card_id && !c.archived)
+                    && self.nodes.contains_key(&to)
                 {
-                    self.link(
-                        &key,
-                        &format!("{hub}:card:{}", action.card_id),
-                        "created task",
-                        false,
-                    );
+                    self.link(&from, &to, "created task", false);
                 }
             }
-            count += 1;
         }
         self.branch(
             &hub,
@@ -252,16 +304,16 @@ impl MapPage {
     }
 
     /// Join by the exact indexed root, never by a folder's display name.
+    /// Only links source nodes already present on this page.
     pub fn project_root(&mut self, book: &ProjectBook, root: &Path, index_id: &str) {
+        let root_key = format!("root:{index_id}");
         for project in book.all().iter().filter(|p| p.is_active()) {
             for (i, source) in project.sources.iter().enumerate() {
                 if source.on && source.index_path(project) == Some(root) {
-                    self.link(
-                        &format!("project:{}:source:{i}", project.id),
-                        &format!("root:{index_id}"),
-                        "indexed in",
-                        false,
-                    );
+                    let source_key = format!("project:{}:source:{i}", project.id);
+                    if self.nodes.contains_key(&source_key) {
+                        self.link(&source_key, &root_key, "indexed in", false);
+                    }
                 }
             }
         }
@@ -419,5 +471,44 @@ mod tests {
         assert_eq!(next.branches["project:kitchen"], None);
         book.delete(id, Timestamp(3)).unwrap();
         assert!(next.project_records(&book, id, *revision, *after).is_err());
+    }
+
+    #[test]
+    fn project_rows_keep_real_chat_titles_and_avoid_dangling_edges() {
+        let mut project = book().all()[0].clone();
+        project.chats = (0..70).map(|i| format!("session-{i}")).collect();
+        let mut book = ProjectBook::new(vec![project]);
+        // First project meeting has a card whose ID isn't on page 2.
+        let mut overview = MapPage::default();
+        overview.node(Layer::Personal, "chat:session-69".into(), "Real Title", "");
+        overview.projects(&book);
+        let Some(Branch::ProjectRecords {
+            id,
+            revision,
+            after,
+        }) = &overview.branches["project:kitchen"]
+        else {
+            panic!("expected continuation");
+        };
+        let mut next = MapPage::default();
+        next.project_records(&book, id, *revision, *after).unwrap();
+        overview.merge(next);
+        assert_eq!(overview.nodes["chat:session-69"].label, "Real Title");
+        for link in &overview.links {
+            if link.label == "created task" {
+                assert!(overview.nodes.contains_key(&link.from));
+                assert!(overview.nodes.contains_key(&link.to));
+            }
+        }
+        // project_root must not link unloaded sources.
+        let mut bare = MapPage::default();
+        bare.node(Layer::Files, "root:idx".into(), "copies", "");
+        bare.project_root(&book, Path::new("copies"), "idx");
+        assert!(bare.links.is_empty());
+        book.delete("kitchen", Timestamp(5)).unwrap();
+        assert!(
+            book.file_projects(Path::new("copies"), "Budget.txt")
+                .is_none()
+        );
     }
 }

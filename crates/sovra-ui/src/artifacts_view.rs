@@ -982,6 +982,7 @@ impl ArtifactsView {
                 "Your group has not answered yet. Your saved artifact is safe. Try again.".into(),
             );
         }
+        self.project_link_timed_out();
         cx.notify();
     }
 
@@ -1207,6 +1208,30 @@ impl ArtifactsView {
         let matching = results.items.len();
         let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
         let now = now();
+        let (collections, kind_counts) = if let Some(scope_id) = self.projects.scope.as_deref() {
+            let scoped = projects.book.get(scope_id);
+            let mut cols = std::collections::BTreeMap::new();
+            let mut kinds = std::collections::BTreeMap::new();
+            for artifact in &library.artifacts {
+                if scoped.is_some_and(|p| p.includes_artifact(artifact)) {
+                    *cols.entry(artifact.collection.clone()).or_default() += 1;
+                    *kinds.entry(artifact.kind).or_default() += 1;
+                }
+            }
+            let kind_counts = KINDS
+                .iter()
+                .filter_map(|info| {
+                    kinds
+                        .get(&info.kind)
+                        .copied()
+                        .filter(|c| *c > 0)
+                        .map(|c| (info.kind, c))
+                })
+                .collect();
+            (cols, kind_counts)
+        } else {
+            (library.collections(), library.kind_counts())
+        };
         ListData {
             shown: results
                 .items
@@ -1218,8 +1243,8 @@ impl ArtifactsView {
                 .collect(),
             matching,
             page,
-            collections: library.collections(),
-            kind_counts: library.kind_counts(),
+            collections,
+            kind_counts,
             total: results.total,
             sections: results.counts,
             recording_problem: projects.recording_notice.clone(),
@@ -1268,8 +1293,11 @@ impl ArtifactsView {
                     .selected(self.filter.favorites_only)
                     .toggled(self.filter.favorites_only)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.projects.section = with_projects.then_some(Section::Saved);
-                        view.filter.favorites_only = !view.filter.favorites_only;
+                        let enabling = !view.filter.favorites_only;
+                        if enabling {
+                            view.projects.section = with_projects.then_some(Section::Saved);
+                        }
+                        view.filter.favorites_only = enabling;
                         view.page = 0;
                         cx.notify();
                     })),
@@ -1384,8 +1412,12 @@ impl ArtifactsView {
                 })),
             );
         }
-        let shared_section = self
-            .group_glance(cx)
+        let show_shared = self.projects.scope.is_none()
+            && self.projects.section.is_none()
+            && self.search.read(cx).value().trim().is_empty();
+        let shared_section = show_shared
+            .then(|| self.group_glance(cx))
+            .flatten()
             .filter(|glance| !glance.cards.is_empty())
             .map(|glance| shared_section(&glance, now, cx));
         let content = if total == 0 {
@@ -1404,13 +1436,24 @@ impl ArtifactsView {
                         .whitespace_normal()
                         .sovra_text(TextRole::Body, cx)
                         .text_color(t.text_secondary)
-                        .child(design::paragraph(
-                            "No saved work matches this search and these filters.",
-                        )),
+                        .child(design::paragraph(if with_projects {
+                            "No items match this search and these filters."
+                        } else {
+                            "No saved work matches this search and these filters."
+                        })),
                 )
-                .child(h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::button("artifact-clear-filters", "Show all saved work", cx).on_click(
-                        cx.listener(|view, _, window, cx| {
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button(
+                            "artifact-clear-filters",
+                            if with_projects {
+                                "Show all"
+                            } else {
+                                "Show all saved work"
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
                             view.projects.reset_scope();
                             view.filter.kind = None;
                             view.filter.collection = None;
@@ -1419,9 +1462,9 @@ impl ArtifactsView {
                                 .update(cx, |input, cx| input.set_value("", window, cx));
                             view.page = 0;
                             cx.notify();
-                        }),
+                        })),
                     ),
-                ))
+                )
                 .into_any_element()
         } else {
             h_flex()
@@ -1446,11 +1489,13 @@ impl ArtifactsView {
                         .w_full()
                         .min_w_0()
                         .max_w(t.layout.reading_width)
-                        .child(
-                            Input::new(&self.search)
-                                .id("artifact-search")
-                                .aria_label("Search your saved work"),
-                        ),
+                        .child(Input::new(&self.search).id("artifact-search").aria_label(
+                            if with_projects {
+                                "Search by name, text or project"
+                            } else {
+                                "Search your saved work"
+                            },
+                        )),
                 )
                 .when(with_projects, |tools| {
                     tools.child(self.library_navigation(&project_names, &sections, cx))
@@ -1466,12 +1511,7 @@ impl ArtifactsView {
             .child(library_header(cx))
             .children(tools)
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
-            .when(
-                self.projects.scope.is_none()
-                    && self.projects.section.is_none()
-                    && self.search.read(cx).value().trim().is_empty(),
-                |page| page.children(shared_section),
-            )
+            .when(show_shared, |page| page.children(shared_section))
             .children((page_count > 1).then_some(paging))
             .child(content)
     }
@@ -2444,9 +2484,9 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
         .child(
             h_flex().flex_wrap().child(
                 design::primary_button("artifacts-open-chat", "Open chat", cx)
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(|view, _, window, cx| {
                         if let Some(shell) = view.shell.upgrade() {
-                            shell.update(cx, |shell, cx| shell.select_tab(sovra_core::NavTab::Chat, cx));
+                            shell.update(cx, |shell, cx| shell.open_regular_chat(window, cx));
                         }
                     })),
             ),

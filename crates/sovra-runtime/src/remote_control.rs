@@ -372,8 +372,10 @@ impl RemoteData {
                     let mut value = data::chats(&threads, limit, open.as_deref());
                     if let (Some(book), Some(rows)) = (book, value["chats"].as_array_mut()) {
                         for row in rows {
-                            if let Some(project) =
-                                row["id"].as_str().and_then(|id| book.of_chat(id))
+                            if let Some(project) = row["id"]
+                                .as_str()
+                                .and_then(|id| book.of_chat(id))
+                                .filter(|p| p.is_active())
                             {
                                 row["project"] = project.id.clone().into();
                             }
@@ -623,8 +625,14 @@ impl RemoteData {
         };
         match value {
             Ok(value) => RemoteResponse::Result { value },
-            Err(error) if error == crate::projects::phone::STALE => {
+            Err(error)
+                if error == crate::projects::phone::STALE
+                    || error == crate::projects::reader::CHANGED =>
+            {
                 failure(ErrorCode::StaleObservation, &error)
+            }
+            Err(error) if error == crate::projects::phone::OUTCOME_UNKNOWN => {
+                failure(ErrorCode::OutcomeUnknown, &error)
             }
             Err(error) => failure(ErrorCode::StorageUnavailable, &error),
         }

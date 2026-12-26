@@ -39,6 +39,8 @@ impl Sources {
             Branch::Overview => {
                 let mut page = MapPage::default();
                 page.hubs();
+                let projects = self.control.projects().book().await;
+                let file_roots = self.files.clone();
                 let (files, facts, sources, artifacts, groups) = tokio::join!(
                     self.map_files(Branch::Overview, history, cpu),
                     self.map_facts(None, history),
@@ -58,8 +60,19 @@ impl Sources {
                 }
                 page.merge(artifacts);
                 page.merge(groups);
-                match self.control.projects().book().await {
-                    Ok(book) => page.projects(&book),
+                match projects {
+                    Ok(book) => {
+                        page.projects(&book);
+                        if let Some(store) = file_roots
+                            && let Ok(roots) =
+                                tokio::task::spawn_blocking(move || store.list()).await
+                            && let Ok(roots) = roots
+                        {
+                            for root in roots {
+                                page.project_root(&book, &root.path, &root.id);
+                            }
+                        }
+                    }
                     Err(e) => page.notices.push(format!("Projects · {e}")),
                 }
                 Ok(page)
@@ -138,16 +151,11 @@ impl Sources {
         cpu: Arc<tokio::sync::Semaphore>,
     ) -> Result<MapPage, String> {
         let store = self.files.clone().ok_or("Folder index is unavailable.")?;
-        let projects = if branch == Branch::Overview {
-            Some(self.control.projects().book().await?)
-        } else {
-            None
-        };
         let permit = cpu.acquire_owned().await.map_err(|e| e.to_string())?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            if let Some(book) = projects {
-                map_files::overview(store.as_ref(), history, &book)
+            if branch == Branch::Overview {
+                map_files::overview(store.as_ref(), history)
             } else {
                 map_files::expand(store.as_ref(), branch, history)
             }

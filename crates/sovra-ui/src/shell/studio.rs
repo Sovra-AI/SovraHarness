@@ -53,6 +53,14 @@ impl Shell {
         }
     }
 
+    pub(crate) fn open_regular_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.chat_project().is_some() {
+            self.return_to_regular_chat(window, cx);
+        } else {
+            self.select_tab(NavTab::Chat, cx);
+        }
+    }
+
     pub(super) fn return_to_regular_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.studio.regular.take().filter(|id| {
             self.state
@@ -213,6 +221,11 @@ impl Shell {
     }
 
     pub(crate) fn build_project_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.skills.find("build-ui").is_some_and(|s| s.enabled) {
+            self.skill_menu.notice = Some("Turn on the build-ui skill in Skills first.".into());
+            self.refresh(cx);
+            return;
+        }
         self.studio.reset_panel();
         if self.composer_input.read(cx).value().trim().is_empty() {
             self.stage_skill("build-ui", "", window, cx);
@@ -286,6 +299,7 @@ impl Shell {
             .w_full()
             .min_w_0()
             .flex_shrink_0()
+            .flex_wrap()
             .items_center()
             .gap(t.space.compact)
             .px(t.space.small)
@@ -443,6 +457,15 @@ impl Shell {
             .aria_label(format!("The project {}", project.name))
             .track_focus(&self.projects_view.read(cx).page_focus)
             .tab_stop(false)
+            .on_key_down(cx.listener(|shell, event: &gpui_kit::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && shell
+                        .projects_view
+                        .update(cx, crate::projects_view::ProjectsView::close_open_panel)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .flex_1()
             .min_h_0()
             .min_w_0()

@@ -283,7 +283,9 @@ impl Shell {
             self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
         }
         let draft = format!("/{name} {arguments}");
-        self.select_tab(NavTab::Chat, cx);
+        if !self.state.showing_chat() {
+            self.open_regular_chat(window, cx);
+        }
         self.fill_composer_draft(&draft, window, cx);
         self.composer_input
             .read(cx)
@@ -521,7 +523,9 @@ impl Shell {
                 self.install_plugin_shortcut(arguments, cx);
             }
             SkillAction::NewChat => {
-                if let Some(id) = self.state.chat_project().map(|p| p.id.clone()) {
+                if self.state.showing_chat()
+                    && let Some(id) = self.state.chat_project().map(|p| p.id.clone())
+                {
                     self.clear_composer(window, cx);
                     self.start_project_chat(&id, window, cx);
                 } else {

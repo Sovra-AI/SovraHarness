@@ -359,16 +359,23 @@ impl Shell {
                             &self.state.connections.groups,
                         );
                     }
-                    for thread in self
-                        .state
-                        .threads
-                        .iter()
-                        .filter(|thread| thread.is_active())
+                    if incoming
+                        .nodes
+                        .values()
+                        .any(|node| node.layer == Layer::Projects && node.id.starts_with("chat:"))
                     {
-                        if let Some(node) = incoming.nodes.get_mut(&format!("chat:{}", thread.id))
-                            && node.layer == Layer::Projects
+                        for thread in self
+                            .state
+                            .threads
+                            .iter()
+                            .filter(|thread| thread.is_active())
                         {
-                            node.label.clone_from(&thread.title);
+                            if let Some(node) =
+                                incoming.nodes.get_mut(&format!("chat:{}", thread.id))
+                                && node.layer == Layer::Projects
+                            {
+                                node.label.clone_from(&thread.title);
+                            }
                         }
                     }
                     s.data.merge(incoming);

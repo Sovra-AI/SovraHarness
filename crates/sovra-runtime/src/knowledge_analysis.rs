@@ -146,13 +146,19 @@ impl Sources {
     }
     async fn folders(
         &self,
-        query: IndexQuery,
+        mut query: IndexQuery,
         language: Language,
         book: Arc<ProjectBook>,
     ) -> Result<(Vec<Excerpt>, Vec<String>), String> {
         let Some(store) = self.files.clone() else {
             return Ok((vec![], vec![]));
         };
+        let limit = query.limit;
+        if !book.all().is_empty() {
+            // Filter out deleted/disabled project folders after searching, so
+            // pull a wider candidate set before capping back to `limit`.
+            query.limit = sovra_core::file_index::MAX_SEARCH_RESULTS;
+        }
         let report = if let Some(reader) = &self.indexed {
             Some(reader.search_report(query.clone()).await.map_err(|e| e.0)?)
         } else {
@@ -181,6 +187,9 @@ impl Sources {
                 Some(store.list()?)
             };
             for hit in store.read_distinct(&references)? {
+                if sources.len() >= limit {
+                    break;
+                }
                 let projects = if let Some(roots) = &roots {
                     let Some(names) = roots
                         .iter()

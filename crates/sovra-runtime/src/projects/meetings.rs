@@ -106,7 +106,7 @@ impl Shared {
             .map_err(|_| NOT_OPEN.to_owned())?;
         tokio::time::timeout(std::time::Duration::from_secs(8), answer)
             .await
-            .map_err(|_| "Saving took too long. Check the project before trying again.".to_owned())?
+            .map_err(|_| super::phone::OUTCOME_UNKNOWN.to_owned())?
             .map_err(|_| CHANGED_ELSEWHERE.to_owned())?
     }
 }

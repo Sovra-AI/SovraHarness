@@ -2116,3 +2116,51 @@ fn artifact_link_confirm_cancel_and_remove(cx: &mut TestAppContext) {
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn artifact_link_review_dismisses_if_concurrent_change_flips_state(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectEvent};
+    let (window, shell, _commands, events) = open(cx, 1500., 1050.);
+    let mut project = ProjectBook::default()
+        .create("demo", "Kitchen", Timestamp(10))
+        .unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project.clone()])))
+        .unwrap();
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+            "plan",
+            ArtifactKind::Checklist,
+            "List",
+            1,
+        )])))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+        window.render_frame(cx);
+        window.click(("artifact-open", 0usize), cx);
+        window.render_frame(cx);
+        window.click("artifact-link-project", cx);
+        window.render_frame(cx);
+        window.click(("artifact-link-choice", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifact-link-confirm").is_some());
+    })
+    .unwrap();
+    // Simulate a paired phone adding the link before the desktop user confirms.
+    project.revision += 1;
+    project.artifact_ids.push("plan".into());
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Changed(Box::new(project))))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("artifact-link-confirm").is_none(),
+            "stale review must not flip its label to Remove link while keeping Add pending"
+        );
+    })
+    .unwrap();
+}

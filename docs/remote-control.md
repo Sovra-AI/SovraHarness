@@ -298,12 +298,13 @@ input or pairing.
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
 | Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
 | Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
+| Open project chat | Generation, session, sequence, observed revision, `project` ID and optional `chat` ID | Switches the computer into that project chat or starts a new one inside it |
 | Data | Generation, session, sequence and a query: `chats`, `project_chats`, `library`, `library_item`, `library_link`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
 `control`, `data`, `agent` or `workspace`. Control embeds the validated native `request`, whose `action` is
-`inspect`, `screenshot`, `click`, `type`, `key`, `scroll`, `attach_photo`, `send_chat` or `send_code`. Fixed 32-byte values
+`inspect`, `screenshot`, `click`, `type`, `key`, `scroll`, `attach_photo`, `send_chat`, `send_code` or `open_project_chat`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
 `error`. Error codes are stable machine-readable values; clients display the

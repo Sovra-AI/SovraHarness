@@ -76,16 +76,17 @@ pub enum DataQuery {
         project: String,
     },
     Library {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         query: Option<String>,
         #[serde(default)]
         offset: usize,
     },
     LibraryItem {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
         item_kind: String,
         id: String,
