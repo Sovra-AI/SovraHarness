@@ -1,12 +1,13 @@
 //! The bands at the top of the pane: a change Sovra's helper suggested that
 //! waits for an answer, and changes that are not in use yet.
 
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, button::ButtonVariants, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::workflow_desk::{DeskCommand, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, StaysOff, WorkflowView};
 use sovra_core::workflows::Sentence;
 
 use super::WorkflowPane;
@@ -40,6 +41,7 @@ impl WorkflowPane {
                         );
                     }
                 }))
+                .map(design::in_sight)
         };
         Some(
             v_flex()
@@ -211,7 +213,11 @@ impl WorkflowPane {
 
     /// On, and changed since it was turned on: what the changes let it do,
     /// and the way to put them into use.
-    pub(super) fn changes_band(view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn changes_band(
+        &self,
+        view: &WorkflowView,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         if !view.changes_not_in_use {
             return None;
         }
@@ -283,16 +289,19 @@ impl WorkflowPane {
                 }))
                 .child(
                     h_flex().w_full().min_w_0().flex_wrap().child(
-                        design::primary_button("workflow-use-version", "Use this version", cx)
+                        design::button("workflow-use-version", "Use this version", cx)
+                            // Under a run on screen it is out of sight, and
+                            // the way to it stands out in the row above.
+                            .when(!self.looking_at_a_run(), ButtonVariants::primary)
                             .disabled(blocked)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.use_this_version(cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.use_this_version(cx)))
+                            .map(design::in_sight),
                     ),
                 )
                 .children(blocked.then(|| {
                     parts::words(
                         "workflow-changes-blocked",
-                        "This version cannot be used yet. What stops it is listed under “What \
-                         this can do”.",
+                        not_yet(view),
                         Role::Note,
                         TextRole::Body,
                         Tone::Quiet,
@@ -301,6 +310,24 @@ impl WorkflowPane {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+/// Why **Use this version** cannot be pressed. When only a try is missing it
+/// says so here: **Try it** stands in the row above.
+fn not_yet(view: &WorkflowView) -> &'static str {
+    let only = |kinds: &[StaysOff]| {
+        view.turn_on_blockers
+            .iter()
+            .all(|reason| kinds.contains(&reason.kind))
+    };
+    if only(&[StaysOff::NotTried]) {
+        "Try it once before you use this version. Press Try it."
+    } else if only(&[StaysOff::NotTried, StaysOff::TryFailed]) {
+        "The last try did not work, so this version cannot be used yet. Fix what it showed and \
+         press Try it again."
+    } else {
+        "This version cannot be used yet. What stops it is listed under “What this can do”."
     }
 }
 

@@ -3,36 +3,38 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**The app can run a workflow, and no screen asks it to yet.** Five parts are
-wired in. [The workflow desk](#the-workflow-desk) keeps workflows and changes
-them through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and
-the Workflow pane beside the chat send those commands, so a person can make a
+**A person can build a workflow, try it, turn it on, run it and answer it from
+the app, and one that is on starts at its set time.** Five parts are wired in.
+[The workflow desk](#the-workflow-desk) keeps workflows and changes them
+through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and the
+Workflow pane beside the chat send those commands, so a person can make a
 workflow, see it as a picture or a list, and fill in every step by hand.
 Turning a new one on waits for a try that worked
-([One try that worked comes first](#one-try-that-worked-comes-first)), and
-no screen has a **Try it** button yet.
+([One try that worked comes first](#one-try-that-worked-comes-first)).
 [The service that runs them](#running-a-workflow-from-the-app) starts the
-driver and speaks `Command::Workflow`.
+driver and speaks `Command::Workflow`, which the pane, the workflow's chat and
+the page send ([What the screens do with it](#what-the-screens-do-with-it)).
 [The runner of the built-in actions](#carrying-the-built-in-actions-out)
 carries each step out. And Sovra's helper can build a draft with a person in
 chat, through tools that ask the desk
-([Building a workflow in chat](#building-a-workflow-in-chat)). No screen
-sends `Command::Workflow` yet, so a person cannot try or run a workflow. The design
+([Building a workflow in chat](#building-a-workflow-in-chat)). The design
 it follows is the
 [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
-| Built | Not built |
-| --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Any screen wired to runs: nothing on screen starts a run, shows one or asks its question |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time |
-| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
-| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
-| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | |
-| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
-| The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` | |
-| The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) | |
-| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) | A **Try it** button: no screen starts a trial or shows one |
-| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) | A screen that shows a workflow's runs |
+| What is built |
+| --- |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app |
+| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask |
+| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) |
+| The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` |
+| The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) |
+| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) |
+| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) |
+| The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) |
+| Starting a workflow at its set time, and saying when it starts next and when it did not start ([Starting at a set time](#starting-at-a-set-time)) |
 
 ## The parts
 
@@ -615,27 +617,10 @@ a later piece.
   and `UndoFailed`, `RunState::undo_for` fills the first of them in, and
   `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
   puts a failed run back, and in which order, is still to come.
-- A **Try it** button, and a screen that shows a trial run. The core has
-  trial runs ([Trying a workflow](#trying-a-workflow-trial-runs)), the driver
-  starts and carries them ([Carrying a trial](#carrying-a-trial)), the
-  runner of the built-in actions holds a trial to reads, and
-  `Command::Workflow` starts and watches one
-  ([Trying a workflow from the app](#trying-a-workflow-from-the-app)). No
-  screen sends it yet. Until one does, a person cannot turn a new workflow
-  on from the app, because turning on waits for a try that worked
-  ([One try that worked comes first](#one-try-that-worked-comes-first)).
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- Starting a workflow at its time. A press of **Run** is the only start of a
-  real run, and no screen has that button yet.
-- Any screen wired to runs. The Workflows page and the Workflow pane are
-  wired to the desk: a draft Sovra's helper built in chat
-  ([Building a workflow in chat](#building-a-workflow-in-chat)) is listed
-  there, turned on there, and a change the helper suggests is accepted or
-  declined there. Nothing on screen starts a run, shows one or asks its
-  question.
 
 ## The workflow as a picture
 
@@ -1445,8 +1430,8 @@ Sovra starts.
 
 **It is a service with a Rust API.** Commands and events reach it through
 [the service that runs workflows](#running-a-workflow-from-the-app), which
-starts it and owns it. No screen shows a run. It is given a runner and has
-none of its own: in the app that is
+starts it and owns it. It is given a runner and has none of its own: in the
+app that is
 [the runner of the built-in actions](#carrying-the-built-in-actions-out).
 
 | File | Holds |
@@ -1565,7 +1550,10 @@ what only the driver knows said first:
 - **A start that did not happen is kept**, on a list of at most 200, with
   why: a daily limit, a full queue, or everything stopped. It claimed
   nothing, so the same event can still start a run later. A skip is the
-  workflow's own setting and is not listed.
+  workflow's own setting and is not listed. The list is the driver's and goes
+  when Sovra closes. A set time that did not start its run, a skip included,
+  is written down by [what starts workflows at their
+  time](#starting-at-a-set-time).
 
 ### Carrying a run
 
@@ -2175,8 +2163,8 @@ A try of any other hash says nothing about it.
 - **What a screen reads.** `WorkflowView::tried`, and
   `WorkflowView::turn_on_blockers`: each reason has its sentence (`text`) and
   a kind (`StaysOff`), so a screen can offer the way to put it right without
-  reading the sentence. A finding names what was found and the step it is
-  about.
+  reading the sentence. A finding names what was found, and the step and the
+  input it is about when it is about one.
 - **What comes next is one word, from the kinds.** `NextStep` is `Finish`
   ("Not ready yet"), `Try` ("Ready to try") or `TurnOn` ("Ready to turn on"),
   in `WorkflowView::next` and in each row of the list (`WorkflowRow::next`).
@@ -2249,9 +2237,6 @@ working copy.
 
 - Only the screens send `DeskCommand`. The helper's chat tools ask through
   `DeskReader`, which takes only what a helper may ask.
-- No screen has a **Try it** button yet, so a person cannot turn a new
-  workflow on from the app until one does
-  ([One try that worked comes first](#one-try-that-worked-comes-first)).
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
 - The checker's secret rule finds text shaped like a key, a token or a login
@@ -2270,9 +2255,9 @@ Other parts of the runtime reach the desk through `DeskReader`
 one queue, behind whatever is being saved, and waits for its answer. The
 service that runs workflows calls `standing` and `version`. The helper's chat
 tools call `ask`, `read`, `list` and `catalogue`
-([Building a workflow in chat](#building-a-workflow-in-chat)). `on_workflows`
-is called by nothing but tests yet: starting workflows at their time is its
-caller.
+([Building a workflow in chat](#building-a-workflow-in-chat)). What starts
+workflows [at their time](#starting-at-a-set-time) calls `which_are_on`,
+`turned_on_or_off` and `standing`.
 
 | Method | Gives back |
 | --- | --- |
@@ -2282,7 +2267,8 @@ caller.
 | `catalogue()` | The list of actions the desk decides with, as an `Arc`. Read at once, with no wait |
 | `standing(id)` | `WorkflowStanding`: the working copy's title, whether the workflow is on, and the version in use |
 | `version(id, hash)` | The kept version with that hash, the newest first |
-| `on_workflows()` | Every workflow that is on: its id, the title and hash of the version in use, and its **When** |
+| `which_are_on()` | The id of every workflow that is on, from the desk's records alone. What each one is, `standing` says one at a time, so that many of them never keep a person's command waiting |
+| `turned_on_or_off()` | Waits until a workflow is turned on, turned on again as another version, turned off or deleted, and gives back which. It has one listener |
 
 - **`ask` takes a `HelperRequest` and nothing else**, so code that acts for
   the helper still has no way to turn a workflow on, accept a suggestion,
@@ -2949,8 +2935,7 @@ Left out of every real run's journal, and pinned by a test:
 
 The eleven built-in actions have a runner behind the `ActionRunner` port.
 The runtime builds it at start-up and hands it to the driver
-([What the app hands over](#what-the-app-hands-over)). No screen starts a
-workflow yet, so nothing reaches it from a window.
+([What the app hands over](#what-the-app-hands-over)).
 
 ### Where each piece is
 
@@ -3290,10 +3275,9 @@ driver and lets a person run a workflow by hand, watch it, answer it and stop
 it, through `Command::Workflow` and `Event::Workflow`. The contract and the
 state a screen folds are in `crates/sovra-core/src/workflow_runs.rs`.
 
-**The app starts the driver, and no screen sends these commands yet.** The
-runtime starts the driver when it is handed a store for runs and something
-that carries actions out. The app hands over both. Nothing starts a workflow
-at its time.
+The runtime starts the driver when it is handed a store for runs and something
+that carries actions out. The app hands over both. A workflow with a set time
+is started by the same service ([Starting at a set time](#starting-at-a-set-time)).
 
 ```mermaid
 flowchart LR
@@ -3305,6 +3289,47 @@ flowchart LR
     E --> B["The bell"]
     E --> K["Staying when the window closes"]
 ```
+
+### What the screens do with it
+
+Every screen reads `RunsState` (`workspace().workflow_runs`). It keeps only what
+the person is looking at, and what they pressed that has no answer yet.
+
+| File in `crates/sovra-ui/src/` | What it does |
+| --- | --- |
+| `workflow_panel/pane/running.rs` | The buttons beside the switch, the bar with **Stop**, and what came of a press. `next` says which button stands out, from `WorkflowView::next`. A press is named once, here, from a number made up at each launch and a count |
+| `workflow_panel/pane/run_view.rs` | A run in place of the workflow: the picture and the list drawn on the version the run was made from (`MadeFrom`), and the card with how it stands or ended |
+| `workflow_panel/run_step.rs` | One step of a run in words, for the list and for the card beside the picture. The sentences are the core's and are shown whole |
+| `workflow_panel/pane/runs_tab.rs` | **Runs**: the list, a page at a time, and the starts that did not happen |
+| `workflow_panel/questions.rs` | The card of a question, drawn from `QuestionRow` alone. One view serves the pane and the chat, and never both at once |
+| `workflow_panel/fixes.rs` | Which part of the pane a finding is put right in, by its kind |
+| `workflows_view.rs` | The page: how each workflow last ran, and stopping them all |
+
+- **A press waits for what is still being saved.** What was typed is saved
+  first, and the press goes out with the version that came of it.
+- **A run that is going is shown when its workflow is opened**, one that waits
+  for the person before any other.
+- **While the pane shows a run, nothing in it can be edited.** The word
+  **Simulated** is in the bar from the moment a try is answered, before the
+  run itself has arrived.
+- **The card is in one place at a time.** The chat of a workflow shows it only
+  while the pane does not show that workflow.
+- **The pane goes to a run only where the last act of the person points.** Opening
+  a workflow points to a run of it that is going, and a press of **Try it** or
+  **Run** to what it starts (`Goes`). Whatever the person opens next takes that
+  back: another run, the list of runs, a step, a sheet. A run that started
+  meanwhile is then only in the lists. `show_run` is the one way to a run, and
+  it always asks for the run it shows (`WorkflowCommand::OpenRun`).
+- **An answer that lets the run go on waits until the question was read to its
+  end** (`Reading`, `only_stops`). The card is drawn at its full length and has
+  no scrolling area of its own; the pane or the box over the message box
+  scrolls. `design::sight_probe` compares, each time the card is painted, where
+  the text starts and ends with what those areas leave open. Both ends have to
+  have been in sight, in any order and not at once. What was read is kept by
+  the question and its `content`, in the one view that serves both places, so
+  moving the card forgets nothing. Text that does not fit is a stop for Tab,
+  and is brought into view when the keyboard gets there. The arrow keys, Page
+  Up, Page Down, Home and End move through it.
 
 ### What the app hands over
 
@@ -3551,6 +3576,7 @@ of the workflow, tries included, ended ones too, the newest first.
 | --- | --- |
 | `Run { run, made_from }` | `RunWatch`: who or what started it and from where, when it ended, the run's title, the version it keeps to, where it stands in one sentence (`RunSnapshot::status_words`), every step with its state, how many entries its history holds, whether it waits its turn, and why it was set aside or its history cannot be trusted. For a try: `trial`, what each step would do, and once it has ended `trial_result` and `trial_notes`. `made_from` is the workflow it was made from |
 | `Latest { rows, all }` | How the runs of each workflow stand, one `LatestRun` for each that ever ran |
+| `SetTimes { rows }` | For every workflow that is on and has a set time, when it starts next and the newest start that did not happen ([Starting at a set time](#starting-at-a-set-time)) |
 | `Runs { runs }` | `WorkflowRuns`: the newest page of one workflow's runs as rows, how many are older, and its starts that did not happen with why |
 | `MoreRuns { workflow, after, runs, last }` | The page of that list that comes after `after` |
 | `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, who may answer and who is asked next (`who_words`, `if_nobody_words`), the hash an answer must name, and whether it was asked in a try |
@@ -3619,6 +3645,107 @@ phone.
   private to `sovra-runtime`, and a test reads the helper's files there for its
   name.
 
+### Starting at a set time
+
+`workflow_runs/set_times.rs` starts every workflow that is on and has a set
+time. It is one task of the service. It begins once the driver is up and ends
+before it. What is due, and when to look next, is decided in the core by
+`workflows/timetable.rs`, which is pure and is given the clock and the zone.
+It uses the calendar of [Schedules](schedules.md) (`next_run_after`, its zones
+and its rules for summer time) and has none of its own.
+
+```mermaid
+flowchart LR
+    D["Desk<br/>what is on, since when"] --> L["set_times.rs<br/>one loop"]
+    C["Clock and zone"] --> L
+    L -- "follow, due, next" --> T["timetable.rs<br/>pure"]
+    L -- "saved before and after" --> R[("Record workflow_times<br/>one for each workflow")]
+    L -- "this time is due" --> S["The service<br/>start_at_its_time"]
+    S -- "as a press of Run" --> V["Driver"]
+    V -- "claims slot:TIME<br/>with the first entry" --> J[("Runs")]
+```
+
+- **The loop sleeps until the next time, and never longer than a minute**
+  (`longest_nap`). No computer tells a program that it slept, that its clock
+  was set or that its zone changed, so the loop looks. The desk wakes it when
+  something is turned on or off.
+- **One time starts one run at most.** The time is the event the run is
+  claimed under (`TriggerEventId::at_a_time`), and the store saves the claim
+  with the run's first entry or not at all. The timetable is written down
+  three times over a start: that the time comes, before it does; that it is the
+  one being started, when several had passed; and how it went.
+
+  | Killed | After the restart |
+  | --- | --- |
+  | Before the run is saved | The same time is asked for again, and starts |
+  | After the run is saved, before the timetable is | The same time is asked for again. The store says it has its run |
+  | After both | The next time is waited for |
+
+  The driver counts the limit of the day and the run in the way before it asks
+  the store, and after such a restart it may be counting the very run this time
+  started. So a start that did not happen is written down only once the newest
+  runs have been searched for that time.
+- **A plan belongs to one turning on.** `since` is the moment the version in
+  use was turned on. The first time is after it, a start is refused when the
+  desk has another `since`, and turning off and on again is a new plan, so what
+  passed while a workflow was off was not missed.
+- **What was missed is made up for once**, as in Schedules. Two things differ.
+  The run is named after the last time that was missed and not the first, so it
+  is never later than it has to be, and the times before it are written down as
+  missed. A time that passes while the one before it is being started, as when
+  the computer goes to sleep at that moment, has a run of its own: the first
+  one began before it.
+- **A change of zone moves the times still to come.** A time that has come and
+  is not dealt with keeps the moment it was written down with: its run may have
+  started already.
+- **The clock has to go evenly for a minute first** (`CLOCK_SETTLES`), when
+  Sovra opens and after every jump. `ClockWatch` compares the clock with the
+  time the program has been running. A difference of up to 30 seconds from one
+  look to the next is a correction and changes nothing, so a time service that
+  moves the clock by a second again and again holds nothing up. A clock before
+  2026 is not set at all. While it settles nothing is saved and nothing starts;
+  the screens are told what would be, "Due at 8:00. Starts in a moment."
+  A clock that is wrong for longer than a minute is believed: one that is a
+  year ahead starts one run for each workflow, and writes down the times
+  between as missed. When it is put right, a plan that lies more than two times
+  ahead is made anew, so the workflow does not wait a year.
+- **Four start at once, and then a second passes** (`starts_at_once`,
+  `between_starts`), the one that was due first before the others. The loop
+  begins after the driver is up, and nothing on the way to the first screen
+  waits for it.
+- **The start itself is a press without a person.** `start_at_its_time` asks
+  the desk whether the workflow is on and as which version, and the driver
+  decides the rest. It stops the run when the workflow was turned off
+  meanwhile, as `run_now` does. It never changes what a screen watches or
+  lists. A store that is busy is asked again for as long as it takes; a version
+  that cannot be read, or a start the driver refuses, is tried three times and
+  then written down.
+- **Nothing waits in a line that grows.** One time of a workflow is due at
+  once. Only `overlap: queue` makes a run wait, at most `queue_at_most` of them.
+- **The record** (`workflow_times`, one for each workflow, beside the desk's
+  own) holds the plan and at most 50 starts that did not happen. One that
+  cannot be read is planned anew from now on, and starts nothing for the past.
+  Its content goes when the workflow is deleted. Should Sovra close in that
+  very moment it stays, and holds nothing but times.
+
+What the screens are told is `WorkflowEvent::SetTimes`: every workflow that is
+on with a set time, when it starts next (`NextStart`) and the newest start that
+did not happen while that is news. It is sent whole, and only when it differs.
+The words are the core's, one function each: `NextStart::words`,
+`started_by_itself_words` (through `StartedBy::words_at`) and
+`NotStarted::words`. The starts that did not happen are in the list of the
+workflow's runs, with the presses the driver remembers. The row on the
+Workflows page and the line under an open workflow's name read the next start
+from `RunsState::next_start`, which names none while everything is stopped.
+
+Measured once on the development computer, in a debug build, with 500 workflows
+that came due while Sovra was closed for two weeks, and stores that are files
+and memory and not the database
+(`opening_sovra_with_many_due_is_measured`): the list of workflows was there
+0.2 seconds after Sovra was started, and 0.3 seconds when it was opened again
+with none due. The last of the 500 had started after 127 seconds, to which the
+minute for the clock is added.
+
 ### Turning off stops
 
 The desk names each workflow it turns off, and where that was done, on a
@@ -3664,14 +3791,20 @@ off.
   whose question is no longer in the list is taken away: it was answered, it
   ran out of time, or its run ended. `NotificationKind::Workflow` is the
   kind.
-- **A run keeps Sovra when its window closes.** `Residency` has two more
-  counts, folded from `Standing`: runs in progress that are not waiting for
-  the person, and runs that are. Either keeps Sovra running. Schedules and
-  messaging are not counted there themselves; only what they start is, such
-  as a reply being written. A workflow run is counted directly, because it
-  can wait for days with nothing else running. A run does not end when Sovra
-  quits, so the list of what quitting stops says "until Sovra is opened
-  again", and an update does not ask about it.
+- **A run and a set time keep Sovra when its window closes.** `Residency` has
+  three more counts. Two are folded from `Standing`: runs in progress that are
+  not waiting for the person, and runs that are. The third is folded from
+  `SetTimes`: workflows with a start still to come
+  (`NextStart::is_to_come`), and none while everything is stopped. Any of them
+  keeps Sovra running. Schedules and messaging are not counted there
+  themselves; only what they start is, such as a reply being written. A set
+  time is counted, unlike a schedule, because a person who turned a workflow on
+  expects it at its time with the window closed. A run is counted directly,
+  because it can wait for days with nothing else running. A run does not end when Sovra
+  quits, so it is not in the list of what quitting stops (`will_stop`). It is
+  in the second list, what goes on when Sovra is opened again (`will_go_on`),
+  and an update does not ask about it. The same holds for a set time: one start
+  makes up for what is missed meanwhile.
 
 ### What is proven, and what is not
 
@@ -3685,6 +3818,16 @@ off.
   while the workflow is changed, that a run that writes many entries is a few
   `Latest` events, and that every row is the same after a restart. The reader's
   own tests are beside it, in `workflow_runs/reader/tests.rs`.
+- **Set times.** The rules are tested in `workflows/timetable/tests.rs`, with a
+  clock and zones of their own: summer time both ways, another zone, a clock set
+  back, years closed, a clock in 1970 or a year ahead, one that is corrected a
+  little every 30 seconds, and hundreds of clocks that jump at random, after
+  each of which no time has had two runs. `tests/workflow_runs/set_times.rs`
+  shows the loop through `Client`, on a clock the tests move: a start as it was
+  turned on, that moves no screen; two at the same moment; a Sovra killed before
+  and after the run is saved; every reason for no start; a disk that takes
+  nothing; and 500 due at once. No test waits for a time to come. The loop is
+  not tested on the real database, and no test puts a real computer to sleep.
 - The database crate's tests open a folder whose rows are in the form before
   this one and get the same latest runs as from a fresh one.
 - `crates/sovra-app/tests/workflow_runs.rs` does the same on the real

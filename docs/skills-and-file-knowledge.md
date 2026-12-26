@@ -50,7 +50,8 @@ WhatsApp.
    the shortcut in front of it. An example cannot be combined with it, so Sovra
    keeps your message, names the example in a line over the box and lets you choose
    **Keep my message** or **Replace it**. Escape keeps it, and so does writing on.
-   The box in Code asks the same way. Buttons
+   The box in Code asks the same way. In a small window, something open that covers
+   the chat, such as a workflow, is put away so that you see the box. Buttons
    that only open a page leave the box alone. From a paired phone the button changes
    nothing and says that a draft waits on the computer.
 3. You can also type `/` in the message box. Use Tab to complete a shortcut,

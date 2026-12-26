@@ -179,20 +179,17 @@ fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
     );
     assert_ne!(skill.argument_hint, "");
 
-    // It says what this version can do, and what it cannot yet, in the
-    // words the plan keeps on screen.
+    // It says how one is made, and that it is tried before it is run.
     assert!(
         copy.summary.contains("build a workflow there by hand")
             && copy.summary.contains("ask Sovra's helper")
-            && copy
-                .summary
-                .contains("Workflows cannot be run in this version yet."),
+            && copy.summary.contains("turn it on and run it"),
         "{}",
         copy.summary
     );
     assert!(
-        !copy.summary.contains("cannot build"),
-        "a workflow can be built: {}",
+        !copy.summary.contains("cannot"),
+        "a workflow can be built and run: {}",
         copy.summary
     );
     let shown = format!(

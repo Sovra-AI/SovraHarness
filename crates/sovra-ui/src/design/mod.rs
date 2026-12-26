@@ -7,6 +7,7 @@ mod palette;
 mod paragraph;
 mod responsive;
 pub(crate) mod scan_code;
+mod sight;
 mod spinner;
 mod styles;
 mod tokens;
@@ -28,6 +29,10 @@ pub(crate) use responsive::sidebar_height_probe;
 pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
+};
+pub use sight::{
+    Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
+    mark_in_sight, scroll_by, scroll_by_key, sight_probe,
 };
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{

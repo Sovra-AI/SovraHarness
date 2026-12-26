@@ -16,12 +16,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::notifications::{
     EXTERNAL_PREFIX, Notification, NotificationAction, NotificationCommand, NotificationKind,
-    agent_key, external_agent, when,
+    agent_key, external_agent, when, workflow_question_key,
 };
 use sovra_core::updates::{UpdateCommand, UpdateStatus};
 use sovra_core::{Command, NavTab, Timestamp};
@@ -31,9 +31,21 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
 /// Shown while the list is open; closing it marks what was seen as read.
-#[derive(Default)]
 pub(crate) struct NotificationsUi {
     pub(crate) open: bool,
+    /// Has the keyboard when the button that had it went with its item.
+    focus: gpui_kit::FocusHandle,
+    scroll: gpui_kit::ScrollHandle,
+}
+
+impl NotificationsUi {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            open: false,
+            focus: cx.focus_handle(),
+            scroll: gpui_kit::ScrollHandle::new(),
+        }
+    }
 }
 
 impl Shell {
@@ -285,6 +297,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .on_click(cx.listener(|_, _, _, cx| {
                     Shell::notification_command(NotificationCommand::MarkAllRead, cx);
                 }))
+                .map(design::in_sight)
         }));
     let items = inbox.items().to_vec();
     let list: AnyElement = if items.is_empty() {
@@ -347,10 +360,14 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.update_command(UpdateCommand::CheckNow, cx);
                 }))
+                .map(design::in_sight)
         }));
     v_flex()
         .id("notifications-panel")
         .test_support()
+        .role(Role::Group)
+        .aria_label("Notifications")
+        .track_focus(&shell.notifications_ui.focus)
         .w(design::fit_within(
             shell.window_rems.0,
             t.layout.popover_reserve,
@@ -369,6 +386,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         .child(header)
         .child(list)
         .child(footer)
+        .map(|panel| design::follows_keyboard(&shell.notifications_ui.scroll, panel))
 }
 
 fn empty(cx: &Context<Shell>) -> impl IntoElement + use<> {
@@ -448,6 +466,32 @@ fn row(
                 shell.run_notification_action(&action, cx);
             }))
     });
+    // A question a workflow waits on is answered where it is asked. The item
+    // holds its name and nothing to press, so the open question is looked for.
+    let question = shell
+        .state
+        .workflow_runs
+        .questions
+        .iter()
+        .find(|question| {
+            item.kind == NotificationKind::Workflow
+                && workflow_question_key(&question.key()) == item.key
+        })
+        .cloned()
+        .map(|question| {
+            design::button(
+                gpui_kit::SharedString::from(format!("notification-action-{index}")),
+                "Open the question",
+                cx,
+            )
+            .outline()
+            .small()
+            .accessibility_label(format!("Open the question: {}", item.title))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.set_notifications_open(false, cx);
+                shell.open_question(&question, cx);
+            }))
+        });
     let busy_note = (matches!(item.action, Some(NotificationAction::InstallUpdate { .. }))
         && shell.state.is_generating)
         .then(|| {
@@ -457,7 +501,7 @@ fn row(
                 .child("A helper is still answering. Restarting stops it.")
         });
     let key = item.key.clone();
-    h_flex()
+    let line = h_flex()
         .id(gpui_kit::SharedString::from(format!(
             "notification-{index}"
         )))
@@ -524,7 +568,11 @@ fn row(
                         .child(meta),
                 )
                 .children(busy_note)
-                .children(action.map(|button| div().pt(t.space.hair).child(button))),
+                .children(
+                    action
+                        .or(question)
+                        .map(|button| div().pt(t.space.hair).child(design::in_sight(button))),
+                ),
         )
         .child(
             design::button(
@@ -539,8 +587,15 @@ fn row(
             .accessibility_label(format!("Dismiss: {}", item.title))
             .on_click(cx.listener(move |_, _, _, cx| {
                 Shell::notification_command(NotificationCommand::Dismiss { key: key.clone() }, cx);
-            })),
-        )
+            }))
+            .map(design::in_sight),
+        );
+    // The next item comes to the place of one that is dismissed. Its buttons are
+    // others, so a second Enter does not dismiss it as well.
+    div()
+        .id(gpui_kit::SharedString::from(format!("item {}", item.key)))
+        .w_full()
+        .child(line)
 }
 
 #[cfg(test)]

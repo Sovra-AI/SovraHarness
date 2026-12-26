@@ -107,8 +107,11 @@ permissions already given. Steps that need permission still wait for the person,
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
 Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
-open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
-stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+open, until it is turned off or Sovra quits. So does a workflow that is on with a set time
+still to come, and it starts then with no window open. **Settings → When you close Sovra** shows what is
+running. **Quit Sovra** there lists what will stop, and what goes on by itself when Sovra is
+opened again: phone access that was on, the workflows that were running, and those that
+start at a set time. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
 When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
 record per agent under `code/unfinished/` keeps its request, its steps and its waiting
@@ -340,15 +343,20 @@ under the group write lock. Group document rules apply after sending.
 ### Workflows
 
 A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
-each time. In this version you can build one. It is turned on only after it has been
-tried once, exactly as it is, and the try worked. No button tries or runs one yet, so a
-workflow that has never been on cannot be turned on, and nothing starts one at a set
-time. The part of Sovra that runs and tries a workflow is already inside the app, so
-this section says what a run may do.
+each time. You can build one, try it, turn it on and run it. It is turned on only after
+it has been tried once, exactly as it is, and the try worked. A run starts when a person
+presses **Run**, or at the time that is set in the workflow.
+
+**A workflow that is on and has a set time starts by itself**, while Sovra is open and
+whether or not you are there. What starts is the version you turned on, at most once for
+each time, and never for a time before you turned it on. If times were missed while
+Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
+A start is refused while everything is stopped, and turning the workflow off ends it.
 
 **A try changes nothing.** It reads the files the steps name, asks its questions, and
 shows what every other step would do. A question asked in a try is marked as part of
 the try, behind the bell too, and an answer to it lets nothing through in a real run.
+**Simulated** stands over the workflow for as long as you look at a try.
 That a try worked means no fault was found. It does not show that a step will do what
 you want.
 
@@ -415,9 +423,22 @@ A yes counts for the version you were shown. If the workflow changes while you a
 what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
 look again.
 
-A paired phone counts as you here. It can change a workflow, turn it on or off and
-delete it. Sovra writes down which phone turned a workflow on or off. It does not write
-down where a change, a yes to a suggestion or a delete was made.
+**What a yes lets through is on the card that asks.** The question stands in a block of
+its own, because those words are the workflow's or come from a file. Under it, in Sovra's
+words, is exactly what the step will do, with every folder in full, what cannot be undone,
+and by when you have to answer. When all of that does not fit on screen, **Yes** stays off
+until you have scrolled to its end. **No** never waits. An answer that comes too late, or
+that someone gave already, does nothing.
+
+**Stop** stops a run: a step that has begun may finish, and nothing after it starts.
+**Stop everything** on the Workflows page stops every run, and none starts until you
+press **Let workflows run again**.
+
+A paired phone counts as you here. It can change a workflow, try it, turn it on or off,
+run it, stop it, answer its questions and delete it. Sovra writes down which phone
+changed a workflow, said yes to a suggestion, turned it on or off, deleted it, started or
+stopped a run, or answered. It does not write down where a workflow was made, an undo or
+a redo, a version kept or brought back, or a suggestion declined.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the
@@ -437,6 +458,7 @@ your account can read it and change it.
 **Be careful about these things.**
 
 - Choose a folder that holds only what the workflow needs.
+- A try that worked is no promise that the workflow does what you want.
 - Read the steps, not only **What this can do**. The words of a question, a message
   and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
   line breaks where they are shown on one line. Beside the chat, one that was saved before

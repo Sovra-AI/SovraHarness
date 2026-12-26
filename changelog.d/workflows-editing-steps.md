@@ -3,8 +3,9 @@
   earlier step found, write text with earlier results in it, or leave it for
   later as a blank. Questions, **If**, **Wait** and **Stop** are filled in the
   same way, and the **When** opens to choose when the workflow starts and its
-  limits. Typing is saved when you press Enter or leave the box, and a change
-  Sovra refuses says why under the field it was made in. See
+  limits. Typing is saved when you press Enter or leave the box. Words that
+  cannot be used stay in the box, with why under it, to be put right, and a
+  change Sovra refuses says why under the field it was made in. See
   [Workflows](docs/workflows.md#fill-in-a-step).
 - **Flow and Steps are two tabs of the same workflow.** **Steps** lists the
   workflow as numbered sentences you can open, move, add to and remove from,
@@ -44,5 +45,3 @@
 - **The mouse wheel no longer gets stuck over the picture.** In a short pane
   the wheel moves the picture while there is more of it to see, and then
   scrolls the pane.
-- **Workflows still cannot be run.** Nothing starts a workflow yet, by a
-  button or at its set time, and the Workflows page says so.

@@ -200,14 +200,14 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                     "{where_}: {:?}",
                     example.label()
                 );
-                // It says plainly what this version cannot do, and names no
+                // It says plainly what this version can do, and names no
                 // workflow it does not have.
                 let status = window.find("workflows-status");
                 assert_eq!(status.role(), Some(Role::Note), "{where_}");
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words.contains("cannot be run from the screen yet")),
+                        .is_some_and(|words| words.contains("starts by itself once it is on")),
                     "{where_}: {:?}",
                     status.label()
                 );

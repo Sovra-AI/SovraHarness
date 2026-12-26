@@ -32,8 +32,9 @@ use crate::group::ContentHash;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
-    EffectClass, FilesSeen, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView,
-    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words, that_fit,
+    EffectClass, FilesSeen, FormField, NextStart, NotStarted, OpenWait, Report, RunCursor, RunId,
+    StartedBy, StepView, TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId,
+    people_words, that_fit,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -563,7 +564,7 @@ pub struct RunRow {
     /// Where it stands or how it ended, in one sentence. For a try, the
     /// sentence reads rightly under the word "Simulated".
     pub status: String,
-    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// Who or what started it, and from where; [`StartedBy::words_at`] says it.
     /// `None` only when the start of its history can no longer be read.
     pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
@@ -611,9 +612,21 @@ pub struct LatestRun {
     pub needs_you: bool,
 }
 
+/// When one workflow starts by itself, in one small row. Only a workflow that
+/// is on and starts at a set time has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetTimeRow {
+    /// When it starts next; [`NextStart::words`] says it.
+    pub next: NextStart,
+    /// The newest start that did not happen; [`NotStarted::words`] says it.
+    /// All that are kept are in [`WorkflowRuns::not_run`].
+    pub not_started: Option<NotStarted>,
+}
+
 /// A start that did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotRunRow {
+    /// When it was asked for. For a set time, when it was due.
     pub at: Timestamp,
     /// Why, in plain words.
     pub why: String,
@@ -729,7 +742,7 @@ pub struct RunWatch {
     pub steps: Vec<StepView>,
     /// How many entries the run's history holds.
     pub entries: u64,
-    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// Who or what started it, and from where; [`StartedBy::words_at`] says it.
     /// `None` only when the start of its history can no longer be read.
     pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
@@ -1046,6 +1059,13 @@ pub enum WorkflowEvent {
         /// them is gone. Otherwise the others are as they were.
         all: bool,
     },
+    /// Every workflow that is on and starts at a set time, and when it starts
+    /// next. Told whole, when Sovra has worked it out and whenever something
+    /// in it changed: a workflow that is not among them starts at no set
+    /// time. At most [`MAX_LATEST_SHOWN`].
+    SetTimes {
+        rows: BTreeMap<WorkflowId, SetTimeRow>,
+    },
     /// The newest page of the listed workflow's runs: the answer to
     /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
     Runs { runs: Box<WorkflowRuns> },
@@ -1113,6 +1133,9 @@ pub struct RunsState {
     /// How the runs of each workflow that ever ran stand, at most
     /// [`MAX_LATEST_SHOWN`] of them.
     pub latest: BTreeMap<WorkflowId, LatestRun>,
+    /// When each workflow that is on and starts at a set time starts next, at
+    /// most [`MAX_LATEST_SHOWN`] of them.
+    pub set_times: BTreeMap<WorkflowId, SetTimeRow>,
     pub questions: Vec<QuestionRow>,
     /// How many open questions are not in `questions`.
     pub more_questions: usize,
@@ -1171,6 +1194,13 @@ impl RunsState {
                     }
                 }
             }
+            WorkflowEvent::SetTimes { rows } => {
+                self.set_times = rows
+                    .iter()
+                    .take(MAX_LATEST_SHOWN)
+                    .map(|(workflow, row)| (workflow.clone(), *row))
+                    .collect();
+            }
             WorkflowEvent::Runs { runs } => {
                 // The first page there is starts the list. A later one
                 // replaces the newest page and keeps the older ones.
@@ -1213,6 +1243,16 @@ impl RunsState {
             WorkflowEvent::Refused(refusal) => self.refusal = Some(refusal.clone()),
             WorkflowEvent::Failed { message } => self.notice = Some(message.clone()),
         }
+    }
+
+    /// When `workflow` starts next by itself. `None` for one that starts at no
+    /// set time or is off, and while everything is stopped: no time is the
+    /// right one to name until workflows are let run again.
+    pub fn next_start(&self, workflow: &WorkflowId) -> Option<NextStart> {
+        if self.standing.everything_stopped.is_some() {
+            return None;
+        }
+        self.set_times.get(workflow).map(|row| row.next)
     }
 
     /// The workflow the watched run was made from: what a screen draws it

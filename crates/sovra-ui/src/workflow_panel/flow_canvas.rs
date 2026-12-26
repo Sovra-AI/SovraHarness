@@ -28,7 +28,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point, Render, Role,
     ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled as _,
@@ -55,6 +55,11 @@ pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
 /// The icon of each mark, from the same one table.
 pub(super) const fn mark_icon(mark: Mark) -> IconName {
     state::mark_icon(mark)
+}
+
+/// The colour of a state's icon. The word beside it says the same.
+pub(super) fn state_ink(state: StepState, cx: &App) -> Hsla {
+    boxes::tone_ink(state.tone(), cx)
 }
 
 /// What the person did in the picture. The picture has changed nothing: the
@@ -168,6 +173,9 @@ pub struct FlowCanvas {
     pane: Option<Pane>,
     /// Where the picture is looking. `None` until the pane is measured.
     view: Option<FlowView>,
+    /// Whether a person chose where the picture looks, or how large it is.
+    /// Until then it is placed again when its pane becomes wider.
+    looked: bool,
     /// The box the keyboard is on: a position in [`FlowScene::boxes`].
     cursor: Option<usize>,
     /// The keyboard moved last, so the words of the box it is on are shown in full.
@@ -212,6 +220,7 @@ impl FlowCanvas {
             width_class: WidthClass::Expanded,
             pane: None,
             view: None,
+            looked: false,
             cursor: None,
             by_keyboard: false,
             gesture: Gesture::None,
@@ -295,6 +304,7 @@ impl FlowCanvas {
         let smallest = design::tokens(cx).workflow.zoom_min;
         if let Some(pane) = self.pane {
             self.view = Some(self.fitted(pane, smallest, cx));
+            self.looked = true;
             cx.notify();
         }
     }
@@ -342,6 +352,27 @@ impl FlowCanvas {
         self.fitted(pane, smallest, cx)
     }
 
+    /// The view after something beside the picture came or went. It stays as
+    /// it is, so that no box moves under the pointer, unless that would cut
+    /// off steps that were in sight. A picture nobody has moved also takes
+    /// the middle of a wider pane.
+    fn resized(&self, before: Pane, pane: Pane, view: FlowView, cx: &App) -> FlowView {
+        let steps = self.scene.steps_bounds;
+        let cut = before.holds_across(view, steps) && !pane.holds_across(view, steps);
+        let wider = pane.bounds.size.width > before.bounds.size.width;
+        if self.looked {
+            if cut {
+                pane.centred_across(view, steps)
+            } else {
+                view
+            }
+        } else if cut || wider {
+            self.opening(pane, cx)
+        } else {
+            view
+        }
+    }
+
     fn selected_box(&self) -> Option<usize> {
         self.selected
             .as_ref()
@@ -359,6 +390,7 @@ impl FlowCanvas {
         let next = pane.within_reach(view, self.scene.bounds, units(FLOW_BOX_HEIGHT));
         if self.view != Some(next) {
             self.view = Some(next);
+            self.looked = true;
             cx.notify();
         }
     }
@@ -802,7 +834,8 @@ impl FlowCanvas {
                     cx,
                 )
                 .ghost()
-                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(1. / step, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(1. / step, cx)))
+                .map(design::in_sight),
             )
             .child(
                 design::bar_button(
@@ -813,13 +846,15 @@ impl FlowCanvas {
                     cx,
                 )
                 .ghost()
-                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(step, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(step, cx)))
+                .map(design::in_sight),
             )
             .child(
                 design::bar_button("workflow-flow-fit", "Fit", IconName::Maximize, short, cx)
                     .ghost()
                     .tooltip("Show the whole workflow")
-                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx)))
+                    .map(design::in_sight),
             )
             .when(self.editable && self.index.any_moved, |bar| {
                 bar.child(
@@ -832,7 +867,8 @@ impl FlowCanvas {
                     )
                     .ghost()
                     .tooltip("Put every step back in its tidy place")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FlowCanvasEvent::Tidy))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FlowCanvasEvent::Tidy)))
+                    .map(design::in_sight),
                 )
             })
     }
@@ -897,10 +933,11 @@ impl FlowCanvas {
                         if this.pane == Some(pane) {
                             return;
                         }
-                        this.pane = Some(pane);
-                        if this.view.is_none() {
-                            this.view = Some(this.opening(pane, cx));
-                        }
+                        let before = this.pane.replace(pane);
+                        this.view = Some(match (before, this.view) {
+                            (Some(before), Some(view)) => this.resized(before, pane, view, cx),
+                            (None, _) | (_, None) => this.opening(pane, cx),
+                        });
                         // A notify during prepaint is dropped. The boxes are
                         // elements laid out before the pane is measured, so
                         // build them against the new bounds after this frame.
@@ -1055,6 +1092,26 @@ impl FlowCanvas {
                 area.children(self.target_name_chip(frame, cx))
             })
             .children(self.reading(frame, focused, cx))
+            .child(self.box_in_sight(focused, cx))
+    }
+
+    /// The box the keyboard is on is in sight in the picture. It is to be in
+    /// sight in what scrolls around the picture as well.
+    fn box_in_sight(&self, focused: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let picture = cx.weak_entity();
+        design::mark_in_sight(
+            "workflow-flow-sight",
+            focused.then(|| self.cursor.map_or(0, |at| at + 1)),
+            move |drawn, cx| {
+                let picture = picture.upgrade()?;
+                let this = picture.read(cx);
+                let Some(at) = this.cursor else {
+                    return Some(drawn);
+                };
+                let one = this.scene.boxes.get(at)?;
+                Some(this.pane?.rect(this.view?, one.rect).intersect(&drawn))
+            },
+        )
     }
 
     /// What putting each step back would do, in the lane on the right.

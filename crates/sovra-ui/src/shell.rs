@@ -138,6 +138,7 @@ pub struct Shell {
     pub(crate) chat: ChatPresentation,
     pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
+    pub(crate) keyboard: crate::keyboard::KeyboardPlace,
     history_compact: bool,
     history_overlay_open: bool,
     /// The pane beside the chat: which one shows, docked or over the chat.
@@ -177,6 +178,8 @@ pub struct Shell {
     pub(crate) workflows: crate::workflows_view::WorkflowsPage,
     /// The workflow open beside the chat (`workflow_panel/pane.rs`).
     pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
+    /// The questions workflows wait on (`workflow_panel/questions.rs`).
+    pub(crate) workflow_questions: Entity<crate::workflow_panel::questions::Questions>,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -304,6 +307,8 @@ impl Shell {
         // has been clicked. The shell itself stays outside the tab order.
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Before the pages, so that one that knows a better place has the last word.
+        let keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         let composer_placeholder = design::chrome(cx, ChromeKey::ChatComposerPlaceholder);
         let login_name_placeholder = design::chrome(cx, ChromeKey::LoginNamePlaceholder);
         let login_email_placeholder = design::chrome(cx, ChromeKey::LoginEmailPlaceholder);
@@ -1307,6 +1312,9 @@ impl Shell {
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
                             shell.workflow_desk_event(event, cx);
                         }
+                        if let sovra_core::Event::Workflow(event) = &event {
+                            shell.workflow_run_event(event, cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
@@ -1586,7 +1594,13 @@ impl Shell {
         };
         let workflow_pane = {
             let shell = shell_handle.clone();
-            cx.new(|cx| crate::workflow_panel::pane::WorkflowPane::new(shell, window, cx))
+            cx.new(|cx| {
+                crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
+            })
+        };
+        let workflow_questions = {
+            let shell = shell_handle.clone();
+            cx.new(|_| crate::workflow_panel::questions::Questions::new(shell))
         };
         let decisions_view = {
             let shell = shell_handle.clone();
@@ -1659,6 +1673,7 @@ impl Shell {
             _open_groups: open_groups,
             _install_phone: install_phone,
             focus_handle,
+            keyboard,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
             side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
@@ -1683,8 +1698,9 @@ impl Shell {
             screen: crate::screen_pane::ScreenPane::default(),
             workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
             workflow_pane,
+            workflow_questions,
             voice: crate::voice_view::VoiceUi::default(),
-            notifications_ui: crate::notifications_view::NotificationsUi::default(),
+            notifications_ui: crate::notifications_view::NotificationsUi::new(cx),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1771,6 +1787,7 @@ impl Shell {
         self.window_title.clear();
         // Root's Tab bindings need a focus path, as in `new`.
         self.focus_handle.focus(window, cx);
+        self.keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
         if std::mem::take(&mut self.forget_password) {
@@ -1788,6 +1805,11 @@ impl Shell {
                 WebPage::Screen(id) => self.reopen_screen(id, cx),
             }
         }
+    }
+
+    /// What takes the keyboard when no smaller area can.
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     /// The window is about to go and this shell stays. Everything that lives inside
@@ -2521,6 +2543,8 @@ impl Shell {
         self.workflows.forget();
         self.close_workflow(cx);
         self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
+        self.workflow_questions
+            .update(cx, |questions, _| questions.forget());
         self.refresh(cx);
     }
 
@@ -4389,6 +4413,9 @@ impl Render for Shell {
         });
         v_flex()
             .id("sovra-shell")
+            // What a screen reader says when the keyboard is on the page itself.
+            .role(Role::Group)
+            .aria_label(self.state.active_tab.label())
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .size_full()
@@ -4914,55 +4941,56 @@ impl Shell {
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                let pane = self.side_pane(cx);
+                // What a pane covers is not drawn. Under it, it would still take the
+                // Tab key and be read out, though nobody can see it.
+                let uncovered = !self.side.covers_chat();
+                let drawer = uncovered && self.history_compact && self.history_overlay_open;
                 body = body
-                    .child(
+                    .children(uncovered.then(|| {
                         self.sidebar
                             .clone()
-                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
-                    )
-                    .child(center)
+                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx))
+                    }))
+                    .children(uncovered.then_some(center))
                     // Pressing anywhere beside the drawer puts it away. A plugin page
                     // steps aside for the drawer, so a stuck one would hide the page.
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            div()
-                                .id("sidebar-drawer-backdrop")
-                                .test_support()
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.history_overlay_open = false;
-                                    shell.refresh(cx);
-                                }))
-                        }),
-                    )
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            let mut overlay = div().absolute().top_0().h_full().occlude();
-                            overlay = if design::is_rtl(cx) {
-                                overlay.right_0()
-                            } else {
-                                overlay.left_0()
-                            };
-                            overlay.child(render_sidebar(
-                                &self.state,
-                                &self.skills,
-                                connections_summary.as_deref(),
-                                &crate::sidebar::HistoryInputs {
-                                    search: &self.history_search_input,
-                                    rename: &self.rename_thread_input,
-                                },
-                                // A drawer scrolls as one list so conversation history
-                                // cannot squeeze its navigation out of a small window.
-                                SidebarChrome::Short,
-                                &self.drawer_keys,
-                                cx,
-                            ))
-                        }),
-                    );
-                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
-                body = body.children(self.side_pane(cx));
+                    .children(drawer.then(|| {
+                        div()
+                            .id("sidebar-drawer-backdrop")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.history_overlay_open = false;
+                                shell.refresh(cx);
+                            }))
+                    }))
+                    .children(drawer.then(|| {
+                        let mut overlay = div().absolute().top_0().h_full().occlude();
+                        overlay = if design::is_rtl(cx) {
+                            overlay.right_0()
+                        } else {
+                            overlay.left_0()
+                        };
+                        overlay.child(render_sidebar(
+                            &self.state,
+                            &self.skills,
+                            connections_summary.as_deref(),
+                            &crate::sidebar::HistoryInputs {
+                                search: &self.history_search_input,
+                                rename: &self.rename_thread_input,
+                            },
+                            // A drawer scrolls as one list so conversation history
+                            // cannot squeeze its navigation out of a small window.
+                            SidebarChrome::Short,
+                            &self.drawer_keys,
+                            cx,
+                        ))
+                    }));
+                body = body.children(pane);
                 v_flex()
                     .flex_1()
                     .min_h_0()

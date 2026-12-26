@@ -147,6 +147,23 @@ impl Pane {
             && units(rect.bottom()) <= view.top + down
     }
 
+    /// Whether a rectangle is inside the pane from side to side.
+    pub(super) fn holds_across(self, view: FlowView, rect: FlowRect) -> bool {
+        let (across, _) = self.span(view.zoom);
+        units(rect.x) >= view.left && units(rect.right()) <= view.left + across
+    }
+
+    /// The view with the middle of `rect` in the middle of the pane from side
+    /// to side, or its left edge in sight when the pane is too narrow for it.
+    pub(super) fn centred_across(self, view: FlowView, rect: FlowRect) -> FlowView {
+        let (across, _) = self.span(view.zoom);
+        let middle = units(rect.x) + units(rect.width) / 2.;
+        FlowView {
+            left: (middle - across / 2.).min(units(rect.x)),
+            ..view
+        }
+    }
+
     /// The view after the picture is dragged by `delta` on screen.
     pub(super) fn panned(self, view: FlowView, delta: Point<Pixels>) -> FlowView {
         let scale = self.scale(view);
@@ -327,6 +344,23 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn a_picture_is_centred_or_shown_from_its_left_edge() {
+        let look = |left| FlowView {
+            zoom: 1.,
+            left,
+            top: 7.,
+        };
+        // The pane shows 100 units across.
+        let steps = rect(60, 0, 40, 10);
+        assert!(!pane().holds_across(look(-10.), steps), "the right is cut");
+        let moved = pane().centred_across(look(-10.), steps);
+        assert!(close(moved.left, 30.) && close(moved.top, 7.), "{moved:?}");
+        assert!(pane().holds_across(moved, steps));
+        let wide = pane().centred_across(look(-10.), rect(60, 0, 400, 10));
+        assert!(close(wide.left, 60.), "{wide:?}");
     }
 
     #[test]

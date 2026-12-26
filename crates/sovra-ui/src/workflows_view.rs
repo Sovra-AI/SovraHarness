@@ -8,21 +8,26 @@
 //!
 //! Opening a workflow is the pane beside the chat (`workflow_panel/pane.rs`).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, div,
+    IntoElement, ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
-use sovra_core::{Command, NavTab};
+use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::RunId;
+use sovra_core::{Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{PendingDelete, Shell};
 use crate::side_pane::SidePane;
 use crate::workflow_panel::pane::Seen;
+use crate::workflow_panel::pane::running::RESUMED;
 use crate::workflow_panel::parts::{self, Tone};
 use crate::workflow_panel::words;
 
@@ -34,9 +39,8 @@ const WHAT: &str = "A workflow is a task Sovra does the same way every time. You
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
 // Temporary (plan wave 2): remove this line, and `status` which shows it, once
-// Describe a task in chat builds a workflow and a workflow can be run from the
-// screen.
-const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Workflows cannot be run from the screen yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
+// Describe a task in chat builds a workflow.
+const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
@@ -61,6 +65,19 @@ pub(crate) struct WorkflowsPage {
     list_problem: Option<String>,
     /// Something that happened to a workflow, said once at the top of the list.
     notice: Option<String>,
+    /// **Stop everything** or **Let workflows run again** was pressed here
+    /// and has no answer yet.
+    asked_of_all: bool,
+    /// Workflows were let run again here, and nothing was done since.
+    resumed: bool,
+    /// What could not be stopped, or why nothing was.
+    stop_problem: Option<String>,
+    /// The stop of everything that was to be lifted by the last press.
+    lifting: Option<RunId>,
+    /// The same, once Sovra said that it cannot read that stop any more. A
+    /// second press lifts it all the same.
+    unreadable: Option<RunId>,
+    scroll: ScrollHandle,
     _events: Subscription,
 }
 
@@ -81,6 +98,12 @@ impl WorkflowsPage {
             create_problem: None,
             list_problem: None,
             notice: None,
+            asked_of_all: false,
+            resumed: false,
+            stop_problem: None,
+            lifting: None,
+            unreadable: None,
+            scroll: ScrollHandle::new(),
             _events: events,
         }
     }
@@ -98,6 +121,78 @@ impl WorkflowsPage {
         self.create_problem = None;
         self.list_problem = None;
         self.notice = None;
+        self.asked_of_all = false;
+        self.resumed = false;
+        self.stop_problem = None;
+        self.lifting = None;
+        self.unreadable = None;
+    }
+
+    /// Takes in what came of stopping everything, or of letting workflows
+    /// run again.
+    pub(crate) fn run_event(&mut self, event: &WorkflowEvent) {
+        match event {
+            WorkflowEvent::Stopped {
+                what: StopWhat::Everything,
+                stopped,
+                not_stopped,
+                not_remembered,
+            } => {
+                self.asked_of_all = false;
+                self.notice = Some(match stopped.len() {
+                    0 => "Nothing was running.".to_owned(),
+                    1 => "1 run was stopped.".to_owned(),
+                    many => format!("{many} runs were stopped."),
+                });
+                let mut wrong: Vec<String> = Vec::new();
+                if let Some((_, why)) = not_stopped.first() {
+                    let runs = match not_stopped.len() {
+                        1 => "1 run".to_owned(),
+                        many => format!("{many} runs"),
+                    };
+                    wrong.push(format!("{runs} could not be stopped. {why}"));
+                }
+                wrong.extend(not_remembered.clone());
+                self.stop_problem = (!wrong.is_empty()).then(|| wrong.join(" "));
+            }
+            WorkflowEvent::Resumed => {
+                self.resumed = std::mem::take(&mut self.asked_of_all);
+                self.stop_problem = None;
+                self.notice = None;
+            }
+            WorkflowEvent::Refused(refusal)
+                if self.asked_of_all
+                    && matches!(
+                        refusal.asked,
+                        RunAsked::StopEverything | RunAsked::ResumeEverything
+                    ) =>
+            {
+                self.asked_of_all = false;
+                self.stop_problem = Some(refusal.reason.clone());
+                self.unreadable = self
+                    .lifting
+                    .take()
+                    .filter(|_| parts::cannot_read_the_stop(refusal));
+            }
+            WorkflowEvent::Failed { message } if self.asked_of_all => {
+                self.asked_of_all = false;
+                self.stop_problem = Some(message.clone());
+            }
+            WorkflowEvent::StartAnswered { .. }
+            | WorkflowEvent::TryAnswered { .. }
+            | WorkflowEvent::Run { .. }
+            | WorkflowEvent::Latest { .. }
+            | WorkflowEvent::SetTimes { .. }
+            | WorkflowEvent::Runs { .. }
+            | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Questions { .. }
+            | WorkflowEvent::Standing(_)
+            | WorkflowEvent::Stopped { .. }
+            | WorkflowEvent::Answered { .. }
+            | WorkflowEvent::FinishedNow { .. }
+            | WorkflowEvent::Refused(_)
+            | WorkflowEvent::Failed { .. } => {}
+        }
     }
 }
 
@@ -121,6 +216,7 @@ impl Shell {
 
     /// Asks for the list of workflows. The page shows what it has meanwhile.
     pub(crate) fn list_workflows(&mut self, cx: &mut Context<Self>) {
+        self.workflows.resumed = false;
         self.workflows.list_problem = (!send(DeskCommand::List, cx)).then(|| NOT_READY.to_owned());
         cx.notify();
     }
@@ -166,6 +262,44 @@ impl Shell {
             self.workflows.create_problem = Some(NOT_READY.to_owned());
         }
         cx.notify();
+    }
+
+    /// **Stop everything** and **Let workflows run again**.
+    fn ask_of_all_workflows(&mut self, command: WorkflowCommand, cx: &mut Context<Self>) {
+        self.workflows.notice = None;
+        self.workflows.stop_problem = None;
+        self.workflows.resumed = false;
+        self.workflows.lifting = None;
+        self.workflows.unreadable = None;
+        self.workflows.asked_of_all = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Workflow(command))
+            .is_ok();
+        if !self.workflows.asked_of_all {
+            self.workflows.stop_problem = Some(NOT_READY.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// **Let workflows run again**. `unreadable_too` is the press after Sovra
+    /// said that it cannot read that stop any more.
+    fn let_workflows_run_again(
+        &mut self,
+        stop: RunId,
+        unreadable_too: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let by = crate::workflow_panel::person_at(self.workspace(), cx);
+        self.ask_of_all_workflows(
+            WorkflowCommand::ResumeEverything {
+                stop: stop.clone(),
+                by,
+                unreadable_too,
+            },
+            cx,
+        );
+        self.workflows.lifting = Some(stop);
     }
 
     /// Delete on a row whose workflow cannot be opened. It asks twice, like
@@ -327,6 +461,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .overflow_y_scroll()
         .p(t.space.large)
         .child(column)
+        .map(|page| design::follows_keyboard(&shell.workflows.scroll, page))
 }
 
 /// The page's title and what a workflow is. It has the look of
@@ -413,7 +548,8 @@ fn asked_for(asked: &str, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoE
                     .accessibility_label("Change what you asked for in chat")
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.stage_skill(SKILL, &again, window, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
         }))
 }
@@ -426,6 +562,7 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
         // shortcut in the message box and the keyboard there.
         design::primary_button("workflows-describe", "Describe a task in chat", cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.stage_skill(SKILL, "", window, cx)))
+            .map(design::in_sight)
     } else {
         // A button that started nothing would look like it worked.
         design::primary_button("workflows-open-skills", "Open Skills", cx)
@@ -433,6 +570,7 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.navigate_to_tab(NavTab::Skills, window, cx);
             }))
+            .map(design::in_sight)
     };
     let page = &shell.workflows;
     let mut actions = h_flex()
@@ -444,7 +582,8 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
     if !page.naming {
         actions = actions.child(
             design::button("workflows-new", "Start an empty workflow", cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.name_workflow(window, cx))),
+                .on_click(cx.listener(|shell, _, window, cx| shell.name_workflow(window, cx)))
+                .map(design::in_sight),
         );
     }
     v_flex()
@@ -505,6 +644,7 @@ fn new_workflow(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .aria_label("Name for the new workflow")
                 .disabled(busy),
         )
+        .child(design::label_in_sight())
         .children(page.create_problem.as_ref().map(|problem| {
             parts::said(
                 "workflows-new-problem",
@@ -528,7 +668,8 @@ fn new_workflow(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     )
                     .accessibility_label("Create the workflow and open it")
                     .disabled(busy)
-                    .on_click(cx.listener(|shell, _, _, cx| shell.create_workflow(cx))),
+                    .on_click(cx.listener(|shell, _, _, cx| shell.create_workflow(cx)))
+                    .map(design::in_sight),
                 )
                 .child(
                     design::button("workflows-new-cancel", "Cancel", cx)
@@ -537,7 +678,8 @@ fn new_workflow(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             shell.workflows.naming = false;
                             shell.workflows.create_problem = None;
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 ),
         )
         .into_any_element()
@@ -569,7 +711,26 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .child(parts::heading("workflows-list-title", "Your workflows", cx))
+        // Stopping them all stands beside the heading, apart from the button
+        // that lets them run again: a second press there would stop them.
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    // In a narrow window the button goes under the heading,
+                    // before the heading breaks inside a word.
+                    parts::heading("workflows-list-title", "Your workflows", cx)
+                        .w_auto()
+                        .flex_grow_1()
+                        .flex_shrink_0(),
+                )
+                .children(stop_everything(shell, cx)),
+        )
+        .children(all_of_them(shell, cx))
         .children(page.notice.as_ref().map(|notice| {
             parts::said(
                 "workflows-notice",
@@ -592,7 +753,8 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 h_flex().w_full().min_w_0().child(
                     design::button("workflows-list-retry", "Try again", cx)
                         .accessibility_label("Look for your workflows again")
-                        .on_click(cx.listener(|shell, _, _, cx| shell.list_workflows(cx))),
+                        .on_click(cx.listener(|shell, _, _, cx| shell.list_workflows(cx)))
+                        .map(design::in_sight),
                 ),
             );
     } else if !desk.loaded {
@@ -614,17 +776,190 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         ));
     }
     for (at, one) in desk.workflows.iter().enumerate() {
-        list = list.child(row(at, one, cx));
+        let runs = RunLines::of(one, &shell.state);
+        list = list.child(row(at, one, &runs, cx));
     }
     list.into_any_element()
+}
+
+/// **Stop everything**, while there is anything that runs or could. It keeps
+/// its place at the end of the heading while everything is stopped, and
+/// cannot be pressed then.
+fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (page, standing) = (&shell.workflows, &shell.state.workflow_runs.standing);
+    let stopped = standing.everything_stopped.is_some();
+    let could_run =
+        standing.in_progress > 0 || shell.state.workflow_desk.workflows.iter().any(|one| one.on);
+    if !stopped && !could_run {
+        return None;
+    }
+    Some(
+        design::button(
+            "workflows-stop-everything",
+            if page.asked_of_all && !stopped {
+                "Stopping…"
+            } else {
+                "Stop everything"
+            },
+            cx,
+        )
+        .icon(IconName::Square)
+        .disabled(page.asked_of_all || stopped)
+        .accessibility_label("Stop everything: every run, and no new ones until you say so")
+        .tooltip("Stops every run, and starts none until you let them run again")
+        .on_click(cx.listener(|shell, _, _, cx| {
+            let by = crate::workflow_panel::person_at(shell.workspace(), cx);
+            shell.ask_of_all_workflows(WorkflowCommand::StopEverything { by }, cx);
+        }))
+        .map(design::in_sight)
+        .into_any_element(),
+    )
+}
+
+/// Over the list: that everything is stopped, by whom, with the button that
+/// lets workflows run again, and what could not be stopped. The button comes
+/// first and stays where it is once it was pressed, so nothing takes its
+/// place under the pointer.
+fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let t = design::tokens(cx);
+    let page = &shell.workflows;
+    let stopped = shell
+        .state
+        .workflow_runs
+        .standing
+        .everything_stopped
+        .as_ref();
+    let resumed = page.resumed && stopped.is_none();
+    if stopped.is_none() && !resumed && page.stop_problem.is_none() {
+        return None;
+    }
+    let line =
+        |id: &'static str, words: String, role: Role| parts::said(id, words, role, Tone::Plain, cx);
+    let words = match stopped {
+        Some(stopped) => Some(line("workflows-stopped", stopped.words(), Role::Status)),
+        None => resumed.then(|| line("workflows-resumed", RESUMED.to_owned(), Role::Status)),
+    };
+    let stop = stopped.map(|stopped| stopped.stop.clone());
+    let again = words.map(|words| {
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_start()
+            .gap(t.space.small)
+            .child(
+                parts::run_again("workflows-run-again", page.asked_of_all, cx)
+                    .disabled(page.asked_of_all || stop.is_none())
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        let Some(stop) = stop.clone() else {
+                            return;
+                        };
+                        shell.let_workflows_run_again(stop, false, cx);
+                    }))
+                    .map(design::in_sight),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_basis(t.layout.card_min_width)
+                    .child(words),
+            )
+    });
+    Some(
+        v_flex()
+            .id("workflows-all")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("All workflows")
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.compact)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .children(again)
+            .children(
+                page.stop_problem
+                    .clone()
+                    .map(|problem| line("workflows-stop-problem", problem, Role::Alert)),
+            )
+            .children(
+                page.unreadable
+                    .clone()
+                    // Everything was stopped again since: that is another stop.
+                    .filter(|stop| stopped.is_some_and(|stopped| stopped.stop == *stop))
+                    .map(|stop| {
+                        parts::run_without_the_stop("workflows-run-again-anyway", cx)
+                            .on_click(cx.listener(move |shell, _, _, cx| {
+                                shell.let_workflows_run_again(stop.clone(), true, cx);
+                            }))
+                            .map(design::in_sight)
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
+/// What a row says about the runs of its workflow.
+struct RunLines {
+    /// "Running", while one is.
+    going: Option<&'static str>,
+    /// When it starts next by itself, how it ran last, and the newest set time
+    /// it did not start at: each a line of its own, by what it is called on
+    /// screen.
+    lines: Vec<(&'static str, String)>,
+}
+
+impl RunLines {
+    fn of(one: &WorkflowRow, state: &WorkspaceState) -> Self {
+        let (runs, zone, now) = (&state.workflow_runs, state.local_zone_or_utc(), state.now());
+        let latest = runs.latest.get(&one.id);
+        // The desk says whether it is on before the times are worked out anew.
+        let next = runs.next_start(&one.id).filter(|_| one.on);
+        let not_started = runs
+            .set_times
+            .get(&one.id)
+            .filter(|_| one.on)
+            .and_then(|row| row.not_started);
+        let lines = [
+            (
+                "workflows-row-next",
+                next.map(|next| next.words(&zone, now)),
+            ),
+            (
+                "workflows-row-last",
+                latest.and_then(|latest| words::last_run_words(latest, &zone)),
+            ),
+            (
+                "workflows-row-not-started",
+                not_started.map(|one| one.words(&zone, now)),
+            ),
+        ];
+        Self {
+            going: latest.and_then(words::going_word),
+            lines: lines
+                .into_iter()
+                .filter_map(|(id, line)| Some((id, line?)))
+                .collect(),
+        }
+    }
 }
 
 /// One workflow: its name, On or Off in a word, and where it stands. The whole
 /// row opens it. A workflow whose file cannot be read says why instead, and
 /// offers the two things that still work.
-fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
+fn row(at: usize, one: &WorkflowRow, runs: &RunLines, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let marks = words::row_marks(one);
+    let going = runs.going;
+    let mut called = words::row_name(one);
+    if let Some(going) = going {
+        called = format!("{called} {going}.");
+    }
+    for (_, line) in &runs.lines {
+        called = format!("{called} {line}");
+    }
     let about = h_flex()
         .w_full()
         .min_w_0()
@@ -637,6 +972,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
             one.on,
             cx,
         ))
+        .children(going.map(|going| parts::tag(("workflows-row-running", at), going, true, cx)))
         .children(marks.iter().enumerate().map(|(mark, words)| {
             div()
                 .id(gpui_kit::ElementId::Name(
@@ -655,11 +991,26 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
         .whitespace_normal()
         .sovra_text(TextRole::SectionTitle, cx)
         .child(one.shown_as.clone());
+    let lines: Vec<_> = runs
+        .lines
+        .iter()
+        .map(|(id, line)| {
+            parts::words(
+                (*id, at),
+                line.clone(),
+                Role::Note,
+                TextRole::Caption,
+                Tone::Quiet,
+                cx,
+            )
+            .text_left()
+        })
+        .collect();
     let Some(problem) = &one.problem else {
         let id = one.id.clone();
         return design::button(("workflows-row", at), "", cx)
             .ghost()
-            .accessibility_label(format!("{} Open this workflow", words::row_name(one)))
+            .accessibility_label(format!("{called} Open this workflow"))
             .w_full()
             .h_auto()
             .p(t.space.medium)
@@ -674,13 +1025,15 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                     .items_start()
                     .gap(t.space.compact)
                     .child(name)
-                    .child(about),
+                    .child(about)
+                    .children(lines),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 // What happened last has been read by now.
                 shell.workflows.notice = None;
                 shell.open_workflow(id.clone(), cx);
             }))
+            .map(design::in_sight)
             .into_any_element();
     };
     let delete_key = format!("workflow:{}", one.id);
@@ -690,7 +1043,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
         .id(("workflows-row", at))
         .test_support()
         .role(Role::Group)
-        .aria_label(words::row_name(one))
+        .aria_label(called)
         .w_full()
         .min_w_0()
         .p(t.space.medium)
@@ -698,6 +1051,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
         .sovra_surface(Surface::Matte, cx)
         .child(name)
         .child(about)
+        .children(lines)
         .child(parts::words(
             ("workflows-row-problem", at),
             format!("This workflow cannot be opened. {problem}"),
@@ -720,6 +1074,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                             let id = off.clone();
                             send(DeskCommand::TurnOff { id, by }, cx);
                         }))
+                        .map(design::in_sight)
                 }))
                 .child(
                     design::button(
@@ -738,9 +1093,19 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.delete_unreadable_workflow(&gone, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
                 ),
         )
+        .children(armed.then(|| {
+            parts::said(
+                ("workflows-row-history", at),
+                words::DELETES_THE_HISTORY,
+                Role::Note,
+                Tone::Plain,
+                cx,
+            )
+        }))
         .into_any_element()
 }
 

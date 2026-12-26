@@ -171,6 +171,8 @@ struct Faults {
     /// The next entry that ends a run is written, the store says it failed,
     /// and from then on no journal can be read.
     loses_the_end: bool,
+    /// The next start is written, and the store takes its time to say so.
+    holds_a_start: bool,
 }
 
 /// What is on disk: it outlives every driver a test starts on it.
@@ -191,12 +193,18 @@ impl Disk {
         lock(&self.faults).next.extend(faults);
     }
 
-    /// Whether an append is held right now.
+    /// The next start is written, and nobody hears so before
+    /// [`Self::let_go`].
+    pub(crate) fn hold_the_next_start(&self) {
+        lock(&self.faults).holds_a_start = true;
+    }
+
+    /// Whether an append or a start is held right now.
     pub(crate) fn is_holding(&self) -> bool {
         self.holding.load(Ordering::SeqCst)
     }
 
-    /// Lets the held append go on.
+    /// Lets what is held go on.
     pub(crate) fn let_go(&self) {
         self.go_on.notify_one();
     }
@@ -268,6 +276,12 @@ impl Disk {
     /// stays unreadable until [`Self::break_loads`] says otherwise.
     pub(crate) fn lose_the_next_end(&self) {
         lock(&self.faults).loses_the_end = true;
+    }
+
+    async fn hold(&self) {
+        self.holding.store(true, Ordering::SeqCst);
+        self.go_on.notified().await;
+        self.holding.store(false, Ordering::SeqCst);
     }
 
     fn fault(&self, event: &RunEvent) -> Option<Fault> {
@@ -415,6 +429,10 @@ impl WorkflowStore for Store {
             );
         }
         self.life.wrote().await;
+        let held = std::mem::take(&mut lock(&self.disk.faults).holds_a_start);
+        if held {
+            self.disk.hold().await;
+        }
         Ok(StartClaim::Started)
     }
 
@@ -429,11 +447,7 @@ impl WorkflowStore for Store {
         let failed = || Err(WorkflowError::Backend("the test broke the disk".to_owned()));
         match fault {
             Some(Fault::NotWritten) => return failed(),
-            Some(Fault::Held) => {
-                self.disk.holding.store(true, Ordering::SeqCst);
-                self.disk.go_on.notified().await;
-                self.disk.holding.store(false, Ordering::SeqCst);
-            }
+            Some(Fault::Held) => self.disk.hold().await,
             Some(Fault::WrittenAnyway) | None => {}
         }
         {

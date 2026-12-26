@@ -138,27 +138,8 @@ impl LocalZone {
     /// `7 December 2026`: the day `at` falls on by this zone's clock, for
     /// pages that show when something happened to the day.
     pub fn day_words(&self, at: Timestamp) -> String {
-        const MONTHS: [&str; 12] = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
         let (year, month, day) = civil_from_days(self.local(at).days);
-        let name = usize::try_from(month - 1)
-            .ok()
-            .and_then(|index| MONTHS.get(index))
-            .copied()
-            .unwrap_or("January");
-        format!("{day} {name} {year}")
+        format!("{day} {} {year}", month_name(month))
     }
 
     /// `2026-12-07 (Monday)`: today's date on this zone's clock.
@@ -199,6 +180,29 @@ impl LocalZone {
         (civil_from_days(days) == (year, month, day))
             .then(|| self.instant(LocalTime::new(days, 0, 0)))
     }
+}
+
+/// The name of a month, counted from 1.
+pub(crate) fn month_name(month: i64) -> &'static str {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    usize::try_from(month - 1)
+        .ok()
+        .and_then(|index| MONTHS.get(index))
+        .copied()
+        .unwrap_or("January")
 }
 
 fn fixed(minutes: i32) -> TimeZone {
