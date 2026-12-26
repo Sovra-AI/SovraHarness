@@ -3315,6 +3315,44 @@ mod tests {
         assert_eq!(messages(&definition), [] as [&str; 0]);
     }
 
+    /// Regression: with nobody named in either place the same line stood there twice.
+    #[test]
+    fn who_is_asked_first_and_who_instead_are_told_apart() {
+        let said = |who: Vec<Who>, instead: Vec<Who>| {
+            let mut definition = asked_first("notify.show");
+            let Step::AskMeFirst(ask) = &mut definition.steps[0] else {
+                panic!("it asks first");
+            };
+            ask.who = who;
+            ask.on_expiry = OnExpiry::AskSomeoneElse {
+                who: instead,
+                expires_after_ms: 60_000,
+            };
+            messages(&definition)
+        };
+        let named = |name: &str| Who::Person {
+            name: name.to_owned(),
+        };
+        assert_eq!(
+            said(vec![named("")], vec![named(" ")]),
+            [
+                "Step 1 names someone to answer and leaves the name empty.",
+                "Step 1 asks someone else instead and leaves the name of that person empty."
+            ]
+        );
+        assert_eq!(
+            said(vec![], vec![]),
+            [
+                "Step 1 does not say who may answer.",
+                "Step 1 does not say who to ask instead."
+            ]
+        );
+        assert_eq!(
+            said(vec![Who::Me], vec![named("Sam"), named("Sam")]),
+            ["Step 1 names the same person twice to ask instead (\"Sam\")."]
+        );
+    }
+
     #[test]
     fn a_new_question_and_a_new_wait_until_a_date_warn_about_nothing() {
         let mut definition = asked_first("notify.show");

@@ -757,7 +757,7 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
     let two = json!({ "steps": [{ "id": "wait" }, { "do": "chat.say", "text": "Hello" }] });
     let one = json!({ "steps": [{ "id": "wait" }, { "wait": "2 minutes" }] });
     for (steps, gone) in [
-        (two, vec![]),
+        (two, vec!["2. Wait 1 minute."]),
         (one, vec!["2. Do: say \"Hello\" in this workflow's chat."]),
     ] {
         let answer = marked.port().ask(change(None, &steps)).await;
