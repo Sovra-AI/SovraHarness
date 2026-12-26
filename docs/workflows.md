@@ -736,6 +736,14 @@ Typing `/workflows file my invoices` in any chat does the same in one step, and
 so does sending the example from **Skills**. You can also ask in an ordinary
 chat, without the shortcut.
 
+For a message that begins with `/workflows`, and after **Build it** or **Carry
+on**, the helper has only the tools that plan and build workflows. It cannot run
+a command, open your files, search the web or send anything, so it cannot do the
+task itself in place of the plan. If it starts to talk without looking at what a
+workflow can do, Sovra looks that up for it, and the helper goes on from there. In
+every other message the helper has all its tools. That includes your answer to a
+question it asked, and **Change the plan**.
+
 ### The plan
 
 The card says **Here is the plan** and lists what the workflow will do, in three

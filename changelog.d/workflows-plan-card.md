@@ -29,3 +29,7 @@
   workflow. The last line of the chat sends you to the card.
 - **A try asks before it looks into a folder Sovra's helper chose.** It names each
   folder in full, once. A folder you chose yourself is not asked about.
+- **Asked for a workflow, the helper plans it and does not do the task itself.** After
+  `/workflows`, **Build it** and **Carry on** it has only the tools for workflows. It cannot run
+  a command, open your files or search the web then. A helper that starts to talk first is
+  shown what a workflow can do.

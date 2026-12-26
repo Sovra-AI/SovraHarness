@@ -172,7 +172,7 @@ impl Window {
     }
 }
 
-fn plan() -> Says {
+pub(crate) fn plan() -> Says {
     Says::Call(
         "workflow_plan",
         json!({
@@ -186,16 +186,16 @@ fn plan() -> Says {
     )
 }
 
-fn create(name: &str) -> Says {
+pub(crate) fn create(name: &str) -> Says {
     Says::Call("workflow_create", json!({ "name": name }))
 }
 
-fn say_step(id: &str, text: &str) -> Value {
+pub(crate) fn say_step(id: &str, text: &str) -> Value {
     json!({"do": {"id": id, "action": "chat.say", "inputs": {"text": {"value": {"text": text}}}}})
 }
 
 /// Everything the model was sent as words in one request.
-fn read_by_the_model(request: &Request) -> String {
+pub(crate) fn read_by_the_model(request: &Request) -> String {
     request.body["messages"]
         .as_array()
         .unwrap()

@@ -2324,7 +2324,17 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                     return;
                 }
                 let facts = turn.facts().await;
-                Some(base.with_workflow_builder(&turn.port(), &facts).unwrap_or(base))
+                match base.with_workflow_builder(&turn.port(), &facts) {
+                    Ok(equipped) => Some(equipped),
+                    // `base` has every other tool, and this turn is to have none of them.
+                    Err(error) if facts.only_workflows() => {
+                        let _ = events
+                            .send(Event::AgentError { session_id, message: error.to_string() })
+                            .await;
+                        return;
+                    }
+                    Err(_) => Some(base),
+                }
             }
             (harness, _) => harness,
         };

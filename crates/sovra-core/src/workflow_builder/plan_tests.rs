@@ -853,3 +853,33 @@ fn a_plan_that_is_forgotten_says_what_is_over() {
         "its card says that it broke off"
     );
 }
+
+#[test]
+fn only_a_message_that_asks_for_a_workflow_or_builds_one_is_for_workflows_alone() {
+    for (asked_for_one, build_now, only, looks) in [
+        (false, false, false, false),
+        (true, false, true, true),
+        (false, true, true, false),
+        (true, true, true, false),
+    ] {
+        let facts = TurnFacts {
+            asked_for_one,
+            build_now,
+            ..TurnFacts::default()
+        };
+        assert_eq!(facts.only_workflows(), only, "{facts:?}");
+        assert_eq!(facts.looks_first(), looks, "{facts:?}");
+    }
+    // A chat about a workflow, and one with a plan in it, are ordinary chats.
+    let named = NamedWorkflow {
+        id: workflow("art-1-0"),
+        title: "Count my invoices".into(),
+    };
+    let later = TurnFacts {
+        plan: Some(PlanFact::Waiting(plan(&[]))),
+        belongs_to: Some(named.clone()),
+        made_here: Some(named),
+        ..TurnFacts::default()
+    };
+    assert!(!later.only_workflows() && !later.looks_first());
+}

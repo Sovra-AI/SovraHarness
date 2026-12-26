@@ -998,6 +998,20 @@ Three of these only put another back and cannot be steps.
   `a_model_that_wants_to_build_without_the_press_never_does`,
   `after_a_newer_plan_the_earlier_yes_builds_nothing`,
   `the_card_says_what_was_built_once_the_helper_is_done`.
+- **A turn that plans or builds has six tools.** For a message sent with the shortcut of
+  **Automate a task**, and for the one **Build it** or **Carry on** sends, the helper is given
+  the workflow tools and no others: no commands, files, web, messages, saved work or connected
+  services, no skills and no specialist to hand over to. This is not asked of the model. Every
+  harness of a turn is put together in one place, and that place leaves the others out,
+  whatever was added before or after ([`Given`](../crates/sovra-adk/src/workflows.rs)). When
+  the helper cannot be equipped this way, the turn ends with the error. Passages from the
+  person's folders are not sent either. The earlier chat, saved details about the person and
+  the description of the chat's project still reach the model. **Limit:** every other message
+  is an ordinary one with all tools, also the person's answer to a question the helper asked
+  and **Change the plan**. Tests:
+  `a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_alone`,
+  `a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone`,
+  `a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_after`.
 - **A try reads no folder the helper chose without a yes.** A try really lists and reads
   what the workflow names, and before a workflow has been on the helper can enter any
   folder that a workflow may name, such as `/etc`. The desk keeps which folders the person

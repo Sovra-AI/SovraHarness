@@ -1170,6 +1170,24 @@ pub struct TurnFacts {
 }
 
 impl TurnFacts {
+    /// Whether this turn is there to plan a workflow or to build one. The
+    /// helper is then given the workflow tools and nothing else: with a tool
+    /// that runs a command or reads a folder it can do the task itself, and no
+    /// instruction keeps every model from that.
+    ///
+    /// A message that only sounds like a workflow is an ordinary one.
+    #[must_use]
+    pub fn only_workflows(&self) -> bool {
+        self.asked_for_one || self.build_now
+    }
+
+    /// Whether the helper has to look at what a workflow can do before it says
+    /// anything. When it does not, Sovra looks for it.
+    #[must_use]
+    pub fn looks_first(&self) -> bool {
+        self.asked_for_one && !self.build_now
+    }
+
     /// The facts in words, or `None` when there is nothing to say. What a
     /// model, a workflow or a person wrote is only ever inside a line of JSON
     /// under `quoted`, where a line break or a quotation mark in it cannot end
@@ -1248,7 +1266,7 @@ impl TurnFacts {
                 quoted(&json!({ "plan": plan }))
             )),
         }
-        if self.asked_for_one && !self.build_now {
+        if self.looks_first() {
             said.push(
                 "The person asked for a workflow with this message: they chose Automate a task. \
                  Do not do the task yourself. See what a workflow can do with workflow_actions, \

@@ -2493,6 +2493,30 @@ A call is read strictly:
 - **A change is bounded** before anything is read into it: at most
   `MAX_EDITS_PER_CHANGE` edits, and `MAX_EDITS_BYTES` as written.
 
+### A turn for a workflow has these tools and no others
+
+A local model that was told to plan "count the files in this folder", and not to
+do it, ran `ls` and answered. So on such a turn the other tools are not there.
+
+- **Which turns.** `TurnFacts::only_workflows`: the person used the shortcut
+  (`asked_for_one`), or the message is the one **Build it** or **Carry on** sends
+  (`build_now`). A message that only sounds like a workflow, an answer to the
+  helper's question and a request to change a plan are ordinary turns.
+- **Where it holds.** `with_workflow_builder` notes it on the harness (`Given`).
+  `AdkHarness::assemble` carries it out. Every `with_…` ends there, so a tool the
+  runtime adds later is left out too, with the specialists and web search. The
+  parts of the instruction about them are left out as well, and passages from
+  indexed folders are not added.
+- **What still reaches the model.** The person's standing instruction, the
+  earlier chat, saved details, the date and the description of the chat's project.
+- **The first call.** When the first reply of an `asked_for_one` turn calls no
+  tool, `RequiredFirstCall` drops it and calls `workflow_actions`
+  (`TurnFacts::looks_first`). The model goes on from the answer, and may plan or
+  ask. A first call to a tool that is not there is a call: the model is told that
+  there is none. Nothing is approved or built by this.
+- **When it fails, the turn ends.** The harness without the workflow tools has all
+  the others, so it is never used in their place.
+
 ### What a workflow can be built from cannot drift
 
 `workflow_actions` is generated, never written out by hand:
