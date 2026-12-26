@@ -4,10 +4,12 @@
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, ScrollDelta, TestAppContext, Window, WindowHandle, point, px,
+    AppContext as _, Context, ElementId, Entity, ScrollDelta, TestAppContext, Window, WindowHandle,
+    point, px,
 };
 use sovra_core::code::{CodeEvent, CodeSessionSummary, GitStatus, PermissionMode};
-use sovra_core::{Command, Event, NavTab, Timestamp};
+use sovra_core::workflow_builder::{Plan, PlanCard, PlanEvent, PlanId, PlanStanding};
+use sovra_core::{AgUiWidget, ChatMessage, Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 
 use crate::shell::Shell;
@@ -164,7 +166,7 @@ impl Bench {
 /// How the person gets into the chat.
 enum Press {
     /// A button on the page.
-    Button(&'static str),
+    Button(ElementId),
     /// What a button elsewhere calls.
     Calls(OnShell),
     /// Words written in a box on another page, sent with Enter or with its button.
@@ -183,6 +185,33 @@ struct Place {
     holds: &'static str,
 }
 
+/// A workflow's plan on its card, said to stand at `standing` in this run of Sovra, or read
+/// back from before Sovra was closed.
+fn show_plan(shell: &mut Shell, standing: Option<PlanStanding>, cx: &mut Context<Shell>) {
+    let plan = PlanId::new("plan");
+    let lines = ["Look in a folder", "Count the files", "Tell you how many"].map(str::to_owned);
+    if let Some(standing) = standing {
+        shell.state.workflow_plans.apply(&PlanEvent {
+            session_id: shell.state.session_id.clone(),
+            plan: plan.clone(),
+            standing,
+            assumptions: None,
+        });
+    }
+    let card = PlanCard::new(
+        plan,
+        Plan::checked(&lines, &[]).expect("a plan that is short enough"),
+    );
+    shell.state.messages.push(ChatMessage::assistant(
+        "plan-message",
+        "The plan is on the card.",
+        "Earlier",
+        vec![AgUiWidget::WorkflowPlan(card)],
+    ));
+    shell.refresh_transcript(cx);
+    cx.notify();
+}
+
 fn places() -> Vec<Place> {
     let nothing: OnShell = |_, _, _| {};
     let place = |name, before, press| Place {
@@ -195,7 +224,7 @@ fn places() -> Vec<Place> {
         place(
             "Cancel in the list of models",
             Shell::choose_chat_model,
-            Press::Button("chat-model-cancel"),
+            Press::Button("chat-model-cancel".into()),
         ),
         place(
             "Back to my message on Models",
@@ -245,7 +274,7 @@ fn places() -> Vec<Place> {
         place(
             "Close on the help of a skill",
             |shell, _, cx| shell.show_skill_help("table".into(), cx),
-            Press::Button("close-skill-help"),
+            Press::Button("close-skill-help".into()),
         ),
         place(
             "the end of the tour",
@@ -258,7 +287,7 @@ fn places() -> Vec<Place> {
                 shell.chat.composer_options_open = true;
                 cx.notify();
             },
-            Press::Button("composer-team-mode"),
+            Press::Button("composer-team-mode".into()),
         ),
         Place {
             holds: "@",
@@ -269,9 +298,34 @@ fn places() -> Vec<Place> {
                     shell.chat.composer_options_open = true;
                     cx.notify();
                 },
-                Press::Button("composer-mention-project"),
+                Press::Button("composer-mention-project".into()),
             )
         },
+        place(
+            "Build it on a plan",
+            |shell, _, cx| show_plan(shell, Some(PlanStanding::Waiting), cx),
+            Press::Button(("workflow-plan-build", 0usize).into()),
+        ),
+        place(
+            "Change the plan",
+            |shell, _, cx| show_plan(shell, Some(PlanStanding::Waiting), cx),
+            Press::Button(("workflow-plan-change-plan", 0usize).into()),
+        ),
+        place(
+            "Not now on a plan",
+            |shell, _, cx| show_plan(shell, Some(PlanStanding::Waiting), cx),
+            Press::Button(("workflow-plan-not-now", 0usize).into()),
+        ),
+        place(
+            "Carry on with a plan",
+            |shell, _, cx| show_plan(shell, Some(PlanStanding::Approved), cx),
+            Press::Button(("workflow-plan-carry-on", 0usize).into()),
+        ),
+        place(
+            "Ask for it again on a plan from before",
+            |shell, _, cx| show_plan(shell, None, cx),
+            Press::Button(("workflow-plan-again", 0usize).into()),
+        ),
         place(
             "a message from the page of a project whose chat has one that was not sent",
             |shell, window, cx| {
@@ -404,11 +458,11 @@ fn write(bench: &Bench, field: &'static str, cx: &mut TestAppContext) {
 }
 
 /// Goes to a button with Tab and presses it with Enter.
-fn press_by_key(bench: &Bench, button: &'static str, name: &str, cx: &mut TestAppContext) {
+fn press_by_key(bench: &Bench, button: &ElementId, name: &str, cx: &mut TestAppContext) {
     let mut there = false;
     for _ in 0..160 {
         bench.update(cx, |window, cx| {
-            there = window.find(button).focused() == Some(true);
+            there = window.find(button.clone()).focused() == Some(true);
             if !there {
                 window.press("tab", cx);
             }
@@ -432,7 +486,7 @@ fn a_second_enter_sends_nothing_from_any_place_that_goes_to_the_message_box(
         let bench = Bench::open(cx);
         bench.act(cx, place.before);
         match place.press {
-            Press::Button(button) => press_by_key(&bench, button, name, cx),
+            Press::Button(button) => press_by_key(&bench, &button, name, cx),
             Press::Calls(calls) => {
                 bench.act(cx, |shell, window, cx| shell.focus_shell(window, cx));
                 bench.enter(cx);
@@ -472,7 +526,7 @@ fn a_second_enter_sends_no_form_that_still_has_words_in_it(cx: &mut TestAppConte
         let bench = Bench::open(cx);
         open_code(&bench, cx);
         write_and_put_away(&bench, &form, cx);
-        press_by_key(&bench, name, name, cx);
+        press_by_key(&bench, &name.into(), name, cx);
         for _ in 0..2 {
             bench.enter(cx);
         }
@@ -504,11 +558,11 @@ fn a_form_is_opened_and_put_away_by_its_own_button(cx: &mut TestAppContext) {
         for part in form.parts {
             bench.click(part, cx);
         }
-        press_by_key(&bench, name, name, cx);
+        press_by_key(&bench, &name.into(), name, cx);
         assert_eq!(bench.form_place(&form, cx), (true, false), "{name}: empty");
         bench.update(cx, |window, cx| window.input(WORDS, cx));
         // Back to the button, which puts the form away.
-        press_by_key(&bench, name, name, cx);
+        press_by_key(&bench, &name.into(), name, cx);
         let mut has = false;
         bench.update(cx, |window, _| {
             assert!(window.try_find(form.field).is_none(), "{name}");
