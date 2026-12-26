@@ -568,10 +568,14 @@ impl AdkHarness {
         code_timeouts: adk_model::HttpTimeouts,
     ) -> Result<Self, Error> {
         let room = admission::Room::default();
-        let build = |retry, readiness, timeouts| {
-            Self::selected_llm(
-                connection, model, secret, thinking, readiness, retry, timeouts, &room,
-            )
+        let build = |retry, readiness: Option<_>, timeouts| {
+            let server = readiness.map(|readiness| admission::Server {
+                readiness,
+                connection: connection.clone(),
+                model_id: model.id.clone(),
+                room: room.clone(),
+            });
+            Self::selected_llm(connection, model, secret, thinking, server, retry, timeouts)
         };
         let llm = build(
             adk_model::RetryConfig::default(),
@@ -633,10 +637,9 @@ impl AdkHarness {
         model: &ModelInfo,
         secret: &ModelSecret,
         thinking: sovra_core::ai_tiers::ThinkingLevel,
-        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+        server: Option<admission::Server>,
         retry: adk_model::RetryConfig,
         timeouts: adk_model::HttpTimeouts,
-        room: &admission::Room,
     ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
             ProviderKind::OpenRouter => Arc::new(
@@ -742,15 +745,7 @@ impl AdkHarness {
             ProviderKind::Anthropic => llm,
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
-        let server = readiness
-            .clone()
-            .filter(|_| connection.kind == ProviderKind::Ollama)
-            .map(|readiness| admission::Server {
-                readiness,
-                connection: connection.clone(),
-                model_id: model.id.clone(),
-                room: room.clone(),
-            });
+        let readiness = server.as_ref().map(|server| Arc::clone(&server.readiness));
         let llm = readiness::wrap(llm, connection, readiness);
         let llm = admission::wrap_served(
             llm,
@@ -758,7 +753,7 @@ impl AdkHarness {
                 context_tokens: model.context_length,
                 max_output_tokens: model.max_output_tokens,
             },
-            server,
+            server.filter(|_| connection.kind == ProviderKind::Ollama),
         );
         Ok(llm)
     }

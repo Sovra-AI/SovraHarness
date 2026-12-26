@@ -1,6 +1,7 @@
 //! One folder search a message, and never a passage that may no longer be read.
 
 use super::*;
+use crate::document_references::References;
 use adk_core::{Content, LlmResponse};
 use sovra_core::file_index::{
     CatalogPage, CatalogQuery, FileHistory, FileHistoryQuery, HistoricalPassage, HistoryPassageRef,
@@ -105,7 +106,7 @@ async fn ask(model: &Arc<dyn Llm>, question: &str) {
 async fn the_steps_of_one_message_share_one_search() {
     let folders = Arc::new(Folders::default());
     let asked = Arc::new(Asked::default());
-    let model = model(asked.clone(), folders.clone(), true, Default::default());
+    let model = model(asked.clone(), folders.clone(), true, References::default());
     for _ in 0..4 {
         ask(&model, "When does the orchid need water?").await;
     }
@@ -127,7 +128,7 @@ async fn the_steps_of_one_message_share_one_search() {
 async fn a_folder_taken_away_between_two_steps_is_gone_from_the_next() {
     let folders = Arc::new(Folders::default());
     let asked = Arc::new(Asked::default());
-    let model = model(asked.clone(), folders.clone(), true, Default::default());
+    let model = model(asked.clone(), folders.clone(), true, References::default());
     ask(&model, "When does the orchid need water?").await;
     folders.taken_away.store(true, Ordering::SeqCst);
     ask(&model, "When does the orchid need water?").await;
@@ -142,7 +143,7 @@ async fn folders_that_could_not_be_read_are_tried_again() {
     let folders = Arc::new(Folders::default());
     folders.broken.store(true, Ordering::SeqCst);
     let asked = Arc::new(Asked::default());
-    let model = model(asked.clone(), folders.clone(), true, Default::default());
+    let model = model(asked.clone(), folders.clone(), true, References::default());
     ask(&model, "When does the orchid need water?").await;
     folders.broken.store(false, Ordering::SeqCst);
     ask(&model, "When does the orchid need water?").await;

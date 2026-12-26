@@ -108,7 +108,10 @@ pub(super) async fn scan(
 /// worktrees come and go a few times a day. Anything the person does asks again.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 #[derive(Clone, Default)]
-pub(super) struct Trees(Arc<Mutex<BTreeMap<PathBuf, (Instant, Vec<GitWorktree>)>>>);
+pub(super) struct Trees(Arc<Mutex<BTreeMap<PathBuf, Listed>>>);
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+type Listed = (Instant, Vec<GitWorktree>);
 
 /// No terminal tools are looked for here, so there are no lists to keep.
 #[cfg(not(any(target_os = "linux", target_os = "macos", test)))]

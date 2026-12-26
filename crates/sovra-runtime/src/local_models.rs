@@ -24,11 +24,14 @@ pub struct LocalModelServers {
     ready_until: std::sync::Mutex<BTreeMap<String, Instant>>,
     /// What each server last said it made room for, by address and model; `None`
     /// when it is too old to say.
-    rooms: std::sync::Mutex<BTreeMap<(String, String), (Instant, Option<u64>)>>,
+    rooms: std::sync::Mutex<BTreeMap<(String, String), Asked>>,
     /// The room a server started by Sovra makes for each model, unless the person
     /// chose one themselves.
     context: Option<u32>,
 }
+
+/// When a server was asked how much room it made, and what it said.
+type Asked = (Instant, Option<u64>);
 
 /// A server Sovra started. In a group of its own, so closing the terminal that started
 /// Sovra does not end it under an agent that is using it.

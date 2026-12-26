@@ -409,9 +409,8 @@ mod tests {
             scan_options: sovra_core::file_index::ScanOptions::default(),
             train_ok: false,
         };
-        let progress = sovra_core::Event::FileIndex(sovra_core::file_index::IndexEvent::Progress(
-            folder.clone(),
-        ));
+        let progress =
+            sovra_core::Event::FileIndex(sovra_core::file_index::IndexEvent::Progress(folder));
         for event in [
             sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
                 session_id: "s1".into(),
