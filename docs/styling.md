@@ -664,6 +664,9 @@ was. A view does two things for it:
   keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
   an identity of its own.
 
+A message box is no safe place either: Enter there sends. After a key it gets the keyboard only
+while Enter in it does nothing. `Shell::return_to_message_box` decides that for the chat.
+
 ### Verification
 
 `crates/sovra-ui/tests/styling.rs` covers:

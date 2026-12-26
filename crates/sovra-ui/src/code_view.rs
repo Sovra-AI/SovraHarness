@@ -1811,7 +1811,7 @@ impl CodeView {
             .filter(|offered| offered.conversation == session_id)?;
         let answer = |replace: bool| {
             let draft = draft.downgrade();
-            cx.listener(move |view: &mut Self, _: &ClickEvent, window, cx| {
+            cx.listener(move |view: &mut Self, press: &ClickEvent, window, cx| {
                 let (Some(offered), Some(draft)) = (view.offered.take(), draft.upgrade()) else {
                     return;
                 };
@@ -1821,7 +1821,11 @@ impl CodeView {
                         .put(&offered.conversation, &offered.words, by_phone);
                     draft.update(cx, |input, cx| input.set_value(offered.words, window, cx));
                 }
-                draft.read(cx).focus_handle(cx).focus(window, cx);
+                // After a key the keyboard stays around the place of the question. A second
+                // Enter in the box would send what is there.
+                if !matches!(press, ClickEvent::Keyboard(_)) {
+                    draft.read(cx).focus_handle(cx).focus(window, cx);
+                }
                 cx.notify();
             })
         };

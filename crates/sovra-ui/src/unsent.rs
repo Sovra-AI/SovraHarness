@@ -10,9 +10,9 @@ use crate::shell::Shell;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Focusable as _, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 
 /// What a phone is told when a button would need an answer that only the box shows.
@@ -211,10 +211,7 @@ impl Shell {
             let by_phone = crate::remote_control_view::is_remote_input(cx);
             self.put_words(&offered.words, by_phone, window, cx);
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         cx.notify();
     }
 
@@ -249,7 +246,7 @@ mod tests {
     use crate::design;
     use crate::shell::Shell;
     use gpui_kit::component::{Root, Theme, ThemeMode};
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{
         AppContext as _, Bounds, Entity, Pixels, TestAppContext, Window, WindowHandle, px, size,
     };
@@ -351,6 +348,53 @@ mod tests {
                 })
                 .expect("the window is open");
             }
+        }
+    }
+
+    /// Both answers leave words in the box, and a second Enter there would send them.
+    #[gpui_kit::test]
+    fn an_answer_pressed_twice_sends_nothing(cx: &mut TestAppContext) {
+        for (answer, held) in [(1_usize, MINE), (2, "/table Compare three phones by price")] {
+            let (shell, window) = written_to_sam(cx);
+            act(&shell, window, cx, |shell, window, cx| {
+                shell.offer_words("/table Compare three phones by price", window, cx);
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut stops = 0;
+                while window.find(("composer-unsent", answer)).focused() != Some(true) {
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                    stops += 1;
+                    assert!(stops < 80, "Tab does not reach answer {answer}");
+                }
+            })
+            .expect("the window is open");
+            // What a key sets off comes when the window is done with it, so each press is
+            // an update of its own.
+            for _ in 0..3 {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                })
+                .expect("the window is open");
+                cx.run_until_parked();
+            }
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let after = shell.read(cx);
+                assert!(
+                    after.state.messages.is_empty(),
+                    "{:?}",
+                    after.state.messages
+                );
+                assert_eq!(after.draft_in_the_box(cx), held);
+                assert!(window.try_find("composer-unsent").is_none());
+                // The next Tab is on the box, to go on writing or to send.
+                window.press("tab", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
+            })
+            .expect("the window is open");
         }
     }
 
