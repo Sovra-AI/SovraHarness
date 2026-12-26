@@ -371,7 +371,10 @@ pub fn parse_memory_candidates(
 /// quote with a full stop where the message had a comma, and every detail in the message was
 /// asked for three times and lost.
 ///
-/// A detail that is a question states nothing, so it is left out too.
+/// A detail that is a question states nothing, so it is left out too. From a small AI
+/// (`small`) so is one that quotes a question: of 20 plain questions qwen2.5-coder 7B took 9
+/// for facts, such as "Can I eat peanuts?" for "user can eat peanuts", and 30B none. The
+/// price was 4 of 14 real details, each told inside a question; the message itself is kept.
 ///
 /// `earlier` is what the AI was shown to understand the message. A detail that quotes one of
 /// those belongs to it, and that message is checked by itself, so there is nothing to report.
@@ -382,15 +385,13 @@ pub fn parse_proposed_memories(
     earlier: &[Episode],
     output: &str,
     known: &[FactId],
+    small: bool,
 ) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    let asks = |text: &str| text.trim_end().ends_with(['?', '\u{ff1f}', '\u{61f}']);
     let quotes = |text: &str, evidence: &str| !evidence.is_empty() && text.contains(evidence);
     let (mut kept, mut unsupported) = (Vec::new(), Vec::new());
     for mut candidate in parse_output(output)? {
-        if candidate
-            .content
-            .trim_end()
-            .ends_with(['?', '\u{ff1f}', '\u{61f}'])
-        {
+        if asks(&candidate.content) || (small && asks(&candidate.evidence)) {
             continue;
         }
         if !quotes(&source.content, &candidate.evidence) {
@@ -616,7 +617,7 @@ mod output_tests {
             "Ana lives in Rome",
             "...",
         ]);
-        let kept = parse_proposed_memories(&source, &[], &output, &[]).unwrap();
+        let kept = parse_proposed_memories(&source, &[], &output, &[], false).unwrap();
         assert_eq!(
             kept.iter()
                 .map(|memory| memory.evidence.as_str())
@@ -625,27 +626,32 @@ mod output_tests {
         );
         assert!(kept.iter().all(|memory| memory.validate(&source).is_ok()));
         assert_eq!(
-            parse_proposed_memories(&source, &[], &proposed(&[]), &[]).unwrap(),
+            parse_proposed_memories(&source, &[], &proposed(&[]), &[], false).unwrap(),
             Vec::new()
         );
         // With nothing left to keep, the person is told instead of the detail going quietly.
         assert!(
-            parse_proposed_memories(&source, &[], &proposed(&["Ana lives in Rome"]), &[]).is_err()
+            parse_proposed_memories(&source, &[], &proposed(&["Ana lives in Rome"]), &[], false)
+                .is_err()
         );
         // A quote may ask while it tells something; a detail that only asks tells nothing.
         let asked = Episode {
             content: "Did you know I have a cat? Where is my key?".into(),
             ..source.clone()
         };
-        let output = proposed(&["Did you know I have a cat?", "Where is my key?"]).replacen(
+        let told = proposed(&["Did you know I have a cat?", "Where is my key?"]).replacen(
             "Did you know I have a cat?",
             "user has a cat",
             1,
         );
-        let kept = parse_proposed_memories(&asked, &[], &output, &[]).unwrap();
+        let kept = parse_proposed_memories(&asked, &[], &told, &[], false).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].content, "user has a cat");
         assert_eq!(kept[0].evidence, "Did you know I have a cat?");
+        assert_eq!(
+            parse_proposed_memories(&asked, &[], &told, &[], true).unwrap(),
+            Vec::new()
+        );
         // One that quotes what was said before belongs to that message.
         let before = Episode {
             content: "Ana lives in Rome with Tom.".into(),
@@ -653,14 +659,14 @@ mod output_tests {
         };
         let repeated = proposed(&["Ana lives in Rome."]);
         assert_eq!(
-            parse_proposed_memories(&source, &[before.clone()], &repeated, &[]).unwrap(),
+            parse_proposed_memories(&source, &[before.clone()], &repeated, &[], false).unwrap(),
             Vec::new()
         );
         let invented = proposed(&["Ana lives in Rome", "Tom is a pilot"]);
-        assert!(parse_proposed_memories(&source, &[before], &invented, &[]).is_err());
+        assert!(parse_proposed_memories(&source, &[before], &invented, &[], false).is_err());
         // Choosing between details already found stays all or nothing.
         assert!(parse_memory_candidates(&source, &output, &[]).is_err());
-        assert!(parse_proposed_memories(&source, &[], "Nothing to add.", &[]).is_err());
+        assert!(parse_proposed_memories(&source, &[], "Nothing to add.", &[], false).is_err());
     }
 
     #[test]

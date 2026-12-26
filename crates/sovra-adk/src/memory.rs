@@ -124,12 +124,6 @@ Every field in the example must have the shown type; use null for absent referen
 Return all qualifying items in this chunk, at most 32 items; content/evidence at most 2048 bytes each. valid_at is a Unix millisecond timestamp \
 only when a real-world date is explicit and unambiguous; otherwise null. These are interpretations, not confirmed facts.";
 
-/// Added for a small AI, last, where it heeds it. Of 20 plain questions qwen2.5-coder 7B
-/// took 9 for facts ("Can I eat peanuts?": "user can eat peanuts") and 1 with this; of 14
-/// messages with a real detail it then missed 1 instead of none. qwen3-coder 30B took no
-/// question for a fact, and missed one more detail with this than its 2 without.
-const ASKS_NOTHING: &str = " A question states nothing: when the source only asks something, return an empty memories array, and never answer the question.";
-
 impl AdkHarness {
     /// No tools, session mutations, provider history or assistant transcript enter this request.
     pub async fn extract_memories(
@@ -214,8 +208,6 @@ impl AdkHarness {
             format!(
                 "{INSTRUCTION} Reconciliation phase: return every extracted_candidates item in its original order, with content, evidence, entities and valid_at unchanged. Only replaces and same_as may change. Use same_as only when the entities and date already match. Do not add or omit candidates."
             )
-        } else if self.small {
-            format!("{INSTRUCTION}{ASKS_NOTHING}")
         } else {
             INSTRUCTION.to_owned()
         };
@@ -287,7 +279,7 @@ impl AdkHarness {
         let parsed = if candidates.is_some() {
             parse_memory_candidates(source, &output, &ids)
         } else {
-            parse_proposed_memories(source, context, &output, &ids)
+            parse_proposed_memories(source, context, &output, &ids, self.small)
         };
         parsed.map_err(|error| {
             Error::Memory(format!(
@@ -386,34 +378,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_small_model_is_told_once_more_that_a_question_states_nothing() {
+    fn a_small_model_cannot_make_a_fact_out_of_a_question() {
         futures::executor::block_on(async {
-            for small in [false, true] {
+            let mut asked = source();
+            asked.content = "Can I eat peanuts?".into();
+            let answer = r#"{"memories":[{"content":"user can eat peanuts","evidence":"Can I eat peanuts?","entities":["user"],"valid_at":null,"replaces":null,"same_as":null}]}"#;
+            for (small, saved) in [(true, 0), (false, 1)] {
                 let model = Arc::new(Model {
-                    response: response(VALID),
+                    response: response(answer),
                     requests: Mutex::new(Vec::new()),
                 });
-                let mut harness = AdkHarness::with_llm_and_tools(
-                    &AgentConfig::default(),
-                    model.clone(),
-                    Vec::new(),
-                )
-                .unwrap();
+                let mut harness =
+                    AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, Vec::new())
+                        .unwrap();
                 harness.small = small;
-                let found = harness.extract_memories(&source(), &[]).await.unwrap();
-                harness
-                    .reconcile_memories(&source(), &found, &[])
-                    .await
-                    .unwrap();
-                let told = model
-                    .requests
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|request| format!("{:?}", request.contents).contains(ASKS_NOTHING.trim()))
-                    .collect::<Vec<_>>();
-                // Choosing between details already found asks nothing about the message.
-                assert_eq!(told, [small, false]);
+                let found = harness.extract_memories(&asked, &[]).await.unwrap();
+                assert_eq!(found.len(), saved);
             }
         });
     }
