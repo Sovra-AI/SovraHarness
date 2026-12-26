@@ -23,10 +23,44 @@ pub(crate) fn cannot_read_the_stop(refusal: &RunRefusal) -> bool {
     refusal.asked == RunAsked::ResumeEverything && refusal.kind == WhyNot::Confirm
 }
 
+/// **Let workflows run again**, on the Workflows page and in a workflow.
+/// `going` while the press is on its way.
+pub(crate) fn run_again(id: &'static str, going: bool, cx: &App) -> Button {
+    let words = if going {
+        "Letting them run…"
+    } else {
+        "Let workflows run again"
+    };
+    wrapping(id, words, words, cx)
+        .px(design::tokens(cx).space.medium)
+        .flex_shrink_0()
+}
+
 /// The second press after such a refusal.
 pub(crate) fn run_without_the_stop(id: &'static str, cx: &App) -> Button {
-    design::button(id, "Let them run again anyway", cx)
-        .accessibility_label("Let workflows run again, although this stop cannot be read")
+    let name = "Let workflows run again, although this stop cannot be read";
+    wrapping(id, "Let them run again anyway", name, cx).px(design::tokens(cx).space.medium)
+}
+
+/// A button whose words go on to a second line where one line has no room, so
+/// that none of them is cut off in a small window with large text.
+pub(crate) fn wrapping(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    design::button(id, "", cx)
+        .h_auto()
+        .py(design::tokens(cx).space.compact)
+        .accessibility_label(name)
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .text_center()
+                .child(shown(label)),
+        )
 }
 
 /// How loud a line of words is.

@@ -257,19 +257,7 @@ fn answer_button(
     name: impl Into<SharedString>,
     cx: &App,
 ) -> Button {
-    let t = design::tokens(cx);
-    design::button(id, "", cx)
-        .outline()
-        .h_auto()
-        .py(t.space.compact)
-        .accessibility_label(name)
-        .child(
-            div()
-                .min_w_0()
-                .whitespace_normal()
-                .text_center()
-                .child(shown(label)),
-        )
+    parts::wrapping(id, label, name, cx).outline()
 }
 
 impl Questions {

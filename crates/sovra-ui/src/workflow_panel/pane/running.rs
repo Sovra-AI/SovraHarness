@@ -1197,24 +1197,15 @@ impl WorkflowPane {
                 .items_start()
                 .gap(t.space.small)
                 .child(
-                    design::button(
-                        "workflow-run-again",
-                        if resuming {
-                            "Letting them run…"
-                        } else {
-                            "Let workflows run again"
-                        },
-                        cx,
-                    )
-                    .when(first && stop.is_some(), ButtonVariants::primary)
-                    .flex_shrink_0()
-                    .disabled(resuming || stop.is_none())
-                    .on_click(cx.listener(move |pane, _, _, cx| {
-                        if let Some(stop) = stop.clone() {
-                            pane.resume(stop, false, cx);
-                        }
-                    }))
-                    .map(design::in_sight),
+                    parts::run_again("workflow-run-again", resuming, cx)
+                        .when(first && stop.is_some(), ButtonVariants::primary)
+                        .disabled(resuming || stop.is_none())
+                        .on_click(cx.listener(move |pane, _, _, cx| {
+                            if let Some(stop) = stop.clone() {
+                                pane.resume(stop, false, cx);
+                            }
+                        }))
+                        .map(design::in_sight),
                 )
                 .child(
                     div()
