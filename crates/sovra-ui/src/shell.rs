@@ -1016,15 +1016,21 @@ impl Shell {
                         }
                         if matches!(
                             event,
-                            sovra_core::Event::AgentCompleted { .. }
+                            sovra_core::Event::AgentResponseStarted { .. }
+                                | sovra_core::Event::AgentCompleted { .. }
                                 | sovra_core::Event::AgentError { .. }
                                 | sovra_core::Event::AgUiSurface { .. }
                                 | sovra_core::Event::ChatTitleGenerated { .. }
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
+                                // Each step, too: it is what a person goes by when Sovra is
+                                // closed before the reply is finished.
                                 | sovra_core::Event::AgUi {
-                                    event: sovra_core::AgUiEvent::TextMessageEnd { .. }
+                                    event: sovra_core::AgUiEvent::ActivitySnapshot {
+                                        activity: sovra_core::LiveActivity::Work(_),
+                                        ..
+                                    } | sovra_core::AgUiEvent::TextMessageEnd { .. }
                                         | sovra_core::AgUiEvent::RunFinished { .. }
                                         | sovra_core::AgUiEvent::RunError { .. },
                                     ..

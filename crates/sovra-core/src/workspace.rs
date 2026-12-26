@@ -459,6 +459,8 @@ pub struct WorkspaceState {
     pub is_generating: bool,
     /// Live model retry status for this conversation only. Never saved with its messages.
     pub is_reconnecting: bool,
+    /// Chats whose reply the person stopped. What was on its way then is not shown.
+    stopped_replies: std::collections::BTreeSet<String>,
     /// How often Sovra has asked the AI again without any answer. Never saved.
     /// See [`Self::is_trying_again`].
     tries_unanswered: u32,
@@ -592,6 +594,7 @@ impl WorkspaceState {
             file_setup: None,
             is_generating: false,
             is_reconnecting: false,
+            stopped_replies: std::collections::BTreeSet::new(),
             tries_unanswered: 0,
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
@@ -1328,6 +1331,7 @@ impl WorkspaceState {
         self.queued_prompts.clear();
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
+        self.stopped_replies.insert(self.session_id.clone());
         stop_unfinished_boards(&mut self.messages);
         self.team_subagents.clear();
         self.sync_active_thread();
@@ -1352,6 +1356,7 @@ impl WorkspaceState {
         self.is_reconnecting = false;
         self.tries_unanswered = 0;
         self.is_generating = true;
+        self.stopped_replies.remove(&self.session_id);
         self.sync_active_thread();
     }
 
@@ -1480,6 +1485,7 @@ impl WorkspaceState {
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
         self.count_tries(event);
+        self.next_reply_begins(event);
         if self.is_reconnecting
             && matches!(
                 event,
@@ -1554,12 +1560,19 @@ impl WorkspaceState {
             }
             Event::ChatHistoryLoaded { threads } => {
                 for incoming in threads {
-                    if let Some(existing) = self.threads.iter_mut().find(|t| t.id == incoming.id) {
-                        if existing.messages.is_empty() && !incoming.messages.is_empty() {
-                            *existing = incoming.clone();
-                        }
-                    } else {
-                        self.threads.push(incoming.clone());
+                    let known = self.threads.iter().position(|t| t.id == incoming.id);
+                    if known.is_some_and(|at| {
+                        !self.threads[at].messages.is_empty() || incoming.messages.is_empty()
+                    }) {
+                        continue;
+                    }
+                    // A reply that still goes belongs to a chat that is known here, with its
+                    // messages. So nothing is on its way for one that comes from the disk.
+                    let mut incoming = incoming.clone();
+                    unfinished::close_what_was_left(&mut incoming);
+                    match known {
+                        Some(at) => self.threads[at] = incoming,
+                        None => self.threads.push(incoming),
                     }
                 }
                 if let Some(active) = self.threads.iter().find(|t| t.id == self.session_id)
@@ -1798,6 +1811,7 @@ impl WorkspaceState {
             }
             Event::AgentError { message, .. } => {
                 self.is_generating = false;
+                stop_unfinished_boards(&mut self.messages);
                 self.append_note(message);
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
@@ -1848,7 +1862,12 @@ impl WorkspaceState {
                         (AgUiWidget::ResearchBoard(board.clone()), "Research")
                     }
                     crate::agui::LiveActivity::Work(work) => {
-                        self.set_work_log(work.clone());
+                        if !self.stopped_replies.contains(&self.session_id) {
+                            self.set_work_log(work.clone());
+                            // Kept step by step: when Sovra is closed in the middle of a
+                            // reply, the person can see what was done.
+                            self.sync_active_thread();
+                        }
                         return None;
                     }
                 };
@@ -2161,9 +2180,9 @@ impl WorkspaceState {
     }
 }
 
-/// Closes every team or research board still marked as running. A run that
-/// failed or was stopped sends no final board, and a board left open would
-/// read "in progress" for good and dock over later answers.
+/// Closes every record of steps, team or research board still marked as
+/// running. A run that failed or was stopped sends no final one, and one left
+/// open would read "in progress" for good and dock over later answers.
 fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
     const STOPPED: &str = "Stopped";
     // The text stream can end before its TEXT_MESSAGE_END arrives.
@@ -2177,6 +2196,7 @@ fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
                     activity.stop(STOPPED);
                 }
                 AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
+                AgUiWidget::WorkLog(work) if !work.finished => work.cut_off(),
                 _ => {}
             }
         }

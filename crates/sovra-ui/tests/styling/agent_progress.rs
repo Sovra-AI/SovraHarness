@@ -214,6 +214,70 @@ fn a_step_that_did_not_work_is_said_on_the_first_line(cx: &mut TestAppContext) {
     }
 }
 
+/// Regression: closed in the middle of a step and opened again, the chat said "Working…".
+#[gpui_kit::test]
+fn a_chat_that_was_cut_off_shows_the_steps_and_says_so(cx: &mut TestAppContext) {
+    let case = SIZES[0];
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(ThemeMode::Light, None, cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(case.0), px(case.1)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let session = sovra_core::WorkspaceState::new(0).session_id;
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.send_prompt_text("Compare them", window, cx);
+        });
+    })
+    .unwrap();
+    let mut work = parallel_work();
+    work.finish_step("a.1", true, 1_400);
+    snapshot(&events, &session, LiveActivity::Work(work));
+    settle(cx);
+    // What is on the disk when Sovra is closed now.
+    let mut saved = None;
+    while let Ok(command) = commands.try_recv() {
+        if let sovra_core::Command::SaveChatThread { thread } = command {
+            saved = Some(*thread);
+        }
+    }
+    let mut thread = saved.expect("each step is saved");
+    thread.id = "yesterday".into();
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    settle(cx);
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("yesterday", cx)));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let label = |at: usize| {
+            let id = gpui_kit::SharedString::from(format!("work-step-1-{at}"));
+            window.find(id).label().unwrap_or_default().to_owned()
+        };
+        assert!(label(0).ends_with(": Not finished"), "{}", label(0));
+        assert!(label(2).ends_with(": 1.0s"), "{}", label(2));
+        assert!(window.try_find("chat-response-status").is_none());
+        let answer = window.find(("assistant-answer", 1_usize));
+        let reply = answer.label().unwrap_or_default();
+        assert!(
+            reply.starts_with("Note: Sovra was closed before this reply was finished."),
+            "{reply}"
+        );
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn the_team_card_is_a_kanban_board_of_members_working_side_by_side(cx: &mut TestAppContext) {
     let members = default_team();

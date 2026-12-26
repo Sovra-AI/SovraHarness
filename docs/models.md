@@ -288,6 +288,17 @@ forwarding. Environment keys `OPENROUTER_API_KEY` and `OLLAMA_API_KEY` apply onl
 their built-in connection identity, protocol and default URL. A saved key takes
 precedence; clearing it can reveal the environment fallback.
 
+### If Sovra is closed during a reply
+
+A reply does not go on while Sovra is closed, and Sovra does not ask again by
+itself when you open it. If the AI had begun, the chat says so: Sovra was closed
+before the reply was finished, or no answer was saved. A step that Sovra was closed
+in the middle of reads **Not finished**, and the list of steps is open. The step may
+have done its work or not. Read the steps first, then ask Sovra to go on. The same
+is shown when you press **Stop** in the middle of a step. Sovra saves the chat at
+each step, so words written after the last one are not kept. Leaving a chat and
+coming back to it stops nothing.
+
 ## Ollama
 
 Install Ollama once. For a selected local HTTP loopback connection, Sovra checks

@@ -1,11 +1,22 @@
 //! What a chat says while the AI does not answer, and when a reply ends before its time.
 
 use super::WorkspaceState;
-use crate::Event;
+use crate::chat_history::ChatThread;
+use crate::schedules::ScheduleEvent;
+use crate::{AgUiEvent, AgUiWidget, ChatMessage, Event, MessageRole};
 
 /// True for whatever ended a reply, so it needs to know nothing about that.
 const ENDED: &str = "The AI stopped before it was finished, or didn’t answer. \
     Your message is kept. Try again, or choose another model.";
+
+const CLOSED: &str = "Note: Sovra was closed before this reply was finished. \
+    Your message is kept. Ask Sovra to go on, or ask again.";
+const CLOSED_AFTER_STEPS: &str = "Note: Sovra was closed before this reply was finished. \
+    Your message is kept. The steps above show what was done and what was not finished. \
+    Read them first, then ask Sovra to go on.";
+/// Nothing says why: the reply was stopped, or Sovra was closed.
+const NO_ANSWER: &str = "Note: Sovra has no answer saved for this message. \
+    It may have been closed before one came. Ask again if you still need it.";
 
 /// Tells the person that a reply ended early. Sovra puts what it knows into words of its own.
 /// What came from the parts below arrives as `model.unavailable: …`, which helps whoever is
@@ -38,6 +49,58 @@ fn before_note(written: &str) -> &'static str {
         (false, 0) if written.ends_with("\n\n") => "",
         (false, 0) => "\n\n",
         (false, _) => "\n```\n\n",
+    }
+}
+
+/// Puts right a chat from the disk that was saved in the middle of a reply. Nothing asks again
+/// by itself: a step that was done could be done twice, and only the person can tell whether
+/// that matters.
+pub(super) fn close_what_was_left(thread: &mut ChatThread) {
+    let goes_on = |widget: &AgUiWidget| match widget {
+        AgUiWidget::WorkLog(work) => !work.finished,
+        AgUiWidget::TeamActivity(team) => !team.finished,
+        AgUiWidget::ResearchBoard(board) => !board.finished,
+        _ => false,
+    };
+    let messages = &mut thread.messages;
+    let asked = messages
+        .iter()
+        .rposition(|message| message.role == MessageRole::User);
+    let reply = &messages[asked.map_or(0, |at| at + 1)..];
+    let widgets = || reply.iter().flat_map(|message| &message.widgets);
+    let left = widgets().any(goes_on);
+    let steps = widgets().any(|widget| {
+        matches!(widget, AgUiWidget::WorkLog(work) if goes_on(widget) && work.total_steps() > 0)
+    });
+    // Begun, and saved with nothing in it. Where not even that is there, the chat ends with
+    // the message, and shows by itself that nobody answered.
+    let nothing = !reply.is_empty()
+        && reply.iter().all(|message| {
+            message.text.trim().is_empty()
+                && message.widgets.is_empty()
+                && message.attachments.is_empty()
+        });
+    let said = match (left, steps, nothing) {
+        (true, true, _) => CLOSED_AFTER_STEPS,
+        (true, false, _) => CLOSED,
+        (false, _, true) => NO_ANSWER,
+        (false, _, false) => {
+            super::stop_unfinished_boards(messages);
+            return;
+        }
+    };
+    super::stop_unfinished_boards(messages);
+    // The note ends the reply it is about, and is one of its own after the replies of a team.
+    match messages.last_mut() {
+        Some(last) if last.role == MessageRole::Assistant && last.speaker.is_none() => {
+            last.text.push_str(before_note(&last.text));
+            last.text.push_str(said);
+        }
+        Some(last) => {
+            let id = format!("closed-after-{}", last.id);
+            messages.push(ChatMessage::assistant(id, said, "Just now", Vec::new()));
+        }
+        None => {}
     }
 }
 
@@ -75,6 +138,21 @@ impl WorkspaceState {
         }
     }
 
+    /// Stop is the last word on a reply until the next one begins. A message begins one, and so
+    /// does work that nobody typed for.
+    pub(super) fn next_reply_begins(&mut self, event: &Event) {
+        let (Event::Schedule(ScheduleEvent::Fired { session_id, .. })
+        | Event::AgentResponseStarted { session_id, .. }
+        | Event::AgUi {
+            session_id,
+            event: AgUiEvent::RunStarted { .. },
+        }) = event
+        else {
+            return;
+        };
+        self.stopped_replies.remove(session_id);
+    }
+
     /// Whether the wait is long enough to say that nothing has come yet. One try that fails is
     /// over in about two seconds, and says nothing about the next.
     pub fn is_trying_again(&self) -> bool {
@@ -85,7 +163,8 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::super::WorkspaceState;
-    use crate::{AgUiEvent, Event};
+    use crate::work::{StepCall, WorkActivity};
+    use crate::{AgUiEvent, AgUiWidget, Event, LiveActivity};
 
     const RAW: &str =
         "model.unavailable: Scripted test AI stream was interrupted: error decoding response body";
@@ -195,5 +274,207 @@ mod tests {
         assert!(!state.is_trying_again(), "a late notice after Stop");
         state.submit_prompt("Once more");
         assert!(!state.is_trying_again());
+    }
+
+    /// The record of a reply that has done one step and is in the middle of the next.
+    fn working(session_id: &str) -> Event {
+        let mut work = WorkActivity::default();
+        for id in ["one", "two"] {
+            work.start(StepCall {
+                id,
+                helper: "",
+                helper_name: "",
+                tool: "read_web_page",
+                args: &serde_json::json!({"url": "https://example.com"}),
+                asks_helper: None,
+                title: None,
+                at_ms: 0,
+            });
+        }
+        work.finish_step("one", true, 2_000);
+        Event::AgUi {
+            session_id: session_id.into(),
+            event: AgUiEvent::ActivitySnapshot {
+                message_id: "work".into(),
+                activity: LiveActivity::Work(work),
+            },
+        }
+    }
+
+    fn log(state: &WorkspaceState) -> &WorkActivity {
+        let widgets = &state.messages.last().unwrap().widgets;
+        let [AgUiWidget::WorkLog(work)] = widgets.as_slice() else {
+            panic!("one record of steps, and not {widgets:?}");
+        };
+        work
+    }
+
+    /// Sovra as it is after it was closed and opened again, with that chat on screen.
+    fn opened_again(before: &WorkspaceState) -> WorkspaceState {
+        let thread = before.active_thread().unwrap();
+        // As it is on the disk.
+        let saved = serde_json::to_string(thread).unwrap();
+        let mut state = WorkspaceState::new(7);
+        state.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![serde_json::from_str(&saved).unwrap()],
+        });
+        state.select_thread(&thread.id);
+        state
+    }
+
+    #[test]
+    fn stop_closes_the_record_of_steps_and_a_late_word_does_not_open_it() {
+        let (mut state, session) = asked();
+        state.apply_event(&working(&session));
+        assert!(!log(&state).finished);
+        state.interrupt_generation();
+        let closed = log(&state).clone();
+        assert_eq!(
+            closed.status,
+            "Stopped after 1 step in 2.0s · 1 not finished"
+        );
+        assert!(closed.finished && closed.stopped);
+        // Whether it did its work cannot be told, so it is not said that it did not.
+        assert!(closed.steps[1].was_cut_off() && !closed.steps[0].was_cut_off());
+        assert_eq!(state.active_thread().unwrap().messages, state.messages);
+
+        state.apply_event(&working(&session));
+        assert_eq!(
+            log(&state),
+            &closed,
+            "it was on its way when Stop was pressed"
+        );
+        state.submit_prompt("Again");
+        state.apply_event(&working(&session));
+        assert!(!log(&state).finished, "the next one goes on");
+    }
+
+    #[test]
+    fn a_failure_closes_the_record_of_steps_as_well() {
+        let (mut state, session_id) = asked();
+        state.apply_event(&working(&session_id));
+        state.apply_event(&Event::AgentError {
+            session_id,
+            message: RAW.into(),
+        });
+        assert!(log(&state).finished && log(&state).stopped);
+    }
+
+    #[test]
+    fn a_reply_that_sovra_was_closed_in_says_so() {
+        let (mut state, session) = asked();
+        state.apply_event(&Event::AgentChunk {
+            session_id: session.clone(),
+            text: "Let me look".into(),
+        });
+        state.apply_event(&working(&session));
+        let again = opened_again(&state);
+        assert!(!again.is_generating);
+        assert!(log(&again).finished);
+        assert_eq!(
+            again.messages.last().unwrap().text,
+            "Let me look\n\nNote: Sovra was closed before this reply was finished. Your message \
+             is kept. The steps above show what was done and what was not finished. Read them \
+             first, then ask Sovra to go on."
+        );
+        assert_eq!(again.messages.len(), 2);
+        assert_eq!(again.messages[0], state.messages[0]);
+        // Said once, however often Sovra is opened after that.
+        assert_eq!(opened_again(&again).messages, again.messages);
+    }
+
+    #[test]
+    fn a_reply_that_had_only_begun_says_that_none_was_saved() {
+        const NONE: &str = "Note: Sovra has no answer saved for this message. It may have been \
+            closed before one came. Ask again if you still need it.";
+        let (mut state, session_id) = asked();
+        assert_eq!(opened_again(&state).messages, state.messages);
+        // The first sign of an answer makes a reply with nothing in it.
+        state.apply_event(&Event::AgentResponseStarted {
+            session_id: session_id.clone(),
+            model: crate::ResponseModel {
+                route: None,
+                model_id: "m".into(),
+                name: "A model".into(),
+                provider: "Somebody".into(),
+            },
+        });
+        let again = opened_again(&state);
+        assert_eq!(again.messages.len(), 2);
+        assert_eq!(again.messages[1].text, NONE);
+        // One that was answered is left as it is.
+        state.apply_event(&Event::AgentChunk {
+            session_id: session_id.clone(),
+            text: "You have 3.".into(),
+        });
+        state.apply_event(&Event::AgentCompleted { session_id });
+        assert_eq!(opened_again(&state).messages, state.messages);
+    }
+
+    #[test]
+    fn a_chat_that_is_left_and_opened_again_goes_on_working() {
+        let (mut state, session) = asked();
+        state.apply_event(&working(&session));
+        let saved = state.active_thread().unwrap().clone();
+        state.start_new_chat();
+        // Opening a project brings the chats of it from the disk, this one too.
+        state.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![saved],
+        });
+        assert!(state.select_thread(&session));
+        assert!(state.is_generating);
+        assert!(!log(&state).finished);
+        assert_eq!(state.messages.last().unwrap().text, "");
+    }
+
+    #[test]
+    fn an_earlier_reply_left_open_is_closed_without_a_word() {
+        let (mut state, session) = asked();
+        state.apply_event(&working(&session));
+        state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        state.submit_prompt("And the letters");
+        state.apply_event(&Event::AgentChunk {
+            session_id: session.clone(),
+            text: "You have 2.".into(),
+        });
+        state.apply_event(&Event::AgentCompleted {
+            session_id: session,
+        });
+        let again = opened_again(&state);
+        assert_eq!(again.messages.len(), 4);
+        assert_eq!(again.messages[1].text, "");
+        assert_eq!(again.messages[3], state.messages[3]);
+        let [AgUiWidget::WorkLog(work)] = again.messages[1].widgets.as_slice() else {
+            panic!("its record is still there");
+        };
+        assert!(work.finished);
+    }
+
+    #[test]
+    fn a_team_that_sovra_was_closed_in_says_so_after_its_replies() {
+        let (mut state, session_id) = asked();
+        let members = crate::teams::default_team();
+        let ids: Vec<String> = members.iter().take(2).map(|one| one.id.clone()).collect();
+        let team = crate::teams::TeamActivity::new(1, &members, &ids);
+        state.apply_event(&Event::AgUi {
+            session_id,
+            event: AgUiEvent::ActivitySnapshot {
+                message_id: "board".into(),
+                activity: LiveActivity::Team(team),
+            },
+        });
+        state.sync_active_thread();
+        let again = opened_again(&state);
+        let [AgUiWidget::TeamActivity(team)] = again.messages[1].widgets.as_slice() else {
+            panic!("the board is still there");
+        };
+        assert!(team.finished);
+        assert_eq!(
+            again.messages.last().unwrap().text,
+            "Note: Sovra was closed before this reply was finished. Your message is kept. Ask \
+             Sovra to go on, or ask again."
+        );
     }
 }

@@ -136,6 +136,12 @@ pub struct WorkStep {
 }
 
 impl WorkStep {
+    /// Whether the turn ended in the middle of it. It may have done its work or not, and nobody
+    /// can say which.
+    pub fn was_cut_off(&self) -> bool {
+        self.state == StepState::Failed && self.finished_ms.is_none()
+    }
+
     /// How long the step took, once it finished.
     pub fn duration_ms(&self) -> Option<u64> {
         self.finished_ms
@@ -298,13 +304,14 @@ impl WorkActivity {
     }
 
     /// Ends the log. Anything still running is settled: done when the turn
-    /// succeeded, failed when it stopped early.
+    /// succeeded, cut off when it stopped early.
     pub fn finish(&mut self, ok: bool, at_ms: u64) {
         self.elapsed_ms = self.elapsed_ms.max(at_ms);
         for step in &mut self.steps {
             if step.state == StepState::Running {
                 step.state = settled(ok);
-                step.finished_ms = Some(at_ms);
+                // Without an end it reads as cut off: see `WorkStep::was_cut_off`.
+                step.finished_ms = ok.then_some(at_ms);
             }
         }
         for lane in &mut self.helpers {
@@ -316,6 +323,11 @@ impl WorkActivity {
         self.finished = true;
         self.stopped = !ok;
         self.status = self.summary();
+    }
+
+    /// Ends a log whose turn is over and will send no more, at its latest change.
+    pub fn cut_off(&mut self) {
+        self.finish(false, self.elapsed_ms);
     }
 
     /// Steps running right now; more than one means work is happening in parallel.
@@ -333,24 +345,29 @@ impl WorkActivity {
 
     /// The steps that did not work, including ones trimmed from the snapshot.
     pub fn failed_steps(&self) -> u32 {
-        let shown = self
-            .steps
-            .iter()
-            .filter(|step| step.state == StepState::Failed)
-            .count();
+        let failed = |step: &&WorkStep| step.state == StepState::Failed && !step.was_cut_off();
+        let shown = self.steps.iter().filter(failed).count();
         self.hidden_failed
             .saturating_add(u32::try_from(shown).unwrap_or(u32::MAX))
     }
 
+    /// The steps the turn ended in the middle of.
+    pub fn cut_off_steps(&self) -> u32 {
+        let cut_off = self.steps.iter().filter(|step| step.was_cut_off()).count();
+        u32::try_from(cut_off).unwrap_or(u32::MAX)
+    }
+
     /// "Worked through 4 steps with 2 helpers in 12s · 1 didn’t work" — the closed log's
-    /// title. A step that did not work is never one of those worked through.
+    /// title. A step that did not work, or was not finished, is never one of those worked
+    /// through.
     pub fn summary(&self) -> String {
-        let failed = self.failed_steps();
-        let worked = self.total_steps().saturating_sub(failed);
+        let (failed, cut_off) = (self.failed_steps(), self.cut_off_steps());
+        let tried = failed.saturating_add(cut_off);
+        let worked = self.total_steps().saturating_sub(tried);
         let (verb, steps) = match (self.stopped, worked) {
-            (true, 0) if failed > 0 => ("Stopped after trying", failed),
+            (true, 0) if tried > 0 => ("Stopped after trying", tried),
             (true, _) => ("Stopped after", worked),
-            (false, 0) if failed > 0 => ("Tried", failed),
+            (false, 0) if tried > 0 => ("Tried", tried),
             (false, _) => ("Worked through", worked),
         };
         let noun = if steps == 1 { "step" } else { "steps" };
@@ -368,6 +385,9 @@ impl WorkActivity {
         }
         if failed > 0 {
             let _ = write!(text, " · {failed} didn’t work");
+        }
+        if cut_off > 0 {
+            let _ = write!(text, " · {cut_off} not finished");
         }
         text
     }
@@ -992,7 +1012,7 @@ mod tests {
         assert_eq!(log.steps[0].state, StepState::Failed);
         assert_eq!(
             log.status,
-            "Stopped after trying 1 step in 5.0s · 1 didn’t work"
+            "Stopped after trying 1 step in 5.0s · 1 not finished"
         );
     }
 

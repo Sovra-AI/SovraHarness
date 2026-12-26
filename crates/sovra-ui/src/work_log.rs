@@ -36,7 +36,8 @@ pub(crate) fn render(
     let live = !work.finished;
     // Open while working and folded when done, unless the reader chose: their
     // choice is kept as made, so hiding the steps mid-task keeps them hidden.
-    let open = chosen.unwrap_or(live);
+    // A step that was not finished is shown: whoever asks again has to know.
+    let open = chosen.unwrap_or(live || work.cut_off_steps() > 0);
     let (icon, accent) = match Ending::of(work) {
         None => (IconName::LoaderCircle, primary),
         Some(Ending::AllWorked) => (IconName::CircleCheck, success),
@@ -323,6 +324,7 @@ fn render_step(
     let accent = state_colour(step.state, cx);
     let trailing = match (step.state, step.duration_ms()) {
         (StepState::Running, _) => "Working…".to_owned(),
+        (StepState::Failed, _) if step.was_cut_off() => "Not finished".to_owned(),
         (StepState::Failed, _) => "Didn't work".to_owned(),
         (StepState::Done, Some(ms)) => format_duration(ms),
         (StepState::Done, None) => "Done".to_owned(),
@@ -342,6 +344,7 @@ fn render_step(
     let (mark, colour) = match step.state {
         StepState::Running => (kind_icon(step.kind), accent),
         StepState::Done => (kind_icon(step.kind), t.text_secondary),
+        StepState::Failed if step.was_cut_off() => (IconName::CircleAlert, accent),
         StepState::Failed => (IconName::CircleX, accent),
     };
     row.child(Icon::new(mark).xsmall().text_color(colour))
