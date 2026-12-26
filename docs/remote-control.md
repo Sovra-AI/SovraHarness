@@ -463,10 +463,32 @@ letter is taken out again. Words that stood in the box before the press stay a
 draft too, and so does what a button pressed on the computer puts there.
 Files waiting beside the words are refused as before.
 For either send action, `delivered: true` means the desktop handled the
-request, not that the words went to a helper. Check `notice`: when words of a
-`send_chat` message still wait on the computer, it says so, or says why.
-Keep the person's text then, and show the notice. Inspect the conversation for
-the result before retrying.
+request, not that the words went to a helper.
+
+<a id="what-became-of-a-message"></a>
+
+**What became of a message.** The answer to `send_chat` has no `notice` when the message
+was simply sent. Otherwise `notice` says what became of it, and what the person has to do
+or that there is nothing to do. Show it as it is.
+
+| What became of it | `notice` | Example |
+| --- | --- | --- |
+| It waits, because this chat is still being answered. It is sent by itself after that | "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do." | `chat-message-waits-for-the-reply.json` |
+| It waits, because no AI is set up. It is sent by itself once one is, and stands in the chat already | "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself." | `chat-message-waits-for-an-ai.json` |
+| It was not sent, or not all of it. The words stand in the computer's message box | Begins "Nothing was sent", or says why Sovra could not carry it out | `chat-message-not-sent.json` |
+
+- **A message that waits is not sent again**, by the app or by the person: it would be
+  answered twice. It is not in `messages` while it waits for the reply. A person who
+  presses **Stop** on the computer gets it back into the message box there.
+- `notice` can also say something else, such as that a new chat was opened for the
+  message. When the message waits there too, it says both.
+- Go by the words only to show them. The three kinds have no field of their own.
+- When no answer to `send_chat` came at all, look at the chat before sending again.
+
+The examples are in
+[`crates/sovra-ui/tests/fixtures/phone/`](../crates/sovra-ui/tests/fixtures/phone/),
+written by the window's own `send_chat`. For `send_code` inspect the conversation for the
+result before retrying.
 
 Ordinary input results contain `input_delivered: true` and a human-readable `next` hint.
 Delivery is not proof a chat finished or a save succeeded. Scroll `lines` is signed:
@@ -1315,10 +1337,23 @@ no button at all, **No** included: the person is not shown half of what they can
 
 **When each button can be pressed.** **No**, and a choice that only stops the run, can
 be pressed as soon as the whole question has arrived. **Yes**, a choice, a form, and
-every choice that lets the workflow go on wait until all of `about` was on screen once;
-until then show "Read to the end first" beside them. Where `about` is null there is
-nothing to wait for. Where `about` is there and a part of it cannot be read, those
-buttons cannot be pressed at all. **No** and `leave_it` can.
+every choice that lets the workflow go on wait until the question was read, by the rule
+the computer has:
+
+- What has to be read is everything that stands above the buttons, as one text: the
+  question or `trouble`, `about`, and by when to answer.
+- It is read when its **start** and its **end** have each been in sight. That need not be
+  at the same moment, and nothing asks whether the middle was. A question that fits on
+  the screen is read at once.
+- An end that was in sight stays read. Scrolling back, turning the phone and opening the
+  question again take nothing away.
+- A question whose `content` is another one now is read again from nothing.
+- Until then show "Read to the end first" beside the buttons, or "Read it from the start
+  first" when only its end has been in sight.
+
+Where `about` is null, the rest is what has to be read. Where `about` is there and a
+part of it cannot be read, those buttons cannot be pressed at all. **No** and `leave_it`
+can.
 
 | Only stops the run | Lets the workflow go on |
 | --- | --- |
@@ -1409,11 +1444,19 @@ bytes, made when the person presses.
   the question again. If the person then presses **Try again**, send the same `press`
   with the same `request`, under the new session and sequence. What was done already
   is not done twice. The answer is the first one, with `again` true.
+- Beside **Try again** a phone may say "If it is still needed, press Try again. It is
+  never done twice." That is true of **every** `act` in the table above, for as long as
+  Sovra is open, and of `run`, `try`, `answer`, `move_on`, `stop_run` and `approve_plan`
+  also after it was closed. It is not true of a message: `send_chat` has no `press`, and
+  the same words sent again are a second message. Read the chat and `notice` instead.
 - The same `press` with another `request` is refused.
 - Sovra remembers the last 256 presses of each phone while it is open. The press of a
   `run` or a `try` is kept with its run, so it holds after Sovra was closed. Any other
   press sent again after that is judged by what is there then: a question that was
-  answered is `gone`, and turning off what is off changes nothing.
+  answered is `gone`, so is a plan, and a run that ended is not stopped again. Turning
+  off what is off changes nothing. Only when somebody has changed it back in between
+  does `turn_on`, `turn_off` or `stop_everything` do it once more, and that is what the
+  person pressed for.
 
 **It is written down as done from this phone**, by the name the person gave it when
 pairing. A request cannot say which phone it is.
@@ -1557,14 +1600,21 @@ the words appear in the chat, and the helper answers there with a plan. Then:
 
 - Read the chat that `chat_session` names. It is a new one when the open chat had files
   in it, and `notice` says so.
-- When the words are not in that chat, nothing was sent: an AI has to be chosen on the
-  computer first, and `notice` can say so. The words wait in the message box there, and
-  the same words can be sent again.
-- A refusal that speaks of a draft means that other words wait in that box. The
-  computer's own **Describe a task in chat** leaves `/workflows ` there, so a phone
-  shows a box of its own for the task and does not press that button.
+- Show `notice` when there is one: it says [what became of the
+  message](#what-became-of-a-message). Words that are not in the chat yet can still be on
+  their way, so do not send them again.
+- A refusal that speaks of a draft means that somebody typed other words into that box on
+  the computer. What a button pressed on a phone left there is no draft.
 - `/workflows` with nothing after it opens the page on the computer. A phone shows its
   own list instead.
+- **A workflow that is on is run by its name**, with `send_chat` and `/<name>`, such as
+  `/morning-summary`. It counts as a press of **Run** on that phone, is written down so,
+  and Sovra's window opens the workflow. When nothing was started, because the workflow
+  is off, was deleted or takes no words after its name, `notice` has the reason. Without
+  a `notice` the press was taken, and what came of it stands with the workflow: read
+  `workflow_runs`. A name without a letter from a to z is `/my-workflow`, then
+  `/my-workflow-2`. The phone's Skills page does not list workflows. `run` by message
+  does the same without the window, and is never done twice.
 - `send_code` is not for this. `/workflows` sent with it leaves the coding session, goes
   to Chat on the computer, and the answer does not say to which chat.
 
@@ -1641,8 +1691,9 @@ has at most 2,000 characters.
 
 ### What a phone app has to get right
 
-1. All of `about` was on screen, above the buttons, before anything that lets the
-   workflow go on can be pressed. What only stops the run is never held back for that.
+1. The question stands whole above the buttons, `about` with it, and its start and its
+   end have been in sight before anything that lets the workflow go on can be pressed.
+   What only stops the run is never held back for that.
 2. `quoted` text is never drawn as Sovra's words.
 3. Everything of a try is headed "Simulated".
 4. A press is sent once. **Try again** after a lost answer uses the same `press`.

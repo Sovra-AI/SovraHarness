@@ -12,10 +12,11 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::Value;
 use sovra_core::{
-    AgUiWidget, ChatMessage, Event, Timestamp,
+    AgUiEvent, AgUiWidget, ChatMessage, Command, Event, MessageWaits, Timestamp,
     chat_history::ChatThread,
     code::CodeCommand,
     development::{PhonePhoto, UiRequest},
+    models::{ModelEvent, ModelPreferences},
     remote_control::{ErrorCode, RemoteFailure},
     workflow_builder::{Plan, PlanCard, PlanId},
 };
@@ -341,7 +342,7 @@ fn words_left_in_the_chat_before_are_told_too(cx: &mut TestAppContext) {
     let reply = chat(&mut desk, cx, "/new-chat plan the party").expect("the desktop takes it");
     assert_eq!(
         reply["notice"],
-        "Nothing was sent. “plan the party” is still in the message box on your computer."
+        "Nothing was sent. “plan the party” is still in the message box on your computer. Finish it and send it there."
     );
     assert_ne!(reply["chat_session"], first.as_str());
 
@@ -409,4 +410,93 @@ fn asking_for_a_plan_again_does_not_block_the_phone_either(cx: &mut TestAppConte
     chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed it");
     assert!(took(&desk, cx, OTHER_WORDS));
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
+}
+
+/// Checks an answer against the example the phone apps test their readers with, or writes
+/// it. The name of the chat is another one each time.
+fn is_the_example(name: &str, reply: &Value) {
+    let mut reply = reply.clone();
+    reply["chat_session"] = "chat-1".into();
+    let written = format!("{}\n", serde_json::to_string_pretty(&reply).expect("JSON"));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/phone")
+        .join(name);
+    if std::env::var_os("SOVRA_WRITE_PHONE_FIXTURES").is_some() {
+        std::fs::write(&path, &written).expect("the example is written");
+    }
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(kept, written, "{name}: write it anew");
+}
+
+/// The messages the helper was asked to answer since this was last asked.
+fn asked_of_the_helper(desk: &Desk) -> Vec<String> {
+    std::iter::from_fn(|| desk.commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::RunPrompt { prompt, .. } => Some(prompt),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A phone that hears nothing takes its message for lost, and the person sends it again.
+#[gpui_kit::test]
+fn a_message_that_waits_for_the_reply_says_so_and_goes_out_once(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    let first = chat(&mut desk, cx, "Hello").expect("a first message");
+    assert!(first.get("notice").is_none(), "{first}");
+    let reply = chat(&mut desk, cx, OTHER_WORDS).expect("it waits its turn");
+    assert_eq!(reply["delivered"], true);
+    assert_eq!(reply["notice"], MessageWaits::ForTheReply.words());
+    assert_eq!(held(&desk, cx, "Message Sovra"), "");
+    is_the_example("chat-message-waits-for-the-reply.json", &reply);
+
+    let _ = asked_of_the_helper(&desk);
+    let session = first["chat_session"].as_str().expect("a chat").to_owned();
+    desk.events
+        .send_blocking(Event::AgUi {
+            session_id: session,
+            event: AgUiEvent::RunFinished {
+                run_id: "run-1".into(),
+            },
+        })
+        .expect("the shell receives events");
+    settle(cx);
+    assert_eq!(asked_of_the_helper(&desk), [OTHER_WORDS]);
+}
+
+#[gpui_kit::test]
+fn a_message_that_waits_for_an_ai_says_so_and_what_to_do(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    desk.events
+        .send_blocking(Event::Models(ModelEvent::Loaded {
+            connections: Vec::new(),
+            preferences: ModelPreferences::default(),
+        }))
+        .expect("the shell receives events");
+    settle(cx);
+    // The second one waits behind the first, for the same thing.
+    for words in [OTHER_WORDS, "And the lemon tree"] {
+        let reply = chat(&mut desk, cx, words).expect("it waits for an AI");
+        assert_eq!(reply["delivered"], true);
+        assert_eq!(reply["notice"], MessageWaits::ForAnAi.words());
+        assert!(took(&desk, cx, words));
+        assert_eq!(held(&desk, cx, "Message Sovra"), "");
+        if words == OTHER_WORDS {
+            is_the_example("chat-message-waits-for-an-ai.json", &reply);
+        }
+    }
+
+    // A task for a workflow is not sent at all: it stands in the message box.
+    let reply = chat(&mut desk, cx, "/workflows File my invoices").expect("the desktop takes it");
+    let notice = reply["notice"].as_str().unwrap_or_default();
+    assert!(notice.starts_with("Nothing was sent"), "{reply}");
+    assert!(notice.contains("on your computer"), "{reply}");
+    assert_eq!(
+        held(&desk, cx, "Message Sovra"),
+        "/workflows File my invoices"
+    );
+    is_the_example("chat-message-not-sent.json", &reply);
+    // And nobody typed it there, so what the phone sends next takes its place.
+    chat(&mut desk, cx, "Never mind").expect("nobody here typed it");
+    assert!(took(&desk, cx, "Never mind"));
 }

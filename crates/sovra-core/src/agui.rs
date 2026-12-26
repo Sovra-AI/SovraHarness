@@ -361,7 +361,7 @@ pub fn llm_setup_widget_for_stage(
                 version: 2,
                 components: vec![UiComponent::Card {
                     title: "Step 2 of 2 · Pick the AI you want to talk to".to_owned(),
-                    description: "Choose one of our suggestions. You'll come straight back here to chat, and your message will be ready to send again.".to_owned(),
+                    description: "Choose one of our suggestions. You'll come straight back here to chat, and a message that is waiting is sent by itself.".to_owned(),
                     children: vec![
                         UiComponent::Alert {
                             title: "Almost there".to_owned(),

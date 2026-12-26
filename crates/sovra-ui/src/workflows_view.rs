@@ -54,6 +54,8 @@ const EMPTY: &str = "You have no workflows yet. Describe a task in chat, or pres
 /// Said beside the message box when there is no AI to answer yet.
 const NO_AI: &str =
     "Choose an AI first. Your words are kept in the message box, ready to send after that.";
+/// The same, said to a phone.
+const NO_AI_PHONE: &str = "Nothing was sent, because Sovra has no AI to answer it yet. Choose one in Sovra on your computer. Your words are kept in the message box there, ready to send.";
 /// Said when a chat with files could not be used.
 const NEW_CHAT: &str =
     "Started a new chat for this, because a workflow is planned in a chat without files.";
@@ -235,7 +237,7 @@ impl Shell {
                 } else {
                     format!("{message}\n{typed}")
                 };
-                self.fill_composer_draft(&draft, window, cx);
+                self.offer_words(&draft, window, cx);
             }
             if matches!(self.state.setup_stage, SetupStage::NeedsModelKey { .. }) {
                 self.handle_llm_setup_action("selected-key", window, cx);
@@ -243,7 +245,8 @@ impl Shell {
             }
             self.state.offer_ai_setup();
             self.chat.follow_latest();
-            self.skill_menu.notice = Some(NO_AI.to_owned());
+            let by_phone = crate::remote_control_view::is_remote_input(cx);
+            self.skill_menu.notice = Some(if by_phone { NO_AI_PHONE } else { NO_AI }.to_owned());
             self.composer_input
                 .read(cx)
                 .focus_handle(cx)

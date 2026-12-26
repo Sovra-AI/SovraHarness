@@ -557,6 +557,30 @@ pub struct WorkspaceState {
     next_thread_seq: u64,
 }
 
+/// What a message waits for that the person sent and Sovra keeps to send later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageWaits {
+    /// This chat is still being answered.
+    ForTheReply,
+    /// There is no AI to answer it.
+    ForAnAi,
+}
+
+impl MessageWaits {
+    /// That it waits, for what, and what the person has to do about it, if anything. It is
+    /// never to send it again: it is sent by itself.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ForTheReply => {
+                "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do."
+            }
+            Self::ForAnAi => {
+                "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself."
+            }
+        }
+    }
+}
+
 impl WorkspaceState {
     /// Starts a workspace with a fresh, externally supplied namespace. The app
     /// supplies OS randomness so even chats absent from loaded history stay distinct.
@@ -1301,6 +1325,18 @@ impl WorkspaceState {
         }
         self.append_user_turn(prompt);
         Some(prompt.to_owned())
+    }
+
+    /// What the message waits for that [`Self::submit_prompt`] was just given and did not
+    /// send. `None` when nothing waits.
+    pub fn last_message_waits(&self) -> Option<MessageWaits> {
+        if self.prompt_awaiting_setup.is_some() && !self.has_active_llm {
+            Some(MessageWaits::ForAnAi)
+        } else if self.queued_prompts.is_empty() {
+            None
+        } else {
+            Some(MessageWaits::ForTheReply)
+        }
     }
 
     /// File turns remain in the composer until ready and are never queued without their files.
