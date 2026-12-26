@@ -810,14 +810,14 @@ mod tests {
         Mouse,
     }
 
-    /// Opens `pane` for a chat whose message box holds `words`, and puts it away.
-    fn close_over_words(
+    /// Opens `pane` for a chat whose message box holds `words`. Also says the name of
+    /// the button that puts it away.
+    fn open_over_words(
         cx: &mut TestAppContext,
         size: (f32, f32, u16),
         pane: SidePane,
         words: &str,
-        closed: ClosedBy,
-    ) -> Bench {
+    ) -> (Bench, &'static str) {
         let bench = Bench::open(cx, size, ThemeMode::Light);
         let shell = bench.shell.clone();
         let close = match pane {
@@ -845,6 +845,23 @@ mod tests {
                     .update(cx, |input, cx| input.set_value(words, window, cx));
             });
             window.render_frame(cx);
+            assert_eq!(shell.read(cx).side.on_show(), Some(pane), "{size:?}");
+        })
+        .unwrap();
+        (bench, close)
+    }
+
+    /// Opens `pane` for a chat whose message box holds `words`, and puts it away.
+    fn close_over_words(
+        cx: &mut TestAppContext,
+        size: (f32, f32, u16),
+        pane: SidePane,
+        words: &str,
+        closed: ClosedBy,
+    ) -> Bench {
+        let (bench, close) = open_over_words(cx, size, pane, words);
+        let shell = bench.shell.clone();
+        cx.update_window(bench.window.into(), |_, window, cx| {
             let where_ = format!("{pane:?} {closed:?} {size:?}");
             assert!(shell.read(cx).side_pane_focused(window, cx), "{where_}");
             if closed == ClosedBy::Mouse {
@@ -958,6 +975,53 @@ mod tests {
                         window.remove_window();
                     })
                     .unwrap();
+                }
+            }
+        }
+    }
+
+    /// **Try the example** on Skills, pressed while a pane is open for the chat. The
+    /// words, or the question about the message that is there, are what the person comes
+    /// to see.
+    #[gpui_kit::test]
+    fn a_pane_steps_aside_for_words_a_button_puts_into_the_box(cx: &mut TestAppContext) {
+        const EXAMPLE: &str = "/table Compare three phones by price";
+        for size in SIZES {
+            for pane in [SidePane::Screen, SidePane::Workflow, SidePane::Code] {
+                for words in ["", WORDS] {
+                    let where_ = format!("{pane:?} {words:?} {size:?}");
+                    let (bench, _) = open_over_words(cx, size, pane, words);
+                    let shell = bench.shell.clone();
+                    cx.update_window(bench.window.into(), |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.select_tab(sovra_core::NavTab::Skills, cx);
+                        });
+                        window.render_frame(cx);
+                        // As the buttons do: the chat first, then the words.
+                        shell.update(cx, |shell, cx| {
+                            shell.select_tab(sovra_core::NavTab::Chat, cx);
+                            shell.offer_words(EXAMPLE, window, cx);
+                        });
+                    })
+                    .unwrap();
+                    Bench::settle(cx);
+                    cx.update_window(bench.window.into(), |_, window, cx| {
+                        window.render_frame(cx);
+                        // Where there is room for both, the pane stays beside the chat.
+                        let beside = size.0 > 2000.;
+                        assert_eq!(window.try_find("side-pane").is_some(), beside, "{where_}");
+                        assert!(window.find("chat-composer-input").visible(), "{where_}");
+                        let held = shell.read(cx).composer_input.read(cx).value();
+                        assert_eq!(held, if words.is_empty() { EXAMPLE } else { words });
+                        assert_eq!(
+                            window.try_find("composer-unsent").is_some(),
+                            !words.is_empty(),
+                            "{where_}"
+                        );
+                        window.remove_window();
+                    })
+                    .unwrap();
+                    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
                 }
             }
         }
