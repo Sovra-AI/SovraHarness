@@ -633,6 +633,11 @@ mod tests {
             redo: HashMap::new(),
             attached: HashMap::new(),
             consoles: HashMap::new(),
+            pages: super::super::live_output::Keeper::start(
+                super::super::live_output::Pages::default(),
+                async_channel::unbounded().0.into(),
+                &tokio::runtime::Handle::current(),
+            ),
             service_prompts: HashMap::new(),
             shell_runs: std::collections::HashSet::new(),
             reports: async_channel::unbounded().0,

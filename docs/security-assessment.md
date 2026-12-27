@@ -675,6 +675,44 @@ The full tab guards against remote input and marks the page private for
 paired phone inspection. Development MCP retains its existing local input
 permissions. It gains no command execution endpoint.
 
+### A project's page in Code
+
+[Run](code-tab.md#see-your-project-running) crosses two boundaries. It starts a
+project's command, and it renders a page that project controls.
+
+**Starting.** [`run_plan`](../crates/sovra-core/src/code/live_output.rs) derives the command
+from the lock file and a script name of `package.json`. The person's press carries the plan
+they read, and the [runtime](../crates/sovra-runtime/src/code/live_output.rs) works it
+out again and refuses a different one. No helper approval card is involved, and no
+catastrophe list applies: the command is a script the project wrote, running unsandboxed
+with the host account's environment. Install scripts of packages run too. A paired phone's
+press is sent to the helper instead. The program runs in a
+[pseudo-terminal](../crates/sovra-runtime/src/code/console.rs) of the session. Stop,
+archive, removal of the copy and quitting end its whole process group; a program that
+deliberately leaves its group is not followed.
+
+**Finding the address.** Terminal output and helper replies are untrusted text. Only `http`
+and `https` with a loopback host and an explicit port are read, and the address is kept only
+after it answers a request that uses no proxy and follows no redirect. A hostile program can
+still name another service listening on this computer. It then shows in the pane, with its
+address in the heading, without cookies or a sign-in.
+
+**Showing.** The [host](../crates/sovra-ui/src/code_view/live_output/page.rs) sets no message
+handler, so the web engine gets no bridge object, and it injects no script. It is
+incognito, denies permissions, downloads and new windows, and has developer tools off in
+every build. Navigation is checked against loopback. An outside link becomes a question in
+native controls, since the web engines do not say reliably whether a person clicked. Limits
+that remain: the page's own requests, frames and forms can reach the internet and other local
+services as in any browser, subject to their own cross-origin rules. The plugin and screen
+[policy](../crates/sovra-ui/src/plugin_workspace.rs) is not shared; only the code that places
+a native view is.
+
+**Serving files.** A plain `index.html` is served by a
+[loopback server](../crates/sovra-runtime/src/code/live_output/files.rs) on a random port. It
+answers `GET` and `HEAD`, checks the `Host` header against DNS rebinding, resolves links and
+refuses anything outside the folder or hidden, and forbids other sites from embedding
+the files. Any local program can read the folder through it while it runs.
+
 ### External terminal sessions
 
 [Discovery](../crates/sovra-runtime/src/code/terminal_agents/discovery.rs)

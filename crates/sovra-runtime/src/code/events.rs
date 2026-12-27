@@ -23,6 +23,8 @@ pub(super) struct Events {
     unsaved: Arc<Mutex<BTreeMap<String, bool>>>,
     /// What each agent is in the middle of.
     pub(super) records: Arc<super::unfinished::Records>,
+    /// Hears which pages the helpers name.
+    pub(super) pages: super::live_output::Pages,
 }
 
 /// What an event means for saving: the agent's record must tell it, and the
@@ -107,6 +109,7 @@ impl From<Sender<Event>> for Events {
             news: Arc::default(),
             unsaved: Arc::default(),
             records: Arc::default(),
+            pages: super::live_output::Pages::default(),
         }
     }
 }
@@ -165,6 +168,14 @@ impl Events {
                     self.records.touch(session);
                 }
                 self.save_later(session, change.soon);
+            }
+            // After the transcript has taken it in: the end of a turn is where its
+            // whole answer can be read.
+            if let CodeEvent::Call { session_id, .. } | CodeEvent::TurnEnded { session_id, .. } =
+                event
+            {
+                self.pages
+                    .overheard(event, state.transcripts.get(session_id));
             }
             // This copy exists for the transcripts alone. Opened files and
             // folder listings belong to the screen; kept here they would pile

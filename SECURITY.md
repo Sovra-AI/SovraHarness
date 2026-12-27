@@ -373,6 +373,31 @@ does not limit commands you type or paste. Only open projects you trust.
 The full terminal tab blocks paired-phone window control while visible.
 Development mode still allows local UI testing, including keyboard input.
 
+### Running a project and showing its page
+
+**Run** in [Code](docs/code-tab.md#see-your-project-running) starts an app or website
+project's own command, such as `npm run dev`, without a helper and **without the helper's
+approval cards**. Pressing Run (or **Start**) is the approval. The button's name, its
+tooltip, the pane and the terminal show the exact command, and Sovra refuses to start when
+the project's command changed after it was shown. The command, the scripts of the packages it installs and
+everything they start run unsandboxed under your computer account, whatever the session's
+approval mode is. Only run projects you trust. A phone cannot start one this way: its Run
+goes to the helper, with the helper's usual questions.
+
+The project's page is **code Sovra does not control, shown in a web view inside Sovra's
+window**. That web view has no channel to Sovra, no developer tools, no saved cookies or
+storage, no downloads and no camera, microphone or clipboard permission. The page itself
+stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
+elsewhere opens only in your own browser, and only from a Sovra button that names the
+site. Like in any browser, a page can still load pictures, scripts and data from the
+internet, embed other sites and send what you type into it; the web view is not a network
+barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+limits are unchanged.
+
+For a plain `index.html`, Sovra serves the project folder itself, on this computer only
+and while it runs. Other programs on the computer can read those files meanwhile. Hidden
+files and anything outside the folder are never served.
+
 ### Helpers in other terminals
 
 On Linux and macOS, Code checks local processes under your account, including

@@ -69,6 +69,9 @@ pub enum SkillAction {
     CodeGit,
     /// Opens Code's Terminal for the open agent: a shell in its project folder.
     CodeTerminal,
+    /// Opens the pane beside the conversation where the project's own page shows. It
+    /// says what Start would run; it starts nothing.
+    CodeLive,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.
     CodeNewAgent,
     /// Opens Code's "Message several agents" with the words in its box:
