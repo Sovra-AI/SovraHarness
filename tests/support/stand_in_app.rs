@@ -95,7 +95,8 @@ struct State {
     called: Vec<Called>,
     lists: usize,
     renewals: usize,
-    sign_in_pages: usize,
+    /// Each sign-in that was begun, by the word Sovra knows it again by.
+    sign_ins_begun: Vec<String>,
     answers_from_sovra: Vec<Value>,
     wrong: Vec<String>,
     secrets: Vec<String>,
@@ -182,7 +183,7 @@ impl StandIn {
                 called: Vec::new(),
                 lists: 0,
                 renewals: 0,
-                sign_in_pages: 0,
+                sign_ins_begun: Vec::new(),
                 answers_from_sovra: Vec::new(),
                 wrong: Vec::new(),
                 secrets: Vec::new(),
@@ -296,9 +297,10 @@ impl StandIn {
         self.state().renewals
     }
 
-    /// How often somebody was sent to its sign-in page.
+    /// How often somebody was sent to its sign-in page. Sovra looks at the page itself
+    /// too, before the person's browser does, and that is the same sign-in.
     pub(crate) fn sign_in_pages(&self) -> usize {
-        self.state().sign_in_pages
+        self.state().sign_ins_begun.len()
     }
 
     /// What Sovra answered when it asked something back.
@@ -502,7 +504,9 @@ impl Shared {
             return http(400, "", "text/plain", "This sign-in cannot be used.");
         }
         let code = format!("stand-in-code-{}", state.number());
-        state.sign_in_pages += 1;
+        if !state.sign_ins_begun.contains(&asked("state")) {
+            state.sign_ins_begun.push(asked("state"));
+        }
         state.codes.push(Code {
             code: code.clone(),
             client,
@@ -820,7 +824,7 @@ impl Shared {
                         "calls": calls,
                         "lists": state.lists,
                         "renewals": state.renewals,
-                        "sign_in_pages": state.sign_in_pages,
+                        "sign_in_pages": state.sign_ins_begun.len(),
                         "wrong": state.wrong,
                     }),
                 );

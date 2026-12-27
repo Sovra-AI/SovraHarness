@@ -1,6 +1,7 @@
-//! What the driver refuses by itself while there is no gate: a call that
-//! leaves this computer, and an action no runner offers. The step is written
-//! down, then refused, and no runner ever hears of it.
+//! What the gate refuses whatever anyone allows: a call that leaves this
+//! computer for anywhere but a connected app, and an action no runner offers.
+//! The step is written down, then refused, and no runner ever hears of it.
+//! What it refuses of a connected app is in `workflow_runs/connected.rs`.
 
 use sovra_core::workflows::{Answer, Outcome, RunEvent, StepId};
 

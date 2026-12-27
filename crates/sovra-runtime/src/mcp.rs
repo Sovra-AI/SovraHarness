@@ -84,6 +84,12 @@ const CATALOGUE_VERSION: u32 = 1;
 type CallReply = tokio::sync::oneshot::Sender<Result<RemoteOutput, String>>;
 type RequestReply = tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>;
 
+/// What came of reading the saved list when Sovra started.
+struct Begun {
+    /// To tell the person at the first screen that asks for the list.
+    problem: Option<String>,
+}
+
 /// Something that needs a service and waits until its connection or its sign-in has
 /// been put right.
 enum Waiting {
@@ -539,7 +545,7 @@ struct Actor {
     /// The services as they were when `actions` was last made.
     in_actions: Option<Vec<McpService>>,
     /// The list was read when Sovra started, and no screen has asked for it yet.
-    begun: bool,
+    begun: Option<Begun>,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
     listeners: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
@@ -797,7 +803,7 @@ impl Actor {
             board,
             actions: ActionsKeeper::new(),
             in_actions: None,
-            begun: false,
+            begun: None,
             next_rpc: 1,
             listeners: HashMap::new(),
             connects: HashMap::new(),
@@ -852,8 +858,8 @@ impl Actor {
             Input::Begin => {
                 // A screen that was quicker has had it read already.
                 if self.in_actions.is_none() {
-                    self.load().await;
-                    self.begun = true;
+                    let problem = self.read_saved().await;
+                    self.begun = Some(Begun { problem });
                 }
             }
             Input::Invoke { request, reply } => {
@@ -917,9 +923,6 @@ impl Actor {
             McpCommand::CancelPiPairing { request_id } => self.cancel_pi_pairing(request_id).await,
             McpCommand::DiscoverRaspberryPis => self.discover_raspberry_pis().await,
             McpCommand::SelectRaspberryPi { .. } => {}
-            McpCommand::Load if std::mem::take(&mut self.begun) => {
-                self.emit(McpEvent::Loaded(self.view_state())).await;
-            }
             McpCommand::Load => self.load().await,
             McpCommand::Connect {
                 name,
@@ -1007,7 +1010,22 @@ impl Actor {
         );
     }
 
+    /// Tells a screen what is saved. Reads it first, unless that was done when Sovra
+    /// started and no screen has asked since.
     async fn load(&mut self) {
+        let problem = match self.begun.take() {
+            Some(begun) => begun.problem,
+            None => self.read_saved().await,
+        };
+        self.emit(McpEvent::Loaded(self.view_state())).await;
+        if let Some(problem) = problem {
+            self.emit(McpEvent::Notice(problem)).await;
+        }
+    }
+
+    /// Reads the saved services and has each connected. Gives back what to tell the
+    /// person when the list could not be used, and tells nobody anything itself.
+    async fn read_saved(&mut self) -> Option<String> {
         let (entries, problem) = self.read_catalogue().await;
         let mut offered = self.read_offered().await;
         self.services = Vec::with_capacity(entries.len());
@@ -1038,15 +1056,12 @@ impl Actor {
             self.services.push(live);
         }
         self.sync_board();
-        self.emit(McpEvent::Loaded(self.view_state())).await;
-        if let Some(problem) = problem {
-            self.emit(McpEvent::Notice(problem)).await;
-        }
         // One queued reconnect per service: a slow one never holds up the others,
         // and tool calls and screen commands interleave between them.
         for id in self.enabled_ids() {
             self.queue(McpCommand::Reconnect { id });
         }
+        problem
     }
 
     fn enabled_ids(&self) -> Vec<String> {

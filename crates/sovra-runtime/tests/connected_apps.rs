@@ -282,9 +282,19 @@ fn a_sign_in_service_in_trouble_does_not_cost_the_sign_in() {
     app.renewing_fails(true);
     app.end_access();
     person.asks(&service, "tea");
-    let away = person.sees(McpPhase::Failed);
-    assert_eq!(away.message, ConnectFailure::Unreachable.text());
-    person.is_told();
+    // The card says it, and so does the answer in the chat, in whichever order.
+    let (mut card, mut chat) = (None, None);
+    person.until(|event| {
+        match event {
+            McpEvent::Upsert(service) if service.phase == McpPhase::Failed => {
+                card = Some(service.message.clone());
+            }
+            McpEvent::ToolResult { text, .. } => chat = Some(text.clone()),
+            _ => {}
+        }
+        (card.is_some() && chat.is_some()).then_some(())
+    });
+    assert_eq!(card.as_deref(), Some(ConnectFailure::Unreachable.text()));
 
     app.renewing_fails(false);
     person.send(McpCommand::Reconnect {

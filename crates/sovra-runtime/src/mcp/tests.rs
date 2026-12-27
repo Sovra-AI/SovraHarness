@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[cfg(unix)]
+mod program_steps;
 mod web;
 
 /// Speaks just enough MCP over stdio: refuses newer discovery so the client falls
@@ -764,4 +766,20 @@ async fn invalid_import_addresses_do_not_echo_credentials() {
     assert!(notice.starts_with("Nothing was added."), "{notice}");
     assert!(!notice.contains("private-token"), "{notice}");
     assert!(!notice.contains("user:"), "{notice}");
+}
+
+/// The runtime reads the list by itself when Sovra starts. No screen is there yet, so it
+/// says nothing, and the first one that asks is told all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_the_list_at_the_start_is_silent_and_a_problem_is_told_later() {
+    let dir = temp_dir("silent-start");
+    std::fs::write(dir.join("services.json"), "{ this is no list").expect("a damaged list");
+    let fixture = fixture_in(dir);
+    fixture.runtime.begin();
+    let nothing = tokio::time::timeout(Duration::from_millis(300), fixture.events.recv()).await;
+    assert!(nothing.is_err(), "{nothing:?}");
+    fixture.runtime.handle(McpCommand::Load);
+    let first = fixture.until(|event| Some(event.clone())).await;
+    assert!(matches!(first, McpEvent::Loaded(_)), "{first:?}");
+    assert!(!fixture.notice().await.is_empty());
 }

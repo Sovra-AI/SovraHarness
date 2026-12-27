@@ -163,14 +163,17 @@ fn a_try_looks_and_changes_nothing_and_a_run_does_both() {
     let made_it = screen.build("Tea list", tea_list(&service));
 
     screen.try_it(&made_it);
-    assert_eq!(app.times_called(LOOKS), 1, "a try really looks");
+    let looked = app.times_called(LOOKS);
+    assert_eq!(looked, 1, "a try really looks");
     assert_eq!(
         made(&app),
         [] as [serde_json::Value; 0],
         "and changes nothing"
     );
 
+    // To be turned on it is tried once more, and that looks too.
     let on = screen.turn_on(&made_it);
+    let looked = app.times_called(LOOKS);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     let covers = question.covers.as_ref().expect("a yes covers the change");
@@ -178,7 +181,7 @@ fn a_try_looks_and_changes_nothing_and_a_run_does_both() {
         format!("{covers:?}").contains("Found: Tea list"),
         "the person reads what goes out: {covers:?}"
     );
-    assert_eq!(app.times_called(LOOKS), 2);
+    assert_eq!(app.times_called(LOOKS), looked + 1);
     assert_eq!(made(&app).len(), 0, "nothing before the yes");
 
     screen.answer(&question, Answer::Yes);
@@ -246,7 +249,7 @@ fn a_workflow_on_monday_morning_waits_for_its_app_and_signs_in_by_itself() {
     screen.service(&service.id, |service| service.phase == McpPhase::Failed);
     app.is_away(false);
 
-    let run = computer.disk.listed(&on.id)[0].run.clone();
+    let run = computer.real_runs()[0].clone();
     let question = screen.question(&run);
     assert_eq!(app.times_called(LOOKS), before + 1);
     assert_eq!(app.renewals(), 1);
@@ -438,9 +441,7 @@ fn an_answer_that_says_no_is_told_in_the_apps_own_words() {
     screen.answer(&question, Answer::Yes);
     let why = screen.why("make");
     assert!(
-        why.contains(
-            "Pages did not do this. Its own words: \u{201c}This workspace is full.\u{201d}"
-        ),
+        why.contains("Pages did not do this. Its own words: \"This workspace is full.\""),
         "{why}"
     );
     screen.close();
@@ -457,12 +458,20 @@ fn a_question_from_the_app_is_declined_and_holds_nothing_up() {
     app.behave(LOOKS, Behaves::AsksBack);
     let begun = Instant::now();
     let run = screen.started(&on, "press-1");
-    screen.ended(&run);
+    // The stand-in does nothing without an answer, and says so.
+    let why = screen.why("find");
+    assert!(
+        why.contains("Pages did not do this") && why.contains("decline"),
+        "{why}"
+    );
+    let asked = screen.question(&run);
+    assert!(choices(&asked).contains(&Choice::TryAgain));
     assert!(begun.elapsed() < Duration::from_secs(15));
-    assert_eq!(outcome(&computer, &run), Some(Outcome::Done));
     let answers = app.answers_from_sovra();
-    assert_eq!(answers.len(), 1);
-    assert_eq!(answers[0]["result"]["action"], "decline");
+    assert!(!answers.is_empty());
+    for answer in answers {
+        assert_eq!(answer["result"]["action"], "decline");
+    }
     screen.close();
 }
 

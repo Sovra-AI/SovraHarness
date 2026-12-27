@@ -2969,9 +2969,9 @@ mod tests {
         (edits, applied)
     }
 
-    /// The built-in list never changes while Sovra runs, so this starts the
-    /// worker under another list, as a later Sovra with actions from plugins
-    /// would find itself after one was added.
+    /// Sovra's own actions never change while Sovra runs, so this starts the
+    /// worker under another list, as a later Sovra with more of them would find
+    /// itself.
     #[test]
     fn a_change_of_the_list_of_actions_forgets_every_way_back() {
         // Nothing here waits: the worker is only built, and it is built with
@@ -3058,6 +3058,35 @@ mod tests {
         }
         worker.follow_catalogue();
         assert!(can_undo(&mut worker));
+
+        // An app was connected. This workflow uses none, so its way back stands.
+        let mut app = sovra_core::mcp::McpService {
+            id: "svc-1".into(),
+            name: "Pages".into(),
+            enabled: true,
+            tools: vec![sovra_core::mcp::McpToolInfo {
+                name: "find".into(),
+                title: String::new(),
+                description: "Finds pages".into(),
+                input_schema: serde_json::Value::Null,
+                access: sovra_core::mcp::ToolAccess::Reads,
+            }],
+            ..Default::default()
+        };
+        app.let_workflows(true, false);
+        let with_app = sovra_core::workflows::with_connected(builtin_actions(), &[app]);
+        assert_ne!(with_app, builtin_actions());
+        worker.live = LiveActions::fixed(with_app);
+        assert!(worker.follow_catalogue(), "the list is another one");
+        assert!(can_undo(&mut worker));
+
+        // Once it uses one, a change of the apps takes the way back with it.
+        if let Ok(entry) = worker.entry(&id) {
+            entry.uses_an_app = true;
+        }
+        worker.live = LiveActions::fixed(builtin_actions());
+        assert!(worker.follow_catalogue());
+        assert!(!can_undo(&mut worker));
     }
 
     /// Looking at the names reads every workflow there is, so what only reads

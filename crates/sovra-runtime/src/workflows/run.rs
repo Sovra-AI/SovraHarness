@@ -678,6 +678,9 @@ impl Carrier {
                 // reason to look at that clock again; the timer rings too.
                 let nap = until(self.shared.now(), planned.deadline).min(longest);
                 tokio::select! {
+                    // The call first: a runner is never told to give up one it has
+                    // not begun, and an answer that is there is taken before a stop.
+                    biased;
                     outcome = &mut action => break Some(outcome),
                     () = self.mail.arrived() => {
                         self.take_mail().await?;
