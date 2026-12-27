@@ -83,6 +83,19 @@ pub(super) fn on_one_line(text: &str) -> String {
     line
 }
 
+/// `text` as it is, line for line, with a mark where each character was that does not
+/// show: for a box that holds somebody else's text and nothing of Sovra's.
+pub(super) fn with_nothing_hidden(text: &str) -> String {
+    if is_plain(text) {
+        return text.to_owned();
+    }
+    text.replace("\r\n", "\n")
+        .split('\n')
+        .map(|line| on_one_line(line).trim_end().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `name` cut to at most `most` letters, with "…" at the end when anything was
 /// cut off. A name is somebody's own words and can be as long as they like; a
 /// sentence that holds it stays one.

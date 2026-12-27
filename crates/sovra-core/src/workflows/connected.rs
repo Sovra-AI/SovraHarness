@@ -23,7 +23,7 @@ use super::check::looks_like_a_secret_name;
 use super::definition::{Shape, Value};
 use super::effects::TextRule;
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase};
-use super::shown::{on_one_line, shortened};
+use super::shown::{in_quotes, on_one_line, shortened};
 use crate::mcp::{McpService, McpToolInfo, ToolKind, app_at};
 
 /// What the name of every such action begins with. No action of Sovra's own does.
@@ -38,6 +38,10 @@ const MAX_INPUTS: usize = 40;
 const MAX_GROUPS: usize = 4;
 /// How many times one description may point at another inside a schema.
 const MAX_POINTERS: usize = 8;
+/// Beside a box for something a workflow has no kind of value for.
+const OWN_FORM: &str = "In the app's own form (JSON).";
+/// What the second phrase of a connected action's sentence begins with, before the app.
+const IN: &str = "in ";
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_HELP_CHARS: usize = 240;
 const MAX_CHOICES: usize = 40;
@@ -54,6 +58,27 @@ pub fn connected_name(service: &str, tool: &str) -> ActionName {
 pub fn connected_tool(name: &ActionName) -> Option<(&str, &str)> {
     let (service, tool) = name.as_str().strip_prefix(BEGINS)?.split_once('.')?;
     (!service.is_empty() && !tool.is_empty()).then_some((service, tool))
+}
+
+/// The app `sentence` says `action` is in, for an action of a connected app.
+pub fn connected_app<'a>(action: &ActionName, sentence: &'a [Phrase]) -> Option<&'a str> {
+    connected_tool(action)?;
+    match sentence {
+        [Phrase::Words(_), Phrase::Words(app), ..] => app.strip_prefix(IN),
+        _ => None,
+    }
+}
+
+/// What a connected action is called when nothing is known of it but its name, in
+/// quotes: its app is not connected here, or does not offer it any more.
+pub(super) fn unknown_words(action: &ActionName) -> Option<String> {
+    let (_, tool) = connected_tool(action)?;
+    let words = plain_words(&as_words(tool), MAX_TITLE_CHARS);
+    Some(in_quotes(&if words.is_empty() {
+        "Something".to_owned()
+    } else {
+        capitalised(&words)
+    }))
 }
 
 /// Whether a call of `action` only looks, here or in a connected app: the one kind of
@@ -76,24 +101,29 @@ pub fn connected_action(service: &McpService, tool: &McpToolInfo) -> Result<Acti
     if let Some(missing) = fields.missing {
         return Err(format!(
             "it needs {}, which a workflow cannot give",
-            super::shown::in_quotes(&missing)
+            in_quotes(&missing)
         ));
     }
-    let mut sentence = vec![Phrase::Words(format!(
-        "in {app}: {}",
-        title_of(service, tool)
-    ))];
+    let kind = ToolKind::of(tool);
+    let names: Vec<&str> = fields.all.iter().map(|field| field.name.as_str()).collect();
+    let words =
+        |field: &Field| input_words(&field.name, &field.shape(), kind == ToolKind::Looks, &names);
+    // What the service calls it stands in quotes, as every word does that is not
+    // Sovra's own. The app is a phrase by itself, for [`connected_app`].
+    let mut sentence = vec![
+        Phrase::Words(format!("use {}", in_quotes(&title_of(service, tool)))),
+        Phrase::Words(format!("{IN}{app}")),
+    ];
     for field in fields.all.iter().filter(|field| field.required) {
-        sentence.push(Phrase::Words(format!(", with {}", field.said())));
+        sentence.push(Phrase::Words(words(field).lead));
         sentence.push(Phrase::Input(field.name.clone()));
     }
     for field in fields.all.iter().filter(|field| !field.required) {
         sentence.push(Phrase::WhenGiven {
             input: field.name.clone(),
-            words: format!(", {}", field.said()),
+            words: words(field).lead,
         });
     }
-    let kind = ToolKind::of(tool);
     let (touches, class) = match kind {
         ToolKind::Looks => (format!("what is in {app}"), EffectClass::Reads),
         ToolKind::Changes => (format!("things in {app}"), EffectClass::Final),
@@ -107,7 +137,7 @@ pub fn connected_action(service: &McpService, tool: &McpToolInfo) -> Result<Acti
         inputs: fields
             .all
             .iter()
-            .map(|field| (field.name.clone(), field.spec()))
+            .map(|field| (field.name.clone(), field.spec(&words(field).label)))
             .collect(),
         output: BTreeMap::from([(ANSWER.to_owned(), Shape::Text)]),
         declared_class: Some(class),
@@ -171,7 +201,7 @@ pub fn arguments_from(schema: &Json, inputs: &BTreeMap<String, Value>) -> Result
     let fields = Fields::of(schema);
     let mut whole = Json::Object(Map::new());
     for (name, value) in inputs {
-        let quoted = || super::shown::in_quotes(name);
+        let quoted = || in_quotes(name);
         let field = fields
             .all
             .iter()
@@ -184,10 +214,7 @@ pub fn arguments_from(schema: &Json, inputs: &BTreeMap<String, Value>) -> Result
     }
     for field in fields.all.iter().filter(|field| field.required) {
         if !inputs.contains_key(&field.name) {
-            return Err(format!(
-                "its {} is missing",
-                super::shown::in_quotes(&field.name)
-            ));
+            return Err(format!("its {} is missing", in_quotes(&field.name)));
         }
     }
     Ok(whole)
@@ -250,32 +277,23 @@ struct Field {
 }
 
 impl Field {
-    /// The field's name as words in a sentence: "created by".
-    fn said(&self) -> String {
-        let words: Vec<String> = self
-            .path
-            .iter()
-            .filter_map(|part| match part {
-                Part::Named(name) => Some(as_words(name)),
-                Part::TheOne => None,
-            })
-            .collect();
-        shortened(&words.join(" "), MAX_TITLE_CHARS)
-    }
-
-    fn spec(&self) -> InputSpec {
-        let shape = match self.takes {
+    fn shape(&self) -> Shape {
+        match self.takes {
             Takes::Text | Takes::OwnForm => Shape::Text,
             Takes::Number | Takes::WholeNumber => Shape::Number,
             Takes::YesNo => Shape::YesNo,
             Takes::Texts => Shape::List(Box::new(Shape::Text)),
-        };
+        }
+    }
+
+    fn spec(&self, label: &str) -> InputSpec {
+        let shape = self.shape();
         let mut spec = if self.required {
             InputSpec::required(shape)
         } else {
             InputSpec::optional(shape)
         }
-        .described(&capitalised(&self.said()), &self.help);
+        .described(label, &self.help);
         match self.takes {
             Takes::Text if self.choices.is_empty() => spec = spec.with_several_lines(),
             Takes::OwnForm => spec = spec.with_rule(TextRule::OwnForm).with_several_lines(),
@@ -425,8 +443,8 @@ impl Fields {
             .collect::<Vec<_>>()
             .join(".");
         let help = match takes {
-            Takes::OwnForm if help.is_empty() => "In the app's own form (JSON).".to_owned(),
-            Takes::OwnForm => format!("{help} In the app's own form (JSON)."),
+            Takes::OwnForm if help.is_empty() => OWN_FORM.to_owned(),
+            Takes::OwnForm => format!("{help} {OWN_FORM}"),
             Takes::Text | Takes::Number | Takes::WholeNumber | Takes::YesNo | Takes::Texts => help,
         };
         self.all.push(Field {
@@ -533,18 +551,104 @@ fn described(one: &Json) -> String {
 /// What the tool is called in a sentence: the title its maker gave, or its name in
 /// words without the app's own in front ("notion-search" is "Search").
 fn title_of(service: &McpService, tool: &McpToolInfo) -> String {
-    let title = plain_words(&tool.title, MAX_TITLE_CHARS);
-    if !title.is_empty() {
+    let given = tool.title.trim();
+    // Some services give the name again for a title.
+    let made_for_a_program =
+        given == tool.name || (given.contains(['_', '-']) && !given.contains(' '));
+    let title = plain_words(given, MAX_TITLE_CHARS);
+    if !title.is_empty() && !made_for_a_program {
         return capitalised(&title);
     }
     let words = as_words(&tool.name);
-    let app = format!("{} ", service.name.to_lowercase());
-    let own = words.strip_prefix(app.as_str()).unwrap_or(&words);
-    let own = plain_words(own, MAX_TITLE_CHARS);
+    let mut own = words.as_str();
+    let known = app_at(&service.address).map(|known| known.name);
+    for app in std::iter::once(service.name.as_str()).chain(known) {
+        let app = format!("{} ", app.to_lowercase());
+        own = own.strip_prefix(app.as_str()).unwrap_or(own);
+    }
+    let own = plain_words(&without_web_words(own), MAX_TITLE_CHARS);
     if own.is_empty() {
         "Do something".to_owned()
     } else {
         capitalised(&own)
+    }
+}
+
+/// `words` without what only a programmer says. A service that makes its tools out of
+/// web calls names them "API post search" and "API patch page".
+fn without_web_words(words: &str) -> String {
+    let Some(own) = words.strip_prefix("api ") else {
+        return words.to_owned();
+    };
+    let Some((call, rest)) = own.split_once(' ') else {
+        return own.to_owned();
+    };
+    match call {
+        // What is looked for is posted too.
+        "post" if rest == "search" || rest.starts_with("search ") || rest.starts_with("query ") => {
+            rest.to_owned()
+        }
+        "post" => format!("create {rest}"),
+        "patch" | "put" => format!("change {rest}"),
+        _ => own.to_owned(),
+    }
+}
+
+/// What an input is called, above its field and in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InputWords {
+    /// Above the field: "What to look for".
+    pub(super) label: String,
+    /// Before its value: ", looking for".
+    lead: String,
+}
+
+/// The words for the input `name` of a connected action, made from its name, what it
+/// takes and `names`, all the inputs beside it. A run keeps exactly these, so it calls
+/// an input what the editor calls it. `looks` says that the action only looks.
+pub(super) fn input_words(name: &str, shape: &Shape, looks: bool, names: &[&str]) -> InputWords {
+    let last = |name: &str| as_words(name.rsplit('.').next().unwrap_or(name));
+    let own = last(name);
+    let alone = names.iter().filter(|other| last(other) == own).count() < 2;
+    let said = if alone {
+        own
+    } else {
+        name.split('.').map(as_words).collect::<Vec<_>>().join(" ")
+    };
+    let words = |label: &str, lead: &str| InputWords {
+        label: label.to_owned(),
+        lead: lead.to_owned(),
+    };
+    match (shape, said.as_str()) {
+        (
+            Shape::Text,
+            "query" | "q" | "search" | "search query" | "search term" | "search text" | "keyword"
+            | "keywords",
+        ) if looks => return words("What to look for", ", looking for"),
+        (
+            Shape::Number,
+            "limit" | "page size" | "per page" | "max results" | "maximum results" | "result limit"
+            | "num results",
+        ) => return words("How many at most", ", at most"),
+        _ => {}
+    }
+    let said = shortened(&said, MAX_TITLE_CHARS);
+    let last_word = said.rsplit(' ').next().unwrap_or_default();
+    let lead = match shape {
+        Shape::YesNo => format!(", {said}:"),
+        // "sort by" and "created after" lead to their value by themselves.
+        _ if matches!(
+            last_word,
+            "by" | "at" | "before" | "after" | "from" | "to" | "in" | "on" | "since" | "until"
+        ) =>
+        {
+            format!(", {said}")
+        }
+        _ => format!(", with the {said}"),
+    };
+    InputWords {
+        label: capitalised(&said),
+        lead,
     }
 }
 
@@ -567,8 +671,24 @@ fn plain_words(text: &str, most: usize) -> String {
     shortened(&words.join(" "), most)
 }
 
-/// `created_by`, `createdBy` and `created-by` as "created by".
+/// `created_by`, `createdBy` and `created-by` as "created by", and `page_url` as "page
+/// web address".
 fn as_words(name: &str) -> String {
+    let words = in_words(name);
+    let words: Vec<&str> = words
+        .split(' ')
+        .map(|word| match word {
+            "id" => "ID",
+            "ids" => "IDs",
+            "url" | "uri" => "web address",
+            "urls" | "uris" => "web addresses",
+            word => word,
+        })
+        .collect();
+    words.join(" ")
+}
+
+fn in_words(name: &str) -> String {
     let mut words = String::new();
     let mut before = ' ';
     for letter in name.chars() {

@@ -1273,6 +1273,7 @@ fn stands(step: &str, state: StepState) -> StepView {
         ended_at: None,
         would: None,
         why: None,
+        exchange: None,
     }
 }
 

@@ -541,6 +541,7 @@ fn watch(name: &str, status: &str) -> Box<RunWatch> {
             ended_at: None,
             why: None,
             would: None,
+            exchange: None,
         }],
         entries: 2,
         started_by: Some(by_me()),

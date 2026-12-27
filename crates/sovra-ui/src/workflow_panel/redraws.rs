@@ -184,6 +184,7 @@ mod tests {
                     ended_at: (at < done).then_some(Timestamp(START + 1_000)),
                     would: None,
                     why: None,
+                    exchange: None,
                 })
                 .collect(),
             entries: u64::try_from(done).expect("a small number"),

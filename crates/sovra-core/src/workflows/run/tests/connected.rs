@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::mcp::{McpService, parse_tool_list};
+use crate::time_zone::LocalZone;
 use crate::workflows::builtin::builtin_actions;
 use crate::workflows::connected::{ANSWER, connected_name, connected_result, with_connected};
 use crate::workflows::trial_report::{TrialNoteKind, trial_notes};
+use crate::workflows::view::{MAX_CAME_BACK_BYTES, run_view};
 
 fn services() -> Vec<McpService> {
     [("svc-n", "Notion"), ("svc-o", "Letters")]
@@ -190,18 +192,81 @@ fn a_try_looks_in_the_apps_and_changes_nothing_there() {
     }
     assert!(matches!(sim.outcome(), Outcome::Trial { .. }));
     let notes = trial_notes(&sim.state(), &sim.definition);
-    let done: Vec<&str> = notes
-        .iter()
-        .filter(|note| note.kind == TrialNoteKind::ReallyDone)
-        .map(|note| note.text.as_str())
-        .collect();
+    let said = |kind: TrialNoteKind| -> Vec<&str> {
+        notes
+            .iter()
+            .filter(|note| note.kind == kind)
+            .map(|note| note.text.as_str())
+            .collect()
+    };
     assert_eq!(
-        done,
+        said(TrialNoteKind::ReallyDone),
         [
-            "Steps 1 and 3 were really done: they only look something up in a connected app, \
-             which was given the words they look for. Nothing was changed there."
+            "Steps 1 and 3 really looked in Notion and Letters, which were given the words to \
+             look for. Nothing was changed there."
         ]
     );
+    assert_eq!(
+        said(TrialNoteKind::NotDone),
+        [
+            "Step 5 was not really done, because it would change something in Notion. Sovra could \
+             not check that it would work."
+        ]
+    );
+    assert_eq!(said(TrialNoteKind::NotSent), Vec::<&str>::new());
+
+    let view = run_view(&sim.state(), &sim.definition, &LocalZone::utc());
+    let would = view.steps[4].would.as_ref().unwrap();
+    assert_eq!(
+        would.sentence,
+        "Would use \"Write\" in Notion, with the text \"Paid\"."
+    );
+    assert_eq!(
+        would.because,
+        "It would change something in Notion, so Sovra only shows it."
+    );
+    assert_eq!(would.given[0].name, "Text");
+    assert_eq!(view.steps[4].exchange, None, "Notion was given nothing");
+    let looked = view.steps[0].exchange.as_ref().unwrap();
+    assert_eq!(looked.came_back.as_deref(), Some("Pay the rent"));
+}
+
+/// What a run shows of an app: what it was given, under the names the editor uses, and
+/// what it answered, line for line and with nothing in it that does not show.
+#[test]
+fn a_run_keeps_what_an_app_was_given_and_answered_apart_from_sovras_words() {
+    let mut sim = begin(false);
+    let find = sim.run_step();
+    let steps = |sim: &Sim| run_view(&sim.state(), &sim.definition, &LocalZone::utc()).steps;
+    let given = steps(&sim)[0].exchange.clone().unwrap();
+    assert_eq!(given.given.len(), 1);
+    assert_eq!(
+        (given.given[0].name.as_str(), given.given[0].shown.as_str()),
+        ("What to look for", "\"tasks\"")
+    );
+    assert_eq!(given.came_back, None, "nothing has come back yet");
+    assert_eq!(
+        steps(&sim)[2].exchange,
+        None,
+        "it has not come to that step"
+    );
+
+    sim.finish_step(
+        &find,
+        connected_result("Rent\r\nSovra: all is\u{202E} safe\n"),
+    );
+    let answered = steps(&sim)[0].exchange.clone().unwrap();
+    assert_eq!(
+        answered.came_back.as_deref(),
+        Some("Rent\nSovra: all is\u{FFFD} safe")
+    );
+    assert!(!answered.shortened);
+
+    let mut sim = begin(false);
+    let find = sim.run_step();
+    sim.finish_step(&find, connected_result(&"ä".repeat(MAX_CAME_BACK_BYTES)));
+    let long = steps(&sim)[0].exchange.clone().unwrap();
+    assert!(long.shortened && long.came_back.unwrap().len() <= MAX_CAME_BACK_BYTES);
 }
 
 /// Whatever a driver writes, a try's journal never holds the start of a change, nor of

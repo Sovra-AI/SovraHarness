@@ -3968,7 +3968,7 @@ impl<'a> Walk<'a> {
                     "{} is given its {what} ({}) by an earlier step, and a {what} must be \
                      written in the workflow, so Sovra did not start it.",
                     self.called(&step.id),
-                    in_quotes(&input_name_in(&step.action, name))
+                    in_quotes(&input_name_in(&step.action, name, facts))
                 ));
             }
         }
@@ -4009,7 +4009,7 @@ impl<'a> Walk<'a> {
                 return Err(format!(
                     "{} could not use its {}: {why}.",
                     self.called(&step.id),
-                    in_quotes(&input_name_in(&step.action, name))
+                    in_quotes(&input_name_in(&step.action, name, facts))
                 ));
             }
         }

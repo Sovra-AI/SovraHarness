@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::acted_from::ActedFrom;
-use super::connected::only_looks;
+use super::connected::{connected_app, connected_tool, only_looks};
 use super::definition::{Definition, DefinitionHash, Step, StepId, When};
+use super::effects::ActionName;
 use super::run::{
     Asked, Assumption, AttemptOutcome, NotDone, Outcome, RunState, StopReason, WaitEnd, WaitId,
     Would, WouldDo, WouldEnd, WouldStep, cut_to,
@@ -335,7 +336,8 @@ pub struct TrialNote {
 }
 
 /// What the trial run in `state` did and did not check, in plain words: at
-/// most one note of each [`TrialNoteKind`], in a fixed order. Empty for a run
+/// most one note of each [`TrialNoteKind`], in a fixed order. What was done or not done in
+/// a connected app is a note of its own beside what was on this computer. Empty for a run
 /// that is not a trial and for a `definition` that is not the version the
 /// trial ran.
 ///
@@ -363,6 +365,7 @@ pub fn trial_notes(state: &RunState, definition: &Definition) -> Vec<TrialNote> 
                 match done {
                     Some(done) if done.planned.leaves_computer => {
                         found.looked_up.add(id, number);
+                        name_app(&mut found.looked_in, state, &done.planned.action);
                     }
                     Some(_) => found.really_done.add(id, number),
                     None => {}
@@ -426,12 +429,43 @@ impl Steps {
     }
 }
 
+/// Adds the app `action` is in to `apps`, once, as the trial wrote it down.
+fn name_app(apps: &mut Vec<String>, state: &RunState, action: &ActionName) {
+    let app = state
+        .trial_facts()
+        .and_then(|trial| trial.actions.get(action))
+        .and_then(|written| connected_app(action, &written.sentence));
+    if let Some(app) = app
+        && !apps.iter().any(|named| named == app)
+    {
+        apps.push(app.to_owned());
+    }
+}
+
+/// "Notion", "Notion and Letters", "Notion, Letters and 3 more".
+fn apps_named(apps: &[String]) -> String {
+    if apps.is_empty() {
+        return "a connected app".to_owned();
+    }
+    let mut named: Vec<String> = apps.iter().take(MAX_PLACES_NAMED).cloned().collect();
+    if apps.len() > MAX_PLACES_NAMED {
+        named.push(format!("{} more", apps.len() - MAX_PLACES_NAMED));
+    }
+    all_of_words(&named)
+}
+
 /// What a trial left behind, sorted by what there is to say about it.
 #[derive(Debug, Default)]
 struct Found {
     really_done: Steps,
-    /// Really done too, in an app on another computer.
+    /// Really done too, in a connected app.
     looked_up: Steps,
+    /// The connected apps the steps in `looked_up` really looked in.
+    looked_in: Vec<String>,
+    /// Steps that would change something in a connected app.
+    not_changed: Steps,
+    /// The connected apps the steps in `not_changed` would change something in.
+    would_change: Vec<String>,
     not_done: Steps,
     /// The places the steps in `not_done` and `not_sent` would have reached,
     /// in full.
@@ -455,7 +489,10 @@ impl Found {
                 // One reason is given for each step: the one that would
                 // hold even if every other were gone.
                 let looks = only_looks(&call.action, call.class, call.leaves_computer);
-                if call.leaves_computer && !looks {
+                if !looks && connected_tool(&call.action).is_some() {
+                    self.not_changed.add(id, number);
+                    name_app(&mut self.would_change, state, &call.action);
+                } else if call.leaves_computer && !looks {
                     self.not_sent.add(id, number);
                 } else {
                     match call.why {
@@ -532,7 +569,8 @@ impl Found {
 
     fn notes(self, definition: &Definition) -> Vec<TrialNote> {
         let mut notes = Vec::new();
-        let changed_or_sent = !self.not_done.is_empty() || !self.not_sent.is_empty();
+        let changed_or_sent =
+            !self.not_done.is_empty() || !self.not_sent.is_empty() || !self.not_changed.is_empty();
         if !self.really_done.is_empty() {
             let text = if self.really_done.one() {
                 format!(
@@ -548,20 +586,35 @@ impl Found {
             notes.push(self.really_done.note(TrialNoteKind::ReallyDone, text));
         }
         if !self.looked_up.is_empty() {
-            let text = if self.looked_up.one() {
+            let text = format!(
+                "{} really looked in {}, which {} given the words to look for. Nothing was \
+                 changed there.",
+                self.looked_up.words(),
+                apps_named(&self.looked_in),
+                if self.looked_in.len() > 1 {
+                    "were"
+                } else {
+                    "was"
+                },
+            );
+            notes.push(self.looked_up.note(TrialNoteKind::ReallyDone, text));
+        }
+        if !self.not_changed.is_empty() {
+            let apps = apps_named(&self.would_change);
+            let text = if self.not_changed.one() {
                 format!(
-                    "{} was really done: it only looks something up in a connected app, which \
-                     was given the words it looks for. Nothing was changed there.",
-                    self.looked_up.words()
+                    "{} was not really done, because it would change something in {apps}. Sovra \
+                     could not check that it would work.",
+                    self.not_changed.words()
                 )
             } else {
                 format!(
-                    "{} were really done: they only look something up in a connected app, which \
-                     was given the words they look for. Nothing was changed there.",
-                    self.looked_up.words()
+                    "{} were not really done, because they would change something in {apps}. \
+                     Sovra could not check that they would work.",
+                    self.not_changed.words()
                 )
             };
-            notes.push(self.looked_up.note(TrialNoteKind::ReallyDone, text));
+            notes.push(self.not_changed.note(TrialNoteKind::NotDone, text));
         }
         if !self.not_done.is_empty() {
             let text = if self.not_done.one() {

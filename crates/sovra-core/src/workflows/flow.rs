@@ -53,6 +53,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use super::address::{SequenceRef, Slot};
+use super::connected::{connected_app, connected_tool};
 use super::definition::{AskKind, Branch, Definition, IfStep, OnExpiry, OutlineRow, Step, StepId};
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration};
 use super::summary::{Writer, when_without_kind};
@@ -198,6 +199,38 @@ impl Mark {
     }
 }
 
+/// The connected app a **Do** step uses. A screen says it in words beside the step, so
+/// that a step that leaves for another app is told from one of Sovra's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepApp {
+    /// By the name the person knows it by: "Notion".
+    Named(String),
+    /// It is not connected here, or does not offer this any more.
+    NotHere,
+}
+
+impl StepApp {
+    fn of(step: &Step, catalogue: &ActionCatalogue) -> Option<Self> {
+        let Step::Do(step) = step else {
+            return None;
+        };
+        connected_tool(&step.action)?;
+        let app = catalogue
+            .get(&step.action)
+            .and_then(|spec| connected_app(&spec.name, &spec.sentence));
+        Some(app.map_or(Self::NotHere, |app| Self::Named(app.to_owned())))
+    }
+
+    /// For a label beside the step.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Named(app) => format!("In {app}"),
+            Self::NotHere => "App not connected here".to_owned(),
+        }
+    }
+}
+
 /// Where the arrow keys go from a box. Each is a position in
 /// [`FlowScene::boxes`].
 ///
@@ -229,6 +262,9 @@ pub struct FlowBox {
     /// "Paid".` for the step the list reads as `Do: move the file …`. It
     /// starts with a capital when it starts with a letter.
     pub sentence: String,
+    /// The connected app the step uses, when it uses one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<StepApp>,
     pub marks: Vec<Mark>,
     /// Where the box is drawn: where a person put it, or its tidy place.
     pub rect: FlowRect,
@@ -938,6 +974,8 @@ struct Words {
     /// One sentence per step, in the order of the step list, each without its
     /// leading kind word.
     steps: Vec<String>,
+    /// The connected app each step uses.
+    apps: Vec<Option<StepApp>>,
     /// What putting each step back would do, for the steps that have a way back.
     undos: Vec<Option<String>>,
 }
@@ -956,6 +994,11 @@ impl Words {
             .iter()
             .map(|node| writer.step_without_kind(node.step))
             .collect();
+        let apps = tree
+            .nodes
+            .iter()
+            .map(|node| StepApp::of(node.step, catalogue))
+            .collect();
         // An undo is an action with inputs, so it is read out as one.
         let undos = tree
             .nodes
@@ -972,6 +1015,7 @@ impl Words {
         Self {
             when: when_without_kind(definition.when),
             steps,
+            apps,
             undos,
         }
     }
@@ -1113,6 +1157,7 @@ impl<'a> Picture<'a> {
             number: None,
             slot: None,
             sentence: std::mem::take(&mut self.words.when),
+            app: None,
             marks: Vec::new(),
             rect: when,
             tidy: FlowPoint { x: when.x, y: 0 },
@@ -1144,6 +1189,7 @@ impl<'a> Picture<'a> {
                 number: Some(node.number.to_owned()),
                 slot: Some(node.slot(tree)),
                 sentence: std::mem::take(&mut self.words.steps[index]),
+                app: self.words.apps[index].take(),
                 marks: self.cares[index].marks.clone(),
                 rect,
                 tidy: FlowPoint {
