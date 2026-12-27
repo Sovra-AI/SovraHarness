@@ -52,6 +52,129 @@ pub struct ViewportTile {
     pub dy: i32,
 }
 
+impl ViewportTile {
+    /// Left edge as a fraction of the viewport width (may be outside `0..=1`).
+    #[must_use]
+    pub fn left_ratio(self, width_px: u32) -> f32 {
+        let w = f64::from(width_px.max(1));
+        #[expect(clippy::cast_possible_truncation, reason = "UI layout ratio")]
+        {
+            (f64::from(self.dx) / w) as f32
+        }
+    }
+
+    /// Top edge as a fraction of the viewport height (may be outside `0..=1`).
+    #[must_use]
+    pub fn top_ratio(self, height_px: u32) -> f32 {
+        let h = f64::from(height_px.max(1));
+        #[expect(clippy::cast_possible_truncation, reason = "UI layout ratio")]
+        {
+            (f64::from(self.dy) / h) as f32
+        }
+    }
+
+    /// Tile width as a fraction of the viewport width, including a 1 px overlap
+    /// to avoid hairline seams when scaled.
+    #[must_use]
+    pub fn width_ratio(width_px: u32) -> f32 {
+        let w = f64::from(width_px.max(1));
+        #[expect(clippy::cast_possible_truncation, reason = "UI layout ratio")]
+        {
+            ((f64::from(TILE_SIZE) + 1.0) / w) as f32
+        }
+    }
+
+    /// Tile height as a fraction of the viewport height, including a 1 px overlap
+    /// to avoid hairline seams when scaled.
+    #[must_use]
+    pub fn height_ratio(height_px: u32) -> f32 {
+        let h = f64::from(height_px.max(1));
+        #[expect(clippy::cast_possible_truncation, reason = "UI layout ratio")]
+        {
+            ((f64::from(TILE_SIZE) + 1.0) / h) as f32
+        }
+    }
+}
+
+/// Interactive camera offset relative to the auto-fitted framing of a map's places.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MapCamera {
+    /// Integer zoom steps relative to the computed auto-fit `base_zoom`.
+    pub zoom_delta: i8,
+    /// Normalized Web Mercator horizontal offset from the fitted centre (`1.0` = full world).
+    pub pan_x: f64,
+    /// Normalized Web Mercator vertical offset from the fitted centre (`1.0` = full world).
+    pub pan_y: f64,
+}
+
+impl MapCamera {
+    /// Returns `true` when the camera is at its auto-fitted zoom and centre.
+    #[must_use]
+    pub fn is_default(self) -> bool {
+        self.zoom_delta == 0 && self.pan_x.abs() <= 1e-12 && self.pan_y.abs() <= 1e-12
+    }
+
+    /// Shift the camera by a pointer drag delta in viewport pixels at `zoom`.
+    pub fn pan_by_pixels(&mut self, dx_px: f64, dy_px: f64, zoom: u8) {
+        let world_px = world_size_px(zoom);
+        self.pan_x = wrap_pan_x(self.pan_x - dx_px / world_px);
+        self.pan_y = (self.pan_y - dy_px / world_px).clamp(-1.0, 1.0);
+    }
+
+    /// Adjust zoom by `delta` steps while keeping the geographic point beneath
+    /// `(cursor_x_ratio, cursor_y_ratio)` stationary. Returns `false` when the
+    /// zoom level is already clamped at [`MIN_ZOOM`] or [`MAX_ZOOM`].
+    pub fn zoom_around(
+        &mut self,
+        delta: i8,
+        base_zoom: u8,
+        cursor_x_ratio: f64,
+        cursor_y_ratio: f64,
+        width_px: u32,
+        height_px: u32,
+    ) -> bool {
+        let old_zoom = clamp_zoom(i16::from(base_zoom) + i16::from(self.zoom_delta));
+        let new_zoom = clamp_zoom(i16::from(old_zoom) + i16::from(delta));
+        if new_zoom == old_zoom {
+            return false;
+        }
+        let next_delta = i16::from(new_zoom) - i16::from(base_zoom);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "difference between two clamped zoom levels fits in i8 (-17..=17)"
+        )]
+        {
+            self.zoom_delta = next_delta as i8;
+        }
+        let offset_x = (cursor_x_ratio.clamp(0.0, 1.0) - 0.5) * f64::from(width_px);
+        let offset_y = (cursor_y_ratio.clamp(0.0, 1.0) - 0.5) * f64::from(height_px);
+        let scale_diff = 1.0 / world_size_px(old_zoom) - 1.0 / world_size_px(new_zoom);
+        self.pan_x = wrap_pan_x(self.pan_x + offset_x * scale_diff);
+        self.pan_y = (self.pan_y + offset_y * scale_diff).clamp(-1.0, 1.0);
+        true
+    }
+}
+
+fn clamp_zoom(zoom: i16) -> u8 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "zoom is clamped into MIN_ZOOM..=MAX_ZOOM"
+    )]
+    {
+        zoom.clamp(i16::from(MIN_ZOOM), i16::from(MAX_ZOOM)) as u8
+    }
+}
+
+fn world_size_px(zoom: u8) -> f64 {
+    let side_tiles = 1_u32 << u32::from(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
+    f64::from(side_tiles) * f64::from(TILE_SIZE)
+}
+
+fn wrap_pan_x(pan_x: f64) -> f64 {
+    (pan_x + 0.5).rem_euclid(1.0) - 0.5
+}
+
 /// One place pin projected onto `[0, 1] × [0, 1]` viewport ratios.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectedPin {
@@ -67,6 +190,7 @@ pub struct ProjectedPin {
 pub struct MapViewport {
     pub center_lat: f64,
     pub center_lon: f64,
+    pub base_zoom: u8,
     pub zoom: u8,
     pub width_px: u32,
     pub height_px: u32,
@@ -145,14 +269,35 @@ fn shortest_lon_arc(xs: &[f64]) -> (f64, f64) {
 }
 
 /// Compute the Web Mercator viewport, covering tiles, and projected pin ratios
-/// for `places`. Returns `None` if no place has valid coordinates or dimensions
-/// are zero.
+/// for `places` with only a zoom delta relative to auto-fit.
 #[must_use]
 pub fn compute_viewport(
     places: &[MapPlace],
     width_px: u32,
     height_px: u32,
     zoom_delta: i8,
+) -> Option<MapViewport> {
+    compute_viewport_with_camera(
+        places,
+        width_px,
+        height_px,
+        MapCamera {
+            zoom_delta,
+            pan_x: 0.0,
+            pan_y: 0.0,
+        },
+    )
+}
+
+/// Compute the Web Mercator viewport, covering tiles, and projected pin ratios
+/// for `places` using an interactive [`MapCamera`]. Returns `None` if no place
+/// has valid coordinates or dimensions are zero.
+#[must_use]
+pub fn compute_viewport_with_camera(
+    places: &[MapPlace],
+    width_px: u32,
+    height_px: u32,
+    camera: MapCamera,
 ) -> Option<MapViewport> {
     if width_px == 0 || height_px == 0 {
         return None;
@@ -182,10 +327,8 @@ pub fn compute_viewport(
         .fold(f64::NEG_INFINITY, f64::max);
     let span_y = (max_y - min_y).max(0.0);
 
-    let center_x = (west_x + span_x / 2.0).rem_euclid(1.0);
-    let center_y = f64::midpoint(min_y, max_y).clamp(0.0, 1.0);
-    let center_lon = wrap_lon(center_x * 360.0 - 180.0);
-    let center_lat = unproject_mercator_lat(center_y);
+    let base_center_x = (west_x + span_x / 2.0).rem_euclid(1.0);
+    let base_center_y = f64::midpoint(min_y, max_y).clamp(0.0, 1.0);
 
     let width_f = f64::from(width_px);
     let height_f = f64::from(height_px);
@@ -222,18 +365,16 @@ pub fn compute_viewport(
         }
     };
 
-    let zoom_i = (i16::from(base_zoom) + i16::from(zoom_delta))
-        .clamp(i16::from(MIN_ZOOM), i16::from(MAX_ZOOM));
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "zoom_i is clamped into MIN_ZOOM..=MAX_ZOOM"
-    )]
-    let zoom = zoom_i as u8;
-
+    let zoom = clamp_zoom(i16::from(base_zoom) + i16::from(camera.zoom_delta));
     let side_tiles = 1_u32 << u32::from(zoom);
     let side_i64 = i64::from(side_tiles);
     let world_px = f64::from(side_tiles) * tile_f;
+    let half_h_norm = (height_f / (2.0 * world_px)).min(0.5);
+    let center_x = (base_center_x + camera.pan_x).rem_euclid(1.0);
+    let center_y = (base_center_y + camera.pan_y).clamp(half_h_norm, 1.0 - half_h_norm);
+    let center_lon = wrap_lon(center_x * 360.0 - 180.0);
+    let center_lat = unproject_mercator_lat(center_y);
+
     let center_px_x = center_x * world_px;
     let center_px_y = center_y * world_px;
     let origin_px_x = center_px_x - width_f / 2.0;
@@ -321,6 +462,7 @@ pub fn compute_viewport(
     Some(MapViewport {
         center_lat,
         center_lon,
+        base_zoom,
         zoom,
         width_px,
         height_px,
@@ -531,5 +673,83 @@ mod tests {
             b >= r && b >= g,
             "water should stay cool/blue: ({r}, {g}, {b})"
         );
+    }
+
+    #[test]
+    fn panning_shifts_center_and_pins_in_expected_directions() {
+        let places = vec![place("Dubai", Some(25.0422), Some(55.1494))];
+        let initial = compute_viewport(&places, 640, 360, 0).expect("initial");
+        let mut camera = MapCamera::default();
+        assert!(camera.is_default());
+
+        // Dragging right (+120 px) moves the map east-under-finger, so centre shifts west
+        // and the pin moves right on screen. Dragging down (+80 px) shifts centre north
+        // and moves the pin down on screen.
+        camera.pan_by_pixels(120.0, 80.0, initial.zoom);
+        assert!(!camera.is_default());
+        let panned = compute_viewport_with_camera(&places, 640, 360, camera).expect("panned");
+        assert!(panned.center_lon < initial.center_lon);
+        assert!(panned.center_lat > initial.center_lat);
+        assert!(panned.pins[0].x_ratio > initial.pins[0].x_ratio);
+        assert!(panned.pins[0].y_ratio > initial.pins[0].y_ratio);
+    }
+
+    #[test]
+    fn pan_wraps_horizontally_and_clamps_vertically_with_valid_tiles() {
+        let places = vec![place("Dateline", Some(80.0), Some(179.0))];
+        let mut camera = MapCamera::default();
+        // Huge drag west across antimeridian and north beyond the pole.
+        camera.pan_by_pixels(1000.0, 100_000.0, 2);
+        let vp = compute_viewport_with_camera(&places, 640, 360, camera).expect("viewport");
+        assert!(vp.center_lon.is_finite() && (-180.0..180.0).contains(&vp.center_lon));
+        assert!(vp.center_lat.is_finite() && vp.center_lat <= MAX_MERCATOR_LAT);
+        assert!(vp.tiles.iter().all(|tile| tile.coord.is_valid()));
+
+        // Wrap pan_x stays bounded in [-0.5, 0.5).
+        let mut wrap = MapCamera::default();
+        wrap.pan_by_pixels(-2000.0, 0.0, 1);
+        assert!((-0.5..0.5).contains(&wrap.pan_x));
+    }
+
+    #[test]
+    fn zoom_around_keeps_point_under_cursor_stationary() {
+        let places = vec![place("Dubai", Some(25.0422), Some(55.1494))];
+        let width = 640;
+        let height = 360;
+        let cursor_x = 0.75;
+        let cursor_y = 0.25;
+        let before = compute_viewport(&places, width, height, 0).expect("before");
+        let (before_cx, before_cy) = project_mercator(before.center_lat, before.center_lon);
+        let world_before = world_size_px(before.zoom);
+        let target_mx = before_cx + (cursor_x - 0.5) * f64::from(width) / world_before;
+        let target_my = before_cy + (cursor_y - 0.5) * f64::from(height) / world_before;
+
+        let mut camera = MapCamera::default();
+        assert!(camera.zoom_around(1, before.base_zoom, cursor_x, cursor_y, width, height));
+        let zoomed_in = compute_viewport_with_camera(&places, width, height, camera).expect("in");
+        assert_eq!(zoomed_in.zoom, before.zoom + 1);
+        let (in_cx, in_cy) = project_mercator(zoomed_in.center_lat, zoomed_in.center_lon);
+        let world_in = world_size_px(zoomed_in.zoom);
+        let under_in_x = in_cx + (cursor_x - 0.5) * f64::from(width) / world_in;
+        let under_in_y = in_cy + (cursor_y - 0.5) * f64::from(height) / world_in;
+        assert!((under_in_x - target_mx).abs() < 1e-9);
+        assert!((under_in_y - target_my).abs() < 1e-9);
+
+        assert!(camera.zoom_around(-1, before.base_zoom, cursor_x, cursor_y, width, height));
+        assert!(camera.is_default());
+    }
+
+    #[test]
+    fn zoom_around_clamps_without_accumulating_delta() {
+        let mut camera = MapCamera::default();
+        assert!(camera.zoom_around(100, 15, 0.5, 0.5, 640, 360));
+        assert_eq!(camera.zoom_delta, i8::try_from(MAX_ZOOM - 15).unwrap());
+        assert!(!camera.zoom_around(1, 15, 0.5, 0.5, 640, 360));
+        assert_eq!(camera.zoom_delta, i8::try_from(MAX_ZOOM - 15).unwrap());
+
+        assert!(camera.zoom_around(-100, 15, 0.5, 0.5, 640, 360));
+        assert_eq!(camera.zoom_delta, -i8::try_from(15 - MIN_ZOOM).unwrap());
+        assert!(!camera.zoom_around(-1, 15, 0.5, 0.5, 640, 360));
+        assert_eq!(camera.zoom_delta, -i8::try_from(15 - MIN_ZOOM).unwrap());
     }
 }

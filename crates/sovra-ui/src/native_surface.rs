@@ -9,9 +9,9 @@ use gpui_kit::component::{
     progress::Progress, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, TestSupportExt as _, div, img, relative,
+    AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    ObjectFit, ParentElement as _, ScrollDelta, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, TestSupportExt as _, canvas, div, img, relative,
 };
 use sovra_core::{ChartKind, ChartValue, MapPlace, PictureKind, UiComponent};
 use std::cell::RefCell;
@@ -244,10 +244,21 @@ fn render_places(
 ) -> AnyElement {
     let t = design::tokens(cx);
     let dark = cx.theme().is_dark();
-    let zoom_delta = maps.borrow().zoom_delta(path);
-    let selected_pin = maps.borrow().selected_pin(path);
-    let viewport =
-        sovra_core::map::compute_viewport(places, MAP_BITMAP_WIDTH, MAP_BITMAP_HEIGHT, zoom_delta);
+    let (camera, is_default_view, is_dragging, selected_pin) = {
+        let state = maps.borrow();
+        (
+            state.camera(path),
+            state.is_default_view(path),
+            state.is_dragging(path),
+            state.selected_pin(path),
+        )
+    };
+    let viewport = sovra_core::map::compute_viewport_with_camera(
+        places,
+        MAP_BITMAP_WIDTH,
+        MAP_BITMAP_HEIGHT,
+        camera,
+    );
 
     // Assign sequential pin numbers (1, 2, ...) to located places so map markers
     // and list cards match 1:1.
@@ -263,16 +274,60 @@ fn render_places(
     }
 
     let map_section = viewport.map(|viewport| {
-        let (pending_fetch, composed, tiles_status) = {
+        let (pending_fetch, grid_backdrop, tile_layers, tiles_status) = {
             let mut state = maps.borrow_mut();
+            state.record_viewport(path, &viewport);
             let pending = state.request_missing_tiles(&viewport);
-            let image = state.composed_image(&viewport, dark);
+            let grid = state.grid_image(dark);
             let status = state.status(&viewport);
-            (pending, image, status)
+            let tile_w = sovra_core::map::ViewportTile::width_ratio(viewport.width_px);
+            let tile_h = sovra_core::map::ViewportTile::height_ratio(viewport.height_px);
+            let mut layers = Vec::with_capacity(viewport.tiles.len());
+            for placed in &viewport.tiles {
+                if let Some(tile_img) = state.tile_image(placed.coord, dark) {
+                    layers.push((
+                        placed.left_ratio(viewport.width_px),
+                        placed.top_ratio(viewport.height_px),
+                        tile_w,
+                        tile_h,
+                        tile_img,
+                    ));
+                }
+            }
+            (pending, grid, layers, status)
         };
         if let Some(cmd) = pending_fetch {
             let _ = cx.global::<crate::RuntimeClient>().0.send(cmd);
         }
+
+        let tile_elements = tile_layers
+            .into_iter()
+            .map(|(left, top, width, height, tile_img)| {
+                img(tile_img)
+                    .absolute()
+                    .left(relative(left))
+                    .top(relative(top))
+                    .w(relative(width))
+                    .h(relative(height))
+                    .object_fit(ObjectFit::Fill)
+            });
+
+        let bounds_path = path.to_owned();
+        let weak = cx.weak_entity();
+        let bounds_sensor = canvas(
+            move |bounds, _, cx| {
+                let _ = weak.update(cx, |shell, _| {
+                    shell
+                        .chat
+                        .maps
+                        .borrow_mut()
+                        .set_bounds(&bounds_path, bounds);
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
         let mut markers = Vec::new();
         for pin in &viewport.pins {
@@ -327,6 +382,7 @@ fn render_places(
                     .border_color(t.map.pin_ring)
                     .sovra_text(TextRole::Caption, cx)
                     .child(number.to_string())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell
                             .chat
@@ -347,13 +403,20 @@ fn render_places(
             .right(t.space.small)
             .gap(t.space.compact)
             .items_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 design::button(SharedString::from(format!("place-zoom-in-{path}")), "+", cx)
                     .small()
                     .accessibility_label("Zoom in")
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.chat.maps.borrow_mut().adjust_zoom(&zoom_in_path, 1);
-                        cx.notify();
+                        if shell
+                            .chat
+                            .maps
+                            .borrow_mut()
+                            .zoom_at_point(&zoom_in_path, 1, None)
+                        {
+                            cx.notify();
+                        }
                     })),
             )
             .child(
@@ -365,11 +428,17 @@ fn render_places(
                 .small()
                 .accessibility_label("Zoom out")
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.chat.maps.borrow_mut().adjust_zoom(&zoom_out_path, -1);
-                    cx.notify();
+                    if shell
+                        .chat
+                        .maps
+                        .borrow_mut()
+                        .zoom_at_point(&zoom_out_path, -1, None)
+                    {
+                        cx.notify();
+                    }
                 })),
             );
-        if zoom_delta != 0 {
+        if !is_default_view {
             controls = controls.child(
                 design::button(
                     SharedString::from(format!("place-zoom-reset-{path}")),
@@ -379,7 +448,7 @@ fn render_places(
                 .small()
                 .accessibility_label("Reset map view")
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.chat.maps.borrow_mut().reset_zoom(&zoom_reset_path);
+                    shell.chat.maps.borrow_mut().reset_camera(&zoom_reset_path);
                     cx.notify();
                 })),
             );
@@ -391,10 +460,17 @@ fn render_places(
             TilesStatus::Unavailable => Some("Map tiles unavailable offline"),
         };
 
+        let drag_start_path = path.to_owned();
+        let drag_move_path = path.to_owned();
+        let drag_up_path = path.to_owned();
+        let drag_out_path = path.to_owned();
+        let scroll_path = path.to_owned();
+        let pinch_path = path.to_owned();
+
         let mut map_box = div()
             .id(SharedString::from(format!("place-map-{path}")))
             .test_support()
-            .aria_label("Map of places")
+            .aria_label("Map of places. Drag to pan and scroll to zoom.")
             .relative()
             .overflow_hidden()
             .w(t.map.width)
@@ -403,8 +479,21 @@ fn render_places(
             .rounded(t.radius.card)
             .border_1()
             .border_color(cx.theme().border)
-            .bg(t.graph.backdrop)
-            .child(img(composed).w_full().h_full().object_fit(ObjectFit::Fill))
+            .bg(t.graph.backdrop);
+        map_box = if is_dragging {
+            map_box.cursor_grabbing()
+        } else {
+            map_box.cursor_grab()
+        };
+        let mut map_box = map_box
+            .child(
+                img(grid_backdrop)
+                    .w_full()
+                    .h_full()
+                    .object_fit(ObjectFit::Fill),
+            )
+            .children(tile_elements)
+            .child(bounds_sensor)
             .children(markers)
             .child(controls)
             .child(
@@ -423,7 +512,79 @@ fn render_places(
                     .text_color(t.map.overlay_fg)
                     .sovra_text(TextRole::Caption, cx)
                     .child("© OpenStreetMap contributors")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.open_url(sovra_core::map::OSM_COPYRIGHT_URL)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    let mut state = shell.chat.maps.borrow_mut();
+                    if event.click_count >= 2 {
+                        if state.zoom_at_point(&drag_start_path, 1, Some(event.position)) {
+                            cx.notify();
+                        }
+                    } else {
+                        state.start_drag(&drag_start_path, event.position);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |shell, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                    let mut state = shell.chat.maps.borrow_mut();
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        if state.update_drag(&drag_move_path, event.position) {
+                            cx.notify();
+                        }
+                    } else if state.end_drag(&drag_move_path) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |shell, _, _, cx| {
+                    if shell.chat.maps.borrow_mut().end_drag(&drag_up_path) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |shell, _, _, cx| {
+                    if shell.chat.maps.borrow_mut().end_drag(&drag_out_path) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_scroll(
+                cx.listener(move |shell, event: &gpui_kit::ScrollEvent, window, cx| {
+                    let (lines, discrete) = match event.delta {
+                        ScrollDelta::Pixels(delta) => (delta.y / window.line_height(), false),
+                        ScrollDelta::Lines(delta) => (delta.y, true),
+                    };
+                    if shell.chat.maps.borrow_mut().apply_scroll_lines(
+                        &scroll_path,
+                        lines,
+                        discrete,
+                        event.position,
+                    ) {
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .on_pinch(
+                cx.listener(move |shell, event: &gpui_kit::PinchEvent, _, cx| {
+                    if shell.chat.maps.borrow_mut().apply_pinch(
+                        &pinch_path,
+                        event.delta,
+                        event.position,
+                    ) {
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
             );
 
         if let Some(message) = status_note {

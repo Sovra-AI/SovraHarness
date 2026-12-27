@@ -1,36 +1,41 @@
-//! Tile cache, Web Mercator compositor, and per-card zoom/selection state for
+//! Tile cache, per-tile GPU image handles, and interactive camera state for
 //! place maps shown inside chat replies.
 
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use gpui_kit::{Image, ImageFormat};
-use image::{ImageEncoder as _, Rgba, RgbaImage, codecs::png::PngEncoder};
+use gpui_kit::{Bounds, Image, ImageFormat, Pixels, Point};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ImageEncoder as _, Rgba, RgbaImage};
 use sovra_core::Command;
-use sovra_core::map::{MapViewport, TILE_SIZE, TileCoord, dark_mode_tile_pixel};
+use sovra_core::map::{MapCamera, MapViewport, TileCoord, dark_mode_tile_pixel};
 
-/// Internal composited bitmap size (exact 16:9 ratio matching `MapTokens`).
+/// Internal logical map frame size (exact 16:9 ratio matching `MapTokens`).
 pub(crate) const MAP_BITMAP_WIDTH: u32 = 640;
 pub(crate) const MAP_BITMAP_HEIGHT: u32 = 360;
 
-const MAX_COMPOSED_CACHE: usize = 32;
 const MAX_STORED_TILES: usize = 256;
+/// Accumulated smooth scroll-wheel lines per integer OSM zoom step.
+const SCROLL_LINES_PER_ZOOM: f32 = 2.0;
+/// Accumulated trackpad pinch delta per integer OSM zoom step.
+const PINCH_DELTA_PER_ZOOM: f32 = 0.25;
 
 #[derive(Debug, Clone)]
 enum TileEntry {
     Loading,
-    Ready(Arc<RgbaImage>),
+    Ready {
+        light: Arc<Image>,
+        dark: Option<Arc<Image>>,
+        raw_rgba: Arc<RgbaImage>,
+    },
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct ComposeKey {
-    zoom: u8,
-    width_px: u32,
-    height_px: u32,
-    dark: bool,
-    tiles: Vec<(TileCoord, i32, i32, bool)>,
+#[derive(Debug, Clone)]
+struct ActiveMapDrag {
+    path: String,
+    last: Point<Pixels>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,27 +49,208 @@ pub(crate) enum TilesStatus {
 pub(crate) struct MapState {
     tiles: HashMap<TileCoord, TileEntry>,
     tile_order: Vec<TileCoord>,
-    composed_cache: HashMap<ComposeKey, Arc<Image>>,
-    zoom_deltas: HashMap<String, i8>,
+    grid_light: Option<Arc<Image>>,
+    grid_dark: Option<Arc<Image>>,
+    cameras: HashMap<String, MapCamera>,
+    bounds: HashMap<String, Bounds<Pixels>>,
+    last_viewports: HashMap<String, (u8, u8)>,
+    drag: Option<ActiveMapDrag>,
+    scroll_accum: HashMap<String, f32>,
+    pinch_accum: HashMap<String, f32>,
     selected_pins: HashMap<String, usize>,
 }
 
 impl MapState {
-    pub(crate) fn zoom_delta(&self, path: &str) -> i8 {
-        self.zoom_deltas.get(path).copied().unwrap_or(0)
+    pub(crate) fn camera(&self, path: &str) -> MapCamera {
+        self.cameras.get(path).copied().unwrap_or_default()
     }
 
-    pub(crate) fn adjust_zoom(&mut self, path: &str, delta: i8) {
-        let next = self.zoom_delta(path).saturating_add(delta).clamp(-12, 12);
-        if next == 0 {
-            self.zoom_deltas.remove(path);
+    pub(crate) fn is_default_view(&self, path: &str) -> bool {
+        self.camera(path).is_default()
+    }
+
+    pub(crate) fn reset_camera(&mut self, path: &str) {
+        self.cameras.remove(path);
+        self.scroll_accum.remove(path);
+        self.pinch_accum.remove(path);
+    }
+
+    pub(crate) fn set_bounds(&mut self, path: &str, bounds: Bounds<Pixels>) {
+        if let Some(existing) = self.bounds.get_mut(path) {
+            *existing = bounds;
         } else {
-            self.zoom_deltas.insert(path.to_owned(), next);
+            self.bounds.insert(path.to_owned(), bounds);
         }
     }
 
-    pub(crate) fn reset_zoom(&mut self, path: &str) {
-        self.zoom_deltas.remove(path);
+    pub(crate) fn record_viewport(&mut self, path: &str, viewport: &MapViewport) {
+        let zooms = (viewport.base_zoom, viewport.zoom);
+        if let Some(existing) = self.last_viewports.get_mut(path) {
+            *existing = zooms;
+        } else {
+            self.last_viewports.insert(path.to_owned(), zooms);
+        }
+    }
+
+    pub(crate) fn is_dragging(&self, path: &str) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.path == path)
+    }
+
+    pub(crate) fn start_drag(&mut self, path: &str, pos: Point<Pixels>) {
+        self.drag = Some(ActiveMapDrag {
+            path: path.to_owned(),
+            last: pos,
+        });
+    }
+
+    pub(crate) fn update_drag(&mut self, path: &str, pos: Point<Pixels>) -> bool {
+        let Some(active) = self.drag.as_mut() else {
+            return false;
+        };
+        if active.path != path {
+            return false;
+        }
+        let delta = pos - active.last;
+        let dx_screen = f64::from(f32::from(delta.x));
+        let dy_screen = f64::from(f32::from(delta.y));
+        if dx_screen.abs() <= f64::EPSILON && dy_screen.abs() <= f64::EPSILON {
+            return false;
+        }
+        active.last = pos;
+
+        let (_, current_zoom) = self.last_viewports.get(path).copied().unwrap_or((
+            sovra_core::map::DEFAULT_SINGLE_ZOOM,
+            sovra_core::map::DEFAULT_SINGLE_ZOOM,
+        ));
+        let (scale_x, scale_y) = self.bounds_to_bitmap_scale(path);
+        let camera = self.cameras.entry(path.to_owned()).or_default();
+        camera.pan_by_pixels(dx_screen * scale_x, dy_screen * scale_y, current_zoom);
+        if camera.is_default() {
+            self.cameras.remove(path);
+        }
+        true
+    }
+
+    pub(crate) fn end_drag(&mut self, path: &str) -> bool {
+        if self.drag.as_ref().is_some_and(|drag| drag.path == path) {
+            self.drag = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn zoom_at_point(
+        &mut self,
+        path: &str,
+        delta: i8,
+        pos: Option<Point<Pixels>>,
+    ) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let Some(&(base_zoom, _)) = self.last_viewports.get(path) else {
+            return false;
+        };
+        let (cursor_x, cursor_y) = pos.map_or((0.5, 0.5), |point| self.cursor_ratio(path, point));
+        let camera = self.cameras.entry(path.to_owned()).or_default();
+        let changed = camera.zoom_around(
+            delta,
+            base_zoom,
+            cursor_x,
+            cursor_y,
+            MAP_BITMAP_WIDTH,
+            MAP_BITMAP_HEIGHT,
+        );
+        if camera.is_default() {
+            self.cameras.remove(path);
+        }
+        changed
+    }
+
+    pub(crate) fn apply_scroll_lines(
+        &mut self,
+        path: &str,
+        lines: f32,
+        discrete: bool,
+        pos: Point<Pixels>,
+    ) -> bool {
+        if !lines.is_finite() || lines == 0.0 {
+            return false;
+        }
+        if discrete {
+            self.scroll_accum.remove(path);
+            let step: i8 = if lines > 0.0 { 1 } else { -1 };
+            return self.zoom_at_point(path, step, Some(pos));
+        }
+        let total = {
+            let entry = self.scroll_accum.entry(path.to_owned()).or_default();
+            *entry += lines;
+            *entry
+        };
+        let mut changed = false;
+        let mut remaining = total;
+        while remaining >= SCROLL_LINES_PER_ZOOM {
+            remaining -= SCROLL_LINES_PER_ZOOM;
+            if self.zoom_at_point(path, 1, Some(pos)) {
+                changed = true;
+            } else {
+                remaining = 0.0;
+                break;
+            }
+        }
+        while remaining <= -SCROLL_LINES_PER_ZOOM {
+            remaining += SCROLL_LINES_PER_ZOOM;
+            if self.zoom_at_point(path, -1, Some(pos)) {
+                changed = true;
+            } else {
+                remaining = 0.0;
+                break;
+            }
+        }
+        if remaining.abs() <= f32::EPSILON {
+            self.scroll_accum.remove(path);
+        } else {
+            self.scroll_accum.insert(path.to_owned(), remaining);
+        }
+        changed
+    }
+
+    pub(crate) fn apply_pinch(&mut self, path: &str, delta: f32, pos: Point<Pixels>) -> bool {
+        if !delta.is_finite() || delta == 0.0 {
+            return false;
+        }
+        let total = {
+            let entry = self.pinch_accum.entry(path.to_owned()).or_default();
+            *entry += delta;
+            *entry
+        };
+        let mut changed = false;
+        let mut remaining = total;
+        while remaining >= PINCH_DELTA_PER_ZOOM {
+            remaining -= PINCH_DELTA_PER_ZOOM;
+            if self.zoom_at_point(path, 1, Some(pos)) {
+                changed = true;
+            } else {
+                remaining = 0.0;
+                break;
+            }
+        }
+        while remaining <= -PINCH_DELTA_PER_ZOOM {
+            remaining += PINCH_DELTA_PER_ZOOM;
+            if self.zoom_at_point(path, -1, Some(pos)) {
+                changed = true;
+            } else {
+                remaining = 0.0;
+                break;
+            }
+        }
+        if remaining.abs() <= f32::EPSILON {
+            self.pinch_accum.remove(path);
+        } else {
+            self.pinch_accum.insert(path.to_owned(), remaining);
+        }
+        changed
     }
 
     pub(crate) fn selected_pin(&self, path: &str) -> Option<usize> {
@@ -97,13 +283,16 @@ impl MapState {
     pub(crate) fn on_tile_loaded(&mut self, coord: TileCoord, png: Option<Vec<u8>>) -> bool {
         let entry = png
             .and_then(|bytes| {
-                image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()
+                let decoded =
+                    image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+                Some(TileEntry::Ready {
+                    light: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
+                    dark: None,
+                    raw_rgba: Arc::new(decoded.to_rgba8()),
+                })
             })
-            .map_or(TileEntry::Failed, |decoded| {
-                TileEntry::Ready(Arc::new(decoded.to_rgba8()))
-            });
+            .unwrap_or(TileEntry::Failed);
         self.insert_tile(coord, entry);
-        self.composed_cache.clear();
         true
     }
 
@@ -113,7 +302,7 @@ impl MapState {
         let mut failed = 0usize;
         for tile in &viewport.tiles {
             match self.tiles.get(&tile.coord) {
-                Some(TileEntry::Ready(_)) => ready += 1,
+                Some(TileEntry::Ready { .. }) => ready += 1,
                 Some(TileEntry::Loading) | None => loading += 1,
                 Some(TileEntry::Failed) => failed += 1,
             }
@@ -127,33 +316,76 @@ impl MapState {
         }
     }
 
-    /// Composite all ready tiles (or a subtle cartographic grid while loading
-    /// or offline) into one cached PNG image matching `viewport`.
-    pub(crate) fn composed_image(&mut self, viewport: &MapViewport, dark: bool) -> Arc<Image> {
-        let key = ComposeKey {
-            zoom: viewport.zoom,
-            width_px: viewport.width_px,
-            height_px: viewport.height_px,
-            dark,
-            tiles: viewport
-                .tiles
-                .iter()
-                .map(|tile| {
-                    let ready = matches!(self.tiles.get(&tile.coord), Some(TileEntry::Ready(_)));
-                    (tile.coord, tile.dx, tile.dy, ready)
-                })
-                .collect(),
+    /// Return the cached GPU image handle for one loaded tile, encoding the
+    /// dark-mode variant once on first request.
+    pub(crate) fn tile_image(&mut self, coord: TileCoord, dark: bool) -> Option<Arc<Image>> {
+        let entry = self.tiles.get_mut(&coord)?;
+        let TileEntry::Ready {
+            light,
+            dark: dark_slot,
+            raw_rgba,
+        } = entry
+        else {
+            return None;
         };
-        if let Some(cached) = self.composed_cache.get(&key) {
+        if !dark {
+            return Some(Arc::clone(light));
+        }
+        if let Some(cached) = dark_slot {
+            return Some(Arc::clone(cached));
+        }
+        let encoded = Arc::new(encode_dark_tile(raw_rgba));
+        *dark_slot = Some(Arc::clone(&encoded));
+        Some(encoded)
+    }
+
+    /// Return a cached cartographic grid backdrop shown beneath tiles while
+    /// loading or when offline.
+    pub(crate) fn grid_image(&mut self, dark: bool) -> Arc<Image> {
+        let slot = if dark {
+            &mut self.grid_dark
+        } else {
+            &mut self.grid_light
+        };
+        if let Some(cached) = slot {
             return Arc::clone(cached);
         }
-
-        let image = Arc::new(build_composed_image(viewport, &self.tiles, dark));
-        if self.composed_cache.len() >= MAX_COMPOSED_CACHE {
-            self.composed_cache.clear();
-        }
-        self.composed_cache.insert(key, Arc::clone(&image));
+        let image = Arc::new(build_grid_image(MAP_BITMAP_WIDTH, MAP_BITMAP_HEIGHT, dark));
+        *slot = Some(Arc::clone(&image));
         image
+    }
+
+    fn bounds_to_bitmap_scale(&self, path: &str) -> (f64, f64) {
+        let Some(bounds) = self.bounds.get(path) else {
+            return (1.0, 1.0);
+        };
+        let w = f64::from(f32::from(bounds.size.width));
+        let h = f64::from(f32::from(bounds.size.height));
+        let sx = if w > 1.0 {
+            f64::from(MAP_BITMAP_WIDTH) / w
+        } else {
+            1.0
+        };
+        let sy = if h > 1.0 {
+            f64::from(MAP_BITMAP_HEIGHT) / h
+        } else {
+            1.0
+        };
+        (sx, sy)
+    }
+
+    fn cursor_ratio(&self, path: &str, pos: Point<Pixels>) -> (f64, f64) {
+        let Some(bounds) = self.bounds.get(path) else {
+            return (0.5, 0.5);
+        };
+        let w = f64::from(f32::from(bounds.size.width));
+        let h = f64::from(f32::from(bounds.size.height));
+        if w <= 1.0 || h <= 1.0 {
+            return (0.5, 0.5);
+        }
+        let rx = (f64::from(f32::from(pos.x - bounds.origin.x)) / w).clamp(0.0, 1.0);
+        let ry = (f64::from(f32::from(pos.y - bounds.origin.y)) / h).clamp(0.0, 1.0);
+        (rx, ry)
     }
 
     fn insert_tile(&mut self, coord: TileCoord, entry: TileEntry) {
@@ -170,13 +402,16 @@ impl MapState {
     }
 }
 
-fn build_composed_image(
-    viewport: &MapViewport,
-    tiles: &HashMap<TileCoord, TileEntry>,
-    dark: bool,
-) -> Image {
-    let width = viewport.width_px.max(1);
-    let height = viewport.height_px.max(1);
+fn encode_dark_tile(source: &RgbaImage) -> Image {
+    let mut transformed = RgbaImage::new(source.width(), source.height());
+    for (x, y, pixel) in source.enumerate_pixels() {
+        let (r, g, b) = dark_mode_tile_pixel(pixel[0], pixel[1], pixel[2]);
+        transformed.put_pixel(x, y, Rgba([r, g, b, pixel[3]]));
+    }
+    encode_fast_png(&transformed)
+}
+
+fn build_grid_image(width: u32, height: u32, dark: bool) -> Image {
     let (bg, grid_minor, grid_major) = if dark {
         (
             Rgba([28, 31, 41, 255]),
@@ -190,12 +425,11 @@ fn build_composed_image(
             Rgba([203, 209, 220, 255]),
         )
     };
-    let mut canvas = RgbaImage::from_pixel(width, height, bg);
-    // Subtle cartographic grid shown while tiles load or when offline.
-    for y in 0..height {
+    let mut canvas = RgbaImage::from_pixel(width.max(1), height.max(1), bg);
+    for y in 0..canvas.height() {
         let major_y = y % 64 == 0;
         let minor_y = y % 32 == 0;
-        for x in 0..width {
+        for x in 0..canvas.width() {
             if major_y || x % 64 == 0 {
                 canvas.put_pixel(x, y, grid_major);
             } else if minor_y || x % 32 == 0 {
@@ -203,54 +437,20 @@ fn build_composed_image(
             }
         }
     }
+    encode_fast_png(&canvas)
+}
 
-    let width_i = i32::try_from(width).unwrap_or(i32::MAX);
-    let height_i = i32::try_from(height).unwrap_or(i32::MAX);
-    let tile_i = i32::try_from(TILE_SIZE).unwrap_or(256);
-
-    for placed in &viewport.tiles {
-        let Some(TileEntry::Ready(tile_img)) = tiles.get(&placed.coord) else {
-            continue;
-        };
-        let src_w = i32::try_from(tile_img.width())
-            .unwrap_or(tile_i)
-            .min(tile_i);
-        let src_h = i32::try_from(tile_img.height())
-            .unwrap_or(tile_i)
-            .min(tile_i);
-
-        let dest_x0 = placed.dx.max(0);
-        let dest_y0 = placed.dy.max(0);
-        let dest_x1 = placed.dx.saturating_add(src_w).min(width_i);
-        let dest_y1 = placed.dy.saturating_add(src_h).min(height_i);
-        if dest_x0 >= dest_x1 || dest_y0 >= dest_y1 {
-            continue;
-        }
-
-        for dy in dest_y0..dest_y1 {
-            let sy = u32::try_from(dy - placed.dy).unwrap_or(0);
-            let uy = u32::try_from(dy).unwrap_or(0);
-            for dx in dest_x0..dest_x1 {
-                let sx = u32::try_from(dx - placed.dx).unwrap_or(0);
-                let ux = u32::try_from(dx).unwrap_or(0);
-                let pixel = tile_img.get_pixel(sx, sy);
-                let out = if dark {
-                    let (r, g, b) = dark_mode_tile_pixel(pixel[0], pixel[1], pixel[2]);
-                    Rgba([r, g, b, pixel[3]])
-                } else {
-                    *pixel
-                };
-                canvas.put_pixel(ux, uy, out);
-            }
-        }
-    }
-
+fn encode_fast_png(image: &RgbaImage) -> Image {
     let mut encoded = Vec::new();
-    let encoder = PngEncoder::new(Cursor::new(&mut encoded));
+    let encoder = PngEncoder::new_with_quality(
+        Cursor::new(&mut encoded),
+        CompressionType::Fast,
+        FilterType::NoFilter,
+    );
     let _ = encoder.write_image(
-        canvas.as_raw(),
-        width,
-        height,
+        image.as_raw(),
+        image.width(),
+        image.height(),
         image::ExtendedColorType::Rgba8,
     );
     Image::from_bytes(ImageFormat::Png, encoded)

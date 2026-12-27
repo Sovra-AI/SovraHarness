@@ -124,12 +124,72 @@ fn places_image_and_chart_show_in_both_themes(cx: &mut TestAppContext) {
             window.try_find("place-zoom-reset-0-0").is_none(),
             "resetting zoom hides Fit control"
         );
+
+        // Scroll wheel over the map zooms in/out and reveals Fit.
+        reveal(window, "place-map-0-0", cx);
+        window.scroll("place-map-0-0", ScrollDelta::Lines(point(0., 1.)), cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_some(),
+            "scrolling up over the map zooms in and reveals Fit"
+        );
+        window.scroll("place-map-0-0", ScrollDelta::Lines(point(0., -1.)), cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_none(),
+            "scrolling back down restores default zoom and hides Fit"
+        );
+
+        // Dragging inside the map pans the pins and reveals Fit.
+        let before_drag = window.find("place-marker-0-0-0").bounds();
+        let map_box = window.find("place-map-0-0").bounds();
+        let drag_start = point(
+            map_box.origin.x + px(140.),
+            map_box.origin.y + px(180.),
+        );
+        let drag_end = point(
+            map_box.origin.x + px(260.),
+            map_box.origin.y + px(150.),
+        );
+        window.drag(drag_start, drag_end, cx);
+        window.render_frame(cx);
+        let after_drag = window.find("place-marker-0-0-0").bounds();
+        assert!(
+            after_drag.origin.x > before_drag.origin.x + px(20.),
+            "dragging right must move pin right: before={before_drag:?} after={after_drag:?}"
+        );
+        assert!(
+            after_drag.origin.y < before_drag.origin.y - px(5.),
+            "dragging up must move pin up: before={before_drag:?} after={after_drag:?}"
+        );
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_some(),
+            "panning reveals Fit reset control"
+        );
+        window.click("place-zoom-reset-0-0", cx);
+        window.render_frame(cx);
+        let after_reset = window.find("place-marker-0-0-0").bounds();
+        assert!(
+            (after_reset.origin.x - before_drag.origin.x).abs() < px(2.)
+                && (after_reset.origin.y - before_drag.origin.y).abs() < px(2.),
+            "Fit must restore original pin position: before={before_drag:?} after={after_reset:?}"
+        );
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_none(),
+            "Fit hides itself after resetting pan"
+        );
+
+        // Clicking a pin selects its callout without starting a drag.
         reveal(window, "place-marker-0-0-0", cx);
         window.click("place-marker-0-0-0", cx);
         window.render_frame(cx);
         assert!(
             window.try_find("place-callout-0-0").is_some(),
             "selecting a pin reveals the callout card"
+        );
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_none(),
+            "clicking a pin must not pan the map"
         );
         reveal(window, "place-open-0-0-0", cx);
         window.click("place-open-0-0-0", cx);
