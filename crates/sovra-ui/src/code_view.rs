@@ -15,6 +15,7 @@ mod inbox;
 mod new_agent;
 mod panes;
 mod review;
+mod rows;
 mod session_list;
 mod several;
 mod terminal_agents;
@@ -256,6 +257,7 @@ enum Asked {
 /// Where one agent's conversation was left.
 struct ReadingPlace {
     scroll: gpui_kit::ScrollHandle,
+    rows: rows::Rows,
     follow: (usize, usize),
     pin: Pin,
 }
@@ -518,6 +520,8 @@ pub(crate) struct CodeView {
     last_activity: HashMap<String, std::time::Instant>,
     /// Re-renders once a second while a turn runs so the elapsed time moves.
     turn_ticker: Option<Task<()>>,
+    #[cfg(test)]
+    pub(crate) renders: usize,
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
@@ -557,6 +561,8 @@ pub(crate) struct CodeView {
     typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
+    /// What is known of the open conversation's rows; see `rows`.
+    rows: rows::Rows,
     /// Output boxes in the current session.
     logs: crate::follow_end::EndScrolls,
     /// Transcript length and last entry size last rendered, to follow new output.
@@ -949,6 +955,8 @@ impl CodeView {
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
             turn_ticker: None,
+            #[cfg(test)]
+            renders: 0,
             picking: false,
             search,
             title,
@@ -995,6 +1003,7 @@ impl CodeView {
             show_thinking: false,
             logs: crate::follow_end::EndScrolls::default(),
             scroll: gpui_kit::ScrollHandle::new(),
+            rows: rows::Rows::default(),
             follow: (0, 0),
             written_address: None,
             code_revision: 0,
@@ -1680,7 +1689,27 @@ impl CodeView {
                 self.refresh_folders(session_id, state, cx);
             }
         }
-        cx.notify();
+        match event {
+            CodeEvent::Delta { .. } | CodeEvent::Preparing { .. } => Self::redraw_words(state, cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// Redraws for words that are still arriving. Every row of a conversation is built
+    /// on every draw, because a paired phone reads all of them, so a long one shows
+    /// new words together with the next turn of its busy sign.
+    fn redraw_words(state: &CodeState, cx: &mut Context<Self>) {
+        const SHORT: usize = 50;
+        let rows = state
+            .active
+            .as_ref()
+            .and_then(|id| state.transcripts.get(id))
+            .map_or(0, |transcript| transcript.entries.len());
+        if rows <= SHORT {
+            cx.notify();
+        } else {
+            design::redraw_with_spinners(cx.entity_id(), cx);
+        }
     }
 
     /// Sends a session control the person asked for.
@@ -3126,11 +3155,14 @@ impl CodeView {
         self.logs.clear();
         let arriving = self.places.remove(session_id).unwrap_or(ReadingPlace {
             scroll: gpui_kit::ScrollHandle::new(),
+            rows: rows::Rows::default(),
             follow: (0, 0),
             pin: Pin::default(),
         });
+        self.rows.set_aside();
         let left = ReadingPlace {
             scroll: std::mem::replace(&mut self.scroll, arriving.scroll),
+            rows: std::mem::replace(&mut self.rows, arriving.rows),
             follow: std::mem::replace(&mut self.follow, arriving.follow),
             pin: std::mem::replace(&mut self.pin, arriving.pin),
         };
@@ -5333,6 +5365,10 @@ impl CodeView {
 
 impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         self.show_prepared_project(window, cx);
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);

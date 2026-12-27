@@ -76,6 +76,14 @@ fn model(request: &Request) -> Reply {
                 &json!({"request":"Read the orchid budget from Knowledge and cite the original passage."}),
             )
         }
+    } else if has("list_indexed_folders") && !has("search_indexed_files") {
+        // No folder is left, so there is nothing to search and nothing of it to read.
+        assert!(!text.contains(SOURCE_TEXT), "{text}");
+        reply(
+            request,
+            json!({"role":"assistant","content":"No granted source is available."}),
+            "stop",
+        )
     } else {
         assert!(
             has("search_indexed_files"),

@@ -1340,8 +1340,11 @@ impl sovra_core::MemoryReader for Elsewhere {
 
 #[async_trait::async_trait]
 impl sovra_core::projects::ChatProject for Elsewhere {
-    async fn guidance(&self, _: bool) -> Result<String, String> {
-        Ok("The project is about invoices.".into())
+    async fn guidance(&self, _: bool) -> Result<sovra_core::projects::ProjectGuidance, String> {
+        Ok(sovra_core::projects::ProjectGuidance {
+            standing: "The project is about invoices.".into(),
+            now: "{}".into(),
+        })
     }
     async fn list(
         &self,

@@ -198,6 +198,19 @@ fn parse_ollama(value: &Value) -> Result<Vec<ModelInfo>, ModelError> {
     }).collect()
 }
 
+/// Whether the server can hold this model to the form of an answer. Ollama does so for
+/// every text model it runs itself from a GGUF file, but lists it for none, and
+/// [cannot for those in its cloud](https://docs.ollama.com/capabilities/structured-outputs).
+/// Seen live: a 7B model told in words to answer in JSON added a code fence and its own
+/// outer shape every time, so nothing was ever remembered.
+fn keeps_a_form(model: &ModelInfo, value: &Value) -> bool {
+    model.output_modalities.iter().any(|made| made == "text")
+        && value["details"]["format"] == "gguf"
+        && ["remote_host", "remote_model"]
+            .iter()
+            .all(|elsewhere| value[elsewhere].as_str().is_none_or(str::is_empty))
+}
+
 fn enrich_ollama(model: &ModelInfo, value: &Value) -> ModelInfo {
     let mut model = model.clone();
     let capabilities = strings(&value["capabilities"]);
@@ -213,6 +226,9 @@ fn enrich_ollama(model: &ModelInfo, value: &Value) -> ModelInfo {
             "tools" => model.supported_parameters.push("tools".into()),
             _ => model.supported_parameters.push(capability),
         }
+    }
+    if keeps_a_form(&model, value) && !model.supports("structured_outputs") {
+        model.supported_parameters.push("structured_outputs".into());
     }
     model.context_length = value["model_info"].as_object().and_then(|info| {
         let architecture = info
@@ -543,6 +559,27 @@ mod tests {
         assert!(model.supports("reasoning"));
         assert_eq!(model.input_modalities, ["text", "image"]);
         assert_eq!(model.quantization.as_deref(), Some("Q4_K_M"));
+    }
+    #[test]
+    fn a_local_model_can_be_held_to_a_form_and_a_cloud_one_cannot() {
+        let shown = |value: Value| {
+            enrich_ollama(&ModelInfo::default(), &value).supports("structured_outputs")
+        };
+        let local = json!({"capabilities":["completion","tools"],"details":{"format":"gguf"}});
+        assert!(shown(local.clone()));
+        for elsewhere in ["remote_host", "remote_model"] {
+            let mut cloud = local.clone();
+            cloud[elsewhere] = json!("https://ollama.com");
+            assert!(!shown(cloud));
+        }
+        // Another engine, a model that only makes vectors, and a server that says nothing.
+        assert!(!shown(
+            json!({"capabilities":["completion"],"details":{"format":"safetensors"}})
+        ));
+        assert!(!shown(
+            json!({"capabilities":["embedding"],"details":{"format":"gguf"}})
+        ));
+        assert!(!shown(json!({"capabilities":["completion"]})));
     }
     #[test]
     fn compatible_discovery_does_not_invent_prices_or_capabilities() {

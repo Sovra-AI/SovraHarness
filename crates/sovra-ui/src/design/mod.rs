@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+mod moments;
 mod palette;
 mod paragraph;
 mod responsive;
@@ -21,7 +22,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{Easing, Spring};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightTheme};
-use gpui_kit::{Animation, App, Global};
+use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
@@ -34,6 +35,7 @@ pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
     mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,
 };
+pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
@@ -46,42 +48,49 @@ pub use tokens::{
 };
 pub use workflow::WorkflowTokens;
 
-/// How many times the hint for a new chat types its shortcut before it stands still.
-const HELP_HINT_TIMES: u8 = 3;
-
-/// The typed letters change every 0.4 s; ten checks a second is plenty.
-const HELP_HINT_FPS: f32 = 10.;
-
-/// Types the hint's shortcut a few times, `once` long each, and then stands still.
+/// "help" typed after the skills pill a few times, and then the whole word for good. The
+/// `/` itself is never drawn as text.
 ///
-/// It has to end. The hint is drawn inside `Shell::render`, so each of its pictures draws
-/// the whole window again, and an empty chat may stay open all day. It begins anew when
-/// the hint does: in another new chat, or on coming back to an empty one. Keep any
-/// animation in a Shell-rendered function throttled and finite like this one.
-pub(crate) fn help_hint_typing(once: std::time::Duration) -> Animation {
-    Animation::new(once * u32::from(HELP_HINT_TIMES)).with_max_fps(HELP_HINT_FPS)
+/// It has to end: an empty chat may stay open all day. It begins anew when the hint does,
+/// in another new chat or on coming back to an empty one. The word stands still too for a
+/// person who asked for reduced motion, and while another program is in front.
+#[derive(gpui_kit::IntoElement)]
+pub(crate) struct TypedHelp(gpui_kit::ElementId);
+
+impl TypedHelp {
+    /// How many times it is typed at most.
+    const TIMES: u32 = 3;
+
+    pub(crate) fn new(hint: impl Into<gpui_kit::SharedString>) -> Self {
+        Self(gpui_kit::ElementId::Name(hint.into()))
+    }
 }
 
-/// Letters typed after the skills pill at this point of [`help_hint_typing`], and the
-/// whole word at its end. The `/` itself is never drawn as text.
-pub(crate) fn help_hint_command(progress: f32) -> &'static str {
-    let progress = if progress >= 1. {
-        1.
-    } else {
-        (progress * f32::from(HELP_HINT_TIMES)).fract()
-    };
-    if progress < 0.12 {
-        "▏"
-    } else if progress < 0.22 {
-        "h▏"
-    } else if progress < 0.32 {
-        "he▏"
-    } else if progress < 0.42 {
-        "hel▏"
-    } else if progress < 0.52 {
-        "help▏"
-    } else {
-        "help"
+impl gpui_kit::RenderOnce for TypedHelp {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl gpui_kit::IntoElement {
+        /// What shows for each tenth of the time; the word rests for the second half.
+        const TYPED: [&str; 10] = [
+            "▏", "h▏", "he▏", "hel▏", "help▏", "help", "help", "help", "help", "help",
+        ];
+        /// The first tenth that shows the finished word.
+        const RESTS: u32 = 5;
+        let period = tokens(cx).motion.help_hint;
+        let now = cx.background_executor().now();
+        let begun = *window.use_keyed_state(self.0, cx, |_, _| now).read(cx);
+        if cx.reduce_motion() || period.is_zero() || !window.is_window_active() {
+            return "help";
+        }
+        let step = moments::showing(period, 10, cx);
+        // Nothing changes while the word rests, so nothing is drawn until it is over.
+        let next = if step < RESTS {
+            period / 10
+        } else if now.duration_since(begun) >= period * (Self::TIMES - 1) {
+            return "help";
+        } else {
+            period
+        };
+        moments::redraw_at_next(window.current_view(), next, cx);
+        TYPED[step as usize % TYPED.len()]
     }
 }
 
@@ -164,4 +173,73 @@ pub(crate) fn init(cx: &mut App) {
         theme.motion.spring_control = Spring::new(theme.motion.duration_normal);
         theme.motion.spring_move = Spring::new(theme.motion.duration_slow);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui_kit::{
+        Context, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
+        Window, div,
+    };
+
+    use super::*;
+
+    struct Host(Rc<Cell<usize>>);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().child(TypedHelp::new("hint"))
+        }
+    }
+
+    /// How often one round of the hint draws the page.
+    fn draws_in_a_round(draws: &Cell<usize>, cx: &mut VisualTestContext) -> usize {
+        let before = draws.get();
+        for _ in 0..80 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        draws.get() - before
+    }
+
+    fn typed_hint(cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+        cx.update(init);
+        let draws = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let draws = draws.clone();
+            |_, _| Host(draws)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        (draws, cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_typed_hint_draws_only_what_changes_and_ends(cx: &mut TestAppContext) {
+        let (draws, cx) = typed_hint(cx);
+        // Four letters, the end of the typing, and the start of the next round.
+        assert_eq!(draws_in_a_round(&draws, cx), 6);
+        assert_eq!(draws_in_a_round(&draws, cx), 6);
+        // The third time ends with the whole word, which stands for good.
+        assert_eq!(draws_in_a_round(&draws, cx), 5);
+        for _ in 0..3 {
+            assert_eq!(draws_in_a_round(&draws, cx), 0);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_typed_hint_rests_in_the_background(cx: &mut TestAppContext) {
+        let (draws, cx) = typed_hint(cx);
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.deactivate_window();
+        // What was asked for before is drawn once more, and asks for nothing.
+        assert!(draws_in_a_round(&draws, cx) <= 2);
+        assert_eq!(draws_in_a_round(&draws, cx), 0);
+    }
 }

@@ -161,6 +161,7 @@ impl ModelsRuntime {
             laya: laya.clone(),
             laya_install: None,
             laya_loading: false,
+            getting_ready: false,
             built: Vec::new(),
             details_in_flight: std::collections::BTreeSet::new(),
             laya_progress: async_channel::bounded(16),
@@ -183,6 +184,7 @@ impl ModelsRuntime {
             pull_progress: async_channel::bounded(16),
             agent,
             execution: execution.clone(),
+            active_abilities: None,
             file_models: file_models.clone(),
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
@@ -287,6 +289,8 @@ enum Completed {
     },
     LayaInstalled(Result<(), String>),
     LayaLoaded(Result<(), String>),
+    /// An AI on this computer was loaded, or could not be. Sending the message says why.
+    Ready,
     TierTest {
         prompt: String,
         decision: sovra_core::ai_tiers::TierDecision,
@@ -302,6 +306,25 @@ struct RunningPull {
 type PullProgressChannel = (Sender<(u64, String)>, Receiver<(u64, String)>);
 /// Bytes received and total, from the Laya download to the actor.
 type LayaProgressChannel = (Sender<(u64, u64)>, Receiver<(u64, u64)>);
+
+/// The details of a model that decide how it is asked: what it takes, how much it reads
+/// and how much it writes. Its price, date or description change nothing.
+#[derive(PartialEq, Eq)]
+struct Abilities {
+    parameters: std::collections::BTreeSet<String>,
+    context_length: Option<u64>,
+    max_output_tokens: Option<u64>,
+}
+
+impl Abilities {
+    fn of(model: &ModelInfo) -> Self {
+        Self {
+            parameters: model.supported_parameters.iter().cloned().collect(),
+            context_length: model.context_length,
+            max_output_tokens: model.max_output_tokens,
+        }
+    }
+}
 
 struct ModelActor {
     memory_control: crate::remembering::MemoryControl,
@@ -319,6 +342,8 @@ struct ModelActor {
     pull_progress: PullProgressChannel,
     agent: AgentConfig,
     execution: Arc<RwLock<ModelExecution>>,
+    /// What the chat model could do when `execution` was built.
+    active_abilities: Option<Abilities>,
     file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
@@ -328,6 +353,8 @@ struct ModelActor {
     laya_install: Option<AbortHandle>,
     /// Whether a background load of Laya is out.
     laya_loading: bool,
+    /// An AI on this computer is being loaded while the person writes.
+    getting_ready: bool,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
     /// Harnesses already built for tiers and file kinds, newest last. A phone
@@ -611,6 +638,34 @@ impl ModelActor {
                 .await
                 .unwrap_or_else(|_| Err("Laya stopped while loading.".into()));
             Completed::LayaLoaded(result)
+        });
+    }
+
+    /// Loads the AI on this computer that will answer the message being written. Not
+    /// when questions are shared out between several AIs: which one answers is known
+    /// only once the message is sent, and loading another could push that one out.
+    fn get_ready(&mut self) {
+        let active = self.saved.preferences.active.as_ref();
+        let routing = &self.saved.preferences.tier_routing;
+        let mut keys = ModelTier::ALL
+            .into_iter()
+            .filter_map(|tier| routing.resolve(tier, active).map(|(key, _)| key));
+        let first = keys.next();
+        let key = first.filter(|first| keys.all(|key| key == *first));
+        let (Some(key), Some(readiness), false) = (key, self.readiness.clone(), self.getting_ready)
+        else {
+            return;
+        };
+        let Ok(connection) = self.connection(&key.connection_id) else {
+            return;
+        };
+        if connection.kind != ProviderKind::Ollama {
+            return;
+        }
+        self.getting_ready = true;
+        self.jobs.spawn(async move {
+            readiness.loaded_context(&connection, &key.model_id).await;
+            Completed::Ready
         });
     }
 
@@ -1077,6 +1132,7 @@ impl ModelActor {
                     });
                 }
             }
+            ModelCommand::GetReady => self.get_ready(),
             ModelCommand::PullOllama {
                 connection_id,
                 model,
@@ -1274,6 +1330,7 @@ impl ModelActor {
             harness: Box::new(harness),
             timeout: sovra_providers::model_turn_timeout(&connection),
         };
+        self.active_abilities = Some(Abilities::of(&model));
         self.publish_memory().await;
         self.rebuild_file_models().await;
         self.emit(ModelEvent::PreferencesChanged(
@@ -1290,6 +1347,15 @@ impl ModelActor {
             .await;
         }
         Ok(())
+    }
+
+    /// Whether the list now says something else about what the chat model can do than when
+    /// it was set up. Sovra starts from the saved list and reads a new one just after, and
+    /// used to go by the old one until it was closed.
+    fn can_do_something_else(&self, active: &ModelKey) -> bool {
+        self.prepare(active).is_ok_and(|prepared| {
+            self.active_abilities.as_ref() != Some(&Abilities::of(&prepared.model))
+        })
     }
 
     async fn rebuild_file_models(&mut self) {
@@ -1620,9 +1686,11 @@ impl ModelActor {
             Completed::Test(_)
             | Completed::LayaInstalled(_)
             | Completed::LayaLoaded(_)
+            | Completed::Ready
             | Completed::TierTest { .. } => false,
         };
         match completed {
+            Completed::Ready => self.getting_ready = false,
             Completed::LayaInstalled(result) => {
                 self.laya_install = None;
                 match result {
@@ -1701,10 +1769,15 @@ impl ModelActor {
                                     "it is no longer offered by this service.".to_owned(),
                                 )
                                 .await;
-                            } else if unavailable
+                            } else if unavailable {
+                                if let Err(error) = self.activate(&active, false).await {
+                                    self.mark_unavailable(error.0).await;
+                                }
+                            } else if self.can_do_something_else(&active)
                                 && let Err(error) = self.activate(&active, false).await
                             {
-                                self.mark_unavailable(error.0).await;
+                                // The one in use still answers.
+                                tracing::warn!(%error, "the chat model kept its older details");
                             }
                         }
                     }

@@ -46,8 +46,12 @@ pub(crate) use knowledge::MarkedKnowledge;
 
 /// How often the page is told about progress while a run trains.
 const PUBLISH_EVERY_MS: u64 = 250;
-/// How often the actor looks at things nothing else wakes it for.
+/// How often the actor looks at things nothing else wakes it for while it trains,
+/// teaches, helps or fetches.
 const TICK: Duration = Duration::from_millis(250);
+/// The same while it does none of that. All that can come up then is a group that
+/// asks for help or offers a model, and both already wait far longer than this.
+const RESTING_TICK: Duration = Duration::from_secs(2);
 
 /// The composition root supplies both the implementation and its storage location.
 pub struct TrainingConfig {
@@ -320,9 +324,11 @@ impl Actor {
         if configured {
             self.publish().await;
         }
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut looked = tokio::time::Instant::now();
         loop {
+            // Worked out anew each time round: whatever ended the last wait may have
+            // given the actor something to do, or taken the last of it away.
+            let next_look = looked + if self.resting() { RESTING_TICK } else { TICK };
             tokio::select! {
                 biased;
                 command = commands.recv() => {
@@ -382,7 +388,10 @@ impl Actor {
                     }
                 }
                 event = self.tune.next_event() => self.tune_event(event).await,
-                _ = tick.tick() => self.tick().await,
+                () = tokio::time::sleep_until(next_look) => {
+                    self.tick().await;
+                    looked = tokio::time::Instant::now();
+                }
             }
         }
         self.close().await;
@@ -405,7 +414,6 @@ impl Actor {
             self.state.phase = TrainingPhase::Unavailable;
             return;
         }
-        self.probe_hardware();
         if let Err(error) = self.load().await {
             // The file is kept. A new run can start; this one is not retried on
             // every visit to the page.
@@ -485,7 +493,28 @@ impl Actor {
         self.config.as_ref().map(|config| config.directory.clone())
     }
 
+    /// Nothing is trained, taught, shared, helped or fetched, so nothing needs a
+    /// look several times a second.
+    fn resting(&self) -> bool {
+        self.session.is_none()
+            && self.slice.is_none()
+            && self.state.sharing.is_none()
+            && !self
+                .state
+                .helping
+                .as_ref()
+                .is_some_and(|help| help.phase.active())
+            && self.offered.is_empty()
+            && self.fetch_task.is_none()
+            && !self.tune_working()
+            && !self.unpublished
+    }
+
     /// Asks the engine about this computer on a blocking task. One at a time.
+    ///
+    /// Not at start-up: the engine opens the graphics card and races it against the
+    /// processor on a small model, and an open card keeps a driver thread awake for
+    /// as long as Sovra runs. Most people who open Sovra never train a model.
     fn probe_hardware(&mut self) {
         if self.hardware_task.is_some() {
             return;
@@ -493,6 +522,18 @@ impl Actor {
         if let Some(engine) = self.engine() {
             self.hardware_task = Some(tokio::task::spawn_blocking(move || engine.hardware()));
         }
+    }
+
+    /// What this computer has, looked up now when the Training page has not been
+    /// opened since Sovra started.
+    async fn known_hardware(&mut self) -> HardwareInfo {
+        if self.state.hardware.is_none() {
+            self.probe_hardware();
+            if let Ok(hardware) = joined(&mut self.hardware_task).await {
+                self.state.hardware = Some(hardware.bounded());
+            }
+        }
+        self.state.hardware.clone().unwrap_or_default()
     }
 
     async fn tick(&mut self) {

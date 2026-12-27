@@ -97,6 +97,10 @@ impl SaidBy {
         }
     }
 }
+/// Older messages leave the context this many at a time. An AI goes on from what it
+/// has already read, so a start that moved with every message would make it read the
+/// whole excerpt again each time. The smaller steps are for a few long messages.
+const STEPS: [usize; 3] = [8, 4, 2];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextMessage {
@@ -163,7 +167,7 @@ impl ConversationContext {
     }
 
     pub fn from_messages(messages: &[ChatMessage]) -> Self {
-        Self::bounded(messages.iter().rev().map(|message| {
+        Self::bounded(messages.iter().map(|message| {
             (
                 SaidBy::of(message),
                 message.text.as_str(),
@@ -172,7 +176,7 @@ impl ConversationContext {
         }))
     }
     pub fn from_team(history: &[TranscriptLine]) -> Self {
-        Self::bounded(history.iter().rev().map(|line| {
+        Self::bounded(history.iter().map(|line| {
             (
                 line.speaker.clone(),
                 line.text.as_str(),
@@ -181,25 +185,29 @@ impl ConversationContext {
         }))
     }
     fn bounded<'a>(
-        messages: impl Iterator<Item = (SaidBy, &'a str, Option<&'a crate::EpisodeId>)>,
+        messages: impl DoubleEndedIterator<Item = (SaidBy, &'a str, Option<&'a crate::EpisodeId>)>
+        + Clone,
     ) -> Self {
+        let said = messages.filter(|(_, text, _)| !text.trim().is_empty());
+        let total = said.clone().count();
         let mut result = Self::default();
         let mut bytes = 0;
-        for (speaker, text, source) in messages {
-            if text.trim().is_empty() {
-                continue;
-            }
-            if result.messages.len() == MAX_CONTEXT_MESSAGES || bytes >= MAX_CONTEXT_TEXT_BYTES {
+        for (speaker, text, source) in said.rev() {
+            // Measured as it is sent: quoting makes a workflow's words longer.
+            let whole = speaker.as_sent(text).len();
+            // A message is cut at its own limit, never to fill the last of the space:
+            // that cut would fall somewhere else after every new message.
+            if result.messages.len() == MAX_CONTEXT_MESSAGES
+                || whole.min(MAX_MESSAGE_BYTES) > MAX_CONTEXT_TEXT_BYTES - bytes
+            {
                 result.shortened = true;
                 break;
             }
-            let budget = (MAX_CONTEXT_TEXT_BYTES - bytes).min(MAX_MESSAGE_BYTES);
-            // Measured as it is sent: quoting makes a workflow's words longer.
-            let said = if speaker.as_sent(text).len() <= budget {
+            let said = if whole <= MAX_MESSAGE_BYTES {
                 text.to_owned()
             } else {
                 result.shortened = true;
-                let Some(start) = speaker.start_within(text, budget) else {
+                let Some(start) = speaker.start_within(text, MAX_MESSAGE_BYTES) else {
                     break;
                 };
                 start
@@ -212,6 +220,16 @@ impl ConversationContext {
             });
         }
         result.messages.reverse();
+        let first = total - result.messages.len();
+        if first > 0 {
+            let kept = result.messages.len();
+            let leave = STEPS
+                .into_iter()
+                .map(|step| first.next_multiple_of(step) - first)
+                .find(|leave| leave * 3 <= kept)
+                .unwrap_or(0);
+            result.messages.drain(..leave);
+        }
         result
     }
     pub fn messages(&self) -> &[ContextMessage] {
@@ -388,19 +406,20 @@ mod tests {
     }
 
     #[test]
-    fn a_team_with_little_room_left_for_a_workflows_line_still_gets_a_whole_quote() {
+    fn a_workflows_line_is_sent_as_one_whole_quote_or_left_out() {
         let from_kai = |bytes: usize| TranscriptLine {
             speaker: SaidBy::Helper(Some("Kai".into())),
             text: "x".repeat(bytes),
             source: None,
         };
-        let mut most = 0;
+        let words = "\"Pay\" ".repeat(400);
+        let (mut whole, mut out) = (0, 0);
         // What the team said since leaves less and less room for it.
         for used in (0..MAX_MESSAGE_BYTES).step_by(101) {
             let context = ConversationContext::from_team(&[
                 TranscriptLine {
                     speaker: SaidBy::Workflow,
-                    text: "\"Pay\" ".repeat(900),
+                    text: words.clone(),
                     source: None,
                 },
                 from_kai(MAX_MESSAGE_BYTES),
@@ -415,13 +434,14 @@ mod tests {
             assert!(sent <= MAX_CONTEXT_TEXT_BYTES, "{sent}");
             let first = &context.messages()[0];
             if first.speaker == SaidBy::Workflow {
-                most = most.max(used);
-                assert_ne!(quoted_in(&first.text()), "");
+                whole += 1;
+                assert_eq!(quoted_in(&first.text()), words);
             } else {
+                out += 1;
                 assert!(context.shortened(), "it is left out, and that is said");
             }
         }
-        assert!(most > MAX_MESSAGE_BYTES / 2, "it was cut and still sent");
+        assert!(whole > 0 && out > 0, "{whole} {out}");
     }
 
     #[test]
@@ -468,8 +488,46 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let context = ConversationContext::from_team(&history);
-        assert_eq!(context.messages().len(), MAX_CONTEXT_MESSAGES);
+        assert!((17..=MAX_CONTEXT_MESSAGES).contains(&context.messages().len()));
         assert_eq!(context.team_history().last().unwrap().text, "reply 49");
         assert!(context.shortened());
+    }
+
+    /// Regression: once a chat was longer than the context, its start moved with every
+    /// exchange, and the AI read all of the earlier messages again each time.
+    #[test]
+    fn a_long_chat_starts_at_the_same_message_for_several_turns() {
+        let chat = |exchanges: usize, words: usize| {
+            let messages = (0..exchanges)
+                .flat_map(|n| {
+                    [
+                        ChatMessage::user(format!("u{n}"), format!("question {n}"), ""),
+                        ChatMessage::assistant(
+                            format!("a{n}"),
+                            format!("answer {n} {}", "word ".repeat(words)),
+                            "",
+                            vec![],
+                        ),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            ConversationContext::from_messages(&messages)
+        };
+        for (words, most) in [(1, 6), (400, 11)] {
+            let mut starts = Vec::new();
+            for exchanges in 20..40 {
+                let context = chat(exchanges, words);
+                assert!(context.messages().len() <= MAX_CONTEXT_MESSAGES);
+                assert_eq!(
+                    context.messages().last().unwrap().text().split(' ').nth(1),
+                    Some((exchanges - 1).to_string().as_str())
+                );
+                starts.push(context.messages()[0].text().into_owned());
+            }
+            starts.dedup();
+            assert!(starts.len() <= most, "{words} words: {starts:?}");
+        }
+        assert!(!chat(12, 1).shortened(), "a short chat is sent whole");
+        assert_eq!(chat(12, 1).messages().len(), 24);
     }
 }

@@ -1,6 +1,14 @@
 //! Derived vectors are scoped to a revocable destination and current source chunks.
+//!
+//! How much of a folder has vectors is counted once after its files changed and kept up
+//! with every saved batch. Both that count and the look for passages without a vector go
+//! through a large folder in short parts, and neither starts while nothing changed.
 
-use super::{LocalFileIndex, PASSAGES, db_error, get_root, passage};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
+
+use super::{BatchWrites as _, LocalFileIndex, PASSAGES, db_error, get_root, passage, writing};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
@@ -11,13 +19,114 @@ use sovra_core::file_index::{
 };
 
 const MAX_VECTORS: i64 = 20_000;
-const CURRENT: &str = "SELECT DISTINCT vc.chunk_id FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version WHERE f.root_id=?1 AND f.available=1";
+/// How long one part of a count or of a look may take.
+const PART: Duration = Duration::from_millis(200);
+/// Going through a folder that took this long is not repeated at once when its files
+/// change again: it then rests for [`REST`] times as long, about 5% of one processor.
+const LONG: Duration = Duration::from_secs(1);
+const REST: u32 = 20;
+/// Files counted, and vectors checked, before the time is looked at again.
+const COUNTED_FILES: i64 = 100;
+const CHECKED_VECTORS: i64 = 1_000;
+
+/// Where the work on each setting stands. Lost when Sovra closes, which costs one more
+/// look through the folder; the results are saved.
+#[derive(Debug)]
+pub(super) struct Progress {
+    works: Mutex<BTreeMap<u64, Work>>,
+    pub(super) part: Duration,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            works: Mutex::default(),
+            part: PART,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Work {
+    count: Option<Count>,
+    count_again: Option<Instant>,
+    look: Option<Look>,
+    look_again: Option<Instant>,
+}
+
+/// A count of a folder's passages that has reached the file at `path`.
+#[derive(Debug)]
+struct Count {
+    /// Which state of the folder it began with.
+    change: i64,
+    path: String,
+    total: i64,
+    embedded: i64,
+    spent: Duration,
+}
+
+/// A look for passages without a vector that began at the first file.
+#[derive(Debug)]
+struct Look {
+    change: i64,
+    /// Vectors after this passage are still to be checked for having left the folder.
+    unchecked: Option<String>,
+    found: bool,
+    spent: Duration,
+}
+
+/// When a walk through the folder that took this long may be repeated.
+fn rest(spent: Duration) -> Option<Instant> {
+    (spent >= LONG).then(|| Instant::now() + spent * REST)
+}
+
+fn resting(until: Option<Instant>) -> bool {
+    until.is_some_and(|until| Instant::now() < until)
+}
+
+/// The number of times a folder's current files changed.
+fn changes(db: &Connection, root_id: &str) -> Result<i64, IndexError> {
+    db.query_row(
+        "SELECT coalesce((SELECT n FROM index_semantic_changes WHERE root_id=?1),0)",
+        [root_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| db_error(&e))
+}
+
+/// What is saved about a setting: passages, passages with a vector, and the states of
+/// the folder in which they were counted and in which none was without a vector.
+#[derive(Default)]
+struct Saved {
+    total: i64,
+    embedded: i64,
+    counted: Option<i64>,
+    settled: Option<i64>,
+}
+
+fn saved(db: &Connection, setting: i64) -> Result<Saved, IndexError> {
+    db.query_row(
+        "SELECT total,embedded,counted,settled FROM index_semantic_counts WHERE setting_id=?1",
+        [setting],
+        |row| {
+            Ok(Saved {
+                total: row.get(0)?,
+                embedded: row.get(1)?,
+                counted: row.get(2)?,
+                settled: row.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(|e| db_error(&e))
+}
 
 fn bounded(db: &mut Connection) -> Result<(), IndexError> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     db.progress_handler(
         1000,
-        Some(move || started.elapsed() > std::time::Duration::from_secs(5)),
+        Some(move || started.elapsed() > Duration::from_secs(5)),
     )
     .map_err(|e| db_error(&e))
 }
@@ -57,24 +166,160 @@ fn approved(db: &Connection, setting: &SemanticSetting) -> Result<(), IndexError
     Ok(())
 }
 
-/// Passages of the folder's current files that have no vector yet, in file then
-/// passage order, after the place given. The order is the one the two indexes
-/// already hold (`index_files(root_id,path)` and the passages of a version), so
-/// the rows are read as they are needed and nothing is sorted or gathered first.
-pub(super) const PENDING_AFTER: &str = "SELECT c.id,c.body,f.path,vc.ordinal FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 AND f.path>=?3 AND (f.path>?3 OR vc.ordinal>?4) AND NOT EXISTS (SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=c.id) ORDER BY f.path,vc.ordinal";
+/// The folder's current passages in file then passage order, after the place given, and
+/// whether each has a vector. The order is the one the two indexes already hold
+/// (`index_files(root_id,path)` and the passages of a version), so the rows are read as
+/// they are needed and nothing is sorted or gathered first.
+pub(super) const PENDING_AFTER: &str = "SELECT vc.chunk_id,f.path,vc.ordinal,EXISTS(SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=vc.chunk_id) FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version WHERE f.root_id=?1 AND f.available=1 AND f.path>=?3 AND (f.path>?3 OR vc.ordinal>?4) ORDER BY f.path,vc.ordinal";
+
+/// Whether a passage is still in one of the folder's current files.
+const IN_FOLDER: &str = "EXISTS(SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=e.chunk_id AND f.root_id=?1 AND f.available=1)";
+
+/// Drops vectors of passages that left the folder. Returns whether all were checked.
+fn drop_left_over(
+    db: &mut Connection,
+    setting: &SemanticSetting,
+    look: &mut Look,
+    deadline: Instant,
+) -> Result<bool, IndexError> {
+    let id = sql_id(setting.id)?;
+    while let Some(after) = &look.unchecked {
+        let checked: Vec<(String, bool)> = db
+            .prepare_cached(&format!(
+                "SELECT e.chunk_id,{IN_FOLDER} FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id>?3 ORDER BY e.chunk_id LIMIT ?4"
+            ))
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![setting.root_id, id, after, CHECKED_VECTORS], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()
+            })
+            .map_err(|e| db_error(&e))?;
+        if checked.iter().any(|(_, used)| !used) {
+            let tx = writing(db)?;
+            for (chunk, _) in checked.iter().filter(|(_, used)| !used) {
+                tx.execute_cached(
+                    &format!("DELETE FROM index_embeddings AS e WHERE e.setting_id=?2 AND e.chunk_id=?3 AND NOT {IN_FOLDER}"),
+                    params![setting.root_id, id, chunk],
+                )
+                .map_err(|e| db_error(&e))?;
+            }
+            tx.commit().map_err(|e| db_error(&e))?;
+        }
+        let more = i64::try_from(checked.len()).is_ok_and(|n| n == CHECKED_VECTORS);
+        look.unchecked = checked
+            .into_iter()
+            .last()
+            .map(|(id, _)| id)
+            .filter(|_| more);
+        if more && Instant::now() > deadline {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl LocalFileIndex {
+    /// Counts one part of a folder whose files changed since it was last counted.
+    /// Returns whether there is more to count now.
+    fn count_part(
+        &self,
+        db: &mut Connection,
+        setting: &SemanticSetting,
+    ) -> Result<bool, IndexError> {
+        let mut works = match self.meaning.works.try_lock() {
+            Ok(works) => works,
+            Err(TryLockError::Poisoned(works)) => works.into_inner(),
+            // Somebody else is at it.
+            Err(TryLockError::WouldBlock) => return Ok(false),
+        };
+        let work = works.entry(setting.id).or_default();
+        let id = sql_id(setting.id)?;
+        let started = Instant::now();
+        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        approved(&tx, setting)?;
+        let count = if let Some(count) = &mut work.count {
+            count
+        } else {
+            let change = changes(&tx, &setting.root_id)?;
+            if saved(&tx, id)?.counted == Some(change) || resting(work.count_again) {
+                return Ok(false);
+            }
+            work.count.insert(Count {
+                change,
+                path: String::new(),
+                total: 0,
+                embedded: 0,
+                spent: Duration::ZERO,
+            })
+        };
+        loop {
+            let (files, path, total, embedded): (i64, Option<String>, i64, i64) = tx
+                .prepare_cached(
+                    "SELECT count(*),max(path),coalesce(sum(total),0),coalesce(sum(embedded),0) FROM (
+                        SELECT f.path,
+                            (SELECT count(*) FROM index_version_chunks vc WHERE vc.version_id=f.current_version) AS total,
+                            (SELECT count(*) FROM index_version_chunks vc JOIN index_embeddings e ON e.setting_id=?2 AND e.chunk_id=vc.chunk_id
+                             WHERE vc.version_id=f.current_version) AS embedded
+                        FROM index_files f WHERE f.root_id=?1 AND f.path>?3 AND f.available=1 ORDER BY f.path LIMIT ?4)",
+                )
+                .and_then(|mut statement| {
+                    statement.query_row(
+                        params![setting.root_id, id, count.path, COUNTED_FILES],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                })
+                .map_err(|e| db_error(&e))?;
+            count.total += total;
+            count.embedded += embedded;
+            if let Some(path) = path {
+                count.path = path;
+            }
+            if files < COUNTED_FILES {
+                break;
+            }
+            if started.elapsed() > self.meaning.part {
+                count.spent += started.elapsed();
+                return Ok(true);
+            }
+        }
+        drop(tx);
+        let tx = writing(db)?;
+        tx.execute(
+            "INSERT INTO index_semantic_counts(setting_id,total,embedded,counted)
+             SELECT id,?2,?3,?4 FROM index_semantic_settings WHERE id=?1
+             ON CONFLICT DO UPDATE SET total=excluded.total,embedded=excluded.embedded,counted=excluded.counted",
+            params![id, count.total, count.embedded, count.change],
+        )
+        .map_err(|e| db_error(&e))?;
+        tx.commit().map_err(|e| db_error(&e))?;
+        work.count_again = rest(count.spent + started.elapsed());
+        work.count = None;
+        Ok(false)
+    }
+}
 
 impl SemanticIndex for LocalFileIndex {
     fn initialize_built_in(&self, model: &str) -> Result<(), IndexError> {
-        let _guard = self
-            .writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(|e| db_error(&e))?;
         let json = serde_json::to_string(&FolderSearchHelper::BuiltIn {
             model: model.to_owned(),
         })
         .map_err(|_| IndexError("Invalid local search helper.".into()))?;
+        // Asked again and again. Nothing to do must not cost a turn at writing.
+        let needed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM index_semantic_settings WHERE json_extract(target,'$.built_in') IS NOT NULL AND target<>?1)
+                 OR EXISTS(SELECT 1 FROM index_roots WHERE id NOT IN (SELECT root_id FROM index_semantic_settings) AND id NOT IN (SELECT root_id FROM index_semantic_disabled))",
+                [&json],
+                |row| row.get(0),
+            )
+            .map_err(|e| db_error(&e))?;
+        if !needed {
+            return Ok(());
+        }
+        let tx = writing(&mut db)?;
         // Changing the model invalidates its vectors atomically. Service choices
         // and explicit off marks are never replaced by this default.
         tx.execute("DELETE FROM index_semantic_settings WHERE json_extract(target,'$.built_in') IS NOT NULL AND target<>?1", [&json]).map_err(|e| db_error(&e))?;
@@ -116,12 +361,8 @@ impl SemanticIndex for LocalFileIndex {
         root_id: &str,
         target: Option<&FolderSearchHelper>,
     ) -> Result<(), IndexError> {
-        let _guard = self
-            .writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        let tx = writing(&mut db)?;
         get_root(&tx, root_id)?;
         tx.execute(
             "DELETE FROM index_semantic_settings WHERE root_id=?1",
@@ -155,15 +396,38 @@ impl SemanticIndex for LocalFileIndex {
     fn status(&self, setting: &SemanticSetting) -> Result<SemanticStatus, IndexError> {
         let mut db = self.connect()?;
         bounded(&mut db)?;
+        let unfinished = self.count_part(&mut db, setting)?;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
-        let (total, embedded): (i64,i64) = tx.query_row(&format!("SELECT COUNT(*),COUNT(e.chunk_id) FROM ({CURRENT}) c LEFT JOIN index_embeddings e ON e.chunk_id=c.chunk_id AND e.setting_id=?2"), params![setting.root_id,sql_id(setting.id)?], |r| Ok((r.get(0)?,r.get(1)?))).map_err(|e| db_error(&e))?;
+        let saved = saved(&tx, sql_id(setting.id)?)?;
+        let (total, embedded) = if saved.counted.is_some() {
+            (saved.total, saved.embedded.min(saved.total))
+        } else {
+            // Never counted to the end. One more than was seen, because a part must not
+            // look like the whole folder.
+            self.meaning
+                .works
+                .try_lock()
+                .ok()
+                .filter(|_| unfinished)
+                .and_then(|works| {
+                    let count = works.get(&setting.id)?.count.as_ref()?;
+                    Some((count.total + 1, count.embedded))
+                })
+                .unwrap_or((1, 0))
+        };
         Ok(SemanticStatus {
             setting: setting.clone(),
             total: u64::try_from(total).expect("SQL count is nonnegative"),
             embedded: u64::try_from(embedded).expect("SQL count is nonnegative"),
             message: None,
         })
+    }
+
+    fn recount(&self, setting: &SemanticSetting) -> Result<bool, IndexError> {
+        let mut db = self.connect()?;
+        bounded(&mut db)?;
+        self.count_part(&mut db, setting)
     }
 
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError> {
@@ -175,78 +439,139 @@ impl SemanticIndex for LocalFileIndex {
         setting: &SemanticSetting,
         after: Option<&PendingCursor>,
     ) -> Result<(Vec<EmbeddingInput>, Option<PendingCursor>), IndexError> {
-        let _guard = self
-            .writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let started = Instant::now();
+        let deadline = started + self.meaning.part;
+        let id = sql_id(setting.id)?;
         let mut db = self.connect()?;
         bounded(&mut db)?;
+        approved(&db, setting)?;
+        let mut works = self
+            .meaning
+            .works
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let work = works.entry(setting.id).or_default();
+        if after.is_none() {
+            let change = changes(&db, &setting.root_id)?;
+            if saved(&db, id)?.settled == Some(change) || resting(work.look_again) {
+                return Ok((vec![], None));
+            }
+            work.look = Some(Look {
+                change,
+                unchecked: Some(String::new()),
+                found: false,
+                spent: Duration::ZERO,
+            });
+        }
+        // Vectors of passages that left the folder go when a look starts from the
+        // beginning, once per look rather than once per batch.
+        if let Some(look) = &mut work.look
+            && !drop_left_over(&mut db, setting, look, deadline)?
+        {
+            look.spent += started.elapsed();
+            let beginning = PendingCursor {
+                path: String::new(),
+                ordinal: -1,
+            };
+            return Ok((vec![], Some(beginning)));
+        }
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
-        // Both statements start from what is small (the vectors kept so far, at most
-        // 20,000) or stop at the batch size. Building the folder's whole current
-        // passage set here, once per batch of eight, made filling a large folder
-        // quadratic and eventually slower than this connection's time limit.
-        // Vectors of passages that left the folder are dropped when a look starts
-        // from the beginning, once per pass rather than once per batch.
-        if after.is_none() {
-            tx.execute(
-                "DELETE FROM index_embeddings WHERE setting_id=?2 AND NOT EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=index_embeddings.chunk_id AND f.root_id=?1 AND f.available=1)",
-                params![setting.root_id, sql_id(setting.id)?],
-            )
-            .map_err(|e| db_error(&e))?;
-        }
-        let count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM index_embeddings WHERE setting_id=?1",
-                [sql_id(setting.id)?],
-                |r| r.get(0),
-            )
-            .map_err(|e| db_error(&e))?;
         // Local preparation has no paid-service passage cap. Each batch and
         // query remains bounded; large folders can finish across many batches.
         let remaining = match &setting.target {
             FolderSearchHelper::BuiltIn { .. } => i64::MAX,
-            FolderSearchHelper::Service(_) => MAX_VECTORS.saturating_sub(count),
+            FolderSearchHelper::Service(_) => {
+                let count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM index_embeddings WHERE setting_id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| db_error(&e))?;
+                MAX_VECTORS.saturating_sub(count)
+            }
         };
         let limit = remaining.min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
         let wanted = usize::try_from(limit.max(1)).expect("batch size fits usize");
         // No path sorts before the empty one and no passage is numbered below zero.
         let (path, ordinal) =
             after.map_or(("", -1), |cursor| (cursor.path.as_str(), cursor.ordinal));
-        let (inputs, next) = {
+        // The same passage can sit in several files; it is embedded once.
+        let mut found: Vec<String> = Vec::with_capacity(wanted);
+        let mut reached = None;
+        {
             let mut statement = tx.prepare(PENDING_AFTER).map_err(|e| db_error(&e))?;
             let mut rows = statement
-                .query(params![setting.root_id, sql_id(setting.id)?, path, ordinal])
+                .query(params![setting.root_id, id, path, ordinal])
                 .map_err(|e| db_error(&e))?;
-            // The same passage can sit in several files; it is embedded once.
-            let mut inputs: Vec<EmbeddingInput> = Vec::with_capacity(wanted);
-            let mut reached = None;
-            while inputs.len() < wanted {
+            let mut seen = 0_u32;
+            while found.len() < wanted {
                 let Some(row) = rows.next().map_err(|e| db_error(&e))? else {
                     // Read to the end of the folder: the next look starts over.
                     reached = None;
                     break;
                 };
-                let chunk_id: String = row.get(0).map_err(|e| db_error(&e))?;
-                reached = Some(PendingCursor {
-                    path: row.get(2).map_err(|e| db_error(&e))?,
-                    ordinal: row.get(3).map_err(|e| db_error(&e))?,
-                });
-                if inputs.iter().all(|input| input.chunk_id != chunk_id) {
-                    inputs.push(EmbeddingInput {
-                        chunk_id,
-                        text: row.get(1).map_err(|e| db_error(&e))?,
-                    });
+                let place = |row: &rusqlite::Row<'_>| {
+                    Ok(PendingCursor {
+                        path: row.get(1)?,
+                        ordinal: row.get(2)?,
+                    })
+                };
+                seen += 1;
+                if row.get(3).map_err(|e| db_error(&e))? {
+                    // Most of a prepared folder. Its place only matters at the end.
+                    if seen.is_multiple_of(64) && Instant::now() > deadline {
+                        reached = Some(place(row).map_err(|e| db_error(&e))?);
+                        break;
+                    }
+                    continue;
+                }
+                reached = Some(place(row).map_err(|e| db_error(&e))?);
+                let chunk: String = row.get(0).map_err(|e| db_error(&e))?;
+                if !found.contains(&chunk) {
+                    found.push(chunk);
                 }
             }
-            (inputs, reached)
-        };
-        tx.commit().map_err(|e| db_error(&e))?;
-        if limit == 0 && !inputs.is_empty() {
+        }
+        if limit == 0 && !found.is_empty() {
             return Err(IndexError("Semantic indexing reached 20,000 unique passages for this folder. Keyword search still covers its indexed text.".into()));
         }
-        Ok((inputs, next))
+        let inputs = found
+            .into_iter()
+            .map(|chunk_id| {
+                let text = tx
+                    .prepare_cached("SELECT body FROM index_chunks WHERE id=?1")
+                    .and_then(|mut statement| statement.query_row([&chunk_id], |row| row.get(0)))
+                    .map_err(|e| db_error(&e))?;
+                Ok(EmbeddingInput { chunk_id, text })
+            })
+            .collect::<Result<Vec<_>, IndexError>>()?;
+        drop(tx);
+        if let Some(look) = &mut work.look {
+            look.found |= !inputs.is_empty();
+            look.spent += started.elapsed();
+        }
+        if reached.is_none()
+            && let Some(look) = work.look.take()
+        {
+            work.look_again = rest(look.spent);
+            // Nothing to do until a file changes. A change since the look began has
+            // moved the folder on, and then this says nothing.
+            if !look.found {
+                writing(&mut db).and_then(|tx| {
+                    tx.execute(
+                        "INSERT INTO index_semantic_counts(setting_id,total,embedded,settled)
+                             SELECT id,0,0,?2 FROM index_semantic_settings WHERE id=?1
+                             ON CONFLICT DO UPDATE SET settled=excluded.settled",
+                        [id, look.change],
+                    )
+                    .and_then(|_| tx.commit())
+                    .map_err(|e| db_error(&e))
+                })?;
+            }
+        }
+        Ok((inputs, reached))
     }
 
     fn commit(
@@ -260,13 +585,17 @@ impl SemanticIndex for LocalFileIndex {
                 "Embedding batch size does not match its source passages.".into(),
             ));
         }
-        let _guard = self
-            .writes
+        let mut works = self
+            .meaning
+            .works
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         let mut db = self.connect()?;
+        // The vectors may have been paid for, so wait longer for a scan that is saving.
+        db.busy_timeout(Duration::from_secs(10))
+            .map_err(|e| db_error(&e))?;
         bounded(&mut db)?;
-        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        let tx = writing(&mut db)?;
         approved(&tx, setting)?;
         let dimensions: Option<u16> = tx
             .query_row(
@@ -289,6 +618,10 @@ impl SemanticIndex for LocalFileIndex {
             params![sql_id(setting.id)?, dimensions],
         )
         .map_err(|e| db_error(&e))?;
+        let counting = works
+            .get_mut(&setting.id)
+            .and_then(|work| work.count.as_mut());
+        let (mut embedded, mut behind) = (0, 0);
         {
             // Check the submitted chunk through the existing reverse indexes;
             // rebuilding the entire current-chunk set per vector is quadratic.
@@ -299,7 +632,7 @@ impl SemanticIndex for LocalFileIndex {
                     .iter()
                     .flat_map(|v| v.to_le_bytes())
                     .collect();
-                insert
+                let added = insert
                     .execute(params![
                         setting.root_id,
                         sql_id(setting.id)?,
@@ -308,9 +641,37 @@ impl SemanticIndex for LocalFileIndex {
                         input.text
                     ])
                     .map_err(|e| db_error(&e))?;
+                if added == 0 {
+                    continue;
+                }
+                // Every place the passage stands in has its vector now. A count under
+                // way comes to the files after its place by itself.
+                let (places, passed): (i64, i64) = tx
+                    .prepare_cached(
+                        "SELECT count(*),coalesce(sum(f.path<=?3),0) FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id
+                         WHERE vc.chunk_id=?1 AND f.root_id=?2 AND f.available=1",
+                    )
+                    .and_then(|mut statement| {
+                        statement.query_row(
+                            params![input.chunk_id, setting.root_id, counting.as_ref().map(|count| &count.path)],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                    })
+                    .map_err(|e| db_error(&e))?;
+                embedded += places;
+                behind += passed;
             }
         }
-        tx.commit().map_err(|e| db_error(&e))
+        tx.execute(
+            "UPDATE index_semantic_counts SET embedded=embedded+?2 WHERE setting_id=?1",
+            params![sql_id(setting.id)?, embedded],
+        )
+        .map_err(|e| db_error(&e))?;
+        tx.commit().map_err(|e| db_error(&e))?;
+        if let Some(count) = counting {
+            count.embedded += behind;
+        }
+        Ok(())
     }
 
     fn nearest(
@@ -330,7 +691,7 @@ impl SemanticIndex for LocalFileIndex {
         let prefix = query.path_prefix.as_deref().unwrap_or("");
         let mut best = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         {
             let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
             let rows = statement
@@ -345,7 +706,7 @@ impl SemanticIndex for LocalFileIndex {
                 })
                 .map_err(|e| db_error(&e))?;
             for row in rows {
-                if started.elapsed() > std::time::Duration::from_secs(5) {
+                if started.elapsed() > Duration::from_secs(5) {
                     return Err(IndexError(
                         "Semantic ranking took too long. Search a smaller folder.".into(),
                     ));

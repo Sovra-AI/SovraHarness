@@ -34,6 +34,7 @@ mod opencode;
 mod orchestrator;
 mod pool_cards;
 mod project;
+mod prompt_cache;
 mod readiness;
 mod recall;
 mod remote_tools;
@@ -255,6 +256,7 @@ pub struct AdkHarness {
     web_search_enabled: bool,
     tools_enabled: bool,
     memory_output: memory::OutputMode,
+    model_size: admission::ModelSize,
     /// The thinking level this harness was built with; `ModelDefault` lets a Code
     /// session ask for light reasoning on whatever service and model this is.
     thinking: sovra_core::ai_tiers::ThinkingLevel,
@@ -283,6 +285,8 @@ pub struct AdkHarness {
     /// The model's context window from the catalogue, when known; Code sessions
     /// compact against it.
     context_window: Option<u64>,
+    /// What the model's own server made room for, which can be less.
+    room: admission::Room,
     /// Interactive requests use one retry loop. Background tasks keep the SDK's
     /// short policy and do not inherit a chat's connection waits or notifications.
     interactive_llm: Option<Arc<dyn Llm>>,
@@ -390,7 +394,9 @@ impl AdkHarness {
         }
         let caller: Arc<dyn sovra_core::mcp::RemoteToolCaller> = caller;
         let mut tools = self.base_tools.clone();
-        tools.retain(|tool| !tool.name().starts_with("connected_"));
+        tools.retain(|tool| {
+            !tool.name().starts_with("connected_") && tool.name() != remote_tools::READ_MORE
+        });
         tools.extend(remote_tools::tools(offers, &caller));
         let mut harness = self.rebuild(self.base_instruction.clone(), tools)?;
         harness.tool_titles = Arc::new(
@@ -402,6 +408,10 @@ impl AdkHarness {
                         offer.tool.title.clone(),
                     )
                 })
+                .chain([(
+                    remote_tools::READ_MORE.to_owned(),
+                    "Read more of the answer".to_owned(),
+                )])
                 .collect(),
         );
         Ok(harness)
@@ -572,10 +582,15 @@ impl AdkHarness {
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
         code_timeouts: adk_model::HttpTimeouts,
     ) -> Result<Self, Error> {
-        let build = |retry, readiness, timeouts| {
-            Self::selected_llm(
-                connection, model, secret, thinking, readiness, retry, timeouts,
-            )
+        let room = admission::Room::default();
+        let build = |retry, readiness: Option<_>, timeouts| {
+            let server = readiness.map(|readiness| admission::Server {
+                readiness,
+                connection: connection.clone(),
+                model_id: model.id.clone(),
+                room: room.clone(),
+            });
+            Self::selected_llm(connection, model, secret, thinking, server, retry, timeouts)
         };
         let llm = build(
             adk_model::RetryConfig::default(),
@@ -614,6 +629,7 @@ impl AdkHarness {
             provider: connection.name.clone(),
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
+        harness.model_size = admission::ModelSize::of(connection, model);
         harness.thinking = thinking;
         harness.provider_kind = connection.kind;
         harness.model_info = model.clone();
@@ -621,6 +637,7 @@ impl AdkHarness {
             harness.secrets.push(secret.clone());
         }
         harness.context_window = model.context_length;
+        harness.room = room;
         harness.interactive_llm = Some(interactive);
         harness.code_model = Some(CodeModel {
             llm: code_llm,
@@ -636,7 +653,7 @@ impl AdkHarness {
         model: &ModelInfo,
         secret: &ModelSecret,
         thinking: sovra_core::ai_tiers::ThinkingLevel,
-        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+        server: Option<admission::Server>,
         retry: adk_model::RetryConfig,
         timeouts: adk_model::HttpTimeouts,
     ) -> Result<Arc<dyn Llm>, Error> {
@@ -744,13 +761,17 @@ impl AdkHarness {
             ProviderKind::Anthropic => llm,
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
+        let llm = prompt_cache::wrap(llm, connection.kind, model);
+        let readiness = server.as_ref().map(|server| Arc::clone(&server.readiness));
         let llm = readiness::wrap(llm, connection, readiness);
-        let llm = admission::wrap(
+        let llm = admission::wrap_served(
             llm,
             sovra_core::ContextBudget {
                 context_tokens: model.context_length,
                 max_output_tokens: model.max_output_tokens,
             },
+            server.filter(|_| connection.kind == ProviderKind::Ollama),
+            admission::NotePlace::for_model(connection, model),
         );
         Ok(llm)
     }
@@ -978,6 +999,7 @@ impl AdkHarness {
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
         built.memory_output = self.memory_output;
+        built.model_size = self.model_size;
         // What the model is does not change when its tools or instruction do. Left
         // at the defaults, a later Code session would treat (say) a Claude model as
         // OpenAI-compatible, and the work log would show raw tool aliases.
@@ -1083,6 +1105,7 @@ impl AdkHarness {
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
+            model_size: admission::ModelSize::default(),
             thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
             provider_kind: ProviderKind::OpenAiCompatible,
             model_info: ModelInfo::default(),
@@ -1094,6 +1117,7 @@ impl AdkHarness {
             artifact_saver: None,
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
+            room: parent.map_or_else(admission::Room::default, |parent| parent.room.clone()),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
             code_model: parent.and_then(|parent| parent.code_model.clone()),
             root,

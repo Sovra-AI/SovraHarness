@@ -21,7 +21,7 @@ pub(super) fn evidence_sections(request: &Value) -> Value {
         .iter()
         .filter_map(|message| message["content"].as_str())
         .find_map(|text| {
-            text.split_once("Evidence follows as JSON:\n")
+            text.split_once("evidence follows as JSON:\n")
                 .map(|(_, data)| data)
         })
         .expect("provider received structured memory evidence");

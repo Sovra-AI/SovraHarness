@@ -123,10 +123,23 @@ SOVRA_SCAN_BENCH_FILES=10000 cargo test -p sovra-files --lib \
   end_to_end_folder_indexing -- --ignored --nocapture
 ```
 
+With 10,000 files on one Linux machine that was busy with other work, the scan of an
+unchanged folder took 645 ms while it opened every file and wrote about each one, and takes
+195 ms since it does neither (medians of three alternating runs, optimised builds). The scan
+after a change to 1% of the files went from 719 to 295 ms. The first scan did not change
+(5.1 and 5.0 s).
+
 Set the count to 200000 for the larger run. For native file-change notifications,
 run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
+
+`meaning_measurements` times one round of the worker that prepares meaning search,
+in a folder where every passage already has its vector. With 240,001 passages
+(`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
+searched the whole folder, and takes 3 milliseconds since the count is saved. The
+first round after one file changed takes about a second, because the folder is then
+counted again.
 
 Five interleaved runs per build on a Ryzen 7 3700X with an ext4 NVMe disk gave
 the following median wall times. The baseline was `f02d3a8`. Both builds used
@@ -239,6 +252,42 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 - **Return borrowed text when nothing changes.** `hide_memory_citation_tokens`
   returns a `Cow` and copies only replies that hold citation tokens.
 
+- **Keep the front of a request to an AI the same.** An AI service, on this computer
+  or online, goes on from the part it has already read, up to the first difference.
+  Anything that changes from one message to the next goes through
+  `admission::lead` as `now`, which places it in one note directly before the
+  person's message. Instructions, tools and earlier messages stay byte for byte the
+  same; the test `everything_before_the_new_message_reads_the_same_as_last_time`
+  checks it.
+  A small AI is different: with the note there it lost the thread of the chat. For one
+  under 20 billion parameters the note stands after the instructions and tools and
+  before the chat (`NotePlace` in `admission.rs`, with the measurements). Try a change to
+  what an AI is sent on a small one, and compare the answers as well as the time.
+  Most services keep what they have read by themselves. For Claude through OpenRouter,
+  `prompt_cache.rs` asks for it once a message uses tools: [keeping costs 1.25 times
+  the price and reading it again a tenth](https://openrouter.ai/docs/features/prompt-caching),
+  so a message answered in one step is not charged more.
+- **Search once a message, check on every step.** A message is several model calls.
+  Folder passages and saved details are found once and only their right to be read is
+  checked again (`file_index/evidence.rs`).
+- **One clock for what moves by itself.** An animation redraws its view with
+  everything around it for each of its steps. A busy sign uses `design::spinner` or
+  `design::status_icon`, and anything else that repeats uses `design/moments.rs`: they
+  all change at the same moments, and nothing runs once they are off the screen. Do not
+  use `with_animation(..repeat())` or `Spinner` on a page; both redraw it on every
+  frame of the screen.
+- **Draw what is near.** Chat uses GPUI's `list`, which builds only the rows near what
+  is on screen. A phone reads a coding conversation whole, so its far rows are put away
+  instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
+  drawn row said in the frames a phone or a testing tool reads. A row that changes by
+  itself or can be answered from anywhere is always drawn. Whatever changes a row's
+  looks belongs in its `Looks`, or the old row stays.
+- **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
+  many times a second and what they change. A new event of that kind belongs there.
+- **Nothing runs while nothing happens.** A timer that has nothing to do waits
+  longer, and a scan reads again only the files that changed
+  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
+
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
 | `models_facets` | 5.69 ms | 0.25 ms |
@@ -249,6 +298,67 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 
 A frame at 60 Hz has 16.7 ms for everything, so each of these used to take a fifth
 to a third of one on its own.
+
+Redraws of the Code page with 500 rows in half a second, counted by the headless test
+`words_in_a_long_coding_conversation_are_drawn_together`:
+
+| While | Before | After |
+| --- | --- | --- |
+| The helper thinks | about 35 | 6 |
+| Fifty words arrive | 132 | 15 |
+
+One redraw of the Code page in a window of 1280 by 820, median of 30, with this
+repository's crates built with `opt-level = 2`. Both columns come from the same build on
+one Linux development machine, with far rows drawn and put away:
+
+| The conversation | All drawn | Far rows put away |
+| --- | --- | --- |
+| Empty | 1.6 ms | 1.6 ms |
+| 300 requests | 20.5 ms | 3.6 ms |
+| 300 answers | 108.6 ms | 4.3 ms |
+| 300 steps | 22.5 ms | 4.4 ms |
+
+## At rest
+
+What one Linux development machine used while Sovra stood open and nobody touched it.
+Both columns are development builds with an empty data folder and the same clicks,
+measured over a minute. "Before" is version 0.66.0. The numbers are a share of one
+processor core.
+
+| Page | Before | After |
+| --- | --- | --- |
+| Chat, first run with its tour | 11.9% | 3.4% |
+| Chat | 10.1 to 12.1% | 2.2% |
+| Code, no conversation | 4.9 to 5.1% | 1.3 to 1.4% |
+| Models | 5.8% | 1.6% |
+
+On the Chat page the memory in use went from about 780 to 590 MB, and what was written
+to the disk from 2.2 to 0.2 MB a minute.
+
+Two things remain. On X11 the window system wakes the program about every 8 ms, which is
+in GPUI. After **Training** has been opened once, the graphics library keeps one thread
+that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
+closed; it has no public way to stop it.
+
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
 
 ## Schedules
 

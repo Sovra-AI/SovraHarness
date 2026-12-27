@@ -42,7 +42,7 @@ pub enum CodeAnswer {
 }
 
 /// What kind of tool call a row shows; picks its icon and how it expands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallKind {
     /// Reading, listing, finding or searching.
     Look,
@@ -54,7 +54,7 @@ pub enum CallKind {
     Service,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallState {
     /// Waiting on the approval card.
     Asking,

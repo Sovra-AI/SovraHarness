@@ -5,7 +5,7 @@
 //! whose evening is already tomorrow in UTC.
 
 use crate::{AdkHarness, Error};
-use adk_core::{Content, Llm, LlmRequest, LlmResponseStream};
+use adk_core::{Llm, LlmRequest, LlmResponseStream};
 use sovra_core::{LocalZone, Timestamp};
 use std::sync::Arc;
 
@@ -26,14 +26,14 @@ pub(crate) fn now() -> Timestamp {
     Timestamp(jiff::Timestamp::now().as_millisecond())
 }
 
-/// Puts one line of standing context ahead of every model call.
-struct LeadingLine {
+/// Tells every model call what time it is.
+struct Clock {
     inner: Arc<dyn Llm>,
     line: String,
 }
 
 #[async_trait::async_trait]
-impl Llm for LeadingLine {
+impl Llm for Clock {
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -48,10 +48,7 @@ impl Llm for LeadingLine {
         mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        crate::admission::mark_required(&mut request, 0)?;
-        request
-            .contents
-            .insert(0, Content::new("system").with_text(self.line.clone()));
+        crate::admission::lead(&mut request, [], [self.line.clone()])?;
         self.inner.generate_content(request, stream).await
     }
 }
@@ -62,7 +59,7 @@ impl AdkHarness {
     pub fn with_local_time(&self, zone: &LocalZone, now: Timestamp) -> Result<Self, Error> {
         let mut base = self.clone();
         base.keep_plain_model();
-        base.llm = Arc::new(LeadingLine {
+        base.llm = Arc::new(Clock {
             inner: self.llm.clone(),
             line: zone.now_for_ai(now),
         });
@@ -73,7 +70,7 @@ impl AdkHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use adk_core::LlmResponse;
+    use adk_core::{Content, LlmResponse};
     use sovra_core::AgentConfig;
     use std::sync::Mutex;
 

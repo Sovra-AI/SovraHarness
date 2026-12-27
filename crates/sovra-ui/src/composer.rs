@@ -11,8 +11,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -847,11 +847,16 @@ fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement +
             div()
                 .relative()
                 .child(div().opacity(0.).child("help▏"))
-                .child(div().absolute().top_0().left_0().with_animation(
-                    gpui_kit::SharedString::from(format!("help-hint-{session_id}")),
-                    design::help_hint_typing(motion.help_hint),
-                    move |text, progress| text.child(design::help_hint_command(progress)),
-                )),
+                .child(
+                    // The composer is drawn inside `Shell::render`, so whatever moves here
+                    // redraws the whole window each time it changes: `TypedHelp` asks for
+                    // that only when its next letter is due, and it ends.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .child(design::TypedHelp::new(format!("help-hint-{session_id}"))),
+                ),
         );
     label
         .child(
@@ -1034,65 +1039,6 @@ mod tests {
     use gpui_kit::{TestAppContext, px, size};
     use sovra_core::{Command, NavTab};
     use sovra_runtime::Client;
-    use std::time::Duration;
-
-    #[test]
-    fn the_help_hint_is_typed_three_times_and_stays_whole() {
-        let typing = design::help_hint_typing(Duration::from_secs(4));
-        assert!(typing.oneshot, "it ends");
-        assert_eq!(typing.duration, Duration::from_secs(12));
-        // Ten pictures a second for twelve seconds, and the last one for good.
-        let pictures: Vec<_> = (0..=120_u8)
-            .map(|picture| design::help_hint_command(f32::from(picture) / 120.))
-            .collect();
-        let begun = pictures
-            .windows(2)
-            .filter(|two| two[0] == "help" && two[1] == "▏")
-            .count();
-        assert_eq!((pictures[0], begun), ("▏", 2), "{pictures:?}");
-        assert_eq!(pictures[120], "help");
-        // GPUI's own arithmetic may come out a little past the end.
-        assert_eq!(design::help_hint_command(1.01), "help");
-    }
-
-    /// Counts how often the hint's typing has it drawn.
-    struct Typing(std::rc::Rc<std::cell::Cell<usize>>);
-
-    impl gpui_kit::Render for Typing {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            self.0.set(self.0.get() + 1);
-            div().with_animation(
-                "typing",
-                design::help_hint_typing(Duration::from_millis(20)),
-                |text, progress| text.child(design::help_hint_command(progress)),
-            )
-        }
-    }
-
-    #[gpui_kit::test]
-    fn the_help_hint_asks_for_no_picture_once_it_is_typed(cx: &mut TestAppContext) {
-        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
-        let count = drawn.clone();
-        let _window = cx.open_window(size(px(200.), px(100.)), |_, _| Typing(count));
-        let next = |cx: &mut TestAppContext| {
-            // A little more than the tenth of a second between two pictures.
-            cx.executor().advance_clock(Duration::from_millis(105));
-            cx.run_until_parked();
-            drawn.get()
-        };
-        cx.run_until_parked();
-        let first = drawn.get();
-        assert!(next(cx) > first, "it is typed while its time runs");
-        // An animation's time is the real one, whatever the test's clock says.
-        let begun = std::time::Instant::now();
-        while begun.elapsed() < Duration::from_millis(80) {
-            next(cx);
-        }
-        let whole = next(cx);
-        for _ in 0..50 {
-            assert_eq!(next(cx), whole, "it stands still");
-        }
-    }
 
     #[gpui_kit::test]
     fn help_hint_is_available_without_an_ai_and_returns_for_each_new_chat(cx: &mut TestAppContext) {
