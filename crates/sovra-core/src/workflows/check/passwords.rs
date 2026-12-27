@@ -48,6 +48,9 @@ const NAMES: [(&str, Named); 16] = [
     ("pass", Named::Pass),
 ];
 
+/// Each of [`NAMES`] holds one of these.
+const IN_EVERY_NAME: [&str; 4] = ["pass", "pw", "pin", "secret"];
+
 /// The fewest letters something must have to look made up.
 const MADE_UP_CHARS: usize = 6;
 /// The fewest letters of one plain word that is taken for a password, and the
@@ -61,6 +64,10 @@ const LOOKED_AT_BYTES: usize = 128;
 /// Whether `text` holds a password a person wrote after a word that names
 /// one. `lowered` is `text` with its ASCII capitals made small.
 pub(super) fn holds_a_password(text: &str, lowered: &str) -> bool {
+    // Every one of the names has one of these in it, and hardly any text does.
+    if !IN_EVERY_NAME.iter().any(|part| lowered.contains(part)) {
+        return false;
+    }
     NAMES.iter().any(|(name, named)| {
         lowered.match_indices(name).any(|(at, _)| {
             !mid_word(lowered, at)
@@ -364,6 +371,19 @@ fn is_ordinary(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::looks_like_a_secret;
+    use super::{IN_EVERY_NAME, NAMES};
+
+    /// A text without any of the parts is not looked at name by name, so a name
+    /// without one of them would never be found.
+    #[test]
+    fn every_name_holds_one_of_the_parts_that_are_looked_for_first() {
+        for (name, _) in NAMES {
+            assert!(
+                IN_EVERY_NAME.iter().any(|part| name.contains(part)),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn a_password_written_after_its_name_is_found() {

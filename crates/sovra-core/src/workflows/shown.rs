@@ -26,9 +26,20 @@ pub(super) enum Unseen {
     LineBreak,
 }
 
+/// Whether `text` is nothing but ordinary letters, digits and marks of an
+/// English keyboard. Nearly every word a workflow holds is, all of them show,
+/// and none of them needs to be looked at beside its neighbours. A sentence
+/// goes through here several times, and every screen is full of them.
+fn is_plain(text: &str) -> bool {
+    text.bytes().all(|letter| matches!(letter, b' '..=b'~'))
+}
+
 /// Why `text` may not stand in a workflow, when it may not. `several_lines`
 /// says that a person really writes several lines there.
 pub(super) fn unseen_in(text: &str, several_lines: bool) -> Option<Unseen> {
+    if is_plain(text) {
+        return None;
+    }
     let mut broken = false;
     let mut before = None;
     let mut letters = text.chars().peekable();
@@ -47,6 +58,9 @@ pub(super) fn unseen_in(text: &str, several_lines: bool) -> Option<Unseen> {
 /// each character was that does not show. Text that is on one line already
 /// comes back as it is.
 pub(super) fn on_one_line(text: &str) -> String {
+    if is_plain(text) {
+        return text.to_owned();
+    }
     let mut line = String::with_capacity(text.len());
     let mut before = None;
     let mut letters = text.chars().peekable();
@@ -84,6 +98,9 @@ pub(super) fn shortened(name: &str, most: usize) -> String {
 /// every double quote shown as a single one, so that nothing inside reads as
 /// the end of the quotes.
 pub(crate) fn inside_quotes(text: &str) -> String {
+    if is_plain(text) {
+        return text.replace('"', "'");
+    }
     on_one_line(text)
         .chars()
         .map(|letter| match letter {
@@ -205,6 +222,21 @@ mod tests {
             assert_eq!(unseen_in(text, false), Some(Unseen::LineBreak), "{text:?}");
             assert_eq!(unseen_in(text, true), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn plain_text_is_read_the_quick_way_and_comes_out_the_same() {
+        for letter in (0..=0x2FF_u32).filter_map(char::from_u32) {
+            let text = format!("a{letter}b");
+            let shows = matches!(kind_of(Some('a'), letter, Some('b')), Letter::Shows);
+            if is_plain(&text) {
+                assert!(shows, "{letter:?}");
+            }
+            assert_eq!(unseen_in(&text, false).is_none(), shows, "{letter:?}");
+        }
+        assert!(is_plain("Pay \"Acme\" 500? ~"));
+        assert!(!is_plain("a\u{7F}b"));
+        assert_eq!(in_quotes("say \"yes\""), "\"say 'yes'\"");
     }
 
     #[test]
