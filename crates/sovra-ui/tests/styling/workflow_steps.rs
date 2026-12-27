@@ -54,7 +54,7 @@ impl Stage {
         let mut made = None;
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
             let list = cx.new(|cx| {
-                let mut list = StepsList::new(cx);
+                let mut list = StepsList::new(window, cx);
                 list.set_workflow(
                     &shown.definition,
                     &shown.sentences,

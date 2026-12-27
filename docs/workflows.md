@@ -429,8 +429,8 @@ long as the workflow is open.
 Typing is saved when you press Enter or leave the box. Until then the box says
 "Not saved yet". If what you typed cannot be used, the reason is shown under
 the box, your words stay in it to be put right, and nothing is changed. If
-Sovra refuses a change, the reason is shown under the field you changed, and
-the field goes back to what it was. If you have already gone on to another
+Sovra refuses a change, the reason is shown under the field you changed, moved
+into view if it has to be, and the field goes back to what it was. If you have already gone on to another
 step, the reason is shown at the top of that one, starting with which step it
 is about.
 

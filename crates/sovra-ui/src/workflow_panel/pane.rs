@@ -364,11 +364,16 @@ impl WorkflowPane {
                 pane.commit_name(cx);
             }
         });
-        let list = cx.new(StepsList::new);
+        let list = cx.new(|cx| StepsList::new(window, cx));
         let list_events = cx.subscribe(&list, |pane, _, event: &StepsListEvent, cx| {
             pane.list_event(event, cx);
         });
-        let editor = cx.new(|cx| StepEditor::new(catalogue.clone(), cx));
+        let scroll = ScrollHandle::new();
+        let editor = cx.new(|cx| {
+            let mut editor = StepEditor::new(catalogue.clone(), cx);
+            editor.lies_in(scroll.clone());
+            editor
+        });
         let editor_events = cx.subscribe(&editor, |pane, _, event: &StepEditorEvent, cx| {
             pane.editor_event(event, cx);
         });
@@ -413,7 +418,7 @@ impl WorkflowPane {
             focus: cx.focus_handle(),
             sheet_focus: cx.focus_handle(),
             keyboard: None,
-            scroll: ScrollHandle::new(),
+            scroll,
             reveal: Cell::new(None),
             picture_events,
             _list_events: list_events,
@@ -727,7 +732,11 @@ impl WorkflowPane {
                 }
                 self.follow(desk, News::Same, cx);
                 if self.refused == Refused::InTheEditor {
-                    self.reveal.set(Some(Reveal::Editor));
+                    // The editor brings the reason itself into view. Where it
+                    // scrolls inside the pane, it has to be in view first.
+                    if self.has_room_beside() {
+                        self.reveal.set(Some(Reveal::Editor));
+                    }
                 } else if edit {
                     // It is under the picture or the list, which a short pane
                     // has to scroll to.

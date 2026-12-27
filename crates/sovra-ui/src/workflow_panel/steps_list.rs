@@ -27,10 +27,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window, div, list, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    list,
 };
 use sovra_core::LocalZone;
 use sovra_core::workflows::{
@@ -193,7 +193,7 @@ fn inside_a_sentence(name: &str) -> String {
 impl StepsList {
     /// An empty list, with editing allowed. Give it a workflow with
     /// [`Self::set_workflow`].
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
         Self {
             definition: Rc::new(Definition::draft(
                 sovra_core::workflows::WorkflowId::from("none"),
@@ -209,7 +209,7 @@ impl StepsList {
             // The list is one stop for the Tab key; the buttons of the row
             // the keyboard is on are the stops after it.
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
-            list: ListState::new(0, ListAlignment::Top, px(0.)),
+            list: design::list_state(0, window, cx),
             width_class: WidthClass::Expanded,
             cursor: None,
             mode: Mode::Idle,

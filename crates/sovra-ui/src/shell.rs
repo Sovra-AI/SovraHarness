@@ -1769,7 +1769,7 @@ impl Shell {
             state: WorkspaceState::new_at(session_namespace, wall_time()),
             file_picker: None,
             next_attachment_id: 0,
-            chat: ChatPresentation::new(cx),
+            chat: ChatPresentation::new(window, cx),
             preparation: crate::project_prep::PreparationView::default(),
             _composer_events: composer_events,
             _history_search_events: history_search_events,

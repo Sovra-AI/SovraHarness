@@ -35,6 +35,7 @@ use sovra_ui::design;
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, box_of, check_fits, desk, frames, label, out_of_sight, press,
     press_box, reveal, settle, show_flow, step, stop, tab_reaches, there, unfinished, wait, wheel,
+    wheel_over,
 };
 use super::workflow_sample::{act, ask, blank, branch, say, text};
 
@@ -1975,6 +1976,40 @@ fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppConte
     }
 }
 
+/// A long step is scrolled to the field that is changed. Why the change was not made
+/// stands under that field, so the pane goes there and not to the start of the step.
+#[gpui_kit::test]
+fn why_a_change_far_down_in_a_step_was_not_made_is_in_sight(cx: &mut TestAppContext) {
+    for size in [(1500., 1050., 100), (640., 420., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = moves_a_file();
+        desk.open(cx, &model);
+        show_steps(&desk, cx);
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-mv", cx);
+        });
+        open_from_list(&desk, cx, "mv");
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-switch-replace", cx);
+            window.click("workflow-step-switch-replace", cx);
+        });
+        let _ = sent_edits(&desk, &model);
+        desk.tell(cx, refused(&model, "Step 1 needs a question before it."));
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let pane = window.find("workflow-pane").bounds();
+            let said = window.find("workflow-step-how-replace-refused").bounds();
+            assert!(
+                within(said, pane) || said.size.height > pane.size.height,
+                "why it was not made is out of sight at {where_}: {said:?} in {pane:?}"
+            );
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
 /// The end of a long step has its own way back. When it has to ask first, the
 /// question is where the person can see it.
 #[gpui_kit::test]
@@ -2094,4 +2129,36 @@ fn the_wheel_scrolls_the_pane_once_the_picture_has_no_more_to_show(cx: &mut Test
             "the pane did not scroll under the wheel: {before:?} then {after:?}"
         );
     });
+}
+
+/// A change makes every row of the list be measured again, and only the rows in sight are.
+/// The wheel still goes all the way to both ends, also past rows it has never shown.
+#[gpui_kit::test]
+fn the_wheel_reaches_both_ends_of_a_long_list_after_a_change(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1500., 700., 100), ThemeMode::Dark);
+    let waits = |count: usize| {
+        let steps: Vec<_> = (0..count)
+            .map(|at| add(at, wait(&format!("pause-{at}"))))
+            .collect();
+        Model::new("w1", "Morning summary", &steps)
+    };
+    let (mut model, last) = (waits(40), "workflow-steps-sentence-pause-39");
+    let first = "workflow-steps-sentence-pause-0";
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    let turn = |cx: &mut TestAppContext, by: f32, to: &'static str| {
+        desk.with(cx, |window, cx| {
+            for _ in 0..200 {
+                if there(window, to) {
+                    return;
+                }
+                wheel_over(window, "workflow-steps-list", px(by), cx);
+            }
+            panic!("the wheel never came to {to}");
+        });
+    };
+    turn(cx, -60., last);
+    desk.tell(cx, by_helper(&mut model, &[add(40, stop("end"))]));
+    turn(cx, 60., first);
+    turn(cx, -60., last);
 }

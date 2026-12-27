@@ -169,7 +169,8 @@ pub struct LayoutTokens {
     pub pane_request_column_max_height: Rems,
     pub dialog_width: Rems,
     pub side_panel_width: Rems,
-    pub list_row_min_height: Rems,
+    /// How far beyond both edges of a list its rows are measured ([`super::list_state`]).
+    pub list_measured_beyond: Rems,
     /// The chat history keeps at least this much of the sidebar (search, filters and
     /// two conversations); in a short window the page list above it scrolls instead.
     pub history_rail_min_height: Rems,
@@ -518,7 +519,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             pane_request_column_max_height: rem(240.),
             dialog_width: rem(432.),
             side_panel_width: rem(260.),
-            list_row_min_height: rem(72.),
+            list_measured_beyond: rem(240.),
             history_rail_min_height: rem(200.),
             command_menu_height: rem(128.),
             index_preview_height: rem(280.),
