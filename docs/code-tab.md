@@ -167,7 +167,7 @@ ones. It tells you when you reach the limit and cannot start another.
 ### Change the size of a pane
 
 Drag the edge between two panes: the projects, the files, the conversation beside an open
-file or **More**, and the terminal. With the keyboard, go to the edge with Tab and use the
+file or **More**, your running project's page, and the terminal. With the keyboard, go to the edge with Tab and use the
 arrow keys. A double click, or Home, puts back the usual size. The conversation always
 keeps enough room to read and type, and a pane you made wide gets narrower for as long as
 the window is small. Sovra remembers the sizes. A window too narrow for two panes shows
@@ -1031,6 +1031,9 @@ In the pane:
   same page in your own browser.
 - **Phone** and **Tablet** show the page as wide as it is on one. Press again for the full
   width.
+- Drag the edge between the conversation and the page to give either more room. They have
+  about half each to start with, and Sovra remembers the size you choose. The terminal
+  stays at the bottom, under both.
 - **Full size** gives the page all the room, and **Show the chat** (or Esc) brings the
   conversation back. In a narrow window the page takes the conversation's place from the
   start.

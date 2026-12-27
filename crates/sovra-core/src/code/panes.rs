@@ -209,6 +209,25 @@ mod tests {
     }
 
     #[test]
+    fn a_running_page_has_half_until_its_edge_is_moved() {
+        let mut sizes = PaneSizes::default();
+        for (room, half) in [(900, 450), (1_600, 800), (2_560, 1_280), (6_000, 1_600)] {
+            assert_eq!(fit(sizes, &[Pane::Live], Some(room), MAIN_WIDTH), [half]);
+        }
+        assert_eq!(
+            fit(sizes, &[Pane::Files, Pane::Live], Some(1_200), MAIN_WIDTH),
+            [244, 556],
+            "both make room for the conversation"
+        );
+        sizes.set(Pane::Live, Some(500));
+        assert_eq!(fit(sizes, &[Pane::Live], Some(1_600), MAIN_WIDTH), [500]);
+        assert_eq!(
+            serde_json::to_string(&sizes).expect("plain numbers"),
+            r#"{"live":500}"#
+        );
+    }
+
+    #[test]
     fn panes_give_way_together_before_the_middle_is_squeezed() {
         let mut sizes = PaneSizes::default();
         sizes.set(Pane::Chat, Some(1_000));

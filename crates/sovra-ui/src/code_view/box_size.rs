@@ -103,9 +103,7 @@ impl CodeView {
         let (least, most) = lines_shown(None, self.cut_short(cx));
         self.active(cx)
             .and_then(|session| self.drafts.get(&session.id))
-            .map_or(least, |draft| {
-                draft.input.read(cx).value().lines().count()
-            })
+            .map_or(least, |draft| draft.input.read(cx).value().lines().count())
             .clamp(least, most)
     }
 

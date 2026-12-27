@@ -6,7 +6,9 @@ use super::code_workspace::{deliver, reveal, take};
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
+use gpui_kit::{
+    App, AppContext as _, Entity, TestAppContext, Window, WindowHandle, point, px, size,
+};
 use sovra_core::{
     Command, Event, NavTab,
     code::{
@@ -487,6 +489,71 @@ fn what_is_opened_next_is_never_behind_the_pane(cx: &mut TestAppContext) {
         desk.frame(cx, |window, _| {
             assert!(window.try_find("code-more-panel").is_some(), "{at:?}");
         });
+    }
+}
+
+/// Beside the conversation the page has half of the room, and an edge to change that.
+#[gpui_kit::test]
+fn the_pages_edge_is_dragged_and_its_size_is_kept(cx: &mut TestAppContext) {
+    for at in [AT[1], AT[2]] {
+        let desk = desk(cx, at, ThemeMode::Dark);
+        desk.live(run(1, running()), cx);
+        desk.see(cx);
+        desk.quiet();
+        let usual = desk.frame(cx, |window, cx| {
+            let pane = window.find("live-pane").bounds();
+            let chat = window.find("code-workspace-scroll").bounds();
+            assert!(chat.right() <= pane.left() + px(1.), "{at:?}: side by side");
+            assert!(
+                chat.size.width >= pane.size.width * 0.6,
+                "{at:?}: about half each: {chat:?}, {pane:?}"
+            );
+            let grip = window.find("code-edge-live").bounds().center();
+            window.drag(grip, point(grip.x - px(80.), grip.y), cx);
+            pane.size.width
+        });
+        let wider = desk.frame(cx, |window, _| window.find("live-pane").bounds().size.width);
+        assert!(
+            (wider - usual - px(80.)).abs() <= px(2.),
+            "{at:?}: {usual} then {wider}"
+        );
+        assert!(
+            std::iter::from_fn(|| desk.commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Models(sovra_core::models::ModelCommand::SetCodePanes { .. })
+            )),
+            "{at:?}: the size is kept"
+        );
+    }
+}
+
+/// The terminal stays at the bottom under both, and the page, which the system draws
+/// over everything, leaves the terminal's edge free to be dragged.
+#[gpui_kit::test]
+fn the_terminal_stands_under_the_page(cx: &mut TestAppContext) {
+    for at in AT {
+        let desk = desk(cx, at, ThemeMode::Light);
+        desk.live(run(1, running()), cx);
+        desk.see(cx);
+        desk.frame(cx, |window, cx| window.click("code-terminal-tab", cx));
+        desk.frame(cx, |window, _| {
+            let body = window.find("live-body").bounds();
+            let panel = window.find("code-console-panel").bounds();
+            let grip = window.find("code-edge-terminal").bounds();
+            assert!(body.bottom() <= panel.top() + px(1.), "{at:?}");
+            assert!(
+                body.bottom() <= grip.center().y,
+                "{at:?}: the edge can be grabbed: {body:?}, {grip:?}"
+            );
+        });
+        // With room for both, the page and then the terminal go one at a time.
+        if at.0 > 1000. {
+            desk.frame(cx, |window, cx| window.press("escape", cx));
+            desk.frame(cx, |window, _| {
+                assert!(window.try_find("code-console-panel").is_none(), "{at:?}");
+                assert!(window.try_find("live-pane").is_some(), "{at:?}");
+            });
+        }
     }
 }
 

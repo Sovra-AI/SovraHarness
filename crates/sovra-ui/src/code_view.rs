@@ -74,6 +74,9 @@ pub(crate) fn waiting_for_you(board: &sovra_core::code::board::AgentBoard) -> us
 
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
+/// The least room, in points, for the eight buttons of a narrow top bar with a gap
+/// between them.
+const EIGHT_BUTTONS: u16 = 290;
 const OPEN_AGENT_FIRST: &str =
     "Open a session in this project first, then choose who does the coding.";
 /// Ids for the chosen helper's own choices, in the order it offers them.
@@ -4882,13 +4885,22 @@ impl CodeView {
         // Keep the device and Git buttons on one row at large text sizes so
         // a short window still has room for the file being viewed.
         let tight = compact && session.is_some();
+        // The eight buttons of the smallest window at the largest text size fit on that
+        // row only side by side; a second row would leave a running page no height.
+        let touching = tight
+            && self
+                .columns
+                .room
+                .is_some_and(|(across, _)| across < EIGHT_BUTTONS);
         let mut bar = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
-            .gap_x(if tight { t.space.hair } else { t.space.small })
+            .when(!touching, |bar| {
+                bar.gap_x(if tight { t.space.hair } else { t.space.small })
+            })
             .gap_y(t.space.small)
             .px(if tight {
                 t.space.compact
