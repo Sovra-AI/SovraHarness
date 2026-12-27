@@ -30,8 +30,9 @@ For status or stop requests only run the matching action below.
    use the reviewed head as a merge precondition. Complete the repository's
    required main updates. Never force, merge a draft or bypass a failed check.
 4. Before resuming, stopping or handing off, follow PR resource cleanup in
-   AGENTS.md. Remove this PR's disposable files and stop owned processes even
-   on failure. Preserve all reusable caches, shared sessions and watcher state.
+   AGENTS.md. Remove this PR's disposable files and any worktree you created
+   for it, with its build output, and stop owned processes even on failure.
+   Preserve shared caches, shared sessions and watcher state.
 5. From main run `python3 scripts/pr_watch.py harness resume NUMBER` with the
    selected number. It checks GitHub's merged head and merge commit, syncs
    main, proves ancestry and immediately waits again. Repeat from step 2

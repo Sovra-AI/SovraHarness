@@ -38,4 +38,5 @@ Build only a linked desktop revision needed by the mobile change.
 4. Verify the merge on the fetched base, sync a clean local main by fast-forward
    only, and report the PR, revision, checks, elapsed time and blockers.
    Follow PR resource cleanup in AGENTS.md on every exit. Remove owned
-   PR-only scratch files, preserve reusable caches and verify cleanup.
+   PR-only scratch files and any worktree you created for this PR, with its
+   build output. Preserve shared caches and verify cleanup.
