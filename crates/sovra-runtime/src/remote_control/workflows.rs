@@ -855,6 +855,7 @@ fn desk_failed(event: DeskEvent) -> Went {
         | DeskEvent::TurnedOn { .. }
         | DeskEvent::TurnedOff { .. }
         | DeskEvent::Tried { .. }
+        | DeskEvent::CheckedAgain { .. }
         | DeskEvent::TryAllowed { .. }
         | DeskEvent::Deleted { .. }
         | DeskEvent::FolderResolved { .. } => Went::refused(

@@ -1148,7 +1148,19 @@ fn a_try_that_ended_is_news_about_the_workflow_and_opens_nothing() {
     state.apply(&DeskEvent::Tried {
         view: tried.clone(),
     });
-    assert_eq!(state.open, Some(tried));
+    assert_eq!(state.open, Some(tried.clone()));
+
+    // So it is when an app the workflow uses has changed.
+    state.apply(&DeskEvent::CheckedAgain {
+        view: seen_as("third", "A third"),
+    });
+    assert!(state.row(&WorkflowId::from("third")).is_some());
+    let mut checked = tried;
+    checked.tried = None;
+    state.apply(&DeskEvent::CheckedAgain {
+        view: checked.clone(),
+    });
+    assert_eq!(state.open, Some(checked));
 }
 
 #[test]
