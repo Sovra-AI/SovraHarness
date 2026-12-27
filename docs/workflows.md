@@ -429,8 +429,8 @@ long as the workflow is open.
 Typing is saved when you press Enter or leave the box. Until then the box says
 "Not saved yet". If what you typed cannot be used, the reason is shown under
 the box, your words stay in it to be put right, and nothing is changed. If
-Sovra refuses a change, the reason is shown under the field you changed, and
-the field goes back to what it was. If you have already gone on to another
+Sovra refuses a change, the reason is shown under the field you changed, moved
+into view if it has to be, and the field goes back to what it was. If you have already gone on to another
 step, the reason is shown at the top of that one, starting with which step it
 is about.
 
@@ -764,7 +764,8 @@ time of its own.
 
 1. On the Workflows page, press **Describe a task in chat**. Chat opens with
    `/workflows ` in the message box. Words you had already typed there stay,
-   after it.
+   after it. If the chat you had open last is another workflow's own, a new chat
+   opens.
 2. Type what you want done, in your own words, and press Enter.
 3. Sovra's helper answers with a plan on a card. Nothing is built yet.
 4. Press **Build it**. Sovra makes a draft, a pane opens, and you watch the helper

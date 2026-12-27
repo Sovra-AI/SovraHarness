@@ -499,9 +499,19 @@ pub(super) fn there(window: &Window, id: impl Into<ElementId>) -> bool {
 /// Turns the wheel over the left edge of a scrolling page, where nothing else
 /// takes it: the picture keeps the wheel for itself.
 pub(super) fn wheel(window: &mut Window, scroller: &'static str, delta: Pixels, cx: &mut App) {
-    use gpui_kit::InputEvent as _;
     let bounds = window.find(scroller).bounds();
     let position = point(bounds.left() + px(2.), bounds.center().y);
+    wheel_at(window, position, delta, cx);
+}
+
+/// Turns the wheel over the middle of a list.
+pub(super) fn wheel_over(window: &mut Window, list: &'static str, delta: Pixels, cx: &mut App) {
+    let middle = window.find(list).bounds().center();
+    wheel_at(window, middle, delta, cx);
+}
+
+fn wheel_at(window: &mut Window, position: Point<Pixels>, delta: Pixels, cx: &mut App) {
+    use gpui_kit::InputEvent as _;
     window.pointer_move(position, None, cx);
     window.dispatch_event(
         gpui_kit::ScrollEvent {

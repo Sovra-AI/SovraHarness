@@ -36,7 +36,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     Window, div,
 };
@@ -53,7 +53,7 @@ use super::step_words::{
     NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
 };
 use super::words::{has_hidden, visible};
-use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::design::{self, Sight, SovraStyled as _, Surface, TextRole, WidthClass};
 pub(super) use edits::typed_value;
 use parts::Owner;
 
@@ -294,6 +294,8 @@ struct Refused {
     /// The same change with the question it needs before it, when that is all
     /// it takes.
     with_a_question: Option<Vec<Edit>>,
+    /// It was drawn, and brought into view then.
+    seen: bool,
 }
 
 type Key = (String, FieldId);
@@ -392,6 +394,8 @@ pub struct StepEditor {
     subject: Option<EditorSubject>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// What scrolls around the editor: the pane.
+    around: ScrollHandle,
     /// The list of actions and the list of earlier results scroll inside it.
     actions_scroll: ScrollHandle,
     sources_scroll: ScrollHandle,
@@ -485,6 +489,7 @@ impl StepEditor {
             subject: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            around: ScrollHandle::new(),
             actions_scroll: ScrollHandle::new(),
             sources_scroll: ScrollHandle::new(),
             width_class: WidthClass::Expanded,
@@ -513,6 +518,11 @@ impl StepEditor {
             height: EditorHeight::Fills,
             day_picker: None,
         }
+    }
+
+    /// Tells the editor what scrolls around it.
+    pub(super) fn lies_in(&mut self, around: ScrollHandle) {
+        self.around = around;
     }
 
     /// How tall the editor is: as tall as its room, scrolling inside it
@@ -752,9 +762,27 @@ impl StepEditor {
             reason: SharedString::from(refusal.reasons.join(" ")),
             fix: refusal.fix.clone().map(SharedString::from),
             with_a_question,
+            seen: false,
         });
         self.notice = None;
         cx.notify();
+    }
+
+    /// Takes in where the reason of a refusal was drawn. It stands under the
+    /// field that was changed, which can be far down in a long step, so what
+    /// scrolls is moved by as little as shows it. Says whether it was.
+    fn refusal_drawn(&mut self, sight: Sight) -> bool {
+        let Some(refused) = self.refused.as_mut().filter(|refused| !refused.seen) else {
+            return false;
+        };
+        refused.seen = true;
+        let far = sight.into_view();
+        let inside = match self.height {
+            EditorHeight::Fills => design::scroll_by(&self.scroll, far),
+            EditorHeight::Grows => Pixels::ZERO,
+        };
+        let outside = design::scroll_by(&self.around, far - inside);
+        inside != Pixels::ZERO || outside != Pixels::ZERO
     }
 
     /// Makes the change that was refused, with the question it needs before it.
@@ -1928,6 +1956,7 @@ impl StepEditor {
     /// `lead` says what was not done, before the reason.
     fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let editor = cx.weak_entity();
         // A reason can repeat the words that were refused.
         let said = shown(match &refused.fix {
             Some(fix) => format!("{lead} {} {fix}", refused.reason),
@@ -1960,6 +1989,16 @@ impl StepEditor {
             .min_w_0()
             .items_start()
             .gap(t.space.compact)
+            .relative()
+            .child(design::sight_probe(move |sight, window, cx| {
+                let moved = editor
+                    .update(cx, |editor, _| editor.refusal_drawn(sight))
+                    .unwrap_or(false);
+                if moved {
+                    // What scrolls was placed already, so it moves in the next frame.
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            }))
             .child(card)
             .children(refused.with_a_question.is_some().then(|| {
                 design::button("workflow-step-add-question", "Add the question", cx)

@@ -40,9 +40,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div, list,
+    InteractiveElement as _, IntoElement, KeyBinding, ListState, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, Window, div, list,
 };
 use sovra_core::{
     Command, NavTab,
@@ -975,17 +975,7 @@ impl CodeView {
             submitted_goals: BTreeMap::new(),
             goal_choice: None,
             goal_details: BTreeSet::new(),
-            // The list only measures rows inside its overdraw and cannot scroll past
-            // measured rows: with none, a header that exactly fills a short pane hides
-            // every session below it.
-            session_list: ListState::new(
-                1,
-                ListAlignment::Top,
-                design::tokens(cx)
-                    .layout
-                    .list_row_min_height
-                    .to_pixels(window.rem_size()),
-            ),
+            session_list: design::list_state(1, window, cx),
             shown_sessions: Vec::new(),
             all_projects: ProjectList::Few,
             expanded: BTreeSet::new(),

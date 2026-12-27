@@ -16,8 +16,9 @@ use std::rc::Rc;
 use gpui_kit::component::button::Button;
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, Entity, FocusHandle, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ListOffset, ListState, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled as _, Window, canvas, point, px,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ListAlignment, ListOffset,
+    ListState, Pixels, ScrollHandle, StatefulInteractiveElement, Styled as _, Window, canvas,
+    point, px,
 };
 
 use super::tokens;
@@ -141,6 +142,21 @@ pub fn list_beside_others<E: IntoElement>(list: E) -> impl IntoElement + use<E> 
         scroll: None,
         area: list.into_any_element(),
     }
+}
+
+/// What a GPUI `List` of `count` rows keeps, read from the top. Every list is made with this.
+///
+/// A list measures only the rows it draws, and the wheel cannot go past what is measured. With
+/// nothing measured beyond its edges it stops for good where a row ends right at an edge: at
+/// the first row in sight on the way up, whatever lies above it.
+#[must_use]
+pub fn list_state(count: usize, window: &Window, cx: &App) -> ListState {
+    let beyond = tokens(cx).layout.list_measured_beyond;
+    ListState::new(
+        count,
+        ListAlignment::Top,
+        beyond.to_pixels(window.rem_size()),
+    )
 }
 
 /// How much of a GPUI `List` something that lies over its lower edge takes away, such as

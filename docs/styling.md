@@ -137,6 +137,10 @@ the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
 
+Make every GPUI `List` with `design::list_state`. A list measures only the rows it
+draws, and its wheel cannot go past what is measured, so with nothing measured
+beyond its edges it stops for good where a row ends right at an edge.
+
 In Code, More and the terminal take at most half the room left above the message box.
 
 Code remembers a separate reading position for each agent. Other logs follow the same rule through

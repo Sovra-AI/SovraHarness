@@ -253,3 +253,28 @@ fn the_way_to_a_run_that_was_started_by_name_is_in_sight(cx: &mut TestAppContext
         chat.with(cx, |window, _| window.remove_window());
     }
 }
+
+/// A conversation opens at its end, with the rows above it never drawn. The wheel goes back to
+/// its first message.
+#[gpui_kit::test]
+fn the_wheel_goes_back_to_the_first_message_of_a_conversation_that_was_just_opened(
+    cx: &mut TestAppContext,
+) {
+    let chat = Chat::open(cx, (1200., 600., 100));
+    let first = || ElementId::from(("user-text", 0_usize));
+    chat.with(cx, |window, cx| {
+        for _ in 0..200 {
+            if window.try_find(first()).is_some() {
+                return;
+            }
+            super::workflow_building::wheel_over(window, CHAT, px(60.), cx);
+        }
+        let seen: Vec<_> = (0..2 * TURNS)
+            .filter(|at| {
+                window.try_find(("user-text", *at)).is_some()
+                    || window.try_find(("message-actions", *at)).is_some()
+            })
+            .collect();
+        panic!("the wheel never came to the first message, only to {seen:?}");
+    });
+}

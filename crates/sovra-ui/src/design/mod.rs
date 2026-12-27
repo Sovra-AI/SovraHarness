@@ -33,7 +33,7 @@ pub use responsive::{
 pub(crate) use responsive::{has_room_beside_a_whole_chat, low_pane_probe, sidebar_height_probe};
 pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
-    mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,
+    list_state, mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,
 };
 pub(crate) use spinner::{redraw_with_spinners, sliding};
 pub use spinner::{spinner, status_icon, with_status_icon};

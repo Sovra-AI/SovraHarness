@@ -25,6 +25,7 @@ use gpui_kit::{
 use sovra_core::models::SetupStage;
 use sovra_core::skills::{SkillAction, SkillKind, WORKFLOW_EXAMPLE};
 use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
+use sovra_core::workflow_chat::is_workflow_chat;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::RunId;
@@ -650,6 +651,10 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
         // that were already there, and the keyboard after it.
         design::primary_button("workflows-describe", "Describe a task in chat", cx)
             .on_click(cx.listener(|shell, _, window, cx| {
+                // Another workflow's own chat is no place to plan a new one.
+                if is_workflow_chat(&shell.state.session_id) {
+                    shell.start_new_chat(window, cx);
+                }
                 shell.select_tab(NavTab::Chat, cx);
                 shell.start_composer_command(&format!("/{SKILL} "), window, cx);
             }))

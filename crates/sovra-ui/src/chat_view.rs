@@ -21,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Rems, Render, Role,
+    IntoElement, ListOffset, ListState, ParentElement as _, Rems, Render, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
@@ -351,9 +351,9 @@ fn push(view: &Entity<TextViewState>, delta: &str, cx: &mut Context<Shell>) {
 }
 
 impl ChatPresentation {
-    pub(crate) fn new(cx: &mut Context<Shell>) -> Self {
+    pub(crate) fn new(window: &Window, cx: &mut Context<Shell>) -> Self {
         // Rows carry their own spacing so segments of one reply sit flush.
-        let list = ListState::new(0, ListAlignment::Top, px(0.));
+        let list = design::list_state(0, window, cx);
         list.set_follow_mode(FollowMode::Tail);
         // Only the conversation depends on the scroll position.
         list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh_transcript(cx)));
