@@ -7,6 +7,7 @@
 mod admission;
 mod artifacts;
 mod capabilities;
+mod chat_media;
 mod chrome;
 mod code_activity;
 mod code_retry;
@@ -271,6 +272,10 @@ pub struct AdkHarness {
     earlier_requests: Arc<[String]>,
     /// Set by [`AdkHarness::with_artifact_saver`]; team members inherit it.
     artifact_saver: Option<ArtifactSaver>,
+    /// Set by [`AdkHarness::with_chat_media_provider`]; cleared for untrusted senders.
+    chat_media_provider: Option<Arc<dyn sovra_core::chat_media::ChatMediaProvider>>,
+    /// Per-session queue of `show_in_chat` cards drained into `AgUiSurface` events.
+    chat_media_widgets: chat_media::CollectedMedia,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
     skill_guide: Option<String>,
     /// Connected tool name → its own title, so the work log shows the title.
@@ -318,6 +323,8 @@ impl AdkHarness {
         scoped.file_reader = None;
         scoped.page_viewer = None;
         scoped.artifact_saver = None;
+        scoped.chat_media_provider = None;
+        scoped.chat_media_widgets = chat_media::CollectedMedia::default();
         scoped.rebuild(scoped.base_instruction.clone(), Vec::new())
     }
 
@@ -967,6 +974,12 @@ impl AdkHarness {
         built.response_model.clone_from(&self.response_model);
         built.secrets.clone_from(&self.secrets);
         built.artifact_saver.clone_from(&self.artifact_saver);
+        built
+            .chat_media_provider
+            .clone_from(&self.chat_media_provider);
+        built
+            .chat_media_widgets
+            .clone_from(&self.chat_media_widgets);
         built.skill_guide.clone_from(&self.skill_guide);
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
@@ -1014,6 +1027,14 @@ impl AdkHarness {
             && tools.iter().any(|tool| tool.name() == "load_skill")
         {
             instruction = format!("{instruction}\n\n{guide}");
+        }
+        if tools_enabled
+            && !documents_only
+            && tools
+                .iter()
+                .any(|tool| tool.name() == chat_media::SHOW_IN_CHAT_TOOL)
+        {
+            instruction = format!("{instruction}\n\n{}", chat_media::INSTRUCTION);
         }
         let stored_tools = tools
             .into_iter()
@@ -1079,6 +1100,8 @@ impl AdkHarness {
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
             artifact_saver: None,
+            chat_media_provider: None,
+            chat_media_widgets: chat_media::CollectedMedia::default(),
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
@@ -1216,6 +1239,7 @@ impl AdkHarness {
                         && !forward_adk_event(
                             session_id,
                             &delta,
+                            &self.chat_media_widgets,
                             &mut response_model,
                             started,
                             events,
@@ -1367,7 +1391,15 @@ impl AdkHarness {
                 answer.append(&text);
             }
             if !self.documents_only
-                && !forward_adk_event(session_id, &delta, response_model, started, events).await
+                && !forward_adk_event(
+                    session_id,
+                    &delta,
+                    &self.chat_media_widgets,
+                    response_model,
+                    started,
+                    events,
+                )
+                .await
             {
                 return false;
             }
@@ -1441,12 +1473,14 @@ impl AdkHarness {
 async fn forward_adk_event(
     session_id: &str,
     adk_event: &adk_core::Event,
+    chat_media_widgets: &chat_media::CollectedMedia,
     response_model: &mut Option<ResponseModel>,
     started: std::time::Instant,
     events: &Sender<Event>,
 ) -> bool {
     let mut widgets = native_ui::extract_surfaces(adk_event);
     widgets.extend(artifacts::saved_artifact_widgets(adk_event));
+    widgets.extend(chat_media_widgets.drain(session_id));
     widgets.extend(pool_cards::widgets(adk_event));
     widgets.extend(code_offer::widgets(adk_event));
     widgets.extend(screens::widgets(adk_event));
@@ -1954,6 +1988,7 @@ mod tests {
             assert!(futures::executor::block_on(forward_adk_event(
                 "test",
                 &event,
+                &chat_media::CollectedMedia::default(),
                 &mut model,
                 std::time::Instant::now(),
                 &tx

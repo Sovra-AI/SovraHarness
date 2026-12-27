@@ -175,6 +175,7 @@ pub(crate) struct RemoteData {
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
     pub(crate) workspace_locked_or_signed_out: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
 }
 
 impl RemoteData {
@@ -200,6 +201,7 @@ impl RemoteData {
             connectors: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            playback: None,
         }
     }
 
@@ -510,6 +512,33 @@ impl RemoteData {
                 };
                 chunk.map(|(name, bytes, more)| serde_json::json!({"id":id,"name":name,"offset":offset,
                     "next":more.then_some(offset + bytes.len()),"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))
+            }
+            DataQuery::Media {
+                source_kind,
+                scope_id,
+                id,
+                version_ms,
+                offset,
+                thumbnail,
+            } => {
+                match answer_media_query(
+                    &source_kind,
+                    scope_id.as_deref(),
+                    &id,
+                    version_ms,
+                    offset,
+                    thumbnail,
+                    self.meetings.as_ref(),
+                    self.artifacts.as_ref(),
+                    memory,
+                    self.files.as_ref(),
+                    self.playback.as_ref(),
+                )
+                .await
+                {
+                    Ok(value) => Ok(value),
+                    Err((code, msg)) => return failure(code, &msg),
+                }
             }
             DataQuery::Schedules {} => match &self.schedules {
                 Some(reader) => reader()
@@ -2105,6 +2134,505 @@ pub(super) fn failure(code: ErrorCode, message: &str) -> RemoteResponse {
         code,
         message: message.into(),
         detail: None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "centralized handler receives the optional runtime adapters directly"
+)]
+pub(crate) async fn answer_media_query(
+    source_kind: &str,
+    scope_id: Option<&str>,
+    id: &str,
+    version_ms: Option<i64>,
+    offset: usize,
+    thumbnail: bool,
+    meetings: Option<&crate::projects::Meetings>,
+    artifacts: Option<&crate::artifacts::ArtifactRuntime>,
+    memory: Option<&Arc<dyn MemoryStore>>,
+    files: Option<&Arc<dyn sovra_core::files::FileStore>>,
+    playback: Option<&Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
+) -> Result<serde_json::Value, (ErrorCode, String)> {
+    use base64::Engine as _;
+    use sovra_core::artifacts::ArtifactKind;
+    use sovra_core::chat_media::ChatMediaKind;
+    use sovra_core::projects::{RecordingSource, SavedRecording, SourceKind};
+    use sovra_core::remote_control::data::MEDIA_CHUNK_BYTES;
+    use sovra_core::remote_control::data::library as phone_library;
+
+    let response = |file_name: String,
+                    mime: String,
+                    media_kind: ChatMediaKind,
+                    total_bytes: u64,
+                    duration_ms: Option<u64>,
+                    bytes: Vec<u8>,
+                    next: Option<usize>| {
+        let mut obj = serde_json::json!({
+            "source_kind": source_kind,
+            "id": id,
+            "file_name": file_name,
+            "mime": mime,
+            "media_kind": media_kind.as_wire(),
+            "total_bytes": total_bytes,
+            "offset": offset,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "next": next,
+        });
+        if let Some(ms) = duration_ms {
+            obj["duration_ms"] = serde_json::json!(ms);
+        }
+        obj
+    };
+
+    match source_kind {
+        "recording" => {
+            let project_id = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A project is required to read this recording.".to_owned(),
+                )
+            })?;
+            let meetings = meetings.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Recordings are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let book = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            if !book
+                .get(project_id)
+                .is_some_and(sovra_core::projects::Project::is_active)
+            {
+                return Err((
+                    ErrorCode::InvalidRequest,
+                    "This project is no longer available.".to_owned(),
+                ));
+            }
+            let (rec_source, recorded_at) = SavedRecording::parse_name(id).ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "This recording reference is invalid.".to_owned(),
+                )
+            })?;
+            if let Some(expected) = version_ms
+                && expected != recorded_at.0
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This recording changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let meetings_bg = meetings.clone();
+            let pid = project_id.to_owned();
+            let name = id.to_owned();
+            let playback_bg = playback.cloned();
+            let (total_bytes, duration_ms, bytes, next) = tokio::task::spawn_blocking(move || {
+                let (mut file, src, total_len, path) = meetings_bg.open_recording(&pid, &name)?;
+                let duration = (src != RecordingSource::Screen)
+                    .then(|| {
+                        crate::chat_media::wav_duration_ms(playback_bg.as_ref(), &path, &mut file)
+                    })
+                    .flatten();
+                let (chunk, next) = crate::chat_media::read_file_chunk(
+                    &mut file,
+                    total_len,
+                    offset,
+                    MEDIA_CHUNK_BYTES,
+                )?;
+                Ok::<_, String>((total_len, duration, chunk, next))
+            })
+            .await
+            .map_err(|_| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Could not read this recording.".to_owned(),
+                )
+            })?
+            .map_err(|e| (ErrorCode::InvalidRequest, e))?;
+            // Re-check project is still active after reading bytes.
+            if !meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?
+                .get(project_id)
+                .is_some_and(sovra_core::projects::Project::is_active)
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            Ok(response(
+                id.to_owned(),
+                rec_source.mime_type().to_owned(),
+                rec_source.media_kind(),
+                total_bytes,
+                duration_ms,
+                bytes,
+                next,
+            ))
+        }
+        "artifact" => {
+            let artifacts = artifacts.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Artifacts are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let item = artifacts.get(id).await.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "This artifact is no longer available.".to_owned(),
+                )
+            })?;
+            if let Some(expected) = version_ms
+                && expected != item.updated_at.0
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This artifact changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            if let Some(meetings) = meetings {
+                let book = meetings
+                    .book()
+                    .await
+                    .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+                if !crate::chat_media::may_read_artifact_for_scope(&book, scope_id, &item) {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "This artifact is not available in this scope.".to_owned(),
+                    ));
+                }
+            }
+            let (file_name, mime, media_kind, payload) =
+                if let Some(png) = crate::chat_media::decode_preview_png(&item) {
+                    (
+                        "preview.png".to_owned(),
+                        "image/png".to_owned(),
+                        ChatMediaKind::Image,
+                        png,
+                    )
+                } else {
+                    match item.kind {
+                        ArtifactKind::Screen => (
+                            "screen.md".to_owned(),
+                            "text/markdown".to_owned(),
+                            ChatMediaKind::Screen,
+                            sovra_core::screens::summary_of(&item.content).into_bytes(),
+                        ),
+                        ArtifactKind::Table => (
+                            item.file_name(),
+                            "text/csv".to_owned(),
+                            ChatMediaKind::Table,
+                            item.export_text().into_bytes(),
+                        ),
+                        _ => (
+                            item.file_name(),
+                            item.kind.info().mime.to_owned(),
+                            ChatMediaKind::from_artifact_kind(item.kind),
+                            item.content.into_bytes(),
+                        ),
+                    }
+                };
+            if offset > payload.len() {
+                return Err((
+                    ErrorCode::InvalidRequest,
+                    "Requested offset is out of range.".to_owned(),
+                ));
+            }
+            let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(payload.len());
+            let next = (end < payload.len()).then_some(end);
+            Ok(response(
+                file_name,
+                mime,
+                media_kind,
+                payload.len() as u64,
+                None,
+                payload[offset..end].to_vec(),
+                next,
+            ))
+        }
+        "project_source" => {
+            let project_id = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A project is required to read this file.".to_owned(),
+                )
+            })?;
+            let meetings = meetings.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Projects are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let book = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            let project = book
+                .get(project_id)
+                .filter(|p| p.is_active())
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StaleObservation,
+                        "This project is no longer available.".to_owned(),
+                    )
+                })?;
+            if version_ms != Some(project.updated_at.0) {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let (_, source) = project
+                .sources
+                .iter()
+                .enumerate()
+                .find(|(i, s)| s.on && phone_library::source_id(project.revision, *i) == id)
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StaleObservation,
+                        "This project source is no longer available.".to_owned(),
+                    )
+                })?;
+            let result = match source.kind {
+                SourceKind::Note => {
+                    let text = meetings
+                        .note_text(project, source)
+                        .await
+                        .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+                    let bytes = text.into_bytes();
+                    if offset > bytes.len() {
+                        return Err((
+                            ErrorCode::InvalidRequest,
+                            "Requested offset is out of range.".to_owned(),
+                        ));
+                    }
+                    let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(bytes.len());
+                    let next = (end < bytes.len()).then_some(end);
+                    let label = source.label();
+                    let file_name = if std::path::Path::new(&label)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                    {
+                        label
+                    } else {
+                        format!("{label}.md")
+                    };
+                    (
+                        file_name,
+                        "text/markdown".to_owned(),
+                        ChatMediaKind::Document,
+                        bytes.len() as u64,
+                        None,
+                        bytes[offset..end].to_vec(),
+                        next,
+                    )
+                }
+                SourceKind::File => {
+                    let path = source.path.clone();
+                    let file_name = source.label();
+                    let name_bg = file_name.clone();
+                    let playback_bg = playback.cloned();
+                    tokio::task::spawn_blocking(move || {
+                        let (mut file, total_len) = crate::chat_media::open_regular_nofollow(
+                            &path,
+                            crate::chat_media::MAX_PROJECT_SOURCE_BYTES,
+                        )?;
+                        let prefix = crate::chat_media::sniff_prefix(&mut file, 512);
+                        let mime = crate::chat_media::verify_mime(&name_bg, &prefix);
+                        let media_kind = ChatMediaKind::from_mime_and_name(&mime, &name_bg);
+                        let duration = (mime == "audio/wav")
+                            .then(|| {
+                                crate::chat_media::wav_duration_ms(
+                                    playback_bg.as_ref(),
+                                    &path,
+                                    &mut file,
+                                )
+                            })
+                            .flatten();
+                        let (chunk, next) = crate::chat_media::read_file_chunk(
+                            &mut file,
+                            total_len,
+                            offset,
+                            MEDIA_CHUNK_BYTES,
+                        )?;
+                        Ok::<_, String>((
+                            name_bg, mime, media_kind, total_len, duration, chunk, next,
+                        ))
+                    })
+                    .await
+                    .map_err(|_| {
+                        (
+                            ErrorCode::StorageUnavailable,
+                            "Could not read this project file.".to_owned(),
+                        )
+                    })?
+                    .map_err(|e| (ErrorCode::InvalidRequest, e))?
+                }
+                SourceKind::Folder => {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "Folders cannot be downloaded as a single file.".to_owned(),
+                    ));
+                }
+            };
+            // Re-check project and source are still active/enabled after reading.
+            let latest = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            let still_ok = latest.get(project_id).is_some_and(|p| {
+                p.is_active()
+                    && p.updated_at.0 == project.updated_at.0
+                    && p.sources
+                        .iter()
+                        .enumerate()
+                        .any(|(i, s)| s.on && phone_library::source_id(p.revision, i) == id)
+            });
+            if !still_ok {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let (file_name, mime, media_kind, total_bytes, duration_ms, bytes, next) = result;
+            Ok(response(
+                file_name,
+                mime,
+                media_kind,
+                total_bytes,
+                duration_ms,
+                bytes,
+                next,
+            ))
+        }
+        "attachment" => {
+            let chat = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A chat is required to read this attachment.".to_owned(),
+                )
+            })?;
+            let memory = memory.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Chat history is unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let thread = memory
+                .chat_thread(chat)
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e.to_string()))?
+                .filter(sovra_core::ChatThread::is_active)
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::InvalidRequest,
+                        "This file is unavailable in this chat.".to_owned(),
+                    )
+                })?;
+            let file = thread
+                .messages
+                .iter()
+                .flat_map(|m| &m.attachments)
+                .find(|f| f.id == id)
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::InvalidRequest,
+                        "This file is unavailable in this chat.".to_owned(),
+                    )
+                })?;
+            if thumbnail {
+                if file.thumbnail.is_empty()
+                    || file.thumbnail.len() > 256 * 1024
+                    || offset > file.thumbnail.len()
+                {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "This preview is unavailable.".to_owned(),
+                    ));
+                }
+                let end = offset
+                    .saturating_add(MEDIA_CHUNK_BYTES)
+                    .min(file.thumbnail.len());
+                let next = (end < file.thumbnail.len()).then_some(end);
+                return Ok(response(
+                    "preview.png".to_owned(),
+                    "image/png".to_owned(),
+                    ChatMediaKind::Image,
+                    file.thumbnail.len() as u64,
+                    None,
+                    file.thumbnail[offset..end].to_vec(),
+                    next,
+                ));
+            }
+            let store = files
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StorageUnavailable,
+                        "Attachment storage is unavailable.".to_owned(),
+                    )
+                })?
+                .clone();
+            let key = id.to_owned();
+            let mime = file.mime_type.clone();
+            let declared_size = file.size_bytes;
+            let (name, bytes, more) = tokio::task::spawn_blocking(move || {
+                let mut collected = Vec::new();
+                let mut file_name = String::new();
+                let mut cursor = offset;
+                let mut has_more = false;
+                while collected.len() < MEDIA_CHUNK_BYTES {
+                    let (name, chunk, more) = store
+                        .attachment_chunk(&key, cursor)
+                        .map_err(|e| e.to_string())?;
+                    if file_name.is_empty() {
+                        file_name = name;
+                    }
+                    let chunk_len = chunk.len();
+                    collected.extend_from_slice(&chunk);
+                    cursor = cursor.saturating_add(chunk_len);
+                    has_more = more;
+                    if !more || chunk_len == 0 {
+                        break;
+                    }
+                }
+                Ok::<_, String>((file_name, collected, has_more))
+            })
+            .await
+            .map_err(|_| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "The file could not be read.".to_owned(),
+                )
+            })?
+            .map_err(|e| (ErrorCode::InvalidRequest, e))?;
+            let media_kind = ChatMediaKind::from_mime_and_name(&mime, &name);
+            let next = more.then_some(offset.saturating_add(bytes.len()));
+            let total_bytes = if more {
+                declared_size.max(offset.saturating_add(bytes.len()).saturating_add(1) as u64)
+            } else {
+                offset.saturating_add(bytes.len()) as u64
+            };
+            Ok(response(
+                name,
+                mime,
+                media_kind,
+                total_bytes,
+                None,
+                bytes,
+                next,
+            ))
+        }
+        _ => Err((
+            ErrorCode::InvalidRequest,
+            "Unknown media source kind.".to_owned(),
+        )),
     }
 }
 

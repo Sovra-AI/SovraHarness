@@ -169,6 +169,11 @@ pub struct Shell {
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
+    pub(crate) media_lightbox: Option<crate::media_lightbox::MediaLightbox>,
+    pub(crate) media_playback: sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) media_preview_cache:
+        std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) media_preview_seq: u64,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -1216,8 +1221,20 @@ impl Shell {
                         if let sovra_core::Event::Artifacts(
                             sovra_core::artifacts::ArtifactEvent::Deployed { url, .. },
                         ) = &event
+                            && !crate::remote_control_view::is_remote_input(cx)
                         {
                             cx.open_url(url);
+                        }
+                        if let sovra_core::Event::MediaPlayback(
+                            sovra_core::media_playback::MediaPlaybackEvent::State(playback_state),
+                        ) = &event
+                        {
+                            shell.media_playback = playback_state.clone();
+                        }
+                        if let sovra_core::Event::MediaPreviewLoaded { request_id, result } =
+                            &event
+                        {
+                            shell.handle_media_preview_loaded(request_id, result.clone(), cx);
                         }
                         // The chat helper read the message and understood the person
                         // wants to make software: take them to Code's Start page, as
@@ -1895,6 +1912,10 @@ impl Shell {
             skill_library,
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
+            media_lightbox: None,
+            media_playback: sovra_core::media_playback::MediaPlaybackState::Idle,
+            media_preview_cache: std::collections::HashMap::new(),
+            media_preview_seq: 0,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -4624,6 +4645,7 @@ impl Render for Shell {
         let compact = Self::sidebar_rail(window);
         self.sync_screen(
             !(self.state.route != ScreenRoute::MainWorkspace
+                || self.media_lightbox.is_some()
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
                 || window.has_active_sheet(cx)
@@ -4634,6 +4656,7 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                || self.media_lightbox.is_some()
                 // A native page covers anything Sovra draws over it.
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
@@ -5402,7 +5425,10 @@ impl Shell {
                     .w_full()
                     .overflow_hidden();
                 if self.state.active_tab == NavTab::Knowledge && self.knowledge_map.open {
-                    return body.child(center).into_any_element();
+                    return body
+                        .child(center)
+                        .children(crate::media_lightbox::render(self, cx))
+                        .into_any_element();
                 }
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
@@ -5487,6 +5513,7 @@ impl Shell {
                     };
                 }
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -5497,6 +5524,7 @@ impl Shell {
                         cx,
                     ))
                     .child(body)
+                    .children(crate::media_lightbox::render(self, cx))
                     .into_any_element()
             }
         }

@@ -475,6 +475,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 directory: data_dir.as_path().join("voice"),
                 audio: Arc::new(sovra_audio::NativeAudio),
             }),
+            playback: Some(Arc::new(sovra_audio::NativeAudio)),
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
                 global_instructions: global_instruction_files(),

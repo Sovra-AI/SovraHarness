@@ -34,6 +34,20 @@ impl RecordingSource {
             Self::Screen => "Screen",
         }
     }
+
+    pub fn mime_type(self) -> &'static str {
+        match self {
+            Self::Microphone | Self::System => "audio/wav",
+            Self::Screen => "video/x-matroska",
+        }
+    }
+
+    pub fn media_kind(self) -> crate::chat_media::ChatMediaKind {
+        match self {
+            Self::Microphone | Self::System => crate::chat_media::ChatMediaKind::Audio,
+            Self::Screen => crate::chat_media::ChatMediaKind::Video,
+        }
+    }
 }
 
 /// A reference to a local recording. There is no media content or path grant here.
