@@ -54,6 +54,8 @@ const ANSWERS: [&str; 10] = [
 const A_PLACE: [&str; 4] = ["folder", "location", "path", "text"];
 /// The action that gives the words in a file, and what it calls them.
 const READS_A_FILE: (&str, &str) = ("files.read_text", "text");
+/// The action that writes its "text" into the chat.
+const SAYS: &str = "chat.say";
 /// Where the folders in the examples of the guide are. Nobody's folders are
 /// there, so one that turns up in a call was copied from an example.
 pub(super) const NOBODYS_HOME: &str = "/home/somebody";
@@ -268,6 +270,13 @@ fn flat(parts: Map<String, Json>) -> Map<String, Json> {
         {
             parts.insert((*kind).to_owned(), said);
         }
+    }
+    // {"do":"chat.say","ask":"Is that right?"}: with nothing else to say, it only asks.
+    if parts.get("do").and_then(Json::as_str) == Some(SAYS)
+        && parts.contains_key("ask")
+        && !parts.contains_key("text")
+    {
+        parts.remove("do");
     }
     parts
 }
