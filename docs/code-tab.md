@@ -1038,7 +1038,8 @@ started in turn.
 
 A link to a website elsewhere does not open by itself. Sovra asks under the bar at the top,
 and **Open in my browser** opens it. The page cannot use your camera, microphone or
-clipboard, download files, or reach Sovra, and it forgets sign-ins when it closes. For
+clipboard, download files, or reach Sovra, and it forgets sign-ins when it closes. On a
+Mac or Linux, a video or map from another site inside your page stays empty here. For
 those, and to move through the page with the keyboard on Linux, use **Open in browser**.
 A page with a certificate your computer does not know opens only in your own browser.
 

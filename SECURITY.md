@@ -418,9 +418,9 @@ window**. That web view has no channel to Sovra, no developer tools, no saved co
 storage, no downloads and no camera, microphone or clipboard permission. The page itself
 stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
 elsewhere opens only in your own browser, and only from a Sovra button that names the
-site. Like in any browser, a page can still load pictures, scripts and data from the
-internet, embed other sites and send what you type into it; the web view is not a network
-barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+site. On a Mac and Linux that includes frames from other sites inside the page. Like in
+any browser, a page can still load pictures, scripts and data from the internet and send
+what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
 limits are unchanged.
 
 For a plain `index.html`, Sovra serves the project folder itself, on this computer only
