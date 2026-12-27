@@ -202,17 +202,17 @@ fn workflows(c: &mut Criterion<CpuTime>) {
         let saved = saved_text(&definition).expect("it is written down");
         let id = |name: &str| BenchmarkId::new(name, steps);
         group.bench_function(id("read"), |b| {
-            b.iter(|| Definition::from_json(black_box(&saved)))
+            b.iter(|| Definition::from_json(black_box(&saved)));
         });
         group.bench_function(id("write"), |b| {
-            b.iter(|| saved_text(black_box(&definition)))
+            b.iter(|| saved_text(black_box(&definition)));
         });
         group.bench_function(id("hash"), |b| b.iter(|| black_box(&definition).hash()));
         group.bench_function(id("outline"), |b| {
-            b.iter(|| black_box(&definition).outline().len())
+            b.iter(|| black_box(&definition).outline().len());
         });
         group.bench_function(id("check"), |b| {
-            b.iter(|| check(black_box(&definition), &catalogue))
+            b.iter(|| check(black_box(&definition), &catalogue));
         });
         group.bench_function(id("sentences"), |b| {
             b.iter(|| sentences(black_box(&definition), &catalogue, &zone));
@@ -236,7 +236,7 @@ fn workflows(c: &mut Criterion<CpuTime>) {
         });
         let record = DeskRecord::default();
         group.bench_function(id("view"), |b| {
-            b.iter(|| seen(&definition, &record, &[], &catalogue))
+            b.iter(|| seen(&definition, &record, &[], &catalogue));
         });
         let shown = seen(&definition, &record, &[], &catalogue);
         let beside = RunsBeside {
@@ -273,11 +273,6 @@ fn workflows(c: &mut Criterion<CpuTime>) {
             });
         }
         let page = pages::workflow(&shown, RunsNow::Ready(&beside), &catalogue, &zone);
-        eprintln!(
-            "{steps} steps: {} bytes saved, {} bytes to a phone",
-            saved.len(),
-            page.to_string().len()
-        );
         group.bench_function(id("phone_view_name"), |b| {
             b.iter(|| pages::with_view(page.clone(), Some("0000000000000000")));
         });

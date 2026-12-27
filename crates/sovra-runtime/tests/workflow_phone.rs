@@ -1097,20 +1097,17 @@ async fn a_plan_is_put_aside_from_a_phone_with_the_window_closed() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "says how long things take on this computer"]
 async fn how_long_a_look_of_the_phone_takes() {
-    let count = |name: &str, usual: u32| {
-        std::env::var(name)
-            .ok()
-            .and_then(|number| number.parse().ok())
-            .unwrap_or(usual)
-    };
-    let (workflows, runs_each) = (count("SOVRA_WORKFLOWS", 100), count("SOVRA_RUNS_EACH", 9));
+    /// What the phone asks, given the view it holds already.
+    type Look<'a> = Box<dyn Fn(Option<String>) -> DataQuery + 'a>;
+    const WORKFLOWS: usize = 100;
+    const RUNS_EACH: usize = 9;
     let computer = Computer::start().await;
     let mut phone = computer.phone().await;
     let pace = Duration::from_millis(35);
     phone.waits = pace;
     let mut number = 1;
     let mut made = Vec::new();
-    for index in 0..workflows {
+    for index in 0..WORKFLOWS {
         let steps = (0..5).map(|step| say(&format!("say-{step}"))).collect();
         let view = computer.workflow(&format!("Papers {index}"), steps).await;
         made.push(view);
@@ -1122,7 +1119,7 @@ async fn how_long_a_look_of_the_phone_takes() {
         phone.puts_into_use(number, view).await;
         number += 2;
     }
-    for _ in 0..runs_each {
+    for _ in 0..RUNS_EACH {
         for view in &made {
             let ran = phone.does(number, run_now(view)).await;
             assert_eq!(ran["outcome"], "done", "{ran}");
@@ -1154,7 +1151,7 @@ async fn how_long_a_look_of_the_phone_takes() {
     let last = made.last().unwrap();
     let page = phone.ask(runs(last)).await;
     let run = RunId::from(page["runs"][0]["run"].as_str().unwrap());
-    let looks: [(&str, Box<dyn Fn(Option<String>) -> DataQuery>); 5] = [
+    let looks: [(&str, Look<'_>); 5] = [
         ("Workflows", Box::new(|view| DataQuery::Workflows { view })),
         (
             "Workflow",
@@ -1198,8 +1195,8 @@ async fn how_long_a_look_of_the_phone_takes() {
             }
             times.sort();
             println!(
-                "{workflows} workflows, {} runs: {name:<24} {:<14} {:>8.2} ms at best {:>8.2} ms in the middle {bytes:>8} bytes",
-                workflows * (runs_each + 1),
+                "{WORKFLOWS} workflows, {} runs: {name:<24} {:<14} {:>8.2} ms at best {:>8.2} ms in the middle {bytes:>8} bytes",
+                WORKFLOWS * (RUNS_EACH + 1),
                 if held.is_some() {
                     "nothing new"
                 } else {

@@ -5,6 +5,8 @@
 //! `cargo nextest run -p sovra-runtime --test integration --run-ignored only
 //! --no-capture workflow_desk_timings::`
 
+#![expect(clippy::print_stdout, reason = "what it says is what it is run for")]
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -442,10 +444,17 @@ fn round(dir: &Path, count: usize, steps: usize, versions: usize) {
                 .collect();
             println!("{:<34} {what:<16} {}", desk.label, milliseconds(times));
         }
+        // One that is on is not deleted, so each is turned off first.
         let mut last = workflows.iter().rev();
-        desk.simply("delete", |_| DeskCommand::Delete {
-            id: last.next().expect("more than are deleted").id.clone(),
-            by: PersonAt::ThisComputer,
+        desk.simply("delete", |_| {
+            let id = last.next().expect("more than are deleted").id.clone();
+            let by = PersonAt::ThisComputer;
+            let off = DeskCommand::TurnOff { id: id.clone(), by };
+            timed(&client, &events, off);
+            DeskCommand::Delete {
+                id,
+                by: PersonAt::ThisComputer,
+            }
         });
     }
     let made = view_of(timed(&client, &events, DeskCommand::Open { id }).1);

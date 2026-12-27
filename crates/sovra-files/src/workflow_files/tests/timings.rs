@@ -1,7 +1,7 @@
 //! How long the file actions take. Not run with the others: it says numbers
 //! instead of yes or no, and wants a quiet computer and a real disk.
 //!
-//! `SOVRA_TIMINGS_DIR=/somewhere/on/a/disk cargo nextest run -p sovra-files
+//! `TMPDIR=/somewhere/on/a/disk cargo nextest run -p sovra-files
 //! --run-ignored only --no-capture workflow_files::tests::timings`
 
 use std::time::{Duration, Instant};
@@ -10,14 +10,10 @@ use sovra_core::workflows::BuiltinAction;
 
 use super::*;
 
-/// A scratch place on the disk `SOVRA_TIMINGS_DIR` names, with a home folder
-/// of its own, so the folders that are closed in one are looked for as they
-/// are for a person.
+/// A scratch place with a home folder of its own, so the folders that are
+/// closed in one are looked for as they are for a person.
 fn desk() -> Desk {
-    let scratch = std::env::var_os("SOVRA_TIMINGS_DIR").map_or_else(
-        || tempfile::tempdir().expect("a scratch folder"),
-        |place| tempfile::tempdir_in(place).expect("a scratch folder"),
-    );
+    let scratch = tempfile::tempdir().expect("a scratch folder");
     let root = fs::canonicalize(scratch.path()).expect("the scratch folder is there");
     let home = root.join("home");
     for below in [

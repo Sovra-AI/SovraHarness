@@ -3051,7 +3051,7 @@ mod tests {
                 .unwrap_or_else(|_| panic!("it is read"));
             assert!(!worker.names_in_doubt);
         }
-        assert!(shown(&skills).is_empty());
+        assert_eq!(shown(&skills), [""; 0]);
 
         // Turned on, it gets its name, and settles again.
         let (_, working) = worker
