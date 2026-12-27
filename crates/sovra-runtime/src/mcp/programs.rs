@@ -84,6 +84,26 @@ pub(super) enum Heard {
     NoAnswer,
 }
 
+/// The questions a program was not asked yet. Whoever waits holds the other end, so what
+/// is left in here when the program ends has to be answered, or they would wait on.
+struct Questions(async_channel::Receiver<Request>);
+
+impl Drop for Questions {
+    fn drop(&mut self) {
+        self.0.close();
+        while let Ok(request) = self.0.try_recv() {
+            match request {
+                Request::Call { reply, .. } => {
+                    let _ = reply.send(Heard::NothingSent);
+                }
+                Request::List { reply } => {
+                    let _ = reply.send(None);
+                }
+            }
+        }
+    }
+}
+
 enum Request {
     Call {
         tool: String,
@@ -157,7 +177,7 @@ pub(super) fn start(
 ) -> ProgramHandle {
     let (requests, inbox) = async_channel::bounded(64);
     let generation = spec.generation;
-    let task = handle.spawn(run(spec, inbox, updates));
+    let task = handle.spawn(run(spec, Questions(inbox), updates));
     ProgramHandle {
         generation,
         requests,
@@ -195,11 +215,7 @@ pub(crate) fn resolve_program(name: &str, search_path: Option<&OsString>) -> OsS
         .map_or_else(|| OsString::from(name), std::path::PathBuf::into_os_string)
 }
 
-async fn run(
-    spec: ProgramSpec,
-    inbox: async_channel::Receiver<Request>,
-    updates: Sender<super::Input>,
-) {
+async fn run(spec: ProgramSpec, inbox: Questions, updates: Sender<super::Input>) {
     let id = spec.id.clone();
     let generation = spec.generation;
     let (base_env, search_path) = match &spec.environment {
@@ -328,7 +344,7 @@ async fn run(
     let mut calls = FuturesUnordered::new();
     loop {
         tokio::select! {
-            request = inbox.recv(), if calls.len() < CALLS_AT_ONCE => {
+            request = inbox.0.recv(), if calls.len() < CALLS_AT_ONCE => {
                 let Ok(request) = request else {
                     break;
                 };
@@ -522,6 +538,37 @@ async fn keep_line(bytes: &[u8], sink: &Mutex<VecDeque<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program can end between a question being put to it and being read. Whoever
+    /// asked is told at once, and that nothing was sent.
+    #[tokio::test]
+    async fn what_a_program_was_never_asked_is_answered_when_it_ends() {
+        let (requests, inbox) = async_channel::bounded(4);
+        let inbox = Questions(inbox);
+        let line = ProgramLine { requests };
+        let asked = async {
+            tokio::join!(
+                line.call("write", json!({}), Duration::from_secs(60)),
+                line.list()
+            )
+        };
+        let ended = async {
+            while inbox.0.len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            drop(inbox);
+        };
+        let ((called, listed), ()) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(asked, ended) })
+                .await
+                .expect("nobody is left waiting");
+        assert_eq!(called, Heard::NothingSent);
+        assert!(listed.is_none());
+        assert_eq!(
+            line.call("write", json!({}), Duration::from_secs(60)).await,
+            Heard::NothingSent
+        );
+    }
 
     #[tokio::test]
     async fn error_output_is_read_to_the_end_whatever_it_holds() {
