@@ -1661,25 +1661,45 @@ pub fn fold(entries: &[JournalEntry]) -> RunState {
 /// chain, and one that does not end where its record says: a run is never
 /// carried on from a history that lost or changed an entry.
 pub fn load(entries: &[JournalEntry], head: &JournalHead) -> Result<RunState, WorkflowError> {
-    let state = fold(entries);
-    if let Some(damage) = &state.damage {
-        return Err(damage.clone());
-    }
-    if state.position != head.count {
-        return Err(WorkflowError::JournalCutShort {
-            recorded: head.count,
-            found: state.position,
-        });
-    }
-    if state.last != head.last {
-        return Err(WorkflowError::JournalChanged {
-            at: state.position.saturating_sub(1),
-        });
-    }
+    let mut state = RunState::default();
+    state.read_on(entries, head)?;
     Ok(state)
 }
 
 impl RunState {
+    /// Takes in what the run's journal holds after the entries this state was
+    /// read from. [`load`] is this from the very beginning, and what `load`
+    /// refuses is refused here: `more` must carry on from where this state
+    /// ends, and must end where `head` says the journal does.
+    ///
+    /// Only what `more` holds is looked at again. An entry before it that was
+    /// changed since it was read does not show here.
+    pub fn read_on(
+        &mut self,
+        more: &[JournalEntry],
+        head: &JournalHead,
+    ) -> Result<(), WorkflowError> {
+        for entry in more {
+            // A refused entry is recorded in the state, as in a fold.
+            let _refused = self.apply(entry);
+        }
+        if let Some(damage) = &self.damage {
+            return Err(damage.clone());
+        }
+        if self.position != head.count {
+            return Err(WorkflowError::JournalCutShort {
+                recorded: head.count,
+                found: self.position,
+            });
+        }
+        if self.last != head.last {
+            return Err(WorkflowError::JournalChanged {
+                at: self.position.saturating_sub(1),
+            });
+        }
+        Ok(())
+    }
+
     /// Takes in the next journal entry. An entry that does not fit changes
     /// nothing but [`Self::rejected`], [`Self::position`] and, when a newer
     /// driver wrote it, [`Self::owner`]. An entry that is not the next one of

@@ -40,7 +40,7 @@ mod watched;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -1061,7 +1061,7 @@ impl Service {
         match read {
             Read::Run { run, reply } => {
                 self.jobs.spawn(async move {
-                    let opened = watch(&parts, &driver, &run)
+                    let opened = watch(&parts, &Reads::new(&driver), &run)
                         .await
                         .map(|(run, made_from)| OpenedRun { run, made_from })
                         .map_err(|error| not_read(&error));
@@ -1235,7 +1235,7 @@ impl Service {
     /// Finds out, for each run that has an open question, whether it is a
     /// try and who its questions pass to. A run is read once for that, and
     /// remembered. Gives back the runs that could not be read.
-    async fn who_is_asking(&mut self, driver: &WorkflowDriver, open: &[OpenWait]) -> Vec<RunId> {
+    async fn who_is_asking(&mut self, reads: &Reads<'_>, open: &[OpenWait]) -> Vec<RunId> {
         let mut unread = Vec::new();
         if self.asking.len() > KINDS_KEPT {
             self.asking.clear();
@@ -1247,7 +1247,7 @@ impl Service {
             // A run that cannot be read just now is asked about again a
             // little later. Until then its question is shown as a real one,
             // which claims nothing a try does not also keep to.
-            match driver.run(&open.run).await {
+            match reads.run(&open.run).await {
                 Ok(snapshot) => {
                     self.asking
                         .insert(open.run.clone(), AskingRun::of(&snapshot));
@@ -1309,10 +1309,11 @@ impl Service {
             }
         };
 
+        let reads = Reads::new(&driver);
         if let Some(run) = self.watched.run().cloned()
             && (asked(Shown::Run) || marked.everything || marked.runs.contains(&run))
         {
-            match watch(&self.parts, &driver, &run).await {
+            match watch(&self.parts, &reads, &run).await {
                 Ok((watched, made_from)) => {
                     // The workflow it was made from never changes, so it is
                     // sent with the answer and not with every bit of news.
@@ -1346,7 +1347,7 @@ impl Service {
             && let Some(store) = self.store.clone()
             && (asked(Shown::Runs) || marked.everything || marked.workflows.contains(&workflow))
         {
-            match listed(&self.parts, &driver, store.as_ref(), &workflow).await {
+            match listed(&self.parts, &reads, store.as_ref(), &workflow).await {
                 Ok(runs) => {
                     self.parts
                         .tell(WorkflowEvent::Runs {
@@ -1367,7 +1368,7 @@ impl Service {
 
         let followed = self.followed.among(&marked);
         if !followed.is_empty() {
-            let (news, unread) = self.followed.news(&driver, followed).await;
+            let (news, unread) = self.followed.news(&reads, followed).await;
             again.lines = unread;
             if let Some(news) = news {
                 self.parts.tell(news).await;
@@ -1378,7 +1379,7 @@ impl Service {
         of.extend(marked.rows_without_run);
         if marked.every_workflow || !of.is_empty() {
             let read = (!marked.every_workflow).then_some(&of);
-            match self.tell_latest(&driver, read, &open).await {
+            match self.tell_latest(&reads, read, &open).await {
                 Ok(without_run) => again.rows_without_run = without_run,
                 Err(error) => {
                     tracing::warn!(%error, "how each workflow's runs stand could not be read");
@@ -1388,7 +1389,7 @@ impl Service {
             }
         }
 
-        again.runs.extend(self.who_is_asking(&driver, &open).await);
+        again.runs.extend(self.who_is_asking(&reads, &open).await);
         let questions = question_rows(&self.parts, &open, &self.asking).await;
         if asked(Shown::Questions) || self.told_questions.as_ref() != Some(&questions) {
             self.told_questions = Some(questions.clone());
@@ -1421,7 +1422,7 @@ impl Service {
     /// be.
     async fn tell_latest(
         &mut self,
-        driver: &WorkflowDriver,
+        reads: &Reads<'_>,
         workflows: Option<&BTreeSet<WorkflowId>>,
         open: &[OpenWait],
     ) -> Result<BTreeSet<WorkflowId>, String> {
@@ -1432,7 +1433,7 @@ impl Service {
             Some(some) => some.iter().cloned().collect(),
             None => every_workflow(&self.parts.desk).await?,
         };
-        let (latest, without_run) = latest(driver, store.as_ref(), &of, open)
+        let (latest, without_run) = latest(reads, store.as_ref(), &of, open)
             .await
             .map_err(|error| error.to_string())?;
         let (rows, all) = if workflows.is_none() {
@@ -1508,13 +1509,53 @@ async fn wait_until(at: Option<tokio::time::Instant>) {
 // Reading
 // ---------------------------------------------------------------------------
 
+/// The runs read back while the screens are told once.
+///
+/// A run that is going is on several parts of a screen at once: opened, on its
+/// workflow's list, in a chat's line, on its workflow's card. Reading one back
+/// means its whole journal, so each is read once and every part says the same
+/// of it. Whatever changes meanwhile is told the next time.
+struct Reads<'a> {
+    driver: &'a WorkflowDriver,
+    read: Mutex<BTreeMap<RunId, Arc<RunSnapshot>>>,
+}
+
+/// How many runs [`Reads`] holds on to at once. What a run holds can be large,
+/// and only a few are ever on more than one part of a screen.
+const READS_HELD: usize = 8;
+
+impl<'a> Reads<'a> {
+    const fn new(driver: &'a WorkflowDriver) -> Self {
+        Self {
+            driver,
+            read: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    async fn run(&self, run: &RunId) -> Result<Arc<RunSnapshot>, DriverError> {
+        if let Some(read) = self.held().get(run) {
+            return Ok(Arc::clone(read));
+        }
+        let read = Arc::new(self.driver.run(run).await?);
+        let mut held = self.held();
+        if held.len() < READS_HELD {
+            held.insert(run.clone(), Arc::clone(&read));
+        }
+        Ok(read)
+    }
+
+    fn held(&self) -> MutexGuard<'_, BTreeMap<RunId, Arc<RunSnapshot>>> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// One run as a screen shows it, and the workflow it was made from.
 async fn watch(
     parts: &Parts,
-    driver: &WorkflowDriver,
+    reads: &Reads<'_>,
     run: &RunId,
 ) -> Result<(RunWatch, MadeFrom), DriverError> {
-    let snapshot = driver.run(run).await?;
+    let snapshot = reads.run(run).await?;
     let mut title = snapshot
         .definition
         .as_ref()
@@ -1574,19 +1615,19 @@ fn watched_as(run: &RunId, snapshot: &RunSnapshot, title: String) -> RunWatch {
 /// reads no run's history for it.
 async fn listed(
     parts: &Parts,
-    driver: &WorkflowDriver,
+    reads: &Reads<'_>,
     store: &dyn WorkflowStore,
     workflow: &WorkflowId,
 ) -> Result<ListedRuns, DriverError> {
     let page = store.list_runs(workflow, MAX_RUNS_SHOWN, None).await?;
     let all = store.count_runs(workflow).await?;
     let older = all.saturating_sub(u64::try_from(page.len()).unwrap_or(u64::MAX));
-    let runs = rows(driver, page).await;
+    let runs = rows(reads, page).await;
     Ok(ListedRuns {
         workflow: workflow.clone(),
         runs,
         older,
-        not_run: did_not_start(parts, driver, workflow).await?,
+        not_run: did_not_start(parts, reads.driver, workflow).await?,
     })
 }
 
@@ -1642,7 +1683,7 @@ async fn runs_page(
         Vec::new()
     };
     Ok(RunsPage {
-        runs: rows(driver, page).await,
+        runs: rows(&Reads::new(driver), page).await,
         workflow,
         next,
         older,
@@ -1668,7 +1709,7 @@ async fn more_runs(
             let last = page.len() <= MAX_RUNS_SHOWN;
             page.truncate(MAX_RUNS_SHOWN);
             WorkflowEvent::MoreRuns {
-                runs: rows(driver, page).await,
+                runs: rows(&Reads::new(driver), page).await,
                 workflow,
                 after,
                 last,
@@ -1715,12 +1756,12 @@ fn say_as_the_run(row: &mut RunRow, run: &RunSnapshot) {
 /// Runs as rows. Only a run in progress is read: whether it waits its turn
 /// is known to the driver alone, and the driver's own sentence says more
 /// than the list keeps.
-async fn rows(driver: &WorkflowDriver, page: Vec<RunListing>) -> Vec<RunRow> {
+async fn rows(reads: &Reads<'_>, page: Vec<RunListing>) -> Vec<RunRow> {
     let mut rows = Vec::with_capacity(page.len());
     for listing in page {
         let mut row = row(listing);
         if row.in_progress
-            && let Ok(snapshot) = driver.run(&row.run).await
+            && let Ok(snapshot) = reads.run(&row.run).await
         {
             say_as_the_run(&mut row, &snapshot);
         }
@@ -1753,17 +1794,17 @@ async fn every_workflow(desk: &DeskReader) -> Result<Vec<WorkflowId>, String> {
 /// to say of itself than that. When it cannot be read, or not soon, the row
 /// goes out without it: a list never waits for one run.
 async fn latest(
-    driver: &WorkflowDriver,
+    reads: &Reads<'_>,
     store: &dyn WorkflowStore,
     workflows: &[WorkflowId],
     open: &[OpenWait],
 ) -> Result<(BTreeMap<WorkflowId, LatestRun>, BTreeSet<WorkflowId>), DriverError> {
     let newest = store.latest_runs(workflows).await?;
     let mut going: BTreeMap<WorkflowId, usize> = BTreeMap::new();
-    for (_, workflow) in driver.runs_in_progress().await? {
+    for (_, workflow) in reads.driver.runs_in_progress().await? {
         *going.entry(workflow).or_default() += 1;
     }
-    let report = driver.report().await?;
+    let report = reads.driver.report().await?;
     let queued: BTreeSet<RunId> = report.queued.into_iter().collect();
     let set_aside: BTreeMap<RunId, String> = report
         .set_aside
@@ -1804,11 +1845,11 @@ async fn latest(
         .iter()
         .map(|(workflow, _)| workflow.clone())
         .collect();
-    let mut reads = stream::iter(to_read)
-        .map(|(workflow, run)| async move { (workflow, driver.run(&run).await) })
+    let mut coming = stream::iter(to_read)
+        .map(|(workflow, run)| async move { (workflow, reads.run(&run).await) })
         .buffer_unordered(READ_AT_ONCE);
     let until = tokio::time::Instant::now() + ROWS_WAIT;
-    while let Ok(Some((workflow, read))) = tokio::time::timeout_at(until, reads.next()).await {
+    while let Ok(Some((workflow, read))) = tokio::time::timeout_at(until, coming.next()).await {
         match read {
             Ok(run) => {
                 if let Some(row) = rows.get_mut(&workflow) {
@@ -1821,7 +1862,7 @@ async fn latest(
             }
         }
     }
-    drop(reads);
+    drop(coming);
     for row in rows.values_mut() {
         row.needs_you |= row.last.needs_you;
     }

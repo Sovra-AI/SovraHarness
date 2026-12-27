@@ -8,8 +8,8 @@ use futures::{StreamExt as _, stream};
 use sovra_core::workflow_runs::{RunRow, WorkflowEvent};
 use sovra_core::workflows::{RunId, RunSummary, WorkflowError};
 
-use super::{Marked, READ_AT_ONCE, ROWS_WAIT, say_as_the_run};
-use crate::workflows::{DriverError, RunSnapshot, WorkflowDriver};
+use super::{Marked, READ_AT_ONCE, ROWS_WAIT, Reads, say_as_the_run};
+use crate::workflows::{DriverError, RunSnapshot};
 
 /// How many runs are followed at once. Far more than anybody starts by name
 /// and leaves unfinished.
@@ -47,19 +47,19 @@ impl Followed {
     /// read or not soon. One that has ended is not followed any more.
     pub(super) async fn news(
         &mut self,
-        driver: &WorkflowDriver,
+        reads: &Reads<'_>,
         runs: Vec<RunId>,
     ) -> (Option<WorkflowEvent>, BTreeSet<RunId>) {
         let mut unread: BTreeSet<RunId> = runs.iter().cloned().collect();
         let (mut rows, mut gone) = (Vec::new(), Vec::new());
-        let mut reads = stream::iter(runs)
+        let mut coming = stream::iter(runs)
             .map(|run| async move {
-                let read = driver.run(&run).await;
+                let read = reads.run(&run).await;
                 (run, read)
             })
             .buffer_unordered(READ_AT_ONCE);
         let until = tokio::time::Instant::now() + ROWS_WAIT;
-        while let Ok(Some((run, read))) = tokio::time::timeout_at(until, reads.next()).await {
+        while let Ok(Some((run, read))) = tokio::time::timeout_at(until, coming.next()).await {
             match read {
                 Ok(snapshot) => {
                     unread.remove(&run);

@@ -378,6 +378,45 @@ The timeline looked up each run's task by scanning every task; one lookup table
 halves it. The rest is far below a frame, so the scheduler's real latency risk was
 waiting: a scheduled web search used to hold up every other task while it ran.
 
+## Running workflows
+
+What one run costs beyond the work of its steps, on one Linux development machine
+that was busy with other builds, in the profile `cargo xtask dev` uses. "Before" is
+version 0.66.0 with workflows. The steps do nothing unless it says otherwise, so the
+time is Sovra's own. Each figure is the middle of several rounds taken in turns.
+
+| A run of 200 steps | Before | After |
+| --- | --- | --- |
+| By itself | 3.3 s | 2.6 s |
+| Opened on the screen and on its list | 4.1 s | 2.9 s |
+| Processor time for that | 3.7 s | 2.0 s |
+| The same with 50 ms steps, processor time | 6.3 s | 3.3 s |
+| Entries of its journal read to show it, 50 ms steps | about 26,600 | 402 |
+
+- **A step is two saves**: that it begins, and what came of it. Each waits for the disk,
+  4 to 8 ms, so they are most of a step's 11 to 13 ms. They stay two: a step is saved
+  before it is done. A step costs the same at the start of a run and at its end.
+- **What never changes is worked out once.** Every entry had the whole workflow written
+  out and hashed again to see that it was still the same version. With 200 steps, working
+  out what is next took 5 to 7 ms each time and takes less than 1 ms now (`KnownVersion`).
+- **A run is read on, not read again.** Each time the window is told of a run, only the
+  entries that are new are read, once for every part of the screen that shows it
+  (`Reads`, `read_back.rs`).
+- **Nothing polls between a person and a step.** From pressing **Run** to the first step
+  is about 30 ms, and from **Yes** to the next step about 25 ms. The window hears of it
+  some 150 ms later, because news is gathered that long and told together.
+- **Opening Sovra does not wait for old runs.** No journal is read for them. A newly
+  started program had the database open after 0.9 to 2.4 s, with 1,000 runs kept as with
+  100. The rows of the list followed within 0.1 s for one workflow, and mostly within
+  0.5 s for 100.
+- **At rest** with 20 workflows on, ten of them with set times, one question a minute goes
+  to the database and nothing is written.
+
+The tests `a_run_that_is_shown_as_it_grows_is_read_on_from_where_it_was` and
+`a_run_on_several_parts_of_a_screen_is_read_once_each_time_they_are_told` count the
+readings. How it works: [Carrying a run](workflow-internals.md#carrying-a-run) and
+[What a screen is told](workflow-internals.md#what-a-screen-is-told).
+
 
 - [The Rust Performance Book](https://nnethercote.github.io/perf-book/): benchmarking,
   profiling, heap allocations and build configuration.

@@ -784,6 +784,52 @@ fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {
     screen.close();
 }
 
+/// A run that is opened is on its workflow's list, and may have a line in a
+/// chat too. Telling the screens how it stands reads it once for all of them,
+/// and then only what is new in it.
+#[test]
+fn a_run_on_several_parts_of_a_screen_is_read_once_each_time_they_are_told() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Morning note");
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: on.id.clone(),
+    });
+    let run = screen.started(&on, "press-1");
+    screen.follow(&[&run]);
+    screen.question(&run);
+    screen.hears_of(&run, "Waiting for an answer.");
+    let quiet = |screen: &mut Screen| {
+        // Whatever was still to be told is behind the answer to this.
+        screen.send(WorkflowCommand::ListQuestions);
+        screen.read = screen.told.len();
+        screen.next(|event| matches!(event, WorkflowEvent::Questions { .. }).then_some(()));
+    };
+    quiet(&mut screen);
+    computer.disk.readings(&run);
+    let before = screen.told.len();
+
+    // A press that is turned away changes nothing, and has everything that is
+    // shown read again.
+    screen.press(&on, "");
+    screen.refusal();
+    screen.next(|event| matches!(event, WorkflowEvent::Runs { .. }).then_some(()));
+    quiet(&mut screen);
+
+    let told = screen.told[before..]
+        .iter()
+        .filter(|event| matches!(event, WorkflowEvent::Run { .. }))
+        .count();
+    let readings = computer.disk.readings(&run);
+    assert!(told > 0);
+    assert_eq!(readings.len(), told, "{readings:?}");
+    assert!(
+        readings.iter().all(|reading| reading.entries == 0),
+        "{readings:?}"
+    );
+    screen.close();
+}
+
 #[test]
 fn a_no_ends_the_run_and_what_came_after_the_question_is_not_done() {
     let computer = Computer::new();

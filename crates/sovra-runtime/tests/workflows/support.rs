@@ -204,6 +204,18 @@ pub(crate) struct Disk {
     go_on: Notify,
     /// How often a store was asked to forget a run.
     asked_to_forget: AtomicU64,
+    /// Each time a journal was read, since a test last asked.
+    readings: Mutex<Vec<Reading>>,
+}
+
+/// One time a journal was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reading {
+    pub(crate) run: RunId,
+    /// The first entry that was asked for.
+    pub(crate) from: u64,
+    /// How many entries were handed over.
+    pub(crate) entries: usize,
 }
 
 impl Disk {
@@ -281,6 +293,17 @@ impl Disk {
     /// No run can be forgotten from now on, or all can again.
     pub(crate) fn break_forgetting(&self, broken: bool) {
         self.set(Down::Forgets, broken);
+    }
+
+    /// Every time the journal of `run` was read since this was last asked, by
+    /// anyone and in order.
+    pub(crate) fn readings(&self, run: &RunId) -> Vec<Reading> {
+        let mut readings = lock(&self.readings);
+        let (these, others) = std::mem::take(&mut *readings)
+            .into_iter()
+            .partition(|reading| reading.run == *run);
+        *readings = others;
+        these
     }
 
     pub(crate) fn times_asked_to_forget(&self) -> u64 {
@@ -517,6 +540,10 @@ impl WorkflowStore for Store {
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.load_from(run, 0).await
+    }
+
+    async fn load_from(&self, run: &RunId, from: u64) -> Result<StoredJournal, WorkflowError> {
         self.life.alive().await;
         if self.disk.is_down(Down::Loads) {
             return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
@@ -526,8 +553,19 @@ impl WorkflowStore for Store {
             .runs
             .get(run)
             .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?;
+        let entries: Vec<JournalEntry> = kept
+            .entries
+            .iter()
+            .filter(|entry| entry.seq >= from)
+            .cloned()
+            .collect();
+        lock(&self.disk.readings).push(Reading {
+            run: run.clone(),
+            from,
+            entries: entries.len(),
+        });
         Ok(StoredJournal {
-            entries: kept.entries.clone(),
+            entries,
             head: kept.head,
         })
     }

@@ -24,6 +24,8 @@ mod files_seen;
 mod from_a_phone;
 #[path = "workflows/history.rs"]
 mod history;
+#[path = "workflows/reading.rs"]
+mod reading;
 #[path = "workflows/refusals.rs"]
 mod refusals;
 #[path = "workflows/run_after_stop.rs"]

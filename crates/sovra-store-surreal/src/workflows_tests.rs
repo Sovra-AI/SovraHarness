@@ -717,6 +717,41 @@ async fn a_journal_that_lost_an_entry_is_not_carried_on() {
     );
 }
 
+/// Whoever has read a run already asks only for what came after, and gets it
+/// in order with where the whole journal ends.
+#[tokio::test]
+async fn the_end_of_a_journal_is_read_by_itself() {
+    let folder = Folder::new("read-on");
+    let store = open(&folder.store()).await;
+    // More than ten, so that an order by letters would show, and another run
+    // whose entries must not come along.
+    let run = RunId::from("read-on");
+    three_entries(&store, "read-on").await;
+    three_entries(&store, "read-on-too").await;
+    for number in 0..10 {
+        write(&store, &run, 4 + number, 5_000, RunEvent::Resumed)
+            .await
+            .unwrap();
+    }
+    let whole = store.load(&run).await.unwrap();
+    assert_eq!(whole.entries.len(), 13);
+    for from in 0..=whole.entries.len() {
+        let end = store
+            .load_from(&run, u64::try_from(from).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(end.entries, whole.entries[from..], "from {from}");
+        assert_eq!(end.head, whole.head);
+    }
+    // Past the end there is nothing, and the end is where it was.
+    let end = store.load_from(&run, 99).await.unwrap();
+    assert_eq!((end.entries.len(), end.head), (0, whole.head));
+    assert_eq!(
+        store.load_from(&RunId::from("nobody"), 1).await,
+        Err(WorkflowError::NotFound("nobody".to_owned()))
+    );
+}
+
 #[tokio::test]
 async fn a_journal_that_was_changed_does_not_match_its_chain_or_its_head() {
     let folder = Folder::new("changed");
@@ -2631,8 +2666,16 @@ async fn what_is_waiting_is_found_without_reading_a_journal() {
         assert!(!statement.contains("workflow_entry"));
     }
     // A journal is read through the index on its run, in order of position.
-    let plan =
+    let whole =
         plan("SELECT position, json FROM workflow_entry WHERE run = 'run-0' ORDER BY position;")
             .await;
-    assert!(plan.contains("workflow_entry_place"), "{plan}");
+    assert!(whole.contains("workflow_entry_place"), "{whole}");
+    // So is the end of one, and the place it begins at is looked up too: the
+    // entries before it are not read to be left out.
+    let end = plan(
+        "SELECT position, json FROM workflow_entry WHERE run = 'run-0' AND position >= 2 ORDER BY position;",
+    )
+    .await;
+    assert!(end.contains("workflow_entry_place"), "{end}");
+    assert!(end.contains("MoreThanEqual 2"), "{end}");
 }

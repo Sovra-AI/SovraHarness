@@ -1233,6 +1233,10 @@ both ports are served by one opened store and its clones.
   has a journal is refused and never written over.
 - **Owner numbers come from one row**, so each is higher than every one
   before it, across restarts.
+- **The end of a journal can be read by itself.** `load(run)` gives all of it.
+  `load_from(run, from)` leaves out the first entries, for whoever has taken
+  those in already (`RunState::read_on`), and gives the head from the same
+  transaction. It looks its first entry up and reads nothing before it.
 - **What is waiting is found without reading a journal.** Runs in progress,
   runs started since a time, open questions and due timers are each one
   query on an index of the tables above.
@@ -4269,6 +4273,18 @@ instead of guessing. What changed and could not be read is read again after
 the driver's own pause for a store that is busy (`retry_nap`, five seconds),
 so a run that ended meanwhile is not shown as going for good, and neither is
 "1 run going" when only the count could not be read.
+
+**A run is read once for all that is told of it, and then read on.** A run
+that is going may be opened, on its workflow's list, on its workflow's row and
+in a chat's line. Each time the screens are told, one reading (`Reads`) serves
+all of them. The driver keeps what the last four runs in progress it read add
+up to (`read_back.rs`), so the next reading takes in only the entries that are
+new. That is always what was read from the store, and never the state of the
+task that carries the run, which is ahead of the store while an entry is being
+written. When the entries do not carry on from what was read, the whole
+journal is read and says what is wrong with it. An entry that was changed after
+it was read shows when the run is next taken up or read whole. A run that is
+over is not kept.
 
 **Whatever the window watches, it is told how that ends.** A run that was opened
 stays the one that is watched when it cannot be read just now, or when the open
