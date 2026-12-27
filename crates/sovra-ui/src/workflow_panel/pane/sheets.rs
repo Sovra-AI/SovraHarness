@@ -56,7 +56,7 @@ impl WorkflowPane {
             Sheet::Delete { sure } => self.frame(
                 "workflow-delete-sheet",
                 "Delete this workflow?",
-                Self::delete(view, *sure, cx),
+                Self::delete(view, &self.called(view, cx), *sure, cx),
                 cx,
             ),
             Sheet::UseVersion { read } => self.frame(
@@ -497,9 +497,8 @@ impl WorkflowPane {
     }
 
     /// Delete asks twice, and a workflow that is on is turned off first.
-    fn delete(view: &WorkflowView, sure: bool, cx: &Context<Self>) -> AnyElement {
+    fn delete(view: &WorkflowView, title: &str, sure: bool, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let title = &view.definition.title;
         let keep = design::button("workflow-delete-no", "Keep it", cx)
             .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
             .map(design::in_sight);

@@ -2955,6 +2955,54 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
     }
 }
 
+/// Two workflows can have one name. Which of them is open, and would be deleted, is
+/// said as the list says it.
+#[gpui_kit::test]
+fn the_second_of_a_name_keeps_its_number_where_it_is_open(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let first = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    let second = Model::new("w2", "Morning summary", &[add(0, wait("pause"))]);
+    let list = || DeskEvent::Listed {
+        workflows: vec![first.row(), second.row()],
+    };
+    for (model, name) in [
+        (&first, "Morning summary"),
+        (&second, "Morning summary (2)"),
+    ] {
+        desk.open(cx, model);
+        desk.tell(cx, list());
+        desk.with(cx, |window, cx| {
+            assert_eq!(
+                label(window, "workflow-name"),
+                format!("{name}. Press to rename this workflow")
+            );
+            press(window, "workflow-more", cx);
+        });
+        desk.with(cx, |window, cx| press(window, "workflow-delete", cx));
+        desk.with(cx, |window, cx| {
+            assert_eq!(label(window, "workflow-delete-ask"), goes(name));
+            press(window, "workflow-delete-first", cx);
+        });
+        desk.with(cx, |window, cx| {
+            let sure = label(window, "workflow-delete-sure");
+            assert!(sure.contains(&format!("“{name}”")), "{sure}");
+            press(window, "workflow-delete-no", cx);
+        });
+    }
+    // The box to rename it holds the name itself.
+    desk.with(cx, |window, cx| press(window, "workflow-name", cx));
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-name-save", cx);
+    });
+    assert!(
+        !desk
+            .sent()
+            .iter()
+            .any(|sent| format!("{sent:?}").contains("(2)")),
+        "the number is not part of its name"
+    );
+}
+
 /// Every window the last question before a delete is tried in. The buttons wrap
 /// in some of them, and the pane scrolls.
 const PLACES: [(f32, f32, u16); 6] = [

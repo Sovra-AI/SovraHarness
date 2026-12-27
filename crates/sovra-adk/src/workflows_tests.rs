@@ -757,7 +757,13 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     assert_eq!(waiting["result"], "waiting_for_person");
     assert_eq!(waiting["changed"], false);
     assert!(waiting["say"].as_str().is_some_and(|say| {
-        say.contains("accept or decline") && say.contains("Do not send this change again")
+        // Its own suggestion, where the person answers it, and nothing that
+        // sounds as if another one were in the way.
+        say.contains("nothing is in its way")
+            && say.contains("as your suggestion")
+            && say.contains("beside the chat about this workflow")
+            && say.contains("Do not send this change again")
+            && !say.contains("Workflows page")
     }));
 
     builder.answer_edits_with(BuilderAnswer::Refused(

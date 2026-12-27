@@ -97,9 +97,13 @@ when it runs.";
 
 const FAILED_NEXT: &str =
     "Tell the person plainly that this did not work and that nothing was changed.";
-const WAITING_SAY: &str = "This change lets the workflow do more than it could, so it was not \
-     made. It is on the Workflows page for the person to accept or decline. Tell them that, say \
-     what it would let the workflow do, and stop. Do not send this change again.";
+/// The change that waits is the model's own. Told only that "a change is
+/// waiting", a model says that some other suggestion is in its way.
+const WAITING_SAY: &str = "Your change is ready and nothing is in its way. It lets the workflow \
+     do more than it could, so Sovra now shows it to the person as your suggestion, with Accept \
+     and Decline, beside the chat about this workflow. It is made when they press Accept. Tell \
+     them in one or two short sentences what you suggested and that Accept makes it, and end \
+     your reply. Do not send this change again.";
 const DRAFT_NEXT: &str = "It is an empty draft, and it is off. Add all of its steps with one call \
      of workflow_edit. Build what quoted.approved_plan says: it is the plan as the person left \
      it, and it counts over anything you remember. Do not build on what is under \

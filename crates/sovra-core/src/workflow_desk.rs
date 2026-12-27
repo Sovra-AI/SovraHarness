@@ -1769,6 +1769,16 @@ impl DeskState {
         self.workflows.iter().find(|row| row.id == *id)
     }
 
+    /// What `view` is called wherever two workflows could be mixed up: the second of a
+    /// name has a number, as in the list ([`order_rows`]).
+    pub fn called<'a>(&'a self, view: &'a WorkflowView) -> &'a str {
+        let title = &view.definition.title;
+        self.row(&view.id)
+            // A list from before it was renamed has nothing to say.
+            .filter(|row| row.title == *title)
+            .map_or(title, |row| &row.shown_as)
+    }
+
     /// The last refusal, when it is about the open workflow.
     pub fn open_refusal(&self) -> Option<&DeskRefusal> {
         let open = self.open.as_ref()?;

@@ -819,7 +819,7 @@ impl WorkflowPane {
         else {
             return false;
         };
-        self.title.clone_from(&view.definition.title);
+        desk.called(view).clone_into(&mut self.title);
         self.shown = Some(view.hash);
         self.first_try = if view.ask_before_try.is_empty() {
             FirstTry::AsPressed
@@ -920,6 +920,18 @@ impl WorkflowPane {
         let shell = self.shell.upgrade()?;
         let view = shell.read(cx).workspace().workflow_desk.open.as_deref()?;
         (Some(&view.id) == self.wanted.as_ref()).then_some(view)
+    }
+
+    /// What the open workflow is called wherever two could be mixed up: the
+    /// second of a name has a number, as in the list it was opened from.
+    fn called(&self, view: &WorkflowView, cx: &App) -> String {
+        self.shell.upgrade().map_or_else(
+            || view.definition.title.clone(),
+            |shell| {
+                let desk = &shell.read(cx).workspace().workflow_desk;
+                desk.called(view).to_owned()
+            },
+        )
     }
 
     /// Whether Sovra's helper is still writing the reply that builds this

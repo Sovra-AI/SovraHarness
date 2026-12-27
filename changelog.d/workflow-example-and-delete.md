@@ -10,3 +10,8 @@
 - **A task you describe before an AI is chosen waits in the chat** and is sent by
   itself as soon as one is ready, as the card there says. Before, it stayed in the
   message box.
+- **Two workflows with one name stay apart.** The second has its number beside the
+  chat too, and in the questions before it is deleted, as in the list.
+- **The AI says where to accept its suggestion.** When a change you ask for lets a
+  workflow in use do more, it tells you to press **Accept** beside the chat. Before,
+  it could say that some other suggestion was in the way.

@@ -129,7 +129,7 @@ impl WorkflowPane {
                 )
                 .into_any_element(),
             Some(view) => {
-                let title = parts::shown(view.definition.title.clone());
+                let title = parts::shown(self.called(view, cx));
                 // The name is the way to change it: pressing it opens a box
                 // in its place.
                 design::button("workflow-name", "", cx)
