@@ -414,6 +414,8 @@ fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
         // A number holds no text, so only the answer can be meant.
         json!({ "if": "{list.count}", "contains": "yes" }),
         json!({ "if": "{list.count}", "equals": "Yes", "otherwise": [{ "stop": "No." }] }),
+        json!({ "if": "{list.count}", "contains": "correct" }),
+        json!({ "if": "{ list.count }", "equals": "Right", "otherwise": [{ "stop": "No." }] }),
     ] {
         let mut asks = asks;
         asks["then"] = json!([tell, say]);
@@ -423,6 +425,35 @@ fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
         let read = json!([list, ask, asks, { "stop": "The end." }]);
         assert_eq!(kinds(&read), ["do", "ask", "do", "do", "stop"], "{asks}");
     }
+    // Seen live: one If for the yes, and another for the no. A no ends the workflow, so
+    // what is under the second never comes.
+    let no = json!([{ "stop": "The number is wrong." }]);
+    for (looks, yes, not) in [
+        ("{list.count}", "yes", json!("no")),
+        ("{ask.approved}", "yes", json!(false)),
+    ] {
+        let read = |then: &Json| {
+            json!([
+                list, ask,
+                { "if": looks, "equals": yes, "then": [tell] },
+                { "if": looks, "equals": not, "then": then },
+                say
+            ])
+        };
+        assert_eq!(kinds(&read(&no)), ["do", "ask", "do", "do"], "{looks}");
+    }
+    let approved = |then: &Json| {
+        json!([
+            list, ask,
+            { "if": "{ask.approved}", "equals": true, "then": [tell] },
+            { "if": "{ask.approved}", "equals": false, "then": then }
+        ])
+    };
+    assert_eq!(
+        kinds(&approved(&json!([say]))),
+        ["do", "ask", "do", "if"],
+        "one that does something stays, to be put right"
+    );
     // Anything that says more than that stays an If, and so does one that has a name,
     // because it may be there already.
     let two = json!([{ "do": "chat.say", "text": "Not moved." }]);
@@ -598,6 +629,59 @@ fn an_otherwise_that_stands_alone_goes_with_the_if_before_it() {
     // After anything else it says nothing.
     let refused = wrong(&json!([list_step(), { "otherwise": [{ "stop": "Few." }] }]));
     assert_eq!(refused.at, "Step 2");
+}
+
+/// Seen with a small AI: "say so if it contains milk", written as one step. It was refused
+/// for doing two things at once, and after two more calls nothing was built.
+#[test]
+fn a_step_that_says_when_it_is_done_is_an_if_around_it() {
+    let read = json!({ "do": "files.read_text", "id": "read", "file": "list.txt",
+        "folder": "/home/sam/Invoices" });
+    let around = |step: Json| {
+        steps(&json!([read, { "if": "{read.text}", "contains": "milk", "then": [step] }]))
+    };
+    assert_eq!(
+        steps(&json!([
+            read,
+            { "do": "chat.say", "text": "Milk.", "if": "{ read.text }", "contains": "milk" },
+        ])),
+        around(json!({ "do": "chat.say", "text": "Milk." }))
+    );
+    assert_eq!(
+        steps(&json!([read, { "stop": "Milk.", "if": "{read.text}", "contains": "milk" }])),
+        around(json!({ "stop": "Milk." }))
+    );
+    // With steps of its own, or with nothing to look for, it can mean more than one thing.
+    for more in [
+        json!({ "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] }),
+        json!({ "if": "{read.text}" }),
+    ] {
+        let mut both = more;
+        both["do"] = json!("chat.say");
+        both["text"] = json!("Milk.");
+        let refused = wrong(&json!([read, both]));
+        assert!(refused.why.contains("2 things at once"), "{refused:?}");
+    }
+}
+
+/// Seen with a small AI: "more than 20 files" became `contains` 20. It was told to read a
+/// file first, and asked the person which one.
+#[test]
+fn a_number_looked_for_in_a_number_is_told_how_numbers_are_compared() {
+    for twenty in [json!("20"), json!(20)] {
+        let refused = wrong(&json!([
+            list_step(),
+            { "if": "{list.count}", "contains": twenty, "then": [{ "stop": "Full." }] },
+        ]));
+        assert_eq!(refused.at, "Step 2");
+        assert_eq!(
+            refused.why,
+            "looks for a text in {list.count}, which is a number. Compare it: \
+             \"is_more_than\":20 for more than 20, or \"equals\":20 for 20 and no other number. \
+             Take the one the person means."
+        );
+        assert_eq!(refused.write, None);
+    }
 }
 
 /// Seen live with qwen2.5-coder:7b: a file was to be read, and its folder was

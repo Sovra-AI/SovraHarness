@@ -2554,8 +2554,13 @@ So the helper writes a workflow in a flat form that reads like the plan:
 - **An If that only asks for the yes once more is left out** (`goes_on_after`). A no
   ends a workflow by itself, so what stands under such an If right after a yes-or-no
   question simply comes next. A yes that is looked for in a number is that answer too,
-  because a number holds no text. An If with an `id` of its own, or with more than a
-  **Stop** under its "otherwise", stays.
+  because a number holds no text. So is "correct" there, after "Is this correct?". An If
+  with an `id` of its own, or with more than a **Stop** under its "otherwise", stays.
+- **So is a second If for the no** (`never_comes`), when it asks the same and only stops.
+  The no has ended the workflow by then.
+- **A step that says when it is done is an If around it** (`with_its_condition`):
+  `{"do": "chat.say", "text": "Milk.", "if": "{read.text}", "contains": "milk"}`. With
+  steps of its own beside that, it is refused as two things at once.
 - **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
   `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
 - **Steps that are there already are not added twice.** `steps` that hold a copy of a
