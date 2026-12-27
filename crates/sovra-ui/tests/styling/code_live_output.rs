@@ -62,6 +62,16 @@ impl Desk {
         );
     }
 
+    /// The page came up by itself where it fits beside the conversation, and is one
+    /// press away where it does not.
+    fn see(&self, cx: &mut TestAppContext) {
+        self.frame(cx, |window, cx| {
+            if window.try_find("live-pane").is_none() {
+                window.click("code-live-open", cx);
+            }
+        });
+    }
+
     fn quiet(&self) {
         while self.commands.try_recv().is_ok() {}
     }
@@ -256,6 +266,11 @@ fn the_page_has_its_controls_at_every_size(cx: &mut TestAppContext) {
             let name = format!("{at:?} {theme:?}");
             let desk = desk(cx, at, theme);
             desk.live(run(1, running()), cx);
+            if at.0 > 1000. {
+                // It fits beside the conversation, so it is there. Closed, it leaves a
+                // line to come back by.
+                desk.frame(cx, |window, cx| window.click("live-close", cx));
+            }
             // Nothing jumps in front of somebody who is reading.
             desk.frame(cx, |window, cx| {
                 assert!(window.try_find("live-pane").is_none(), "{name}");
@@ -451,7 +466,7 @@ fn a_page_somebody_else_started_has_no_stop(cx: &mut TestAppContext) {
         run.console = None;
     }
     desk.live(live, cx);
-    desk.frame(cx, |window, cx| window.click("code-live-open", cx));
+    desk.see(cx);
     desk.frame(cx, |window, _| {
         assert!(window.try_find("live-reload").is_some());
         assert!(window.try_find("live-stop").is_none());
@@ -464,13 +479,236 @@ fn what_is_opened_next_is_never_behind_the_pane(cx: &mut TestAppContext) {
     for at in AT {
         let desk = desk(cx, at, ThemeMode::Light);
         desk.live(run(1, running()), cx);
-        desk.frame(cx, |window, cx| window.click("code-live-open", cx));
+        desk.see(cx);
         desk.frame(cx, |window, cx| {
             assert!(window.try_find("live-pane").is_some(), "{at:?}");
             window.click("code-more", cx);
         });
         desk.frame(cx, |window, _| {
             assert!(window.try_find("code-more-panel").is_some(), "{at:?}");
+        });
+    }
+}
+
+/// A page a helper, or the person in a terminal, started at `address`.
+fn found(number: u64, address: &str) -> LiveOutput {
+    LiveOutput {
+        plan: Some(plan()),
+        run: Some(LiveRun {
+            number,
+            started_by: StartedBy::Someone,
+            command: None,
+            console: None,
+            phase: LivePhase::Running {
+                address: PageAddress::parse(address).expect("an address"),
+            },
+        }),
+    }
+}
+
+const HERE: &str = "http://localhost:5173/";
+
+fn open(desk: &Desk, cx: &mut TestAppContext) -> bool {
+    desk.frame(cx, |window, _| window.try_find("live-pane").is_some())
+}
+
+#[gpui_kit::test]
+fn a_page_comes_up_by_itself_only_beside_the_conversation(cx: &mut TestAppContext) {
+    for at in AT {
+        for theme in [ThemeMode::Light, ThemeMode::Dark] {
+            let name = format!("{at:?} {theme:?}");
+            let desk = desk(cx, at, theme);
+            desk.frame(cx, |window, cx| {
+                reveal(window, "code-composer", "code-draft", cx);
+                window.click("code-draft", cx);
+            });
+            desk.live(found(1, HERE), cx);
+            let wide = at.0 > 1000.;
+            desk.frame(cx, |window, cx| {
+                assert_eq!(window.try_find("live-page").is_some(), wide, "{name}");
+                assert_eq!(window.try_find("code-live-note").is_none(), wide, "{name}");
+                assert!(window.try_find("code-workspace-scroll").is_some(), "{name}");
+                // Whoever was typing goes on typing.
+                window.input("still here", cx);
+            });
+            settle(cx);
+            assert!(
+                std::iter::from_fn(|| desk.commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Code(CodeCommand::SaveDraft { draft, .. }) if draft == "still here"
+                )),
+                "{name}: the keyboard stays in the message box"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_that_was_closed_stays_closed_until_it_is_asked_for(cx: &mut TestAppContext) {
+    for at in [AT[1], AT[2]] {
+        // Closed with its button, or hidden with the one at the top.
+        for hide in ["live-close", "code-live-open"] {
+            let name = format!("{at:?} {hide}");
+            let desk = desk(cx, at, ThemeMode::Light);
+            desk.live(found(1, HERE), cx);
+            assert!(open(&desk, cx), "{name}");
+            desk.frame(cx, |window, cx| window.click(hide, cx));
+            // It goes and comes back, then another one starts.
+            let mut gone = found(1, HERE);
+            if let Some(run) = &mut gone.run {
+                run.phase = LivePhase::Stopped {
+                    why: Stopped::NoAnswer,
+                };
+            }
+            for live in [gone, found(1, HERE), found(2, "http://localhost:3000/")] {
+                desk.live(live, cx);
+                assert!(!open(&desk, cx), "{name}");
+            }
+            desk.frame(cx, |window, cx| {
+                reveal(window, "code-workspace-scroll", "code-live-see", cx);
+                window.click("code-live-see", cx);
+            });
+            assert!(open(&desk, cx), "{name}: it was asked for");
+        }
+    }
+}
+
+/// Nothing the person opened goes away for a page.
+#[gpui_kit::test]
+fn a_page_does_not_take_the_place_of_what_is_open(cx: &mut TestAppContext) {
+    for at in [AT[1], AT[2]] {
+        let desk = desk(cx, at, ThemeMode::Light);
+        deliver(
+            &desk.events,
+            CodeEvent::FileOpened {
+                session_id: "t".into(),
+                path: "index.html".into(),
+                text: "<h1>Garden</h1>".into(),
+            },
+            cx,
+        );
+        desk.live(found(1, HERE), cx);
+        assert!(!open(&desk, cx), "{at:?}: a file is open");
+
+        let desk = self::desk(cx, at, ThemeMode::Light);
+        desk.frame(cx, |window, cx| window.click("code-more", cx));
+        desk.live(found(1, HERE), cx);
+        desk.frame(cx, |window, _| {
+            assert!(window.try_find("live-pane").is_none(), "{at:?}: More");
+            assert!(window.try_find("code-more-panel").is_some(), "{at:?}");
+        });
+    }
+    // Files has room beside the page only in a wide window.
+    let desk = desk(cx, AT[1], ThemeMode::Light);
+    desk.frame(cx, |window, cx| {
+        if window.try_find("code-files").is_none() {
+            window.click("code-toggle-files", cx);
+        }
+    });
+    desk.live(found(1, HERE), cx);
+    desk.frame(cx, |window, _| {
+        assert!(window.try_find("live-pane").is_none(), "Files");
+        assert!(window.try_find("code-files").is_some());
+    });
+}
+
+/// Opening an address can do something, so one that came from text and is more than a
+/// server's first page waits for a press that names it.
+#[gpui_kit::test]
+fn an_address_with_a_path_never_opens_by_itself(cx: &mut TestAppContext) {
+    for (at, address, whole) in [
+        (
+            AT[1],
+            "http://localhost:9000/admin/delete?all=1",
+            "localhost:9000/admin/delete?all=1",
+        ),
+        (
+            AT[1],
+            "http://localhost:9000/?all=1",
+            "localhost:9000/?all=1",
+        ),
+        (
+            AT[2],
+            "http://localhost:9000/#/admin",
+            "localhost:9000/#/admin",
+        ),
+        (
+            AT[0],
+            "http://localhost:9000/admin/delete?all=1",
+            "localhost:9000/admin/delete?all=1",
+        ),
+        (
+            AT[3],
+            "http://localhost:9000/admin/delete?all=1",
+            "localhost:9000/admin/delete?all=1",
+        ),
+    ] {
+        let named = format!("See it running: {whole}");
+        let desk = desk(cx, at, ThemeMode::Dark);
+        desk.live(found(1, address), cx);
+        desk.frame(cx, |window, cx| {
+            assert!(window.try_find("live-pane").is_none(), "{at:?} {address}");
+            reveal(window, "code-workspace-scroll", "code-live-see", cx);
+            for id in ["code-live-see", "code-live-open"] {
+                assert_eq!(window.find(id).label(), Some(named.as_str()), "{id}");
+            }
+            window.click("code-live-see", cx);
+        });
+        desk.frame(cx, |window, _| {
+            assert!(window.try_find("live-page").is_some(), "{at:?} {address}");
+        });
+        // With the pane open, the next such address is asked about there.
+        desk.live(found(2, "http://localhost:9001/other"), cx);
+        desk.frame(cx, |window, cx| {
+            assert!(window.try_find("live-page").is_none(), "{at:?} {address}");
+            assert_eq!(
+                window.find("live-heading").label(),
+                Some("localhost:9001"),
+                "{at:?}"
+            );
+            assert_eq!(
+                window.find("live-named-address").label(),
+                Some("localhost:9001/other"),
+                "{at:?}"
+            );
+            reveal(window, "live-message", "live-named-open", cx);
+            window.click("live-named-open", cx);
+        });
+        desk.frame(cx, |window, _| {
+            assert!(window.try_find("live-page").is_some(), "{at:?} {address}");
+        });
+        // One press opens it once: not again when its server comes back.
+        let mut gone = found(2, "http://localhost:9001/other");
+        if let Some(run) = &mut gone.run {
+            run.phase = LivePhase::Stopped {
+                why: Stopped::NoAnswer,
+            };
+        }
+        desk.live(gone, cx);
+        desk.live(found(2, "http://localhost:9001/other"), cx);
+        desk.frame(cx, |window, _| {
+            assert!(window.try_find("live-page").is_none(), "{at:?} {address}");
+            assert!(window.try_find("live-named-open").is_some(), "{at:?}");
+        });
+    }
+}
+
+/// A page that came up by itself does not cover the conversation when the window gets
+/// smaller; one the person asked for stays in front.
+#[gpui_kit::test]
+fn a_smaller_window_puts_the_conversation_first(cx: &mut TestAppContext) {
+    for asked in [false, true] {
+        let desk = desk(cx, AT[1], ThemeMode::Light);
+        desk.live(found(1, HERE), cx);
+        assert!(open(&desk, cx));
+        if asked {
+            desk.frame(cx, |window, cx| window.click("live-close", cx));
+            desk.frame(cx, |window, cx| window.click("code-live-open", cx));
+        }
+        cx.simulate_window_resize(desk.window.into(), size(px(640.), px(420.)));
+        assert_eq!(open(&desk, cx), asked);
+        desk.frame(cx, |window, _| {
+            assert_eq!(window.try_find("code-live-note").is_none(), asked);
         });
     }
 }

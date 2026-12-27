@@ -1066,6 +1066,9 @@ pub enum CodeEvent {
         session_id: String,
         live: live_output::LiveOutput,
     },
+    /// A paired phone asked for work here, so nobody may be sitting at the window: a
+    /// page that starts now does not open by itself.
+    AskedByPhone,
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
     /// person to add under Connections.
     SuggestedServices {
@@ -1700,6 +1703,8 @@ impl CodeState {
                     }
                 }
             },
+            // Only what the window shows by itself depends on it.
+            CodeEvent::AskedByPhone => {}
             CodeEvent::LiveOutput { session_id, live } => {
                 let pressed = |live: &live_output::LiveOutput| {
                     let run = live.run.as_ref()?;

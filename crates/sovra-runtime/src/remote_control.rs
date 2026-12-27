@@ -1573,7 +1573,16 @@ impl Actor {
                 return;
             }
         };
+        let events = self.events.clone();
         let hand_over = move || {
+            // Looking at a session is not work. The window hears of the rest first.
+            if !matches!(
+                command,
+                sovra_core::code::CodeCommand::Seen { .. }
+                    | sovra_core::code::CodeCommand::Resume { .. }
+            ) {
+                let _ = events.try_send(Event::Code(sovra_core::code::CodeEvent::AskedByPhone));
+            }
             if commands.try_send(command).is_err() {
                 return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");
             }

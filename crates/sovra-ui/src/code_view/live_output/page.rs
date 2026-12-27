@@ -151,9 +151,10 @@ impl LivePage {
         self.away = true;
     }
 
-    /// The project runs at `address`; news only when it was away or is elsewhere now.
+    /// The project runs at `address`; news only when it was away or its server is
+    /// another one now. The person stays on the page of it they are on.
     pub(super) fn runs_at(&mut self, address: &PageAddress, cx: &mut Context<Self>) {
-        if !self.away && self.address == *address {
+        if !self.away && self.address.same_server(address) {
             return;
         }
         self.away = false;

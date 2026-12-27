@@ -459,6 +459,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::StartingPointSaved { .. }
         | CodeEvent::AgentNotStarted { .. }
         | CodeEvent::AgentsTold { .. }
+        | CodeEvent::AskedByPhone
         | CodeEvent::Error(_) => None,
     }
 }

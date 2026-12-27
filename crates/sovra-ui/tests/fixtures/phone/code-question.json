@@ -928,7 +928,7 @@
     },
     {
       "target": "da2c28d7c7c133af",
-      "label": "1s",
+      "label": "3s",
       "role": "Timer",
       "visible": true,
       "bounds": {
@@ -982,7 +982,7 @@
       }
     },
     {
-      "target": "e0fe18a76f1ef7bc",
+      "target": "99dc6f87404c3a2f",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -994,7 +994,7 @@
       }
     },
     {
-      "target": "9bd8c84a84e2741c",
+      "target": "d41c0ce2efcbbee6",
       "visible": true,
       "bounds": {
         "x": 433.0,
@@ -1467,6 +1467,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "2d016218ef832c46",
-  "view": "aaf1f5353381f11b"
+  "revision": "c32cd166b2b1068d",
+  "view": "910244ebed7a5b30"
 }
