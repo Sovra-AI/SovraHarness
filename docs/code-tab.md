@@ -120,6 +120,10 @@ is open, Sovra answers it for you and the step runs (or is refused for one of th
 reasons above). Auto runs commands without a sandbox. The
 other modes ask before anything outside the project, as before.
 
+The session's name stands over the conversation. Press the pencil beside it to change
+the name, then **Enter**; Esc keeps the old one. In a very short window the name is only
+under **More**. [Name a session](coding-agents.md#name-a-session) has the other places.
+
 Everything else sits behind **More** at the top right. On a wide window it stands beside
 the conversation; on a narrow one, above it. At the top are the session's name (click it, or
 the pencil, to rename it), its folder and the cross that closes **More**; sending a request
@@ -147,14 +151,25 @@ closes it too. Then, in this order:
   the project’s history. Sovra refuses to remove a copy with unsaved changes.
   To bring the work into the project or update the copy, see
   [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
-- **Archive this session** moves the conversation and its work to **Archived**.
+- **Archive this session** puts the conversation and its work away. Find it again
+  under **Sessions → Saved**.
 
-In a narrow window, look under the name in **More** for **Session terminal**
-and **Review changes**. The full **Terminal** tab is beside **Git**.
-The list on the left shows sessions that need you first. Choose **Archived** to
-see conversations you put away. **Find a session or project** searches by name or
-folder. The list stays open where there is room. Sovra can keep up to 512 sessions,
-including archived ones. It tells you when you reach the limit and cannot start another.
+In a narrow window, look under the name in **More** for **Terminal** and **Review
+changes**. The list on the left holds your projects; the sessions are on the
+[Sessions page](coding-agents.md#the-sessions-page). Type a session's name in **Find a
+session or project** to see which project it is in, then press that project to go
+straight to it. The list opens by itself beside the conversation when there is room and
+you have more than one project. Sovra can keep up to 512 sessions, including archived
+ones. It tells you when you reach the limit and cannot start another.
+
+### Change the size of a pane
+
+Drag the edge between two panes: the projects, the files, the conversation beside an open
+file or **More**, and the terminal. With the keyboard, go to the edge with Tab and use the
+arrow keys. A double click, or Home, puts back the usual size. The conversation always
+keeps enough room to read and type, and a pane you made wide gets narrower for as long as
+the window is small. Sovra remembers the sizes. A window too narrow for two panes shows
+one at a time and has no edges to drag.
 
 For sessions started through Sovra, a paired phone can start in a project, follow
 the helper, allow or decline a step, answer its questions, stop it, undo its
@@ -752,10 +767,10 @@ change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.
 
-Each folder you open is a project. Press **Projects** and choose a folder to
-see just its sessions. Work continues in the other projects. **All projects** shows
-sessions from every folder. Project counts include saved terminal sessions and
-count a team once. Sessions you put away are listed separately under **Archived**.
+Each folder you open is a project. Press **Projects** and choose a folder, then
+**Sessions** to see just its sessions. Work continues in the other projects. **All
+projects** shows sessions from every folder. Project counts include saved terminal
+sessions and count a team once. Sessions you put away are under **Sessions → Saved**.
 Open **Git** to see the selected project’s branches, worktrees and
 sessions together. If you opened a folder inside a larger repository, check
 the [top-level folder](https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---show-toplevel)
@@ -925,10 +940,16 @@ Choose **Code → Terminal** beside **Git**, type `/code-terminal` or use **Type
 commands in your project yourself** in Skills. This opens a local shell on
 your computer. You can use it without starting a coding session.
 
-- From **Sessions** or **Git**, the first terminal starts in the selected
-  project. From an open Sovra conversation it starts in that session's
-  folder, including its own worktree. If you have **All projects** selected,
-  choose a project first. A missing folder needs your attention.
+- **In a session** the terminal opens at the bottom, under the conversation and the
+  files, in that session's folder (its own worktree, when it has one). The conversation
+  and the message box stay in view. Drag the terminal's top edge for more or fewer lines.
+  **Terminal** or the cross hides it and the shell keeps running; it is there again when
+  you come back to the session. **Give the terminal the whole page** opens the same shell
+  over the whole page, and **Back to the session** returns. In a window too short for
+  both, the page scrolls.
+- **From Sessions or Git** the terminal has the whole page and starts in the selected
+  project. If you have **All projects** selected, choose a project first. A missing folder
+  needs your attention.
 - Check the shell, computer system and **Started in** line. This is where
   the terminal began. If you change folders with `cd`, use `pwd` on a Mac or
   Linux to check where you are now. Use the folder selector to open the
@@ -936,7 +957,7 @@ your computer. You can use it without starting a coding session.
 - The **+** opens another terminal in the same starting folder. Use the
   numbered tabs to switch. Each project or session can have four terminals
   and Sovra keeps up to sixteen open across the app. Switching pages leaves
-  them running. **End terminal** asks before stopping a running shell and
+  them running. On the whole page, **End terminal** asks before stopping a running shell and
   its foreground command. Text you were still typing is discarded. If
   the shell exits on its own, read the output and exit status, **Close** the tab
   or **Start again**. Quitting Sovra ends its terminals.
@@ -953,18 +974,14 @@ look back. The terminal resizes with the window and text size. At a simple
 prompt, long lines of completed output on screen wrap to fit. The shell
 redraws your current command. Full-screen programs handle their own layout.
 
-To keep a shell beside your work, use **Session terminal** in a conversation
-or **Terminal** in [Live panes](coding-agents.md#the-sessions-page).
-The conversation panel shows twenty lines. Hiding the panel keeps the shell
-running. The full tab uses the available room.
+To keep a shell beside several sessions at once, use **Terminal** in
+[Live panes](coding-agents.md#the-sessions-page).
 
 Programs show in their own colours. The sixteen named colours (red, green and so on)
 come from Sovra's theme so they stay readable in light and dark; a program that asks
 for an exact colour gets it. The terminal keeps the last 2,000 lines. Use the
-mouse wheel or Shift+Page Up and Shift+Page Down to look back. In the full tab,
-**Earlier output** appears beside the shell information. In smaller terminal
-panels, look below the output. Choose **Back to newest** or type to return
-to the end.
+mouse wheel or Shift+Page Up and Shift+Page Down to look back. Choose **Back to
+newest** or type to return to the end.
 
 The design follows [terminal profiles](https://code.visualstudio.com/docs/terminal/profiles)
 and [working directory guidance](https://code.visualstudio.com/docs/terminal/basics#_working-directory).

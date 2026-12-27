@@ -366,7 +366,8 @@ impl Index {
             .map(|&at| self.groups[at].view(&self.terminal.agents))
     }
 
-    pub(in crate::code_view) fn roots(&self) -> impl Iterator<Item = &Agent> {
+    #[cfg(test)]
+    fn roots(&self) -> impl Iterator<Item = &Agent> {
         self.live_groups().map(|group| group.default_member())
     }
 }

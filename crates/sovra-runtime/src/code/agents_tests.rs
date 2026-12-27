@@ -88,6 +88,7 @@ async fn event(client: &crate::Client, want: impl Fn(&CodeEvent) -> bool) -> Cod
 
 fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        name: None,
         create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
@@ -262,6 +263,7 @@ fn plain_project(root: &Path) -> std::path::PathBuf {
 
 fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        name: None,
         create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),

@@ -25,9 +25,12 @@ pub(super) struct GoalHead {
 }
 
 impl GoalHead {
-    /// What tells this heading from another in a list that is redrawn.
-    pub(super) fn key(&self) -> String {
-        format!("goal:{}:{}", self.id, self.words)
+    /// The heading over the sessions without a goal.
+    pub(super) fn others() -> Self {
+        Self {
+            id: "none".to_owned(),
+            words: feature::NO_FEATURE_HEADING.to_owned(),
+        }
     }
 
     /// Whether this is a goal, and not the heading over the agents without one.

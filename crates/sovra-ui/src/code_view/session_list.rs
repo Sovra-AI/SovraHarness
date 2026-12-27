@@ -77,6 +77,9 @@ pub(super) struct View {
     pub(super) index: std::rc::Rc<family::Index>,
     pub(super) search: Entity<InputState>,
     pub(super) panes: bool,
+    /// What the projects were searched for, to go on with once the project in front
+    /// is the one chosen there.
+    pub(super) looking_for: Option<String>,
     filter: Filter,
     project: Option<String>,
     scope: providers::Scope,
@@ -94,6 +97,7 @@ impl View {
                 InputState::new(window, cx).placeholder("Find a task, helper or branch…")
             }),
             panes: false,
+            looking_for: None,
             filter: Filter::All,
             project: None,
             scope: providers::Scope::Providers,
@@ -192,8 +196,9 @@ impl<'a> Session<'a> {
         };
         let provider = family::external_provider(agent);
         let title = agent
-            .title
+            .name
             .as_deref()
+            .or(agent.title.as_deref())
             .or(agent.summary.as_deref())
             .map_or_else(
                 || {
@@ -263,7 +268,18 @@ impl<'a> Session<'a> {
     }
 
     fn context(&self, snapshot: &Snapshot) -> String {
-        let mut parts = vec![self.provider.to_owned()];
+        let mut parts = Vec::new();
+        if let Source::Here(row) = self.source
+            && let Some(number) = row.number
+        {
+            parts.push(format!("Session {number}"));
+        }
+        parts.push(self.provider.to_owned());
+        if let Source::Here(row) = self.source
+            && let Some(model) = &row.model
+        {
+            parts.push(model.clone());
+        }
         if matches!(snapshot.here, Some(agents::Here::All)) {
             let project = snapshot
                 .projects
@@ -368,6 +384,11 @@ impl CodeView {
             self.overview.project = project.map(str::to_owned);
             self.overview.clear(window, cx);
         }
+        if let Some(query) = self.overview.looking_for.take() {
+            self.overview
+                .search
+                .update(cx, |input, cx| input.set_value(query, window, cx));
+        }
         let groups: Vec<_> = snapshot.families.groups().collect();
         if let Some(id) = self.terminals.open.as_deref()
             && let Some((group, agent)) = groups.iter().find_map(|group| {
@@ -388,28 +409,32 @@ impl CodeView {
             && counts.len() > 1
             && self.overview.filter == Filter::All
             && query.is_empty();
-        let mut rows = if directory {
-            Vec::new()
+        let filter = if directory {
+            Filter::Attention
         } else {
-            snapshot
-                .rows
-                .iter()
-                .filter(|row| scope.includes(row.provider))
-                .map(Session::managed)
-                .filter(|row| row.shown(self.overview.filter, &query))
-                .chain(
-                    groups
-                        .iter()
-                        .filter(|group| scope.includes(family::external_provider(group.root)))
-                        .filter_map(|group| group.listed(self.overview.filter, &query)),
-                )
-                .collect::<Vec<_>>()
+            self.overview.filter
         };
+        let mut rows = snapshot
+            .rows
+            .iter()
+            .filter(|row| scope.includes(row.provider))
+            .map(Session::managed)
+            .filter(|row| row.shown(filter, &query))
+            .chain(
+                groups
+                    .iter()
+                    .filter(|group| scope.includes(family::external_provider(group.root)))
+                    .filter_map(|group| group.listed(filter, &query)),
+            )
+            .collect::<Vec<_>>();
+        let goals = self.goals_of(snapshot, cx);
+        let goal_of = |row: &Session<'_>| goals.get(row.id).map(|(place, _)| *place);
         // Keep quiet sessions stable even when live activity is arriving.
         rows.sort_by_key(|row| {
             (
                 row.state != AgentState::NeedsYou,
                 row.saved,
+                goal_of(row).unwrap_or(usize::MAX),
                 row.state != AgentState::Working,
                 std::cmp::Reverse(row.updated),
             )
@@ -443,6 +468,11 @@ impl CodeView {
                 .child(self.session_filters(snapshot, cx)),
         );
         if directory {
+            // Whoever waits for the person comes before the choice of an app: nobody
+            // should have to guess which one asks.
+            for row in rows.iter().take(self.overview.limit) {
+                page = page.child(self.session_item(row, snapshot, cx));
+            }
             return page
                 .child(Self::provider_directory(&counts, cx))
                 .into_any_element();
@@ -465,7 +495,19 @@ impl CodeView {
                     ),
             );
         }
+        // Sessions that share a goal stand under it. Who waits for the person is
+        // still first of all, above every goal.
+        let mut under = None;
         for row in rows.iter().take(self.overview.limit) {
+            let goal = goal_of(row).filter(|_| row.state != AgentState::NeedsYou && !row.saved);
+            if goal != under {
+                let head = match goal {
+                    Some(_) => goals.get(row.id).map(|(_, head)| head.clone()),
+                    None => Some(several::GoalHead::others()),
+                };
+                page = page.children(head.map(|head| several::goal_heading("list", &head, cx)));
+                under = goal;
+            }
             page = page.child(self.session_item(row, snapshot, cx));
         }
         if rows.len() > self.overview.limit {
@@ -482,6 +524,30 @@ impl CodeView {
             );
         }
         page.into_any_element()
+    }
+
+    /// The goal of each session that has one, with the goal's place in the list.
+    fn goals_of(
+        &self,
+        snapshot: &Snapshot,
+        cx: &App,
+    ) -> HashMap<String, (usize, several::GoalHead)> {
+        if matches!(snapshot.here, Some(agents::Here::All)) {
+            return HashMap::new();
+        }
+        let here: Vec<&SessionRow> = snapshot.rows.iter().filter(|row| !row.archived).collect();
+        self.goal_sections(&here, cx)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(place, (head, rows))| {
+                head.filter(several::GoalHead::has_goal)
+                    .map(|head| (place, head, rows))
+            })
+            .flat_map(|(place, head, rows)| {
+                rows.into_iter()
+                    .map(move |row| (row.id.clone(), (place, head.clone())))
+            })
+            .collect()
     }
 
     fn session_item(
@@ -522,90 +588,140 @@ impl CodeView {
             .min_w_0()
             .flex_shrink_0()
             .sovra_surface(Surface::Matte, cx)
-            .rounded(t.radius.card)
+            .rounded(t.radius.card);
+        let open = design::button(key, "", cx)
+            .ghost()
+            .flex_1()
+            .min_w_0()
+            .h_auto()
+            .p(t.space.medium)
+            .accessibility_label(label)
+            .tooltip(row.title.clone())
             .child(
-                design::button(key, "", cx)
-                    .ghost()
+                h_flex()
                     .w_full()
                     .min_w_0()
-                    .h_auto()
-                    .p(t.space.medium)
-                    .accessibility_label(label)
-                    .tooltip(row.title.clone())
+                    .gap(t.space.small)
+                    .items_center()
+                    .child(state_icon(row.state, cx))
                     .child(
-                        h_flex()
-                            .w_full()
+                        v_flex()
                             .min_w_0()
-                            .gap(t.space.small)
-                            .items_center()
-                            .child(state_icon(row.state, cx))
+                            .flex_1()
+                            .items_start()
+                            .gap(t.space.compact)
                             .child(
-                                v_flex()
+                                h_flex()
+                                    .w_full()
                                     .min_w_0()
-                                    .flex_1()
-                                    .items_start()
-                                    .gap(t.space.compact)
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(t.space.small)
                                     .child(
-                                        h_flex()
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex_basis(t.layout.card_min_width)
+                                            .sovra_text(TextRole::SectionTitle, cx)
+                                            .whitespace_normal()
+                                            .truncate()
+                                            .child(row.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .rounded(t.radius.pill)
+                                            .px(t.space.small)
+                                            .py(t.space.compact)
+                                            .sovra_text(TextRole::Caption, cx)
+                                            .bg(color.background)
+                                            .text_color(color.foreground)
+                                            .child(row.status.clone()),
+                                    ),
+                            )
+                            .when(
+                                !row.description.is_empty() && row.description != row.title,
+                                |body| {
+                                    body.child(
+                                        div()
                                             .w_full()
                                             .min_w_0()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap(t.space.small)
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex_basis(t.layout.card_min_width)
-                                                    .sovra_text(TextRole::SectionTitle, cx)
-                                                    .whitespace_normal()
-                                                    .truncate()
-                                                    .child(row.title.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .rounded(t.radius.pill)
-                                                    .px(t.space.small)
-                                                    .py(t.space.compact)
-                                                    .sovra_text(TextRole::Caption, cx)
-                                                    .bg(color.background)
-                                                    .text_color(color.foreground)
-                                                    .child(row.status.clone()),
-                                            ),
+                                            .sovra_text(TextRole::Body, cx)
+                                            .whitespace_normal()
+                                            .truncate()
+                                            .child(row.description.clone()),
                                     )
-                                    .when(
-                                        !row.description.is_empty() && row.description != row.title,
-                                        |body| {
-                                            body.child(
-                                                div()
-                                                    .w_full()
-                                                    .min_w_0()
-                                                    .sovra_text(TextRole::Body, cx)
-                                                    .whitespace_normal()
-                                                    .truncate()
-                                                    .child(row.description.clone()),
-                                            )
-                                        },
-                                    )
-                                    .child(caption(context, cx).truncate()),
+                                },
                             )
-                            .child(Icon::new(IconName::ChevronRight).small()),
+                            .child(caption(context, cx).truncate()),
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if external {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                view.open_terminal_agent(&id, cx);
-                            }
-                        } else {
-                            view.open_agent(&id, cx);
-                        }
-                    })),
-            );
-        if let Source::Here(agent) = row.source
-            && agent.interruption.is_some()
-            && !agent.archived
-        {
-            item = item.children(self.unfinished_note("card", row.id, cx));
+                    .child(Icon::new(IconName::ChevronRight).small()),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if external {
+                    if !crate::remote_control_view::is_remote_input(cx) {
+                        view.open_terminal_agent(&id, cx);
+                    }
+                } else {
+                    view.open_agent(&id, cx);
+                }
+            }));
+        let (who, rename, put_away) = match row.source {
+            Source::Here(agent) => {
+                let who = names::Named::Here(agent.id.clone());
+                let rename = self.name_button(
+                    format!("code-session-rename-{}", row.id),
+                    who.clone(),
+                    names::Spot::List,
+                    &row.title,
+                    cx,
+                );
+                (who, Some(rename), self.put_away_button(agent, cx))
+            }
+            Source::External(agent) => (
+                names::Named::Elsewhere(agent.id.clone()),
+                (!row.unlinked)
+                    .then(|| {
+                        self.name_elsewhere(
+                            format!("code-session-rename-{}", row.id),
+                            agent,
+                            names::Spot::List,
+                            &row.title,
+                            cx,
+                        )
+                    })
+                    .flatten(),
+                None,
+            ),
+        };
+        item = item.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.hair)
+                .child(open)
+                .children(rename)
+                .children(put_away),
+        );
+        let below = |body: AnyElement| {
+            div()
+                .w_full()
+                .min_w_0()
+                .px(t.space.medium)
+                .pb(t.space.small)
+                .child(body)
+        };
+        item = item.children(self.name_box(&who, names::Spot::List, cx).map(below));
+        if let Source::Here(agent) = row.source {
+            if agent.interruption.is_some() && !agent.archived {
+                item = item.children(self.unfinished_note("card", row.id, cx));
+            }
+            item = item.children(agent.asks.first().map(|ask| self.list_ask(agent, ask, cx)));
+            if let Some(removing @ agents::Removing::Agent { id, .. }) = &self.removing
+                && id == row.id
+            {
+                item = item.child(below(self.confirm_removal(removing, cx)));
+            }
         }
         if let Source::External(agent) = row.source
             && (agent.title.is_some() || agent.summary.is_some() || row.count > 1)

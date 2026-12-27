@@ -3,7 +3,7 @@
 use super::*;
 use agents::caption;
 use sovra_core::code::{
-    terminal_agents::{Agent, Approval, Provider, Snapshot as Terminals},
+    terminal_agents::{Agent, Approval, Provider, Search, Snapshot as Terminals},
     visible::{HIDDEN, visible},
 };
 
@@ -48,19 +48,6 @@ pub(super) fn waiting(terminal: &Terminals) -> usize {
         .count()
 }
 
-pub(super) fn matches(agent: &Agent, query: &str) -> bool {
-    query.is_empty()
-        || [
-            agent.provider.label(),
-            &agent.folder,
-            &agent.project,
-            agent.branch.as_deref().unwrap_or_default(),
-            agent.terminal.as_deref().unwrap_or_default(),
-        ]
-        .iter()
-        .any(|part| part.to_lowercase().contains(query))
-}
-
 pub(super) fn status(agent: &Agent) -> String {
     match agent.approvals.len() {
         0 if agent.saved => "Saved".to_owned(),
@@ -70,66 +57,6 @@ pub(super) fn status(agent: &Agent) -> String {
             .map_or_else(|| "Live".to_owned(), |text| visible(text).into_owned()),
         1 => "Needs you".to_owned(),
         n => format!("Needs you · {n} requests"),
-    }
-}
-
-/// No approval payload in the virtual rail or Git map.
-#[derive(Clone)]
-pub(super) struct Row {
-    id: String,
-    title: String,
-    status: String,
-    waiting: bool,
-}
-
-impl Row {
-    pub(super) fn new(agent: &Agent) -> Self {
-        let provider = agent.provider.label();
-        let mut title = provider.to_owned();
-        if let Some(branch) = &agent.branch {
-            title.push_str(" · ");
-            title.push_str(&visible(branch));
-        }
-        let status = status(agent);
-        Self {
-            id: agent.id.clone(),
-            title,
-            status,
-            waiting: needs_input(agent),
-        }
-    }
-
-    pub(super) fn key(&self) -> String {
-        format!("terminal-{}-{}-{}", self.id, self.title, self.status)
-    }
-
-    pub(super) fn link(&self, place: &str, cx: &Context<CodeView>) -> AnyElement {
-        let t = design::tokens(cx);
-        let id = self.id.clone();
-        let label = format!("Open {}. {}", self.title, self.status);
-        design::button(format!("code-terminal-{place}-{id}"), "", cx)
-            .ghost()
-            .w_full()
-            .min_w_0()
-            .h_auto()
-            .py(t.space.small)
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .icon(if self.waiting {
-                IconName::BellRing
-            } else {
-                IconName::Bot
-            })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_start()
-                    .child(div().w_full().truncate().child(self.title.clone()))
-                    .child(caption(self.status.clone(), cx).truncate()),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| view.open_terminal_agent(&id, cx)))
-            .into_any_element()
     }
 }
 
@@ -161,7 +88,6 @@ impl CodeView {
         if crate::remote_control_view::is_remote_input(cx) {
             return;
         }
-        self.archived = false;
         self.dispatch(
             CodeCommand::ChooseProject {
                 folder: project.into(),
@@ -193,8 +119,10 @@ impl CodeView {
         );
     }
 
-    pub(super) fn terminal_tools(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn terminal_tools(&self, terminal: &Terminals, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let looking = terminal.search == Search::Looking;
+        let compact = self.width_class == design::WidthClass::Compact;
         h_flex()
             .gap(t.space.compact)
             .flex_wrap()
@@ -202,11 +130,7 @@ impl CodeView {
             .child(
                 design::button(
                     "code-terminal-settings",
-                    if self.width_class == design::WidthClass::Compact {
-                        ""
-                    } else {
-                        "Connections"
-                    },
+                    if compact { "" } else { "Connections" },
                     cx,
                 )
                 .accessibility_label("Connections")
@@ -228,15 +152,38 @@ impl CodeView {
                 })),
             )
             .child(
-                design::button("code-terminal-refresh", "", cx)
-                    .icon(IconName::RefreshCw)
-                    .ghost()
-                    .accessibility_label("Find terminal agents again")
-                    .tooltip("Find terminal agents again")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.dispatch(CodeCommand::RefreshTerminalAgents, cx);
-                    })),
+                design::button(
+                    "code-terminal-refresh",
+                    match (compact, looking) {
+                        (true, _) => "",
+                        (false, true) => "Looking…",
+                        (false, false) => "Refresh",
+                    },
+                    cx,
+                )
+                .icon(IconName::RefreshCw)
+                .ghost()
+                .accessibility_label("Look for sessions again")
+                .tooltip("Look again for sessions of coding apps outside Sovra")
+                .disabled(looking)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.dispatch(CodeCommand::RefreshTerminalAgents, cx);
+                })),
             )
+            // Says that it looks, and what came of it: without this a list that is
+            // already complete looks as if nothing was done.
+            .children(terminal.search.words().map(|words| {
+                div()
+                    .id("code-terminal-search")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(words.clone())
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(words)
+            }))
             .into_any_element()
     }
 

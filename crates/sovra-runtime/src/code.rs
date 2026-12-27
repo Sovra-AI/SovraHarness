@@ -461,6 +461,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::RefreshTerminalAgents
         | CodeCommand::ViewTerminalSession { .. }
         | CodeCommand::MessageTerminalSession { .. }
+        | CodeCommand::NameTerminalSession { .. }
         | CodeCommand::TerminalDecision { .. }
         | CodeCommand::TerminalSetup { .. }
         | CodeCommand::GitMap { .. }
@@ -1286,6 +1287,7 @@ impl Actor {
             .clone();
         let approvals_directory = directory.clone();
         let projects_directory = directory.clone();
+        let names_directory = directory.clone();
         let (store, mut book) = tokio::task::spawn_blocking(move || Store::open(directory))
             .await
             .map_err(|_| "Could not start Code session storage.")??;
@@ -1328,6 +1330,15 @@ impl Actor {
                 self.projects = Some(projects::SavedProjects::temporary());
             }
         }
+        let names = tokio::task::spawn_blocking(move || {
+            terminal_agents::SessionNames::load(&names_directory)
+        })
+        .await
+        .map_err(|_| "Could not read the names of sessions.".to_owned())?;
+        self.terminal.names = names.unwrap_or_else(|message| {
+            tracing::warn!(%message, "names of sessions unavailable");
+            terminal_agents::SessionNames::default()
+        });
         self.load_unfinished().await;
         Ok(())
     }
@@ -2333,7 +2344,12 @@ impl Actor {
                 )
                 .await?;
             }
-            CodeCommand::RefreshTerminalAgents => {}
+            // The search itself follows every command that can change what it finds.
+            CodeCommand::RefreshTerminalAgents => self.look_for_sessions_again().await,
+            CodeCommand::NameTerminalSession { agent, name } => {
+                self.terminal.name_session(&agent, &name)?;
+                self.publish_terminals().await;
+            }
             CodeCommand::ViewTerminalSession { agent } => {
                 self.watch_session(agent.as_deref());
                 self.publish_terminals().await;

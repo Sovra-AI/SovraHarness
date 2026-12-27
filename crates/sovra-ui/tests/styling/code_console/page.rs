@@ -185,6 +185,17 @@ fn from_a_conversation_terminal_opens_that_worktree_and_can_switch_to_root(
         take(&commands, "own checkout"),
         CodeCommand::ConsoleOpen { session_id, .. } if session_id == work.id
     ));
+    // Under the session first; the whole page on request, and back again.
+    click(window, "code-console-full", cx);
+    click(window, "code-terminal-back", cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("code-private-terminal-page").is_none());
+        assert!(window.find("code-console-panel").visible());
+        assert!(window.find("code-composer").visible());
+    })
+    .unwrap();
+    click(window, "code-console-full", cx);
     deliver(&events, shell_screen(&work.id, 1), cx);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -198,6 +209,7 @@ fn from_a_conversation_terminal_opens_that_worktree_and_can_switch_to_root(
     })
     .unwrap();
     click(window, "code-terminal-location", cx);
+    while commands.try_recv().is_ok() {}
     click(window, "code-terminal-root", cx);
     assert!(matches!(
         take(&commands, "project folder"),
@@ -235,6 +247,8 @@ fn all_projects_asks_before_starting_a_shell(cx: &mut TestAppContext) {
         }),
         cx,
     );
+    // In a session its own terminal opens; the choice is for the page alone.
+    click(window, "code-agents-open", cx);
     click(window, "code-terminal-tab", cx);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

@@ -39,6 +39,7 @@ mod model_shown;
 mod models;
 pub mod more;
 mod output;
+pub mod panes;
 pub mod patch;
 mod path;
 mod permissions;
@@ -341,6 +342,8 @@ pub struct AgentStart {
     pub folder: String,
     /// What it should do, sent as its first request.
     pub prompt: String,
+    /// What the person wants to call it; without one its request names it.
+    pub name: Option<String>,
     /// Who does the work; `None` is Sovra's own helper.
     pub engine: Option<String>,
     pub mode: PermissionMode,
@@ -354,6 +357,24 @@ pub struct AgentStart {
     /// `prompt` is its own part. An empty id joins the feature with the same goal
     /// in this project, or starts a new one ([`feature::joins`]).
     pub feature: Option<feature::Feature>,
+}
+
+impl AgentStart {
+    /// What the session is called from the start: the person's name for it, else a
+    /// short title made from its request, or from the goal its request sets. Another
+    /// company's tool has no goals, so there the words count as they were typed.
+    pub fn title(&self) -> String {
+        self.name
+            .as_deref()
+            .and_then(normalize_session_title)
+            .unwrap_or_else(|| {
+                if self.engine.is_none() {
+                    goal::start_title(&self.prompt)
+                } else {
+                    board::title_for(&self.prompt)
+                }
+            })
+    }
 }
 
 /// Requests from the Code tab to the runtime.
@@ -727,6 +748,11 @@ pub enum CodeCommand {
     MessageTerminalSession {
         agent: String,
         text: terminal_agents::Message,
+    },
+    /// Keeps the person's own name for a session of another program.
+    NameTerminalSession {
+        agent: String,
+        name: terminal_agents::Name,
     },
     TerminalSetup {
         provider: terminal_agents::Provider,

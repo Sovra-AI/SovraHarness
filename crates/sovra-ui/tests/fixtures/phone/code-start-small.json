@@ -165,9 +165,19 @@
       }
     },
     {
-      "target": "cfb6587a202a6c46",
+      "target": "b0bf9f3ab8937b65",
       "label": "Start a project",
       "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 56.0,
+        "y": 87.0,
+        "width": 584.0,
+        "height": 307.0
+      }
+    },
+    {
+      "target": "057f28c641a02ef1",
       "visible": true,
       "bounds": {
         "x": 56.0,
@@ -269,7 +279,7 @@
       }
     },
     {
-      "target": "b64aa3ca6d647942",
+      "target": "496ef1f1735ea006",
       "label": "Where should this be saved?",
       "role": "Heading",
       "visible": true,
@@ -363,7 +373,7 @@
       }
     },
     {
-      "target": "4652da19eae04596",
+      "target": "93dd051245bc5e70",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
       "bounds": {
@@ -487,7 +497,7 @@
       }
     },
     {
-      "target": "02f8ef9db3499811",
+      "target": "f72fe8b749d1fa11",
       "label": "The helper starts on this as soon as you choose: “Build a website for our garden club”",
       "role": "Note",
       "visible": false,
@@ -545,7 +555,7 @@
       }
     },
     {
-      "target": "5bb7b908567574f9",
+      "target": "b5b68f4c81eb99cd",
       "label": "The new project will be saved in /Users/sam/Projects/website-garden-club",
       "role": "Note",
       "visible": false,
@@ -567,7 +577,7 @@
       }
     },
     {
-      "target": "626abce11d2d8dba",
+      "target": "7ca25c24fec40eb2",
       "visible": false,
       "bounds": {
         "x": 132.0,
@@ -590,7 +600,7 @@
       }
     },
     {
-      "target": "78c0a90a0741d0d4",
+      "target": "b0c0381f4179b77c",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": false,
@@ -612,7 +622,7 @@
       }
     },
     {
-      "target": "7f8ad80405e527c0",
+      "target": "88335f93579332ca",
       "label": "Start here",
       "role": "Button",
       "visible": false,
@@ -624,7 +634,7 @@
       }
     },
     {
-      "target": "e00fb0846baf990c",
+      "target": "111b34ffb9232e62",
       "label": "Choose another folder…",
       "role": "Button",
       "visible": false,
@@ -636,7 +646,7 @@
       }
     },
     {
-      "target": "be96d0641aabc151",
+      "target": "26b76163b290b727",
       "label": "Keep working on Garden site",
       "role": "Button",
       "visible": false,
@@ -648,7 +658,7 @@
       }
     }
   ],
-  "total": 56,
+  "total": 57,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -729,6 +739,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "f33ba691df11151d",
-  "view": "930403ba4698f5d3"
+  "revision": "5b49a5d530e49755",
+  "view": "80f3af28332af866"
 }

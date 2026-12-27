@@ -15,6 +15,8 @@ pub(in crate::code_view) struct TerminalPage {
     /// a first session. Only the explicit choice is remembered across pages.
     checkout: HashMap<String, String>,
     choosing: Option<String>,
+    /// The session this page was opened from, to go back to.
+    from: Option<String>,
     opening: Option<(String, u32)>,
     question: Option<Question>,
 }
@@ -93,6 +95,12 @@ impl CodeView {
             (project, id)
         });
         let returning = self.page == Page::Terminal;
+        if !returning {
+            self.terminal_page.from = state
+                .active_session()
+                .filter(|_| self.page == Page::Session)
+                .map(|session| session.id.clone());
+        }
         self.close_terminal_agent(cx);
         self.enter_agents(cx);
         self.page = Page::Terminal;
@@ -158,6 +166,25 @@ impl CodeView {
         let focus = self.terminal_focus(id, number, Place::Page, cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// The session the page was opened from, while it is still the open one.
+    fn terminal_came_from(&self, cx: &App) -> bool {
+        self.terminal_page
+            .from
+            .as_ref()
+            .is_some_and(|from| self.active(cx).is_some_and(|open| open.id == *from))
+    }
+
+    /// Back to that session, with its terminal under it again. `false`: there is none.
+    pub(super) fn leave_terminal_page(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::Terminal || !self.terminal_came_from(cx) {
+            return false;
+        }
+        self.page = Page::Session;
+        self.terminal_page.question = None;
+        cx.notify();
+        true
     }
 
     pub(in crate::code_view) fn terminal_page(
@@ -238,6 +265,20 @@ impl CodeView {
             .flex_shrink_0()
             .items_center()
             .gap(t.space.compact)
+            .children(self.terminal_came_from(cx).then(|| {
+                design::bar_button(
+                    "code-terminal-back",
+                    "Back to the session",
+                    IconName::ArrowLeft,
+                    self.width_class < design::WidthClass::Expanded,
+                    cx,
+                )
+                .ghost()
+                .tooltip("Back to the session, with this terminal under it")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.leave_terminal_page(cx);
+                }))
+            }))
             .child(location);
         if showing && !waiting {
             // Keep the scroll control in this row. Adding a footer would

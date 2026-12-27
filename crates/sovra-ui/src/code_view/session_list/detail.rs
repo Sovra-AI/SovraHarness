@@ -199,19 +199,35 @@ impl CodeView {
                     .on_click(cx.listener(move |view, _, _, cx| view.open_terminal_agent(&id, cx))),
             );
         }
+        let who = names::Named::Elsewhere(agent.id.clone());
+        let naming = self.name_box(&who, names::Spot::Heading, cx);
         body = body
-            .child(
-                div()
-                    .id("code-private-session-title")
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(row.title.clone())
+            .child(naming.unwrap_or_else(|| {
+                h_flex()
                     .w_full()
                     .min_w_0()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .whitespace_normal()
-                    .child(row.title.clone()),
-            )
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("code-private-session-title")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(row.title.clone())
+                            .min_w_0()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .whitespace_normal()
+                            .child(row.title.clone()),
+                    )
+                    .children(self.name_elsewhere(
+                        "code-private-session-rename",
+                        agent,
+                        names::Spot::Heading,
+                        &row.title,
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
             .child(
                 h_flex()
                     .w_full()

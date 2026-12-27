@@ -310,14 +310,14 @@ first request fails, and then shows **Sign in**.
 ## Projects
 
 A project is a folder your agents work in. Open **Projects** to switch
-folders or choose **All projects** to see sessions from every folder.
+folders or choose **All projects** for every folder. The list holds only
+projects; their sessions are on the [Sessions page](#the-sessions-page).
 
 - **Choose a project.** Folder counts include saved terminal conversations.
   A session and its helpers count once. Work you put away stays out of the
-  count. Select a folder to see its recent sessions in the side list or
-  choose **Archived** for work you put away. Open **Sessions → Saved** to
-  see both saved conversations and archived work. Agents in other projects
-  keep working.
+  count. Select a folder, then **Sessions** to see what is in it. Open
+  **Sessions → Saved** for both saved conversations and archived work. Agents
+  in other projects keep working.
 - **Something waiting elsewhere.** A project where an agent needs you, could not
   finish or finished shows a bell mark and a few words beside its name, such as
   *1 needs you*. The bell in the top bar and the computer's own notification say what
@@ -331,8 +331,8 @@ folders or choose **All projects** to see sessions from every folder.
   the picker leaves your work alone. If you type a new path, check the full destination
   before pressing **Create the folder**. Starting a session with a missing folder also
   asks before creating it. Cancel to keep your request and correct the path.
-- **All projects** shows sessions grouped by project. Select a folder to return
-  to just its sessions. Same-named projects show their paths. Choosing a project
+- **All projects** shows the sessions of every project on the Sessions page. Select a
+  folder to return to just its sessions. Same-named projects show their paths. Choosing a project
   never switches a Git branch, moves files or stops another project's work.
 - **Remembered.** Code opens on the project you chose last, also after Sovra
   restarts. It only reopens sessions from that project.
@@ -341,7 +341,8 @@ folders or choose **All projects** to see sessions from every folder.
   **New session** and say what you want done.
 - **A long list.** With more than six projects the list shows the one in front, every
   one where something waits, and others up to six, then **Show all projects**. The
-  **Find a session or project** box searches by name or folder.
+  **Find a session or project** box searches by name or folder. A project that holds a
+  matching session shows too; pressing it opens the Sessions page on that search.
 - **Tidy the list.** An unselected project with no recent or live sessions
   has an **×** that takes it off. Nothing in its folder changes. Its saved
   and archived sessions stay. Opening a session there again brings it back.
@@ -454,6 +455,24 @@ returns to the provider list and clears the filters.
 
 A running program can be idle. Activity and titles can be missing or out of
 date. Check the project and action before deciding.
+
+**Refresh** looks for sessions of other tools again. It says **Looking…** while it
+searches and then what it found, such as *Up to date. Nothing new; 4 sessions from other
+apps.*, so you can tell it worked when nothing changed.
+
+<a id="name-a-session"></a>
+
+**Name a session.** A session takes its name from your first request until you give it one
+of your own:
+
+- When you start it: type a **Name** on the **New session** page. It is optional.
+- Over its conversation, under **More** or with `/rename <name>`.
+- In the list of sessions: the pencil at the end of its row.
+
+Sessions of other tools (Claude Code, Codex and the others) can be named in the list and
+beside the open session's title. That name is only for you: Sovra keeps it on this
+computer and changes nothing in the other tool. Save an empty name to go back to the
+tool's own. A session can be named once its first message is sent.
 
 The navigation follows [VS Code’s session filters](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)
 and [W3C’s disclosure guidance](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/).
@@ -643,8 +662,8 @@ and conversation alone. **Git** links open helpers to their worktrees.
 | [OpenCode](https://opencode.ai/docs/build/api) | Local session titles and file change totals, with a live match when a session ID is available |
 | [Gemini CLI](https://geminicli.com/docs/cli/session-management/) | Available project session metadata |
 
-If a session is missing, check **All projects**, clear the search and use
-the refresh button. Check where the helper started. The list covers detected
+If a session is missing, check **All projects**, clear the search and press
+**Refresh**. Check where the helper started. The list covers detected
 local tools and recent, readable records. Old entries, other accounts, cloud-only
 sessions and unsupported versions may be missing. A provider may expose
 a process without identifying its conversation. In that case you may see

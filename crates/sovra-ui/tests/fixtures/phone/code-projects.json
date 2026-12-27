@@ -165,38 +165,60 @@
       }
     },
     {
-      "target": "0569fe3c05c9fa74",
+      "target": "89806c503c808347",
       "label": "Projects",
       "role": "List",
       "visible": true,
       "bounds": {
         "x": 256.0,
         "y": 87.0,
-        "width": 255.0,
+        "width": 256.0,
         "height": 707.0
       }
     },
     {
-      "target": "cfb6587a202a6c46",
+      "target": "057f28c641a02ef1",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 87.0,
+        "width": 1024.0,
+        "height": 707.0
+      }
+    },
+    {
+      "target": "b7415886ed5c6a16",
+      "label": "Projects list width, 256. Left and right arrows change it, Home goes back to the usual size",
+      "role": "Splitter",
+      "visible": true,
+      "bounds": {
+        "x": 509.0,
+        "y": 87.0,
+        "width": 8.0,
+        "height": 707.0
+      }
+    },
+    {
+      "target": "b0bf9f3ab8937b65",
       "label": "Start a project",
       "role": "Group",
       "visible": true,
       "bounds": {
-        "x": 512.0,
+        "x": 513.0,
         "y": 87.0,
-        "width": 768.0,
+        "width": 767.0,
         "height": 707.0
       }
     },
     {
-      "target": "22773c8b3b949fc0",
+      "target": "fa66fdf3d49115c8",
       "label": "Start something new",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 264.0,
         "y": 95.0,
-        "width": 239.0,
+        "width": 240.0,
         "height": 36.0
       }
     },
@@ -246,24 +268,24 @@
       }
     },
     {
-      "target": "d3f91c9de4573f4a",
+      "target": "d76e5a23741eb3c7",
       "visible": true,
       "bounds": {
         "x": 264.0,
         "y": 139.0,
-        "width": 239.0,
+        "width": 240.0,
         "height": 32.0
       }
     },
     {
-      "target": "c7d049b1569abe69",
+      "target": "388b4db60b36fd00",
       "label": "Find a session or project",
       "role": "TextInput",
       "visible": true,
       "bounds": {
         "x": 275.0,
         "y": 145.0,
-        "width": 217.0,
+        "width": 218.0,
         "height": 20.0
       }
     },
@@ -301,14 +323,14 @@
       }
     },
     {
-      "target": "a81f716aec159159",
+      "target": "45bb6b8ed13170da",
       "label": "Projects",
       "role": "Heading",
       "visible": true,
       "bounds": {
         "x": 256.0,
         "y": 179.0,
-        "width": 255.0,
+        "width": 256.0,
         "height": 26.0
       }
     },
@@ -346,19 +368,19 @@
       }
     },
     {
-      "target": "b64aa3ca6d647942",
+      "target": "496ef1f1735ea006",
       "label": "Where should this be saved?",
       "role": "Heading",
       "visible": true,
       "bounds": {
-        "x": 604.0,
+        "x": 604.5,
         "y": 203.0,
         "width": 584.0,
         "height": 43.0
       }
     },
     {
-      "target": "35710a5f1cbd8afa",
+      "target": "21e8784165d34e27",
       "label": "Show all projects, 2 sessions",
       "role": "Button",
       "visible": true,
@@ -366,7 +388,7 @@
       "bounds": {
         "x": 260.0,
         "y": 205.0,
-        "width": 247.0,
+        "width": 248.0,
         "height": 47.0
       }
     },
@@ -437,7 +459,7 @@
       }
     },
     {
-      "target": "fabff3219cc4b91d",
+      "target": "0d1c4ab6a711cc15",
       "label": "Project garden-site, showing",
       "role": "Button",
       "visible": true,
@@ -445,18 +467,18 @@
       "bounds": {
         "x": 260.0,
         "y": 254.0,
-        "width": 247.0,
+        "width": 248.0,
         "height": 47.0
       }
     },
     {
-      "target": "4652da19eae04596",
+      "target": "93dd051245bc5e70",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
       "bounds": {
-        "x": 536.0,
+        "x": 537.0,
         "y": 270.0,
-        "width": 720.0,
+        "width": 719.0,
         "height": 42.0
       }
     },
@@ -507,7 +529,7 @@
       }
     },
     {
-      "target": "a58b049350c9c10f",
+      "target": "cf3b23b2f2ebb0b1",
       "label": "Show project old-blog",
       "role": "Button",
       "visible": true,
@@ -515,7 +537,7 @@
       "bounds": {
         "x": 260.0,
         "y": 303.0,
-        "width": 223.0,
+        "width": 224.0,
         "height": 47.0
       }
     },
@@ -530,12 +552,12 @@
       }
     },
     {
-      "target": "9bdfd31e6daf5e99",
+      "target": "9336f8a8eb5b7069",
       "label": "Remove old-blog from the projects list",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 483.0,
+        "x": 484.0,
         "y": 308.5,
         "width": 24.0,
         "height": 36.0
@@ -565,14 +587,14 @@
       }
     },
     {
-      "target": "02f8ef9db3499811",
+      "target": "f72fe8b749d1fa11",
       "label": "The helper starts on this as soon as you choose: “Build a website for our garden club”",
       "role": "Note",
       "visible": true,
       "bounds": {
-        "x": 536.0,
+        "x": 537.0,
         "y": 336.0,
-        "width": 720.0,
+        "width": 719.0,
         "height": 18.0
       }
     },
@@ -597,7 +619,7 @@
       }
     },
     {
-      "target": "3bb0c02e193e0585",
+      "target": "691328c537b196f6",
       "label": "Show project recipe-box",
       "role": "Button",
       "visible": true,
@@ -605,7 +627,7 @@
       "bounds": {
         "x": 260.0,
         "y": 352.0,
-        "width": 247.0,
+        "width": 248.0,
         "height": 47.0
       }
     },
@@ -643,12 +665,12 @@
       }
     },
     {
-      "target": "5bb7b908567574f9",
+      "target": "b5b68f4c81eb99cd",
       "label": "The new project will be saved in /Users/sam/Projects/website-garden-club",
       "role": "Note",
       "visible": true,
       "bounds": {
-        "x": 680.0,
+        "x": 680.5,
         "y": 378.0,
         "width": 432.0,
         "height": 18.0
@@ -665,34 +687,22 @@
       }
     },
     {
-      "target": "626abce11d2d8dba",
+      "target": "7ca25c24fec40eb2",
       "visible": true,
       "bounds": {
-        "x": 680.0,
+        "x": 680.5,
         "y": 400.0,
         "width": 432.0,
         "height": 32.0
       }
     },
     {
-      "target": "3bf567bfb788c8fd",
-      "label": "Sessions in garden-site",
-      "role": "Heading",
-      "visible": true,
-      "bounds": {
-        "x": 256.0,
-        "y": 402.0,
-        "width": 255.0,
-        "height": 26.0
-      }
-    },
-    {
-      "target": "78c0a90a0741d0d4",
+      "target": "b0c0381f4179b77c",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": true,
       "bounds": {
-        "x": 691.0,
+        "x": 691.5,
         "y": 406.0,
         "width": 410.0,
         "height": 20.0
@@ -732,31 +742,6 @@
       }
     },
     {
-      "target": "f920ef36b22847cb",
-      "label": "Resume Garden site",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 260.0,
-        "y": 432.0,
-        "width": 223.0,
-        "height": 65.0
-      }
-    },
-    {
-      "target": "c53af3b027b8d1f5",
-      "label": "Remove Garden site from the list",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 483.0,
-        "y": 446.5,
-        "width": 24.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "2426ed0233cc828d",
       "label": "Training",
       "role": "Button",
@@ -780,36 +765,36 @@
       }
     },
     {
-      "target": "7f8ad80405e527c0",
+      "target": "88335f93579332ca",
       "label": "Start here",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 553.5,
+        "x": 554.0,
         "y": 456.0,
         "width": 141.0,
         "height": 36.0
       }
     },
     {
-      "target": "e00fb0846baf990c",
+      "target": "111b34ffb9232e62",
       "label": "Choose another folder…",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 702.5,
+        "x": 703.0,
         "y": 456.0,
         "width": 243.0,
         "height": 36.0
       }
     },
     {
-      "target": "be96d0641aabc151",
+      "target": "26b76163b290b727",
       "label": "Keep working on Garden site",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 953.5,
+        "x": 954.0,
         "y": 456.0,
         "width": 285.0,
         "height": 36.0
@@ -823,18 +808,6 @@
         "y": 457.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "4ae93ea4f5165bcc",
-      "label": "Project folder",
-      "role": "Note",
-      "visible": true,
-      "bounds": {
-        "x": 290.0,
-        "y": 475.0,
-        "width": 185.0,
-        "height": 18.0
       }
     },
     {
@@ -1081,7 +1054,7 @@
       }
     }
   ],
-  "total": 95,
+  "total": 93,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1162,6 +1135,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "323398c20d63d377",
-  "view": "927622aad98c7fdd"
+  "revision": "38b339207fed15b9",
+  "view": "0afe1a48f0f23b4f"
 }

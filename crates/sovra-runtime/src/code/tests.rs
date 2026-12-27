@@ -2787,3 +2787,6 @@ async fn git_integration_only_applies_the_reviewed_work_and_reports_progress() {
     .await;
     stop(client).await;
 }
+
+#[path = "names_tests.rs"]
+mod names;

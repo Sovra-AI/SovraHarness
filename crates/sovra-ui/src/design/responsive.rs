@@ -120,6 +120,29 @@ pub fn width_probe<V: 'static>(
     })
 }
 
+/// Measures the element it is placed in, like [`width_probe`], and stores the room
+/// it has across and down in points, a sixteenth of a rem, so the size follows the
+/// text size like everything else.
+pub fn room_probe<V: 'static>(
+    view: &Context<V>,
+    room: fn(&mut V) -> &mut Option<(u16, u16)>,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, room, |size, window| {
+        let points = |length: Pixels| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a pane is never negative, and the value is clamped first"
+            )]
+            let points = (length / window.rem_size() * 16.)
+                .floor()
+                .clamp(0., f32::from(u16::MAX)) as u16;
+            points
+        };
+        Some((points(size.width), points(size.height)))
+    })
+}
+
 /// Below 30rem the history minimum (12.5rem), header, profile and spacing
 /// leave too little space for several complete navigation rows.
 pub(crate) fn sidebar_height_probe<V: 'static>(

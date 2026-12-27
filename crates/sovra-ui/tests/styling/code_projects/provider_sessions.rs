@@ -82,7 +82,9 @@ fn browse_provider_then_main_session_then_subagent(cx: &mut TestAppContext) {
                     label.contains("2 sessions") && label.contains("1 needs you"),
                     "{label}"
                 );
-                assert!(window.try_find("code-terminal-row-root").is_none());
+                // One that waits is listed before a provider is chosen, the rest are not.
+                assert!(window.try_find("code-terminal-row-root").is_some());
+                assert!(window.try_find("code-overview-row-two").is_none());
                 choose_provider(window, "Codex", cx);
                 assert!(window.try_find("code-overview-row-one").is_none());
                 assert!(window.try_find("code-overview-row-two").is_some());

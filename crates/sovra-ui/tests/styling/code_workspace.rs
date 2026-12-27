@@ -311,10 +311,15 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 open_list(window, cx);
-                reveal(window, "code-session-list", "code-archived", cx);
-                window.click("code-archived", cx);
-                reveal(window, "code-session-list", "code-session-one", cx);
-                window.click("code-session-one", cx);
+                window.click("code-agents-open", cx);
+                reveal(window, "code-agents", "code-overview-row-one", cx);
+                assert!(
+                    window
+                        .find("code-overview-row-one")
+                        .label()
+                        .is_some_and(|label| label.contains("Archived"))
+                );
+                window.click("code-overview-row-one", cx);
             })
             .unwrap();
             assert_eq!(
@@ -443,9 +448,9 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             window.find("code-draft-status").label(),
             Some("Draft could not be saved")
         );
-        open_list(window, cx);
-        reveal(window, "code-session-list", "code-session-b", cx);
-        window.click("code-session-b", cx);
+        window.click("code-agents-open", cx);
+        reveal(window, "code-agents", "code-overview-row-b", cx);
+        window.click("code-overview-row-b", cx);
     })
     .unwrap();
     assert_eq!(
@@ -464,9 +469,9 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             cx.read_from_clipboard().unwrap().text().unwrap(),
             "Other task"
         );
-        open_list(window, cx);
-        reveal(window, "code-session-list", "code-session-a", cx);
-        window.click("code-session-a", cx);
+        window.click("code-agents-open", cx);
+        reveal(window, "code-agents", "code-overview-row-a", cx);
+        window.click("code-overview-row-a", cx);
     })
     .unwrap();
     assert_eq!(
@@ -2152,17 +2157,14 @@ fn modes_switch_from_the_composer_and_projects_leave_the_list(cx: &mut TestAppCo
             },
             cx,
         );
-        // A project leaves the list from the list itself.
+        // A session is put away from the Sessions page.
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            if window.try_find("code-session-list").is_none() {
-                window.click("code-toggle-sessions", cx);
-                window.render_frame(cx);
-            }
-            reveal(window, "code-session-list", "code-session-remove-m", cx);
+            window.click("code-agents-open", cx);
+            reveal(window, "code-agents", "code-session-remove-m", cx);
             window.click("code-session-remove-m", cx);
             window.render_frame(cx);
-            reveal(window, "code-session-list", "code-remove-confirm", cx);
+            reveal(window, "code-agents", "code-remove-confirm", cx);
             window.click("code-remove-confirm", cx);
         })
         .unwrap();
@@ -2516,9 +2518,10 @@ fn the_conversation_has_the_page_until_files_are_asked_for(cx: &mut TestAppConte
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        // A 1280-wide window: the agents at the left, the conversation beside them, and
-        // no empty editor in between. Files come when they are asked for.
-        assert!(window.find("code-session-list").visible());
+        // A 1280-wide window: the conversation, and no empty editor beside it. Files
+        // come when they are asked for, and so does the list of projects while there
+        // is only one.
+        assert!(window.try_find("code-session-list").is_none());
         assert!(window.try_find("code-files").is_none());
         assert!(window.try_find("code-editor-empty").is_none());
         assert!(window.find("code-workspace-scroll").visible());
@@ -3095,19 +3098,23 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
         let _ = take_files(&commands);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            // A narrow bar keeps Terminal under More.
-            if window.try_find("code-console-open").is_some() {
-                window.click("code-console-open", cx);
-            } else {
-                open_more(window, cx);
-                reveal(window, "code-strip-scroll", "code-more-console", cx);
-                window.click("code-more-console", cx);
-            }
+            window.click("code-terminal-tab", cx);
             window.render_frame(cx);
         })
         .unwrap();
+        settle(cx);
+        // The shell has the rows the page asked for.
+        let asked = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Code(
+                    CodeCommand::ConsoleOpen { rows, .. } | CodeCommand::ConsoleResize { rows, .. },
+                ) => Some(rows),
+                _ => None,
+            })
+            .last()
+            .expect("the terminal has a size");
         // A full screen of output with the prompt on the last row.
-        let mut rows: Vec<String> = (1..20).map(|n| n.to_string()).collect();
+        let mut rows: Vec<String> = (1..asked).map(|n| n.to_string()).collect();
         rows.push("> ".into());
         deliver(
             &events,
@@ -3122,7 +3129,7 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
                     application_cursor: false,
                     bracketed_paste: false,
                     rows,
-                    cursor: Some((19, 2)),
+                    cursor: Some((asked - 1, 2)),
                     cols: 80,
                     title: String::new(),
                     ended: None,
@@ -3132,8 +3139,13 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
         );
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
+            window.scroll(
+                "code-session-area",
+                ScrollDelta::Pixels(point(px(0.), px(-10_000.))),
+                cx,
+            );
             window.render_frame(cx);
-            let strip = window.find("code-strip-scroll").bounds();
+            let strip = window.find("code-session-area").bounds();
             let terminal = window.find("code-console").bounds();
             assert!(
                 terminal.bottom() <= strip.bottom() + px(1.),

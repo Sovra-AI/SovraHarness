@@ -202,19 +202,6 @@
       }
     },
     {
-      "target": "4bcf19cabf970361",
-      "label": "Session terminal",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 490.0,
-        "y": 86.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "d844975e764e0f6a",
       "label": "Review changes: every file that differs from the last commit",
       "role": "Button",
@@ -289,9 +276,19 @@
       }
     },
     {
-      "target": "99c1f11cb051c9b3",
+      "target": "87b7e57379c4ac22",
       "label": "Files",
       "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 56.0,
+        "y": 131.0,
+        "width": 644.0,
+        "height": 443.0
+      }
+    },
+    {
+      "target": "057f28c641a02ef1",
       "visible": true,
       "bounds": {
         "x": 56.0,
@@ -311,7 +308,7 @@
       }
     },
     {
-      "target": "176c8068cd9a7c00",
+      "target": "df52139549848ce5",
       "label": "Close",
       "role": "Button",
       "visible": true,
@@ -346,7 +343,7 @@
       }
     },
     {
-      "target": "89eb1ecc98591df0",
+      "target": "1e51bffa67666aa3",
       "visible": true,
       "bounds": {
         "x": 56.0,
@@ -356,7 +353,7 @@
       }
     },
     {
-      "target": "5ca6d876491edbeb",
+      "target": "5c47cda39be45ccb",
       "visible": true,
       "bounds": {
         "x": 64.0,
@@ -379,7 +376,7 @@
       }
     },
     {
-      "target": "49863cbd592523af",
+      "target": "0783d70982adf12a",
       "label": "Find a file by name",
       "role": "TextInput",
       "visible": true,
@@ -414,7 +411,7 @@
       }
     },
     {
-      "target": "b2cd691385293b65",
+      "target": "bfea37b45db4aa90",
       "label": "Folder src",
       "role": "Button",
       "visible": true,
@@ -460,7 +457,7 @@
       }
     },
     {
-      "target": "4090b87cd1614910",
+      "target": "2d1a1d80eaf5cdd1",
       "label": "Open README.md",
       "role": "Button",
       "visible": true,
@@ -496,7 +493,7 @@
       }
     },
     {
-      "target": "d6a261528122ea20",
+      "target": "7079ba9cca15abfa",
       "label": "Open package.json",
       "role": "Button",
       "visible": true,
@@ -532,7 +529,7 @@
       }
     },
     {
-      "target": "262e3f866b80f7ee",
+      "target": "9b021824b1645353",
       "label": "1 changed by the helper",
       "role": "Button",
       "visible": true,
@@ -808,6 +805,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "962ade54c72c2c31",
-  "view": "07a00cfadc51c59b"
+  "revision": "ec46262a7a74fa2c",
+  "view": "545454eec1c5cd55"
 }

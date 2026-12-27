@@ -31,6 +31,23 @@ fn project_row(folder: &str) -> String {
     format!("code-project-{folder}")
 }
 
+/// The Sessions page shows `shown` and not `hidden`, a session of another project.
+fn only_session(window: &mut gpui_kit::Window, shown: &str, hidden: &str, cx: &mut gpui_kit::App) {
+    show_sessions(window, cx);
+    reveal(
+        window,
+        "code-agents",
+        format!("code-overview-row-{shown}"),
+        cx,
+    );
+    assert!(
+        window
+            .try_find(format!("code-overview-row-{hidden}"))
+            .is_none(),
+        "{hidden} is another project's"
+    );
+}
+
 fn chosen(folder: &str) -> CodeEvent {
     CodeEvent::Projects(ProjectChoice {
         chosen: Some(folder.into()),
@@ -40,7 +57,7 @@ fn chosen(folder: &str) -> CodeEvent {
 }
 
 #[gpui_kit::test]
-fn the_list_shows_one_projects_agents_and_marks_another_that_waits(cx: &mut TestAppContext) {
+fn the_list_holds_projects_only_and_marks_another_that_waits(cx: &mut TestAppContext) {
     for at in SIZES {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let desk = two_projects(cx, at);
@@ -62,12 +79,12 @@ fn the_list_shows_one_projects_agents_and_marks_another_that_waits(cx: &mut Test
                     Some("Show project recipes, 1 needs you"),
                     "another project's session is only marked at {at:?}"
                 );
-                reveal(window, "code-session-list", "code-session-two", cx);
-                assert!(
-                    window.try_find("code-session-soup").is_none(),
-                    "no other project's session in the list at {at:?}"
-                );
-                earlier_row(window, project_row(RECIPES), cx);
+                for id in ["one", "two", "soup"] {
+                    assert!(
+                        window.try_find(format!("code-session-{id}")).is_none(),
+                        "sessions are on the Sessions page, not among projects, at {at:?}"
+                    );
+                }
                 window.click(project_row(RECIPES), cx);
             });
             assert_eq!(
@@ -110,11 +127,7 @@ fn opening_another_projects_agent_brings_its_project_to_the_front(cx: &mut TestA
     let desk = two_projects(cx, SIZES[2]);
     desk.deliver(chosen(RECIPES), cx);
     desk.drain();
-    desk.draw(cx, |window, cx| {
-        open_list(window, cx);
-        reveal(window, "code-session-list", "code-session-soup", cx);
-        assert!(window.try_find("code-session-one").is_none());
-    });
+    desk.draw(cx, |window, cx| only_session(window, "soup", "one", cx));
     // What the runtime answers when the bell's Open asks for agent one.
     desk.deliver(
         CodeEvent::Opened(numbered(1, "one", "Fix the login page", Some("claude"))),
@@ -123,12 +136,11 @@ fn opening_another_projects_agent_brings_its_project_to_the_front(cx: &mut TestA
     desk.drain();
     desk.draw(cx, |window, cx| {
         open_list(window, cx);
-        reveal(window, "code-session-list", "code-session-one", cx);
-        assert!(window.try_find("code-session-soup").is_none());
         assert_eq!(
             window.find(project_row(PROJECT)).label(),
             Some("Project garden, showing")
         );
+        only_session(window, "one", "soup", cx);
     });
 }
 
@@ -152,9 +164,8 @@ fn a_project_without_agents_offers_to_start_one(cx: &mut TestAppContext) {
             for hidden in ["one", "two", "soup"] {
                 assert!(window.try_find(pane(hidden)).is_none(), "{hidden} at {at:?}");
             }
-            open_list(window, cx);
-            reveal(window, "code-session-list", "code-rail-start-agent", cx);
-            window.click("code-rail-start-agent", cx);
+            reveal(window, "code-agents", "code-agents-new", cx);
+            window.click("code-agents-new", cx);
             window.render_frame(cx);
             assert!(
                 window.try_find("code-agents-empty-words").is_none(),
@@ -186,11 +197,13 @@ fn all_projects_keeps_agents_without_goals_and_switching_back_filters_them(
         );
         desk.drain();
         desk.draw(cx, |window, cx| {
-            open_list(window, cx);
-            for id in ["code-session-one", "code-session-two", "code-session-soup"] {
-                earlier_row(window, id, cx);
-                assert!(window.find(id).visible(), "{id}, {at:?}");
+            show_sessions(window, cx);
+            for id in ["one", "two", "soup"] {
+                let row = format!("code-overview-row-{id}");
+                reveal(window, "code-agents", row.clone(), cx);
+                assert!(window.find(row).visible(), "{id}, {at:?}");
             }
+            open_list(window, cx);
             earlier_row(window, project_row(RECIPES), cx);
             window.click(project_row(RECIPES), cx);
         });
@@ -201,11 +214,7 @@ fn all_projects_keeps_agents_without_goals_and_switching_back_filters_them(
             }
         );
         desk.deliver(chosen(RECIPES), cx);
-        desk.draw(cx, |window, cx| {
-            open_list(window, cx);
-            reveal(window, "code-session-list", "code-session-soup", cx);
-            assert!(window.try_find("code-session-one").is_none());
-        });
+        desk.draw(cx, |window, cx| only_session(window, "soup", "one", cx));
     }
 }
 
@@ -232,15 +241,19 @@ fn an_agent_waiting_in_another_project_can_be_reached_without_showing_everyone(
         CodeEvent::Opened(in_recipes(3, "soup", "Add a soup page")),
         cx,
     );
-    desk.draw(cx, |window, cx| {
-        open_list(window, cx);
-        reveal(window, "code-session-list", "code-session-soup", cx);
-        assert!(window.try_find("code-session-one").is_none());
-    });
+    desk.draw(cx, |window, cx| only_session(window, "soup", "one", cx));
 }
 
 #[path = "code_projects/git_map.rs"]
 mod git_map_tests;
+
+/// What sessions are called, and what Refresh says.
+#[path = "code_projects/names.rs"]
+mod names;
+
+/// The edges between the panes.
+#[path = "code_projects/columns.rs"]
+mod columns;
 
 #[gpui_kit::test]
 fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContext) {
@@ -471,7 +484,7 @@ fn from_terminals() -> CodeEvent {
             provider: Provider::Claude,
             enabled: false,
         }],
-        message: None,
+        ..Snapshot::default()
     }))
 }
 

@@ -790,7 +790,7 @@ impl CodeView {
             )
             .children(self.carry_on_all(cx))
             .children(next_request)
-            .children(overview.then(|| self.terminal_tools(cx)))
+            .children(overview.then(|| self.terminal_tools(&snapshot.terminal, cx)))
             .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New session", cx)
@@ -961,7 +961,8 @@ impl CodeView {
                 .ghost()
                 .flex_shrink_0()
                 .on_click(cx.listener(|view, _, _, cx| {
-                    view.rail_open = Some(true);
+                    view.overview.panes = false;
+                    view.overview.reset();
                     cx.notify();
                 })),
             );

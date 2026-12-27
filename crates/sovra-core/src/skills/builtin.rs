@@ -692,7 +692,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "coding-sessions",
             "See all your coding sessions",
-            "Choose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Search across providers or follow a request from the bell.",
+            "Choose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Give any session your own name so you can find it again. Search across providers or follow a request from the bell.",
             SkillAction::CodeAgents,
             &[
                 "all-sessions",
@@ -705,7 +705,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code-terminal",
             "Open a terminal in your project",
-            "Open your computer’s terminal in a project folder or a session’s own copy. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.",
+            "Open your computer’s terminal in a project folder or a session’s own copy. In a session it opens at the bottom, under the conversation. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.",
             SkillAction::CodeTerminal,
             &["project-terminal", "code-shell"],
         ),

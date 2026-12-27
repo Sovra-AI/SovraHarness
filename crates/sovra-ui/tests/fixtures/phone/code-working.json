@@ -1,25 +1,13 @@
 {
   "elements": [
     {
-      "target": "b62e5ef775ae1f33",
+      "target": "f1c5df6d6e806768",
       "visible": true,
       "bounds": {
         "x": 424.0,
         "y": -970.0,
         "width": 688.0,
         "height": 1601.0
-      }
-    },
-    {
-      "target": "1fcfc4f9d2ea52b7",
-      "label": "I'll set up the **garden club** site.\n\n```js\nexport const title = 'Garden club';\n```\n\nEach page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. ",
-      "role": "Article",
-      "visible": true,
-      "bounds": {
-        "x": 424.0,
-        "y": -871.0,
-        "width": 688.0,
-        "height": 1007.0
       }
     },
     {
@@ -212,19 +200,6 @@
       }
     },
     {
-      "target": "4bcf19cabf970361",
-      "label": "Session terminal",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 1160.0,
-        "y": 42.0,
-        "width": 32.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "d844975e764e0f6a",
       "label": "Review changes: every file that differs from the last commit",
       "role": "Button",
@@ -321,19 +296,41 @@
       }
     },
     {
-      "target": "cfb6587a202a6c46",
-      "label": "Code conversation",
-      "role": "Log",
+      "target": "057f28c641a02ef1",
       "visible": true,
       "bounds": {
         "x": 256.0,
         "y": 131.0,
         "width": 1024.0,
-        "height": 524.0
+        "height": 663.0
       }
     },
     {
-      "target": "279abbe22a3cf6fc",
+      "target": "a5a204485225905d",
+      "label": "Rename Garden site",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 386.0,
+        "y": 135.0,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c78fc6e8b8e2d8a7",
+      "label": "Garden site",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 141.5,
+        "width": 106.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "a6b14273b266393c",
       "label": "Save this answer to Saved work",
       "role": "Button",
       "visible": true,
@@ -378,6 +375,18 @@
       }
     },
     {
+      "target": "b0bf9f3ab8937b65",
+      "label": "Code conversation",
+      "role": "Log",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 176.0,
+        "width": 1024.0,
+        "height": 479.0
+      }
+    },
+    {
       "target": "984577e514b74226",
       "label": "Code",
       "role": "Button",
@@ -401,7 +410,7 @@
       }
     },
     {
-      "target": "95a3d6dfa20f3958",
+      "target": "6e9f8ea3f279693a",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": true,
@@ -489,7 +498,7 @@
       }
     },
     {
-      "target": "7663b0792ec291e0",
+      "target": "aa81684516668b50",
       "label": "Read package.json · Done",
       "role": "ListItem",
       "visible": true,
@@ -502,7 +511,7 @@
       }
     },
     {
-      "target": "a76c29160d99ffc9",
+      "target": "60d5f147752f60a6",
       "label": "3 lines",
       "visible": true,
       "bounds": {
@@ -546,7 +555,7 @@
       }
     },
     {
-      "target": "be8714b704f551f7",
+      "target": "fa06a240c0aae299",
       "label": "Run: npm install · Running",
       "role": "ListItem",
       "visible": true,
@@ -592,7 +601,7 @@
       }
     },
     {
-      "target": "053c0fc341953646",
+      "target": "8c789af3dae9b722",
       "label": "added 12 packages\nauditing dependencies\nfound 0 vulnerabilities",
       "role": "Terminal",
       "visible": true,
@@ -680,7 +689,7 @@
       }
     },
     {
-      "target": "a63143b4ad6267fd",
+      "target": "bc8b60d657a071fd",
       "label": "Plan",
       "role": "List",
       "visible": true,
@@ -725,7 +734,7 @@
       }
     },
     {
-      "target": "6e5353ea02f63c01",
+      "target": "fafa29c1910e2b04",
       "label": "Read the project · Done",
       "role": "ListItem",
       "visible": true,
@@ -770,7 +779,7 @@
       }
     },
     {
-      "target": "368ca499cce5d8db",
+      "target": "70570922e41c33c8",
       "label": "Write the home page · Doing now",
       "role": "ListItem",
       "visible": true,
@@ -782,7 +791,7 @@
       }
     },
     {
-      "target": "887bdf1ef32c0ec9",
+      "target": "53d7b4a8ced8fcc4",
       "label": "Add the sign-up form · To do",
       "role": "ListItem",
       "visible": true,
@@ -838,7 +847,7 @@
       }
     },
     {
-      "target": "e23fc76d79fc758e",
+      "target": "7379cfb7536d02c2",
       "label": "Now: Run: npm install",
       "role": "Status",
       "visible": true,
@@ -874,7 +883,7 @@
       }
     },
     {
-      "target": "da2c28d7c7c133af",
+      "target": "8149568e34e2bb7a",
       "label": "0s",
       "role": "Timer",
       "visible": true,
@@ -906,7 +915,7 @@
       }
     },
     {
-      "target": "2426e2e38552d710",
+      "target": "604bc042eb3b76d3",
       "label": "found 0 vulnerabilities",
       "visible": true,
       "bounds": {
@@ -917,7 +926,7 @@
       }
     },
     {
-      "target": "263028682f4100aa",
+      "target": "5da512a41e5d1bb9",
       "label": "Plan 1 of 3 done · 1 step done",
       "visible": true,
       "bounds": {
@@ -928,7 +937,7 @@
       }
     },
     {
-      "target": "1b65eee81a8a6523",
+      "target": "b3543d65876a2411",
       "visible": true,
       "bounds": {
         "x": 256.0,
@@ -938,7 +947,7 @@
       }
     },
     {
-      "target": "eae808ceb32a59e1",
+      "target": "94bce0945046a27c",
       "label": "Message box height, 2 lines. Up and down arrows change it",
       "role": "Splitter",
       "visible": true,
@@ -950,7 +959,7 @@
       }
     },
     {
-      "target": "baa1b1053b859eed",
+      "target": "c80fd8bce0060353",
       "visible": true,
       "bounds": {
         "x": 416.0,
@@ -960,7 +969,7 @@
       }
     },
     {
-      "target": "e0fe18a76f1ef7bc",
+      "target": "6c7d3888746e4c13",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -972,7 +981,7 @@
       }
     },
     {
-      "target": "9bd8c84a84e2741c",
+      "target": "e84a18877e97bda1",
       "visible": true,
       "bounds": {
         "x": 433.0,
@@ -982,7 +991,7 @@
       }
     },
     {
-      "target": "5b3a561f86a1d5e9",
+      "target": "ced563ee7d4d395e",
       "visible": true,
       "bounds": {
         "x": 433.0,
@@ -1004,7 +1013,7 @@
       }
     },
     {
-      "target": "94d48b3323d64210",
+      "target": "cbc4691d32c49a78",
       "label": "Attach pictures or files",
       "role": "Button",
       "visible": true,
@@ -1016,7 +1025,7 @@
       }
     },
     {
-      "target": "214a306100297005",
+      "target": "f05c96d2e25e1d54",
       "label": "Ask first. Choose how much the helper asks before it acts",
       "role": "Button",
       "visible": true,
@@ -1028,7 +1037,7 @@
       }
     },
     {
-      "target": "733d576029acc9fe",
+      "target": "7f8f6adaac022442",
       "label": "Same as chat · Think a little",
       "role": "Button",
       "visible": true,
@@ -1040,7 +1049,7 @@
       }
     },
     {
-      "target": "f5246aa495e04b39",
+      "target": "540708b445b7180e",
       "label": "Stop",
       "role": "Button",
       "visible": true,
@@ -1086,7 +1095,7 @@
       }
     },
     {
-      "target": "2df6247e10d67c76",
+      "target": "c86d33c8cb3cf369",
       "label": "Build a website for our garden club",
       "role": "Comment",
       "visible": false,
@@ -1098,7 +1107,7 @@
       }
     },
     {
-      "target": "34fabc0d4c8e480b",
+      "target": "c6041433eb8a7ff1",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
@@ -1110,7 +1119,7 @@
       }
     },
     {
-      "target": "15712f77795c12a9",
+      "target": "f5bc1ac1845f5be0",
       "label": "Read this message aloud",
       "role": "Button",
       "visible": false,
@@ -1119,6 +1128,18 @@
         "y": -915.0,
         "width": 20.0,
         "height": 36.0
+      }
+    },
+    {
+      "target": "3cf4a06d4d04684b",
+      "label": "I'll set up the **garden club** site.\n\n```js\nexport const title = 'Garden club';\n```\n\nEach page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. Each page gets its own file so it stays easy to change. ",
+      "role": "Article",
+      "visible": false,
+      "bounds": {
+        "x": 424.0,
+        "y": -871.0,
+        "width": 688.0,
+        "height": 1007.0
       }
     },
     {
@@ -1231,7 +1252,7 @@
       }
     },
     {
-      "target": "ff5a33bf4b2dd7b9",
+      "target": "e79afcac3fd3ef2b",
       "label": "Draft saved",
       "role": "Status",
       "visible": false,
@@ -1243,7 +1264,7 @@
       }
     }
   ],
-  "total": 109,
+  "total": 111,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1324,6 +1345,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "7705eecb92881173",
-  "view": "8c98bb8be2aaa36f"
+  "revision": "9b23f6f5d8a5f332",
+  "view": "09c5e179116fa72b"
 }

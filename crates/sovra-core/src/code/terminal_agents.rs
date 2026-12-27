@@ -145,6 +145,32 @@ pub struct Conversation {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message(pub String);
 
+/// A name the person gives a session of another program. Sovra keeps it; the
+/// program's own records are never changed. Empty takes the name away again.
+/// Like every session label, it stays out of the logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Name(pub String);
+
+impl Name {
+    /// The name to keep, `None` to go back to the program's own, or why it
+    /// cannot be used.
+    pub fn checked(&self) -> Result<Option<String>, &'static str> {
+        if self.0.trim().is_empty() {
+            return Ok(None);
+        }
+        super::normalize_session_title(&self.0)
+            .filter(|name| !super::visible::hides_something(name))
+            .map(Some)
+            .ok_or("Use a session name of 1–200 characters on one line.")
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Name([private])")
+    }
+}
+
 impl std::fmt::Debug for Conversation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Conversation")
@@ -166,6 +192,8 @@ pub struct Agent {
     pub conversation: Option<Arc<Conversation>>,
     /// Provider metadata. A process with no known thread still has a card.
     pub session_id: Option<String>,
+    /// What the person calls it in Sovra ([`Name`]); shown instead of `title`.
+    pub name: Option<String>,
     pub title: Option<String>,
     pub summary: Option<String>,
     /// Last reported activity as Unix seconds, independent of discovery time.
@@ -204,6 +232,14 @@ impl Agent {
             && (!self.approvals.is_empty() || self.activity.as_deref() == Some("Waiting for input"))
     }
 
+    /// What a name for this session is kept under. A program that has not said
+    /// which session it is in yet has nothing lasting to keep a name for.
+    pub fn name_key(&self) -> Option<String> {
+        self.session_id
+            .as_deref()
+            .map(|id| format!("{}:{id}", self.provider.program()))
+    }
+
     /// Never infer control of a session from the presence of a history record.
     pub fn can_receive_request(&self) -> bool {
         !self.saved && self.pid != 0
@@ -236,11 +272,54 @@ pub struct Setup {
     pub enabled: bool,
 }
 
+/// What became of the person's own request to look for sessions again. Sovra also
+/// looks by itself all the time; that is not said, or the page would never be still.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Search {
+    #[default]
+    Idle,
+    Looking,
+    Done {
+        /// Sessions of other programs in the open projects.
+        found: usize,
+        /// How many of them were not known before.
+        new: usize,
+    },
+}
+
+impl Search {
+    /// What to tell the person, in a few words; `None` until they ask.
+    pub fn words(self) -> Option<String> {
+        let sessions = |count: usize| {
+            if count == 1 {
+                "1 session".to_owned()
+            } else {
+                format!("{count} sessions")
+            }
+        };
+        Some(match self {
+            Self::Idle => return None,
+            Self::Looking => "Looking for sessions…".into(),
+            Self::Done { found: 0, .. } => {
+                "Up to date. No sessions from other apps in your projects.".into()
+            }
+            Self::Done { found, new: 0 } => {
+                format!(
+                    "Up to date. Nothing new; {} from other apps.",
+                    sessions(found)
+                )
+            }
+            Self::Done { new, .. } => format!("Up to date. Found {} more.", sessions(new)),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub agents: Vec<Agent>,
     pub setup: Vec<Setup>,
     pub message: Option<String>,
+    pub search: Search,
 }
 
 impl Snapshot {
@@ -253,6 +332,7 @@ impl Snapshot {
             agents: self.agents.iter().filter(|a| matches(a)).cloned().collect(),
             setup: self.setup.clone(),
             message: self.message.clone(),
+            search: self.search,
         })
     }
 
@@ -291,6 +371,47 @@ mod tests {
             b.title.as_deref(),
             Some("<cross-session-message from=\"uds\">")
         );
+    }
+
+    #[test]
+    fn a_name_is_one_readable_line_and_stays_out_of_the_logs() {
+        assert_eq!(
+            Name("  Sign-up page ".into()).checked(),
+            Ok(Some("Sign-up page".into()))
+        );
+        assert_eq!(Name("   ".into()).checked(), Ok(None));
+        for refused in ["two\nlines", "hidden\u{202e}text", &"x".repeat(201)] {
+            assert!(Name(refused.into()).checked().is_err(), "{refused:?}");
+        }
+        assert!(!format!("{:?}", Name("Private work".into())).contains("Private"));
+        let named = Agent {
+            session_id: Some("0f1e".into()),
+            provider: Provider::Codex,
+            ..Agent::default()
+        };
+        assert_eq!(named.name_key().as_deref(), Some("codex:0f1e"));
+        assert_eq!(Agent::default().name_key(), None);
+    }
+
+    #[test]
+    fn looking_again_says_that_it_looks_and_what_it_found() {
+        assert_eq!(Search::Idle.words(), None);
+        assert_eq!(
+            Search::Looking.words().as_deref(),
+            Some("Looking for sessions…")
+        );
+        for (found, new, words) in [
+            (
+                0,
+                0,
+                "Up to date. No sessions from other apps in your projects.",
+            ),
+            (1, 0, "Up to date. Nothing new; 1 session from other apps."),
+            (3, 1, "Up to date. Found 1 session more."),
+            (5, 2, "Up to date. Found 2 sessions more."),
+        ] {
+            assert_eq!(Search::Done { found, new }.words().as_deref(), Some(words));
+        }
     }
 
     #[test]

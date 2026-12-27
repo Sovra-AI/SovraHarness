@@ -253,16 +253,20 @@ fn earlier_row(
     reveal(window, "code-session-list", id, cx);
 }
 
-/// The Agents page, from the bar or, in a narrow window, from the list.
+/// The Sessions page, from the bar.
 fn show_overview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    if window.try_find("code-agents-open").is_some() {
-        window.click("code-agents-open", cx);
-    } else {
-        open_list(window, cx);
-        reveal(window, "code-session-list", "code-all-agents", cx);
-        window.click("code-all-agents", cx);
-    }
+    window.click("code-agents-open", cx);
     window.render_frame(cx);
+}
+
+/// The Sessions page with every session in one list, whichever app runs it.
+fn show_sessions(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    show_overview(window, cx);
+    if window.try_find("code-providers-all").is_some() {
+        reveal(window, "code-agents", "code-providers-all", cx);
+        window.click("code-providers-all", cx);
+        window.render_frame(cx);
+    }
 }
 
 /// Existing pane workflows start from the new overview.
@@ -338,8 +342,10 @@ fn a_question_is_answered_with_one_press(cx: &mut TestAppContext) {
     );
     desk.drain();
     desk.draw(cx, |window, cx| {
-        // The list at the left answers it too.
-        window.click("code-agent-answer-rail-two-0", cx);
+        // The Sessions page answers it too, before any app is chosen there.
+        show_overview(window, cx);
+        reveal(window, "code-agents", "code-agent-answer-list-two-0", cx);
+        window.click("code-agent-answer-list-two-0", cx);
     });
     assert_eq!(
         take(&desk.commands),
@@ -381,6 +387,7 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
         assert_eq!(
             take(&desk.commands),
             CodeCommand::StartAgent(AgentStart {
+                name: None,
                 create_folder: false,
                 feature: None,
                 folder: PROJECT.into(),
@@ -541,9 +548,12 @@ fn shortcuts_work_as_soon_as_code_is_opened_from_another_page(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn shortcuts_still_work_after_the_terminal_is_closed(cx: &mut TestAppContext) {
     let desk = desk(cx, SIZES[1]);
-    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    desk.draw(cx, |window, cx| window.click("code-terminal-tab", cx));
+    desk.draw(cx, |window, _| {
+        assert!(window.try_find("code-console-panel").is_some(), "open");
+    });
     // The terminal takes the keyboard, then goes away with it.
-    desk.draw(cx, |window, cx| window.click("code-console-open", cx));
+    desk.draw(cx, |window, cx| window.click("code-terminal-tab", cx));
     desk.draw(cx, |window, cx| {
         assert!(window.try_find("code-console-panel").is_none(), "closed");
         window.press(&shortcut("n"), cx);
@@ -1463,23 +1473,24 @@ fn enter_opens_the_pane_with_the_keyboard_and_escape_comes_back_to_it(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn the_list_shows_each_agents_number_and_who_does_its_work(cx: &mut TestAppContext) {
+fn the_sessions_page_shows_each_sessions_number_place_and_helper(cx: &mut TestAppContext) {
     let desk = five(cx, SIZES[2]);
     desk.deliver(git_status("one"), cx);
     desk.starts("three", cx);
     desk.draw(cx, |window, cx| {
-        open_list(window, cx);
-        assert_eq!(
-            window.find("code-location-rail-three").label(),
-            Some("Project · main")
-        );
-        assert_eq!(
-            window.find("code-session-number-three").label(),
-            Some("Session 3")
-        );
-        assert_eq!(
-            window.find("code-session-number-five").label(),
-            Some("Session 5")
+        show_sessions(window, cx);
+        reveal(window, "code-agents", "code-overview-row-three", cx);
+        let row = window.find("code-overview-row-three");
+        let label = row.label().expect("the row says what it is");
+        for part in ["Session 3", "Project · main", "Working"] {
+            assert!(label.contains(part), "{part} in {label}");
+        }
+        reveal(window, "code-agents", "code-overview-row-five", cx);
+        assert!(
+            window
+                .find("code-overview-row-five")
+                .label()
+                .is_some_and(|label| label.contains("Session 5"))
         );
     });
 }
@@ -2649,21 +2660,20 @@ fn the_list_allows_only_what_it_shows_whole(cx: &mut TestAppContext) {
             desk.starts("two", cx);
             desk.asks("two", step("c0", "Run cargo test"), cx);
             desk.draw(cx, |window, cx| {
-                open_list(window, cx);
-                window.render_frame(cx);
-                reveal(window, "code-session-list", "code-agent-allow-rail-two", cx);
-                assert!(window.try_find("code-agent-ask-rail-two").is_some());
+                show_sessions(window, cx);
+                reveal(window, "code-agents", "code-agent-allow-list-two", cx);
+                assert!(window.try_find("code-agent-ask-list-two").is_some());
             });
             desk.asks("two", declined("c0"), cx);
             desk.asks("two", asking, cx);
             desk.draw(cx, |window, cx| {
                 window.render_frame(cx);
-                reveal(window, "code-session-list", "code-agent-read-rail-two", cx);
+                reveal(window, "code-agents", "code-agent-read-list-two", cx);
                 assert!(
-                    window.try_find("code-agent-allow-rail-two").is_none(),
+                    window.try_find("code-agent-allow-list-two").is_none(),
                     "nothing is allowed on part of its words at {at:?}"
                 );
-                window.click("code-agent-read-rail-two", cx);
+                window.click("code-agent-read-list-two", cx);
             });
             desk.draw(cx, |window, cx| {
                 window.render_frame(cx);
@@ -3447,27 +3457,31 @@ fn five_on_models(cx: &mut TestAppContext, at: (f32, f32, u16)) -> Desk {
 }
 
 #[gpui_kit::test]
-fn every_agent_names_the_model_it_runs_on_at_every_size(cx: &mut TestAppContext) {
+fn every_session_names_the_model_it_runs_on_at_every_size(cx: &mut TestAppContext) {
+    let says = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id: &str| {
+        let row = format!("code-overview-row-{id}");
+        reveal(window, "code-agents", row.clone(), cx);
+        window
+            .find(row)
+            .label()
+            .expect("the row says what it is")
+            .to_owned()
+    };
     for at in SIZES {
         let desk = five_on_models(cx, at);
         desk.draw(cx, |window, cx| {
-            open_list(window, cx);
-            reveal(window, "code-session-list", "code-session-five", cx);
-            assert_eq!(
-                window.find("code-session-five").label(),
-                Some("Resume Update the guide, using Claude Haiku 5.5, working"),
-                "at {at:?}"
+            show_sessions(window, cx);
+            let five = says(window, cx, "five");
+            assert!(
+                five.starts_with("Open Update the guide. Working.")
+                    && five.contains("Claude Haiku 5.5"),
+                "at {at:?}: {five}"
             );
-            earlier_row(window, "code-session-three", cx);
+            let three = says(window, cx, "three");
+            assert!(three.contains("Grok 4"), "at {at:?}: {three}");
+            let one = says(window, cx, "one");
             assert_eq!(
-                window.find("code-session-three").label(),
-                Some("Resume Tidy the styles, using Grok 4"),
-                "at {at:?}"
-            );
-            earlier_row(window, "code-session-one", cx);
-            assert_eq!(
-                window.find("code-session-one").label(),
-                Some("Resume Fix the login page"),
+                one, "Open Fix the login page. Idle. Session 1 · Claude Code · Project folder · just now",
                 "nothing is guessed for a helper that has not said, at {at:?}"
             );
         });
@@ -3480,13 +3494,10 @@ fn every_agent_names_the_model_it_runs_on_at_every_size(cx: &mut TestAppContext)
             cx,
         );
         desk.draw(cx, |window, cx| {
-            open_list(window, cx);
-            // The agent that finished moved up the list.
-            earlier_row(window, "code-session-five", cx);
-            assert_eq!(
-                window.find("code-session-five").label(),
-                Some("Resume Update the guide, using Gemini 3 Flash"),
-                "the chosen model is named once it takes hold, at {at:?}"
+            let five = says(window, cx, "five");
+            assert!(
+                five.contains("Gemini 3 Flash"),
+                "the chosen model is named once it takes hold, at {at:?}: {five}"
             );
         });
     }

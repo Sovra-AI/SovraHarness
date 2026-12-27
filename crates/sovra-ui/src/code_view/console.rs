@@ -163,11 +163,47 @@ impl CodeView {
             return;
         }
         cx.default_global::<ConsolePanes>().wanted = false;
-        self.show_terminal_page(window, cx);
+        // Asked for, so it opens; it is never closed by asking again.
+        if self.terminal_docked(cx) {
+            window.focus(&self.console_focus, cx);
+        } else {
+            self.toggle_terminal(window, cx);
+        }
     }
 
-    /// Opens the Terminal strip on the terminal that was showing, starting its
-    /// shell if it isn't running.
+    /// Whether this session's terminal stands under its conversation now.
+    pub(super) fn terminal_docked(&self, cx: &App) -> bool {
+        self.page == Page::Session
+            && self
+                .active(cx)
+                .is_some_and(|session| self.docked_terminals.contains(&session.id))
+    }
+
+    /// The **Terminal** button and `/code-terminal`: in a session its terminal opens
+    /// at the bottom, under the conversation, and closes again; anywhere else the
+    /// project's terminal has the page.
+    pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_terminal_page(cx) {
+            return;
+        }
+        let session = self.active(cx).filter(|_| self.page == Page::Session);
+        match session {
+            None => self.show_terminal_page(window, cx),
+            Some(_) if self.terminal_docked(cx) => self.hide_terminal(cx),
+            Some(session) => self.open_console(&session.id, window, cx),
+        }
+    }
+
+    /// The terminal leaves the page; its shell keeps running.
+    pub(super) fn hide_terminal(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = self.active(cx) {
+            self.docked_terminals.remove(&session.id);
+        }
+        cx.notify();
+    }
+
+    /// Opens the terminal under the session on the one that was showing, starting
+    /// its shell if it isn't running.
     pub(super) fn open_console(
         &mut self,
         session_id: &str,
@@ -192,7 +228,7 @@ impl CodeView {
             return;
         }
         self.launch_console(session_id, console, Place::Strip, cx);
-        self.panels.strip = Strip::Console;
+        self.docked_terminals.insert(session_id.to_owned());
         window.focus(&self.console_focus, cx);
         cx.notify();
     }
@@ -507,7 +543,9 @@ impl CodeView {
             .into_any_element()
     }
 
-    pub(super) fn console_strip(
+    /// The session's terminal, at the bottom: one line of controls, and the terminal
+    /// in all the height the person gave it.
+    pub(super) fn session_terminal(
         &mut self,
         session: &CodeSessionSummary,
         cx: &mut Context<Self>,
@@ -516,8 +554,10 @@ impl CodeView {
         let open = self.consoles_open(&session.id, cx);
         let console = self.console_shown(&session.id, cx);
         let screen = self.terminal_screen(&session.id, console, Place::Strip, cx);
+        let compact = self.width_class == design::WidthClass::Compact;
         let id = session.id.clone();
-        let ended = screen.as_ref().and_then(|screen| screen.ended.clone());
+        let ended = screen.as_ref().is_some_and(|screen| screen.ended.is_some());
+        let scrolled = screen.as_ref().is_some_and(|screen| screen.scrolled > 0);
         let title = screen
             .as_ref()
             .map(|screen| screen.title.clone())
@@ -526,9 +566,9 @@ impl CodeView {
         let header = h_flex()
             .w_full()
             .min_w_0()
-            .flex_wrap()
+            .flex_shrink_0()
             .items_center()
-            .gap(t.space.small)
+            .gap(t.space.compact)
             .child(
                 div()
                     .flex_1()
@@ -542,40 +582,71 @@ impl CodeView {
                         (true, false) => format!("Terminal {console} · {title}"),
                     }),
             )
+            // In this line, not under the terminal: a line more there would give the
+            // shell a new size every time somebody looks back.
+            .children(scrolled.then(|| {
+                div()
+                    .id("code-console-earlier")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label("Showing earlier output. Typing returns to the newest.")
+                    .flex_shrink_0()
+                    .child(Self::back_to_newest(
+                        &id,
+                        console,
+                        "code-console-newest",
+                        compact,
+                        cx,
+                    ))
+            }))
             .children((open.len() > 1).then(|| Self::terminal_tabs(&id, console, &open, cx)))
             .children(Self::terminal_add(&id, &open, cx))
-            .children(ended.is_some().then(|| {
+            .children(ended.then(|| {
                 let id = id.clone();
-                design::button("code-console-again", "Start again", cx).on_click(cx.listener(
-                    move |view, _, window, cx| {
-                        view.close_console(&id, console, cx);
-                        view.open_console_number(&id, console, window, cx);
-                    },
-                ))
+                design::bar_button(
+                    "code-console-again",
+                    "Start again",
+                    IconName::RefreshCw,
+                    compact,
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.close_console(&id, console, cx);
+                    view.open_console_number(&id, console, window, cx);
+                }))
             }))
-            .child({
-                design::button("code-console-end", "End terminal", cx)
+            .child(
+                design::button("code-console-full", "", cx)
                     .ghost()
+                    .icon(IconName::Maximize)
+                    .accessibility_label("Give the terminal the whole page")
+                    .tooltip("Give the terminal the whole page. Terminal brings you back.")
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.show_terminal_page(window, cx);
+                    })),
+            )
+            .child(
+                design::button("code-console-end", "", cx)
+                    .ghost()
+                    .icon(IconName::Trash)
                     .accessibility_label("End the terminal and its shell")
+                    .tooltip("End this terminal and what runs in it")
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.close_console(&id, console, cx);
-                        // The agent's other terminals stay; the strip shows the next.
+                        // The session's other terminals stay; the next one shows.
                         if !others {
-                            view.panels.strip = Strip::None;
+                            view.hide_terminal(cx);
                         }
                         cx.notify();
-                    }))
-            })
+                    })),
+            )
             .child(
                 design::button("code-console-hide", "", cx)
                     .ghost()
                     .icon(IconName::Close)
                     .accessibility_label("Hide the terminal; it keeps running")
-                    .tooltip("Back to the conversation. The terminal keeps running.")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.panels.strip = Strip::None;
-                        cx.notify();
-                    })),
+                    .tooltip("Hide the terminal. It keeps running.")
+                    .on_click(cx.listener(|view, _, _, cx| view.hide_terminal(cx))),
             );
         let terminal =
             self.terminal_box(&session.id, console, screen.as_ref(), Place::Strip, 0, cx);
@@ -584,21 +655,35 @@ impl CodeView {
             .test_support()
             .role(Role::Group)
             .aria_label("Terminal")
-            .w_full()
+            .size_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
+            .min_h_0()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.compact)
             .sovra_surface(Surface::Subtle, cx)
             .child(header)
-            .child(terminal)
-            .children(Self::terminal_notes(
-                &session.id,
-                console,
-                screen.as_ref(),
-                Place::Strip,
-                0,
-                cx,
-            ))
+            .child(
+                // Only a very short panel is less high than a terminal can be.
+                v_flex()
+                    .id("code-console-scroll")
+                    .test_support()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap(t.space.compact)
+                    .overflow_y_scroll()
+                    .child(terminal)
+                    .children(Self::terminal_notes(
+                        &session.id,
+                        console,
+                        screen.as_ref(),
+                        Place::Strip,
+                        0,
+                        cx,
+                    )),
+            )
             .into_any_element()
     }
 
@@ -736,7 +821,6 @@ impl CodeView {
         let slack = t.layout.hairline;
         let padding = t.space.compact;
         let measured_for = place.key(session_id, console);
-        let tall = place != Place::Strip;
         let page = cx.weak_entity();
         let watch = gpui_kit::canvas(
             move |bounds: gpui_kit::Bounds<Pixels>, window, cx| {
@@ -759,15 +843,10 @@ impl CodeView {
                 }
                 let inset = padding.to_pixels(rem);
                 let room = bounds.size.width - inset * 2.;
-                // A pane's terminal is as tall as its pane: the rows that fit down
-                // the box. Under a conversation it keeps its usual rows.
-                let down = if tall {
-                    // A hair more than measured: pixel snapping can leave a box
-                    // made for twenty rows a fraction short of twenty.
-                    (bounds.size.height - inset * 2. + slack) / window.line_height()
-                } else {
-                    f32::from(PANE_ROWS)
-                };
+                // The rows that fit down the box, which is as tall as its place. A
+                // hair more than measured: pixel snapping can leave a box made for
+                // twenty rows a fraction short of twenty.
+                let down = (bounds.size.height - inset * 2. + slack) / window.line_height();
                 let fitted = fit(room / cell, down);
                 let panes = cx.default_global::<ConsolePanes>();
                 panes.metrics.insert(
@@ -863,30 +942,23 @@ impl CodeView {
         let click_focus = focus.clone();
         let down_focus = focus.clone();
         let (down_id, move_id) = (session_id.to_owned(), session_id.to_owned());
-        // In a pane the box takes the height its pane has left, and the shell is
-        // told the rows that fit. The rows are laid over the box so that they never
-        // set its height themselves; unseen lines keep it at least its usual rows
-        // tall.
-        let minimum = if place == Place::Page {
-            sovra_core::code::console::MIN_ROWS
-        } else {
+        // The box takes the height its place has left, and the shell is told the rows
+        // that fit. The rows are laid over the box so that they never
+        // set its height themselves; unseen lines keep it from becoming too short to
+        // use.
+        let minimum = if place == Place::Pane {
             PANE_ROWS
-        };
-        let (spacer, body) = if tall {
-            (
-                Some(v_flex().invisible().children(
-                    (0..minimum).map(|_| h_flex().child(" ").when_some(pitch, gpui_kit::Styled::h)),
-                )),
-                div()
-                    .absolute()
-                    .top(t.space.compact)
-                    .left(t.space.compact)
-                    .child(lines)
-                    .into_any_element(),
-            )
         } else {
-            (None, lines.into_any_element())
+            sovra_core::code::console::MIN_ROWS
         };
+        let spacer = v_flex().invisible().children(
+            (0..minimum).map(|_| h_flex().child(" ").when_some(pitch, gpui_kit::Styled::h)),
+        );
+        let body = div()
+            .absolute()
+            .top(t.space.compact)
+            .left(t.space.compact)
+            .child(lines);
         let terminal = div()
             .id(place.id("code-console", "pane-console", mark))
             .test_support()
@@ -963,15 +1035,13 @@ impl CodeView {
             .p(t.space.compact)
             .font_family(mono)
             .text_size(mono_size);
-        let terminal = if tall {
-            // Grows from its usual rows; never shrinks below them (a box that
-            // hides what overflows would otherwise be squeezed to nothing).
-            terminal.flex_grow(1.).flex_shrink_0().overflow_y_hidden()
-        } else {
-            terminal
-        };
+        // Grows from its least rows; never shrinks below them (a box that hides what
+        // overflows would otherwise be squeezed to nothing).
         terminal
-            .children(spacer)
+            .flex_grow(1.)
+            .flex_shrink_0()
+            .overflow_y_hidden()
+            .child(spacer)
             .child(body)
             .child(watch)
             .children(chip)
@@ -1099,7 +1169,7 @@ impl CodeView {
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
         let mut notes = Vec::new();
-        if place != Place::Page && screen.is_some_and(|screen| screen.scrolled > 0) {
+        if place == Place::Pane && screen.is_some_and(|screen| screen.scrolled > 0) {
             notes.push(
                 h_flex()
                     .id(place.id("code-console-earlier", "pane-console-earlier", mark))
