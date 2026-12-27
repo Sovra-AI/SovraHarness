@@ -1787,8 +1787,8 @@ The runner says how things stand shortly before the step's time is over. After t
 driver stops listening and could only say that nobody knows. **Stop** ends the wait at
 once (`give_up`): "did not work" when nothing was sent, "cannot tell" when it was.
 
-A chat on a small computer Sovra set up ([Raspberry Pi](raspberry-pi.md)) belongs to the
-chat that paired it, so its tools are not offered to workflows.
+A small computer that Sovra set up ([Raspberry Pi](raspberry-pi.md)) belongs to the chat
+that paired it, so what it can do is not offered to workflows.
 
 ### Waiting, and the one timer
 
