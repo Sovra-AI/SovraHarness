@@ -537,7 +537,9 @@ impl Chat {
             steps_are_all: false,
         };
         let asked: Value = serde_json::from_str(easy).unwrap();
-        let edits = edits_asked(&ChangeAsked::of(asked.as_object().unwrap()), &on).unwrap();
+        let edits = edits_asked(&ChangeAsked::of(asked.as_object().unwrap()), &on)
+            .unwrap()
+            .edits;
         let changed = self
             .desk(DeskCommand::ApplyEdits {
                 id: id.clone(),
@@ -638,8 +640,8 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     assert_eq!(chat.workflows().await, Vec::new(), "nothing was made yet");
 
     // The person presses Build it, having named the folder in full. Sovra makes
-    // the workflow, one call fills it, and a step the plan did not have is
-    // refused and mended.
+    // the workflow, one call fills it, and a step that cannot be undone gets its
+    // question from Sovra.
     let answer = AssumptionAnswer::Changed {
         to: format!("Invoices are the files in {}", folder("Invoices")),
     };
@@ -652,9 +654,6 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
             "title": "Invoices", "text": "There are {list.count} invoices."
         },
     ]);
-    let asking = json!({
-        "ask": "Move invoice.pdf into Paid, replacing the one there?", "id": "ask"
-    });
     let told = chat
         .person_says(
             CHAT,
@@ -664,12 +663,11 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
                     "name": "Count my invoices", "when": "every weekday at 9:00", "steps": sent
                 })),
                 change(json!({ "steps": [move_step()] })),
-                change(json!({ "steps": [asking, move_step()] })),
                 Says::Words("It is built, and it is off. Turn it on from the Workflows page."),
             ],
         )
         .await;
-    assert_eq!(told.len(), 3);
+    assert_eq!(told.len(), 2);
 
     // Made at once on a draft, and it says what the change newly lets it do.
     let first = &told[0];
@@ -703,20 +701,12 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
         json!([sovra_core::workflow_desk::TRY_IT_FIRST])
     );
 
-    // Refused in the engine's own words, with the fix.
-    let refused = &told[1];
-    assert_eq!(refused["result"], "refused", "{refused}");
-    assert!(refused["reason"].as_str().is_some_and(|reason| {
-        reason.contains("cannot be undone") && reason.contains("yes-or-no question")
-    }));
-    assert_eq!(
-        refused["fix"],
-        "Put this right and send the whole call again."
-    );
-
-    // The fix is accepted, and the checker calls the draft ready.
-    let last = &told[2];
+    // The question is there, the helper is told, and the checker calls the draft ready.
+    let last = &told[1];
     assert_eq!(last["result"], "applied", "{last}");
+    assert!(last["next"].as_str().is_some_and(|next| {
+        next.contains("Sovra has put the question") && next.contains("before the step \"move\"")
+    }));
     // The one thing left before it can be turned on is the person's: to
     // try it. The helper is told so, in the words the person is shown.
     assert_eq!(last["ready_to_turn_on"], false);
@@ -738,21 +728,22 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
         "nothing to fix, and it has not been tried"
     );
     assert!(!saved.on && saved.in_use.is_none() && saved.helper_built);
-    // It is what the helper wrote, step for step, with how long the question
-    // waits.
-    let is = EasyWorkflow::of(&saved.definition, &builtin_actions());
+    // It is what the helper wrote, step for step, with Sovra's question between.
+    let is = json!(EasyWorkflow::of(&saved.definition, &builtin_actions()));
+    let mut steps = is["steps"].as_array().unwrap().clone();
+    let question = steps.remove(2);
+    assert!(question["ask"].is_string(), "{question}");
     let mut all = sent.as_array().unwrap().clone();
-    all.extend([asking, move_step()]);
-    all[2]["within"] = json!("1 hour");
-    assert_eq!(json!(is)["steps"], json!(all));
-    assert_eq!(json!(is)["when"], "every weekday at 9:00");
+    all.push(move_step());
+    assert_eq!(steps, all);
+    assert_eq!(is["when"], "every weekday at 9:00");
     assert_eq!(chat.workflows().await.len(), 1);
 
     // It had the six tools to plan with. Once the workflow was made, it had
     // what fills it.
     let these = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     let expected: Vec<BTreeSet<String>> =
-        [vec![these(&TOOLS); 4], vec![these(&FILLING); 4]].concat();
+        [vec![these(&TOOLS); 4], vec![these(&FILLING); 3]].concat();
     assert_eq!(chat.offered(), expected);
     chat.stop().await;
 }

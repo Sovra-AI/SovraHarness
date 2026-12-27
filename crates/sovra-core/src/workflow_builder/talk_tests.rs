@@ -424,3 +424,21 @@ fn a_shortcut_says_itself_what_a_message_is_for() {
         assert!(!is_only_words(message), "{message}");
     }
 }
+
+#[test]
+fn a_task_for_every_time_is_told_from_one_for_now() {
+    for often in [
+        "Every Monday morning check my Notion for tasks due this week and tell me.",
+        "Tell me daily how many files there are",
+        "I want to use Linear in a workflow",
+    ] {
+        assert!(sounds_like_every_time(often), "{often}");
+    }
+    for once in [
+        "What is in my Notion?",
+        "Reach out to everyone",
+        "/search every bakery near me",
+    ] {
+        assert!(!sounds_like_every_time(once), "{once}");
+    }
+}

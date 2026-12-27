@@ -37,11 +37,15 @@ use crate::workflows::{
     SequenceRef, Slot, Step, StepId, When, apply_edits, as_edited, check, in_quotes,
 };
 
+mod apps;
+mod ask_first;
 mod guide;
 mod read;
 mod words;
 mod write;
 
+pub use apps::{AppGuide, AppLine, AppSays, app_guides, apps_in_words, connected_apps};
+pub use ask_first::AskedFirst;
 pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
 pub use write::EasyWorkflow;
 
@@ -128,11 +132,22 @@ impl Wrong {
     }
 }
 
+/// The edits a call means.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EditsAsked {
+    pub edits: Vec<Edit>,
+    /// The questions that Sovra put before a step, or kept there, by itself.
+    pub asked_first: Vec<AskedFirst>,
+}
+
 /// Reads what a call asks as the edits it means.
 ///
 /// The edits are tried here, on a copy, so that a mistake is told in the
 /// call's own words. Whether the change is made is still the desk's to say.
-pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refused> {
+///
+/// A question that a step cannot do without is put before it here, and the answer says
+/// so. Nothing else is ever added.
+pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<EditsAsked, Refused> {
     let parts = [
         &asked.name,
         &asked.when,
@@ -152,7 +167,9 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
     let alone = parts[..5].iter().all(|part| part.is_null());
     let edits = opened(&asked.edits);
     if alone && !edits.is_null() && listed(&edits).iter().all(|item| !is_easy(item)) {
-        return parse_edits(&edits);
+        let mut edits = parse_edits(&edits)?;
+        let asked_first = ask_first::ask_first(on.workflow, &mut edits, on.catalogue);
+        return only_kept(&edits, &asked_first).map_or(Ok(EditsAsked { edits, asked_first }), Err);
     }
     let mut work = Work {
         on,
@@ -187,6 +204,23 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
         }
     }
     work.done()
+}
+
+/// Why a change is none, when all it asked was to take out a question that a step cannot do
+/// without.
+fn only_kept(edits: &[Edit], asked_first: &[AskedFirst]) -> Option<Refused> {
+    let kept = asked_first.iter().find(|asked| asked.kept)?;
+    edits.is_empty().then(|| {
+        Refused::plain(format!(
+            "The question {} stays. The step after it, {}, needs a yes from the person each time.",
+            in_quotes(kept.question.as_str()),
+            in_quotes(kept.before.as_str())
+        ))
+        .with_fix(
+            "Do not send it again. Tell the person that Sovra always asks before this step, and \
+             that the step can be taken out.",
+        )
+    })
 }
 
 /// Whether one of `edits` is written in the easy form.
@@ -798,12 +832,21 @@ impl Work<'_> {
     }
 
     /// The edits, or what is wrong with the call.
-    fn done(mut self) -> Result<Vec<Edit>, Refused> {
+    fn done(mut self) -> Result<EditsAsked, Refused> {
+        let mut asked_first = Vec::new();
         if self.wrong.is_empty() {
+            asked_first =
+                ask_first::ask_first(self.on.workflow, &mut self.edits, self.on.catalogue);
+            if let Ok(now) = as_edited(self.on.workflow, &self.edits) {
+                self.now = now;
+            }
             self.tried();
         }
         if !self.wrong.is_empty() {
             return Err(refused(self.wrong));
+        }
+        if let Some(kept) = only_kept(&self.edits, &asked_first) {
+            return Err(kept);
         }
         if self.edits.is_empty() && self.steps_were_sent {
             return Err(Refused::plain(
@@ -821,7 +864,10 @@ impl Work<'_> {
                  [{\"change\":\"list\",\"ending\":\".pdf\"}].",
             ));
         }
-        Ok(self.edits)
+        Ok(EditsAsked {
+            edits: self.edits,
+            asked_first,
+        })
     }
 
     /// Tries the edits the way the desk will, and looks for what only could be
@@ -850,12 +896,10 @@ impl Work<'_> {
                     .find_map(|step| self.place(step))
                     .unwrap_or_else(|| "This change".to_owned());
                 let fix = refusal.fix.map(|fix| format!(" {fix}")).unwrap_or_default();
-                let write = (refusal.kind == RefusalKind::NeedsAskFirst)
-                    .then(|| json!({ "ask": "Shall I go on with the next step?" }));
                 self.no(
                     &at,
                     format!("cannot be done like this. {}{fix}", refusal.reason),
-                    write,
+                    None,
                 );
                 return;
             }
@@ -1078,5 +1122,7 @@ pub fn is_one_step(reply: &str) -> bool {
         .is_ok_and(|said| KINDS.iter().any(|kind| said.contains_key(*kind)))
 }
 
+#[cfg(test)]
+mod apps_tests;
 #[cfg(test)]
 mod tests;

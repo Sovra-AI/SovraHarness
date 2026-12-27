@@ -885,8 +885,12 @@ async fn serve(
         &handle,
     );
     workflow_desk.follow_apps(mcp.services());
-    let workflow_builders =
-        workflow_builder::ChatBuilders::new(workflow_desk.reader(), events.clone(), &handle);
+    let workflow_builders = workflow_builder::ChatBuilders::new(
+        workflow_desk.reader(),
+        mcp.services(),
+        events.clone(),
+        &handle,
+    );
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.

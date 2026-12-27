@@ -22,14 +22,17 @@
 //! Approvals are kept for one run of Sovra and are not saved. A card saved
 //! before that says so and cannot be pressed.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
     EasyGuide, EasyWorkflow, MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINE_CHARS,
-    MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, PlanAsk, QUOTED_NOTICE,
-    Refused,
+    MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, Needs, PlanAsk,
+    QUOTED_NOTICE, Refused,
 };
+use crate::mcp::McpService;
 use crate::shown_words::visible;
 use crate::workflow_desk::WorkflowRow;
 use crate::workflows::{WorkflowId, in_quotes};
@@ -285,6 +288,17 @@ impl ApprovedPlan {
         format!("{}…", whole.trim_end_matches(['.', ':', ',', ' ']))
     }
 
+    /// What it needs of the person's apps, with the ones they named when they asked.
+    fn needs(&self, apps: &[String], services: &[McpService]) -> Needs {
+        let lines: Vec<&str> = self
+            .lines
+            .iter()
+            .chain(&self.assumptions)
+            .map(String::as_str)
+            .collect();
+        Needs::of_plan(apps, &lines, services, &BTreeSet::new())
+    }
+
     /// `plan` with one answer for each of its assumptions, in their order.
     /// `None` when the answers do not fit the plan or one is too long, so
     /// nothing is approved by them.
@@ -476,6 +490,8 @@ impl Made {
 struct Latest {
     id: PlanId,
     plan: Plan,
+    /// The apps the person named when they asked for it ([`super::apps_said`]).
+    apps: Vec<String>,
     /// Later for a later plan, in whichever chat, so the oldest can be
     /// forgotten first.
     noted: u64,
@@ -510,6 +526,7 @@ impl Planning {
         let older = self.latest.replace(Latest {
             id,
             plan,
+            apps: Vec::new(),
             noted,
             at: At::Waiting,
         })?;
@@ -523,6 +540,48 @@ impl Planning {
             At::Making(_) | At::Built(_) | At::Declined => return None,
         };
         Some((older.id, now))
+    }
+
+    /// Keeps the apps the person named when they asked for the latest plan. What it needs
+    /// of them is worked out from the connections there are, each time anew.
+    pub fn about(&mut self, apps: Vec<String>) {
+        if let Some(latest) = &mut self.latest {
+            latest.apps = apps;
+        }
+    }
+
+    /// The apps the person named for the latest plan, while it can still be changed.
+    pub fn apps_of_the_waiting(&self) -> Vec<String> {
+        self.latest
+            .as_ref()
+            .filter(|latest| latest.at == At::Waiting)
+            .map_or_else(Vec::new, |latest| latest.apps.clone())
+    }
+
+    /// What the plan needs of the person's apps that is approved, and so is built.
+    pub fn needs_to_build(&self, services: &[McpService]) -> Needs {
+        let Some((latest, approved)) = self.latest.as_ref().zip(self.to_build()) else {
+            return Needs::default();
+        };
+        approved.needs(&latest.apps, services)
+    }
+
+    /// Why plan `id` cannot be built now, when the person pressed **Build it** on it with
+    /// these answers and an app it needs is not there. The card says the same, and this
+    /// holds whoever sends the press.
+    pub fn why_it_waits(
+        &self,
+        id: &PlanId,
+        answers: &[AssumptionAnswer],
+        services: &[McpService],
+    ) -> Option<String> {
+        let latest = self
+            .latest
+            .as_ref()
+            .filter(|latest| latest.id == *id && latest.at == At::Waiting)?;
+        ApprovedPlan::of(&latest.plan, answers)?
+            .needs(&latest.apps, services)
+            .why_it_waits()
     }
 
     /// The person pressed **Build it** on plan `id`. Gives back the plan as
@@ -803,6 +862,10 @@ pub struct PlanCard {
     /// approved the plan.
     #[serde(default)]
     pub assumptions: Vec<String>,
+    /// The apps the person named when they asked for it, as they are looked up again: what
+    /// it needs of them is not kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
     /// Where the plan stood when the chat was last saved.
     #[serde(default)]
     pub standing: PlanStanding,
@@ -814,8 +877,30 @@ impl PlanCard {
             plan: id,
             lines: plan.lines,
             assumptions: plan.assumptions,
+            apps: Vec::new(),
             standing: PlanStanding::Waiting,
         }
+    }
+
+    /// With the apps the person named when they asked for it.
+    #[must_use]
+    pub fn about(mut self, apps: Vec<String>) -> Self {
+        self.apps = apps;
+        self
+    }
+
+    /// What the plan needs of the person's apps now. `assumptions` are those that stand, as
+    /// the person has changed them so far, and `opened` the connections whose own sign-in
+    /// page is open in the browser.
+    pub fn needs(
+        &self,
+        assumptions: &[&str],
+        services: &[McpService],
+        opened: &BTreeSet<String>,
+    ) -> Needs {
+        let mut lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
+        lines.extend(assumptions);
+        Needs::of_plan(&self.apps, &lines, services, opened)
     }
 
     /// The card, when it is no larger than a plan may be. What a tool handed
@@ -1235,6 +1320,15 @@ pub struct TurnFacts {
     pub to_fill: Option<EasyWorkflow>,
     /// How steps are written, for a turn that is likely to write some.
     pub guide: Option<EasyGuide>,
+    /// How far the apps are that the person named, or that the plan needs.
+    pub needs: Needs,
+    /// Nobody asked for a plan, and the message sounds as if one will come of it
+    /// ([`super::sounds_like_every_time`]).
+    pub may_plan: bool,
+    /// What the connected apps can do that this turn is about, in words:
+    /// [`super::apps_in_words`]. With what an app says of itself in it, so it stands with
+    /// what is known of this chat and never among the instructions.
+    pub apps: Option<String>,
     /// What a step looks like in a call, for such a turn:
     /// [`super::easy_step_schema`].
     pub step_schema: Option<serde_json::Value>,
@@ -1409,6 +1503,7 @@ impl TurnFacts {
             standing.push(Self::how_to_change(is.is_some(), short));
             standing.extend(self.guide.as_ref().map(|guide| guide.words(!short)));
             now.push(format!("{ABOUT_THIS}\n{}", named(workflow, is)));
+            now.extend(self.of_the_apps());
             return Told::of(&standing, &now);
         }
         match &self.plan {
@@ -1466,6 +1561,7 @@ impl TurnFacts {
             standing.push(self.task(ask));
         }
         now.extend(self.which_workflow());
+        let about_the_apps = self.of_the_apps();
         if let Some(guide) = self.guide.as_ref().filter(|_| !self.fills()) {
             if self.planning().is_some() && !self.is_made() {
                 standing.push(guide.can_do());
@@ -1475,7 +1571,17 @@ impl TurnFacts {
                 now.push(guide.words(true));
             }
         }
+        now.extend(about_the_apps);
         Told::of(&standing, &now)
+    }
+
+    /// How far the apps are, and what they can do on a turn that may write steps.
+    fn of_the_apps(&self) -> impl Iterator<Item = String> {
+        let plans = self.ends_with_a_plan() || self.may_plan;
+        let needs = self.needs.for_the_helper(plans);
+        needs
+            .into_iter()
+            .chain(self.apps.clone().filter(|_| !plans))
     }
 
     /// What a turn that changes a workflow is there for. A short one is written again as

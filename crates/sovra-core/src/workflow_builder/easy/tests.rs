@@ -106,6 +106,7 @@ fn read_as(workflow: &Definition, call: &Json, all: bool) -> Result<Vec<Edit>, R
             steps_are_all: all,
         },
     )
+    .map(|read| read.edits)
 }
 
 /// The workflow a call makes out of `workflow`, by the way every change goes.
@@ -1184,17 +1185,12 @@ fn a_step_that_could_be_saved_and_never_run_is_a_mistake() {
 }
 
 #[test]
-fn a_step_that_cannot_be_undone_is_told_to_ask_first() {
+fn a_step_that_cannot_be_undone_gets_its_question_from_sovra() {
     let moving = json!({ "do": "files.move", "file": "a.pdf", "from": "/home/sam/In",
                          "into": "/home/sam/Out", "replace": true });
-    let refused = wrong(&json!([moving]));
-    assert_eq!(refused.at, "Step 1");
-    assert!(
-        refused
-            .write
-            .is_some_and(|write| write.get("ask").is_some())
-    );
-    // With the question directly before it, it is taken.
+    let alone = steps(&json!([moving]));
+    assert!(matches!(&alone[..], [Step::AskMeFirst(_), Step::Do(_)]));
+    // One that is there already is the one that is asked.
     assert_eq!(steps(&json!([{ "ask": "Move it?" }, moving])).len(), 2);
 }
 
@@ -1994,8 +1990,8 @@ fn every_action_a_person_may_pick_is_in_the_guide_with_its_inputs() {
     );
     assert_eq!(
         line("files.move").note.unwrap(),
-        "May take \"replace\", true or false. With replace true it cannot be undone, and needs \
-         an \"ask\" step directly before it."
+        "May take \"replace\", true or false. With replace true it cannot be undone, so Sovra \
+         puts a question for the person before it by itself."
     );
     let one = easy_guide(&catalogue, &pickable_actions(), Some("note"));
     assert!(one.steps.len() < guide.steps.len());
@@ -2044,7 +2040,7 @@ fn a_plan_is_made_from_what_a_workflow_can_do_in_plain_words() {
 #[test]
 fn the_schema_of_a_step_names_what_is_read() {
     let catalogue = builtin_actions();
-    let schema = easy_step_schema(&catalogue, &pickable_actions());
+    let schema = easy_step_schema(&catalogue, &pickable_actions(), &[]);
     let guide = easy_guide(&catalogue, &pickable_actions(), None);
     for line in &guide.steps {
         assert!(jsonschema::is_valid(&schema, &line.write), "{line:?}");

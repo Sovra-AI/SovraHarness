@@ -153,6 +153,32 @@ pub fn is_only_words(message: &str) -> bool {
     matches!(Message::of(message), Message::Words)
 }
 
+/// Whether `message` sounds as if something is to be done every time, so that the helper is
+/// likely to plan a workflow for it although it was not asked for one.
+pub fn sounds_like_every_time(message: &str) -> bool {
+    const OFTEN: [&str; 14] = [
+        "every",
+        "everyday",
+        "each",
+        "whenever",
+        "always",
+        "daily",
+        "weekly",
+        "monthly",
+        "hourly",
+        "nightly",
+        "automatic",
+        "automatically",
+        "regularly",
+        "workflow",
+    ];
+    is_only_words(message)
+        && message
+            .to_lowercase()
+            .split(|letter: char| !letter.is_alphanumeric())
+            .any(|word| OFTEN.contains(&word))
+}
+
 /// What `chat` is still to have a plan for. `chat` ends before the message that
 /// is about to be answered.
 ///

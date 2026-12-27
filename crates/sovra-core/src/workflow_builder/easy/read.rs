@@ -1,16 +1,19 @@
 //! Reading the steps of the easy form into the steps Sovra saves.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::{Map, Value as Json, json};
 
 use super::Wrong;
+use super::apps::{AppNames, Meant, as_part, from_part, is_taken};
 use super::words::{length, name_of, pieces};
+use crate::mcp::app_named;
 use crate::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition, DoStep,
-    EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number, OnExpiry,
-    Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep,
-    Who, in_quotes,
+    ANSWER, ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition,
+    DoStep, EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number,
+    OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor,
+    WaitStep, Who, connected_tool, in_quotes,
 };
 
 /// The word each kind of step is written with. Its value is the main thing
@@ -28,7 +31,7 @@ const TESTS: [(&str, &[&str]); 5] = [
     ("is_one_of", &["one_of"]),
 ];
 /// How long a question waits when nothing is said about it.
-const ASKED_FOR_MS: u64 = 3_600_000;
+pub(super) const ASKED_FOR_MS: u64 = 3_600_000;
 /// What a **Stop** says that was given nothing to say.
 const NOTHING_MORE: &str = "There is nothing more to do.";
 /// An input that means the same as another one when it is left out: a copy
@@ -50,6 +53,8 @@ const ANSWERS: [&str; 10] = [
     "confirmed",
     "yes",
 ];
+/// More names a model has for what an app answered, which is all that such a step gives.
+const APP_ANSWERS: [&str; 6] = ["text", "results", "output", "content", "found", "pages"];
 /// The names a place is given once more inside of itself.
 const A_PLACE: [&str; 4] = ["folder", "location", "path", "text"];
 /// The action that gives the words in a file, and what it calls them.
@@ -109,14 +114,18 @@ impl Known {
         })
     }
 
-    /// The one field that is the answer to a question: a yes or a choice.
+    /// The one field that is the answer to a question: a yes or a choice, or what an app
+    /// answered when it gives nothing else.
     fn answer(&self) -> Option<&'static str> {
         let Shape::Record(fields) = &self.gives else {
             return None;
         };
+        if self.action.is_some() {
+            return (fields.len() == 1 && fields.contains_key(ANSWER)).then_some(ANSWER);
+        }
         ["approved", "choice"]
             .into_iter()
-            .find(|name| self.action.is_none() && fields.contains_key(*name))
+            .find(|name| fields.contains_key(*name))
     }
 }
 
@@ -124,7 +133,8 @@ impl Known {
     /// Whether `name` is another name for the answer to this question.
     fn is_the_answer(&self, name: &str) -> bool {
         let name = alike(name);
-        self.answer().is_some() && ANSWERS.contains(&name.as_str())
+        let of_an_app = || self.action.is_some() && APP_ANSWERS.contains(&name.as_str());
+        self.answer().is_some() && (ANSWERS.contains(&name.as_str()) || of_an_app())
     }
 }
 
@@ -132,6 +142,8 @@ impl Known {
 #[derive(Debug, Clone)]
 pub(super) struct Reader<'a> {
     catalogue: &'a ActionCatalogue,
+    /// The short names of what the connected apps can do.
+    pub(super) apps: Arc<AppNames>,
     /// The workflow the steps go into.
     now: &'a Definition,
     /// Its name, for a title that was left out.
@@ -417,6 +429,7 @@ impl<'a> Reader<'a> {
     pub(super) fn new(catalogue: &'a ActionCatalogue, now: &'a Definition) -> Self {
         Self {
             catalogue,
+            apps: Arc::new(AppNames::of(catalogue)),
             now,
             title: now.title.clone(),
             written: BTreeSet::new(),
@@ -501,11 +514,11 @@ impl<'a> Reader<'a> {
         if let Some(step) = saved(&parts) {
             return self.takes(step.id().clone(), at, None).then_some(step);
         }
-        let mut parts = flat(parts);
+        let mut parts = flat(self.with_its_own_names(parts));
         let is_an_input = parts
             .get("do")
             .and_then(Json::as_str)
-            .and_then(|action| self.catalogue.get(&ActionName::from(action)))
+            .and_then(|action| self.action(action))
             .is_some_and(|spec| spec.inputs.contains_key("when"));
         if !is_an_input && let Some(when) = parts.remove("when") {
             self.starts.push(when);
@@ -591,7 +604,10 @@ impl<'a> Reader<'a> {
                 .get("do")
                 .and_then(Json::as_str)
                 .and_then(|named| self.action(named))
-                .and_then(|spec| spec.name.as_str().rsplit('.').next())
+                .and_then(|spec| {
+                    let does = self.apps.does(&spec.name);
+                    does.or_else(|| spec.name.as_str().rsplit('.').next())
+                })
                 .unwrap_or("step"),
             "if" => "check",
             other => other,
@@ -706,7 +722,7 @@ impl<'a> Reader<'a> {
 
     /// The one action that gives what the last word in the braces names, when
     /// no step before this one does it.
-    fn gives<'i>(&self, inside: &'i str) -> Option<(&'a str, &'i str)> {
+    fn gives<'s>(&'s self, inside: &'s str) -> Option<(&'s str, &'s str)> {
         let field = inside.rsplit('.').next()?.trim();
         let mut giving = self
             .catalogue
@@ -717,7 +733,12 @@ impl<'a> Reader<'a> {
             .before
             .iter()
             .any(|known| known.action.as_ref() == Some(&spec.name));
-        (!there).then_some((spec.name.as_str(), field))
+        (!there).then_some((self.said(&spec.name), field))
+    }
+
+    /// `action` as a step names it.
+    fn said<'s>(&'s self, action: &'s ActionName) -> &'s str {
+        self.apps.short(action).unwrap_or(action.as_str())
     }
 
     fn shape_of(&self, from: &Reference) -> Option<&Shape> {
@@ -751,7 +772,11 @@ impl<'a> Reader<'a> {
         }
         // {files.list.count}: the action, when only one step does it.
         if let [second, rest @ ..] = rest {
-            let action = ActionName::new(format!("{first}.{second}"));
+            let named = format!("{first}.{second}");
+            let action = match self.apps.meant(&named) {
+                Meant::One(action) => action.clone(),
+                Meant::Several(_) | Meant::Nothing => ActionName::new(named),
+            };
             let mut by_action = self
                 .before
                 .iter()
@@ -784,6 +809,9 @@ impl<'a> Reader<'a> {
     /// What an input is given. `None` is nothing at all.
     pub(super) fn give(&self, spec: &InputSpec, value: &Json) -> Result<Option<Input>, String> {
         let shape = &spec.shape;
+        if spec.rule == Some(TextRule::OwnForm) {
+            return in_its_own_form(value);
+        }
         match opened(value) {
             Json::Null => Ok(None),
             Json::Object(parts) => match in_itself(spec, &parts) {
@@ -943,33 +971,154 @@ impl<'a> Reader<'a> {
                 )?;
                 self.catalogue.get(&ActionName::from(name))
             })
+            .or_else(|| match self.apps.meant(named) {
+                Meant::One(action) => self.catalogue.get(action),
+                Meant::Several(_) | Meant::Nothing => None,
+            })
+    }
+
+    /// Why `named` is no action, with the names that are nearest to it. An app can do
+    /// hundreds of things, so its names are told when it is the one that was meant.
+    fn no_such_action(&self, named: &str, shown: &str) -> String {
+        if let Meant::Several(names) = self.apps.meant(named) {
+            return format!(
+                "asks for {shown}, which can be {}. Write the one that is meant.",
+                names.join(" or ")
+            );
+        }
+        let near = self.apps.near(named);
+        if !near.is_empty() {
+            return format!(
+                "asks for {shown}, which that app cannot do. It can do: {}.",
+                near.join(", ")
+            );
+        }
+        let app = named.split(['.', ':', '/']).next().unwrap_or(named);
+        if let Some(app) = app_named(app) {
+            return format!(
+                "asks for {shown}, and {} is not connected. Sovra shows the person how to \
+                 connect it. Leave the step out until it is, and tell them so.",
+                app.name
+            );
+        }
+        let names: Vec<&str> = self
+            .catalogue
+            .pickable()
+            .map(|spec| spec.name.as_str())
+            .filter(|name| connected_tool(&ActionName::from(*name)).is_none())
+            .collect();
+        let apps = match self.apps.apps().as_slice() {
+            [] => String::new(),
+            apps => format!(" The connected apps are: {}.", apps.join(", ")),
+        };
+        format!(
+            "asks for {shown}, which is not an action. The actions are: {}.{apps}",
+            names.join(", ")
+        )
+    }
+
+    /// `parts` with what an app calls "id" or "do" under the name it has in this form,
+    /// where it is plain that the app's is meant: it stands under "inputs", or it is no
+    /// name of a step.
+    fn with_its_own_names(&self, mut parts: Map<String, Json>) -> Map<String, Json> {
+        let spec = ["do", "action"]
+            .iter()
+            .find_map(|word| self.action(parts.get(*word)?.as_str()?));
+        let Some(spec) = spec.filter(|spec| connected_tool(&spec.name).is_some()) else {
+            return parts;
+        };
+        if let Some(Json::Object(inputs)) = parts.get_mut("inputs") {
+            let taken: Vec<String> = inputs
+                .keys()
+                .filter(|name| is_taken(name))
+                .cloned()
+                .collect();
+            for name in taken
+                .into_iter()
+                .filter(|name| spec.inputs.contains_key(name))
+            {
+                if let Some(value) = inputs.remove(&name) {
+                    inputs.insert(as_part(&spec.name, &name), value);
+                }
+            }
+        }
+        let its = as_part(&spec.name, "id");
+        let is_no_name = |id: &Json| match id {
+            Json::String(id) => id.contains(['{', '/']),
+            Json::Object(_) | Json::Array(_) => true,
+            Json::Null | Json::Bool(_) | Json::Number(_) => false,
+        };
+        if spec.inputs.contains_key("id")
+            && !parts.contains_key(&its)
+            && parts.get("id").is_some_and(is_no_name)
+            && let Some(id) = parts.remove("id")
+        {
+            parts.insert(its, id);
+        }
+        parts
+    }
+
+    /// `parts` of a step in an app with every group taken apart, where the parts of the
+    /// group are what the app takes: {"pages":[{"content":"…"}]} is "pages.content". A
+    /// name that is the end of only one input is that input.
+    fn taken_apart(spec: &ActionSpec, parts: &Map<String, Json>) -> Map<String, Json> {
+        fn into(spec: &ActionSpec, name: &str, value: &Json, out: &mut Map<String, Json>) -> bool {
+            if spec.inputs.contains_key(name) {
+                return out.insert(name.to_owned(), value.clone()).is_none();
+            }
+            let group = match opened(value) {
+                Json::Object(group) => group,
+                Json::Array(items) => match items.as_slice() {
+                    [Json::Object(group)] => group.clone(),
+                    _ => return false,
+                },
+                Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => return false,
+            };
+            !group.is_empty()
+                && group
+                    .iter()
+                    .all(|(part, value)| into(spec, &format!("{name}.{part}"), value, out))
+        }
+        let mut read = Map::new();
+        for (name, value) in parts {
+            let mut apart = Map::new();
+            if !spec.inputs.contains_key(name) && into(spec, name, value, &mut apart) {
+                read.extend(apart);
+                continue;
+            }
+            let ends = format!(".{name}");
+            let mut inner = spec.inputs.keys().filter(|input| input.ends_with(&ends));
+            match (inner.next(), inner.next()) {
+                (Some(input), None) if !spec.inputs.contains_key(name) => {
+                    read.insert(input.clone(), value.clone());
+                }
+                _ => {
+                    read.insert(name.clone(), value.clone());
+                }
+            }
+        }
+        read
     }
 
     fn do_step(&mut self, id: StepId, parts: &Map<String, Json>, at: &str) -> Option<Step> {
         let named = parts.get("do").and_then(Json::as_str).unwrap_or_default();
         let Some(spec) = self.action(named) else {
-            let names: Vec<&str> = self
-                .catalogue
-                .pickable()
-                .map(|spec| spec.name.as_str())
-                .collect();
-            self.no(
-                at,
-                format!(
-                    "asks for {}, which is not an action. The actions are: {}.",
-                    parts.get("do").map_or_else(String::new, shown),
-                    names.join(", ")
-                ),
-                None,
-            );
+            let asked = parts.get("do").map_or_else(String::new, shown);
+            let why = self.no_such_action(named, &asked);
+            self.no(at, why, None);
             return None;
         };
+        let called = self.said(&spec.name).to_owned();
+        let of_an_app = connected_tool(&spec.name).is_some();
+        let apart = of_an_app.then(|| Self::taken_apart(spec, parts));
+        let parts = apart.as_ref().unwrap_or(parts);
         let mut inputs: BTreeMap<String, Input> = BTreeMap::new();
         let mut as_written: Map<String, Json> = Map::new();
         let mut strays: Vec<&Json> = Vec::new();
         let mut why: Vec<String> = Vec::new();
         for (name, value) in parts.iter().filter(|(name, _)| *name != "do") {
-            let by_name = the_one(name, spec.inputs.keys().map(String::as_str));
+            let by_name = from_part(name, &spec.inputs)
+                .or_else(|| the_one(name, spec.inputs.keys().map(String::as_str)));
             // What the person reads beside the box is as good as its name.
             let input = by_name.or_else(|| {
                 let label = the_one(name, spec.inputs.values().map(|spec| spec.label.as_str()))?;
@@ -997,7 +1146,15 @@ impl<'a> Reader<'a> {
             {
                 continue;
             }
-            match self.give(wanted, value) {
+            // One text where an app takes a list of them.
+            let one = value.as_str().filter(|text| {
+                of_an_app
+                    && wanted.shape == Shape::List(Box::new(Shape::Text))
+                    && !text.trim().is_empty()
+                    && !text.contains(['{', '['])
+            });
+            let listed = one.map(|text| json!([text]));
+            match self.give(wanted, listed.as_ref().unwrap_or(value)) {
                 Ok(Some(given)) => {
                     inputs.insert(input.clone(), given);
                     as_written.insert(input.clone(), value.clone());
@@ -1035,14 +1192,17 @@ impl<'a> Reader<'a> {
         if let Some((other, write)) = self.other_action(spec, parts) {
             let why = format!(
                 "({}) {}. {other} takes all that was given: use it if that is what you mean.",
-                spec.name.as_str(),
+                called,
                 why.join(", and ")
             );
             self.no(at, why, Some(write));
             return None;
         }
         // The same step with everything that was right in it.
-        let mut write = as_written;
+        let mut write: Map<String, Json> = as_written
+            .into_iter()
+            .map(|(name, value)| (as_part(&spec.name, &name), value))
+            .collect();
         let in_full = parts
             .values()
             .filter_map(Json::as_str)
@@ -1055,12 +1215,12 @@ impl<'a> Reader<'a> {
                 (_, [stray]) if missing.len() == 1 && wanted.place.is_none() => (*stray).clone(),
                 _ => blank_for(name, wanted),
             };
-            write.insert((*name).clone(), given);
+            write.insert(as_part(&spec.name, name), given);
         }
-        write.insert("do".to_owned(), json!(spec.name));
+        write.insert("do".to_owned(), json!(called));
         self.no(
             at,
-            format!("({}) {}.", spec.name.as_str(), why.join(", and ")),
+            format!("({called}) {}.", why.join(", and ")),
             Some(Json::Object(write)),
         );
         None
@@ -1069,14 +1229,14 @@ impl<'a> Reader<'a> {
     /// The one other action of the same kind that takes every part this step was
     /// given, when `spec` does not: a file to read, given to the action that
     /// lists a folder.
-    fn other_action(
-        &self,
-        spec: &ActionSpec,
-        parts: &Map<String, Json>,
-    ) -> Option<(&'a str, Json)> {
+    fn other_action(&self, spec: &ActionSpec, parts: &Map<String, Json>) -> Option<(String, Json)> {
+        // In an app it is one of that connection, and one that does no more than this.
         let kind = |spec: &ActionSpec| {
             let name = spec.name.as_str();
-            name.split('.').next().unwrap_or(name).to_owned()
+            match connected_tool(&spec.name) {
+                Some((service, _)) => (service.to_owned(), Some(spec.class())),
+                None => (name.split('.').next().unwrap_or(name).to_owned(), None),
+            }
         };
         let takes_all = |spec: &ActionSpec| {
             let needed = spec.inputs.iter().filter(|(_, input)| input.required);
@@ -1093,9 +1253,13 @@ impl<'a> Reader<'a> {
             .pickable()
             .filter(|other| kind(other) == kind(spec) && takes_all(other));
         let other = others.next().filter(|_| others.next().is_none())?;
-        let mut write = parts.clone();
-        write.insert("do".to_owned(), json!(other.name));
-        Some((other.name.as_str(), Json::Object(write)))
+        let called = self.said(&other.name).to_owned();
+        let mut write: Map<String, Json> = parts
+            .iter()
+            .map(|(name, value)| (as_part(&other.name, name), value.clone()))
+            .collect();
+        write.insert("do".to_owned(), json!(called));
+        Some((called, Json::Object(write)))
     }
 
     /// `value` put right, when it is plain how, and a question otherwise.
@@ -1131,7 +1295,9 @@ impl<'a> Reader<'a> {
                 && !inputs.contains_key(name)
                 && !as_written.contains_key(name)
         };
-        if left_out(inputs, "title") && !self.title.trim().is_empty() {
+        // What an app calls a title is the name of a page there, and nobody said it.
+        let is_ours = connected_tool(&spec.name).is_none();
+        if is_ours && left_out(inputs, "title") && !self.title.trim().is_empty() {
             let title = Value::text(self.title.trim());
             if spec.inputs["title"].refuses(&title).is_none() {
                 inputs.insert("title".to_owned(), Input::Value(title));
@@ -1610,6 +1776,31 @@ impl<'a> Reader<'a> {
             }
             _ => Comparison::IsEmpty,
         })
+    }
+}
+
+/// What an app takes in no simpler form than its own, written as a list or a group, or
+/// as the text of one.
+fn in_its_own_form(value: &Json) -> Result<Option<Input>, String> {
+    let text = match value {
+        Json::Null => return Ok(None),
+        Json::String(text) if text.trim().is_empty() => return Ok(None),
+        Json::String(text) => text.clone(),
+        Json::Object(parts) => match parts.get("blank").and_then(Json::as_str) {
+            Some(ask) if parts.len() == 1 => {
+                return Ok(Some(Input::Blank {
+                    ask: ask.to_owned(),
+                }));
+            }
+            Some(_) | None => value.to_string(),
+        },
+        Json::Bool(_) | Json::Number(_) | Json::Array(_) => value.to_string(),
+    };
+    match TextRule::OwnForm.check(&text) {
+        Ok(()) => Ok(Some(Input::Value(Value::text(text)))),
+        Err(why) => Err(format!(
+            "cannot be used: {why}. Leave it out, or write it as a list or a group."
+        )),
     }
 }
 
