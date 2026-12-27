@@ -127,7 +127,7 @@ impl Shell {
             // conversation and the sidebar is right again one frame later, so there has
             // to be one.
             let shell = cx.entity();
-            cx.defer(move |cx| shell.update(cx, |shell, cx| shell.refresh(cx)));
+            cx.defer(move |cx| shell.update(cx, Self::refresh));
         }
     }
 

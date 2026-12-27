@@ -37,7 +37,7 @@ fn kitchen() -> Project {
 /// The page of the only project, opened from Projects as a person does.
 fn open_the_project(desk: &Desk, cx: &mut TestAppContext) {
     desk.with(cx, |window, cx| {
-        click_in_sidebar(window, "nav-projects", cx)
+        click_in_sidebar(window, "nav-projects", cx);
     });
     if desk.with(cx, |window, _| !there(window, ("project-card", 0usize))) {
         desk.with(cx, |window, cx| window.click("project-back", cx));
@@ -183,7 +183,7 @@ fn a_workflow_is_planned_and_built_in_a_projects_chat(cx: &mut TestAppContext) {
         desk.with(cx, |window, cx| window.press("enter", cx));
         // The project has the chat before anything is said in it.
         let (linked, _) = linked_and_asked(&desk);
-        assert_eq!(linked, [chat.clone()], "{where_}");
+        assert_eq!(linked, std::slice::from_ref(&chat), "{where_}");
         assert_eq!(desk.session(cx), chat, "{where_}: it stays in this chat");
         assert_eq!(project(&desk, cx).as_deref(), Some("kitchen"), "{where_}");
         assert_eq!(held(&desk, cx), "", "{where_}: the words were taken");
