@@ -60,6 +60,10 @@ pub const WRAP_UP_PROMPT: &str = "You finished working but did not tell me anyth
 pub struct ClosingReply {
     used_tools: bool,
     spoke_after_tools: bool,
+    /// Whether anything was said in this turn.
+    spoke: bool,
+    /// The line breaks after the last word.
+    line_breaks: usize,
 }
 
 impl ClosingReply {
@@ -71,8 +75,29 @@ impl ClosingReply {
 
     /// The model wrote reply text.
     pub fn text(&mut self, text: &str) {
-        if !text.trim().is_empty() {
+        let after = &text[text.trim_end().len()..];
+        let line_breaks = after.matches('\n').count();
+        if text.trim().is_empty() {
+            self.line_breaks += line_breaks;
+        } else {
+            self.spoke = true;
             self.spoke_after_tools = true;
+            self.line_breaks = line_breaks;
+        }
+    }
+
+    /// What belongs in front of `text`, the next words of the reply. The words before a
+    /// tool step and the words after it are paragraphs of their own, and a model that
+    /// begins anew after the step does not write the break between them.
+    pub fn break_before(&self, text: &str) -> &'static str {
+        if !self.spoke || !self.needs_wrap_up() || text.trim().is_empty() {
+            return "";
+        }
+        let before = &text[..text.len() - text.trim_start().len()];
+        match self.line_breaks + before.matches('\n').count() {
+            0 => "\n\n",
+            1 => "\n",
+            _ => "",
         }
     }
 
@@ -887,6 +912,35 @@ mod tests {
             "a later tool step needs its own closing words"
         );
         assert!(WRAP_UP_PROMPT.contains("Do not call any tools"));
+    }
+
+    #[test]
+    fn words_after_a_tool_step_begin_a_paragraph() {
+        let after = |said: &[&str], next: &str| {
+            let mut turn = ClosingReply::default();
+            for words in said {
+                match *words {
+                    "[step]" => turn.tool_step(),
+                    words => turn.text(words),
+                }
+            }
+            turn.break_before(next)
+        };
+        assert_eq!(after(&["Let me look.", "[step]"], "It is done."), "\n\n");
+        assert_eq!(after(&["Let me look.\n", "[step]"], "Done."), "\n");
+        assert_eq!(after(&["Let me look.", "[step]"], "\nDone."), "\n");
+        assert_eq!(after(&["Let me look.", "[step]", "\n"], "Done."), "\n");
+        for (said, next) in [
+            (&["Let me look.\n", "[step]"][..], "\nDone."),
+            (&["Let me look.", "\n\n", "[step]"], "Done."),
+            // The same round goes on, nothing was said before, or nothing is said now.
+            (&["Let me "], "look."),
+            (&["Let me look.", "[step]", "It is "], "done."),
+            (&["[step]"], "Done."),
+            (&["Let me look.", "[step]"], " "),
+        ] {
+            assert_eq!(after(said, next), "", "{said:?} {next:?}");
+        }
     }
 
     fn call<'a>(id: &'a str, tool: &'a str, args: &'a Value, at_ms: u64) -> StepCall<'a> {

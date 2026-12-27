@@ -1254,10 +1254,13 @@ impl AdkHarness {
                     if work.observe(&adk_event) && !work.send(session_id, events).await {
                         return false;
                     }
+                    // Before the step counts: words in the piece that calls belong to
+                    // the words before it.
+                    let mut delta = deltas.push(&adk_event);
+                    set_apart(closing, &mut delta);
                     if has_tool_step(&adk_event) {
                         closing.tool_step();
                     }
-                    let delta = deltas.push(&adk_event);
                     if let (_, Some(text)) = extract_output(&delta) {
                         if reads_again {
                             answer.append(&text);
@@ -1320,6 +1323,7 @@ impl AdkHarness {
                     started,
                     events,
                     &mut answer,
+                    closing,
                 )
                 .await
         {
@@ -1400,6 +1404,7 @@ impl AdkHarness {
         started: std::time::Instant,
         events: &Sender<Event>,
         answer: &mut document_references::Answer,
+        mut closing: sovra_core::work::ClosingReply,
     ) -> bool {
         let content = Content::new("user").with_text(sovra_core::work::WRAP_UP_PROMPT);
         let mut stream = match self
@@ -1419,9 +1424,11 @@ impl AdkHarness {
                 tracing::warn!(%session_id, "wrap-up stream ended early");
                 break;
             };
-            let delta = deltas.push(&adk_event);
+            let mut delta = deltas.push(&adk_event);
+            set_apart(closing, &mut delta);
             if let (_, Some(text)) = extract_output(&delta) {
                 answer.append(&text);
+                closing.text(&text);
             }
             if !self.documents_only
                 && !forward_adk_event(session_id, &delta, response_model, started, events).await
@@ -1598,7 +1605,31 @@ fn rejected_key_message(provider: &str) -> String {
     )
 }
 
-/// Splits model output into (reasoning, answer) text; either may be absent.
+/// Puts the words after a tool step into a paragraph of their own. Here every round of
+/// a turn becomes one reply, so the screen, the saved chat and the phone read the same.
+fn set_apart(
+    closing: sovra_core::work::ClosingReply,
+    delta: &mut std::borrow::Cow<'_, adk_core::Event>,
+) {
+    let (_, Some(text)) = extract_output(delta) else {
+        return;
+    };
+    let gap = closing.break_before(&text);
+    if gap.is_empty() {
+        return;
+    }
+    let content = delta.to_mut().llm_response.content.as_mut();
+    let first = content.and_then(|content| {
+        content.parts.iter_mut().find_map(|part| match part {
+            Part::Text { text } if !text.is_empty() => Some(text),
+            _ => None,
+        })
+    });
+    if let Some(first) = first {
+        first.insert_str(0, gap);
+    }
+}
+
 /// True when the event calls a tool or carries a tool's answer.
 fn has_tool_step(event: &adk_core::Event) -> bool {
     event.llm_response.content.as_ref().is_some_and(|content| {
@@ -1611,6 +1642,7 @@ fn has_tool_step(event: &adk_core::Event) -> bool {
     })
 }
 
+/// Splits model output into (reasoning, answer) text; either may be absent.
 fn extract_output(event: &adk_core::Event) -> (Option<String>, Option<String>) {
     let Some(content) = event.llm_response.content.as_ref() else {
         return (None, None);
@@ -1921,6 +1953,99 @@ mod tests {
             }
             assert_eq!(chunks, ["Hello **", "世界", "**!"]);
         });
+    }
+
+    /// Replies with one round after the other: a turn calls a tool and goes on.
+    struct Rounds(std::sync::Mutex<std::collections::VecDeque<Vec<LlmResponse>>>);
+
+    #[async_trait::async_trait]
+    impl Llm for Rounds {
+        fn name(&self) -> &'static str {
+            "rounds"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let round = self.0.lock().unwrap().pop_front().unwrap_or_default();
+            Ok(Box::pin(futures::stream::iter(round.into_iter().map(Ok))))
+        }
+    }
+
+    /// What the person reads of a turn whose model writes `rounds`, each in pieces. Every
+    /// round but the last ends with a call, in the same piece as its last words.
+    fn read_after(rounds: &[&[&str]]) -> String {
+        let last = rounds.len() - 1;
+        let written = rounds.iter().enumerate().map(|(round, pieces)| {
+            let end = pieces.len() - 1;
+            let pieces = pieces.iter().enumerate();
+            pieces
+                .map(|(piece, words)| {
+                    let mut content = Content::new("model").with_text(*words);
+                    if piece == end && round != last {
+                        content.parts.push(Part::FunctionCall {
+                            name: "render_alert".to_owned(),
+                            args: serde_json::json!({ "title": "Round", "description": round }),
+                            id: Some(format!("call-{round}")),
+                            thought_signature: None,
+                        });
+                    }
+                    LlmResponse {
+                        content: Some(content),
+                        partial: piece != end,
+                        turn_complete: piece == end,
+                        ..LlmResponse::default()
+                    }
+                })
+                .collect()
+        });
+        let llm = Arc::new(Rounds(std::sync::Mutex::new(written.collect())));
+        // ADK runs a tool with a time limit, which needs a reactor.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let tools = native_ui::tools();
+            let harness =
+                AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, tools).unwrap();
+            let (tx, rx) = async_channel::unbounded();
+            harness.run_prompt("rounds", "Change the title", &tx).await;
+            let mut read = String::new();
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    Event::AgentChunk { text, .. } => read.push_str(&text),
+                    Event::AgentError { message, .. } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+            read
+        })
+    }
+
+    /// Seen live with `qwen3-coder:30b`: "Let me … build the workflow again.The workflow
+    /// \"Count Invoices\" is now updated."
+    #[test]
+    fn words_before_and_after_a_call_are_paragraphs_of_their_own() {
+        assert_eq!(
+            read_after(&[
+                &["Let me correct it ", "and build it again."],
+                &["The workflow ", "is now updated."],
+            ]),
+            "Let me correct it and build it again.\n\nThe workflow is now updated."
+        );
+        // What the model put there itself is enough.
+        assert_eq!(
+            read_after(&[&["One moment.\n"], &["\nIt is done."]]),
+            "One moment.\n\nIt is done."
+        );
+        // A round that says nothing adds nothing.
+        assert_eq!(
+            read_after(&[&[""], &["I looked."], &[""], &["It is ", "done."]]),
+            "I looked.\n\nIt is done."
+        );
     }
 
     struct ThinkingLlm;
