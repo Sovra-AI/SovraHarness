@@ -6011,7 +6011,7 @@
     },
     {
       "target": "f5e05df048f19b16",
-      "label": "Automate a task\nDescribe a task you want done the same way every time, like counting the files in a folder every weekday at nine. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Then try it without changing anything, turn it on and run it. One that is on also stands on Skills, and runs when you send its name in chat.\nEvery weekday at nine, count the files in my Invoices folder and tell me how many there are.",
+      "label": "Automate a task\nDescribe a task you want done the same way every time, like counting the files in a folder every weekday at nine, or checking your Notion every Monday for tasks due this week. An app like Notion is connected with one button, right on the plan. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Then try it without changing anything, turn it on and run it. One that is on also stands on Skills, and runs when you send its name in chat.\nEvery weekday at nine, count the files in my Invoices folder and tell me how many there are.",
       "role": "Note",
       "visible": false,
       "bounds": {

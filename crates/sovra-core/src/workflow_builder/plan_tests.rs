@@ -1411,3 +1411,122 @@ fn a_time_nobody_named_is_an_assumption_and_no_line() {
     assert!(words.contains("They start the workflow themselves unless they said when"));
     assert!(words.contains("goes under \"assumptions\", never into the lines"));
 }
+
+// ---------------------------------------------------------------------------
+// The person's apps
+// ---------------------------------------------------------------------------
+
+fn monday() -> Plan {
+    let lines = [
+        "Every Monday at 9:00",
+        "Look up the tasks due this week",
+        "Tell you",
+    ];
+    let assumed = ["The tasks are in Linear too".to_owned()];
+    Plan::checked(&lines.map(str::to_owned), &assumed).expect("three lines are a plan")
+}
+
+/// One rule for the card's button and for whoever else sends the press. It is worked out
+/// from the connections there are now, and from the plan as the person left it.
+#[test]
+fn a_plan_waits_until_the_apps_it_needs_are_there() {
+    use crate::workflow_builder::testing::notion;
+
+    let mut planning = Planning::default();
+    planning.noted(id("a"), monday(), 1);
+    planning.about(vec!["Notion".into()]);
+    let waits = |planning: &Planning, answer: AssumptionAnswer, services: &[McpService]| {
+        planning.why_it_waits(&id("a"), &[answer], services)
+    };
+    assert_eq!(
+        waits(&planning, AssumptionAnswer::AsItWas, &[]).as_deref(),
+        Some("Build it waits until Notion is connected, and Linear is connected.")
+    );
+    // An assumption that was taken out needs nothing, and one that was put needs its app.
+    assert_eq!(
+        waits(&planning, AssumptionAnswer::TakenOut, &[]).as_deref(),
+        Some("Build it waits until Notion is connected.")
+    );
+    assert_eq!(
+        waits(&planning, changed("They are in Todoist"), &[notion()]).as_deref(),
+        Some("Build it waits until Todoist is connected.")
+    );
+    assert_eq!(
+        waits(&planning, AssumptionAnswer::TakenOut, &[notion()]),
+        None
+    );
+    // Another plan, and answers that do not fit, are refused by what looks after that.
+    assert_eq!(planning.why_it_waits(&id("b"), &[], &[]), None);
+    assert_eq!(planning.why_it_waits(&id("a"), &[], &[]), None);
+
+    assert_eq!(planning.apps_of_the_waiting(), ["Notion"]);
+    assert!(
+        planning.needs_to_build(&[]).is_empty(),
+        "nothing is approved"
+    );
+    planning
+        .approve(&id("a"), &[AssumptionAnswer::TakenOut])
+        .expect("it was waiting");
+    assert_eq!(planning.apps_of_the_waiting(), Vec::<String>::new());
+    let needs = planning.needs_to_build(&[notion()]);
+    assert_eq!(needs.services(), BTreeSet::from(["svc-n".to_owned()]));
+}
+
+/// A saved card holds the names the person said and nothing about how far the apps are, and
+/// one from before there were any still opens.
+#[test]
+fn a_card_keeps_the_names_of_the_apps_and_not_how_far_they_are() {
+    use crate::workflow_builder::testing::notion;
+
+    let card = PlanCard::new(id("a"), monday()).about(vec!["Notion".into()]);
+    let saved = serde_json::to_value(&card).unwrap();
+    assert_eq!(saved["apps"], json!(["Notion"]));
+    let opened = BTreeSet::new();
+    let read: PlanCard = serde_json::from_value(saved).unwrap();
+    assert!(read.needs(&[], &[], &opened).lacks_something());
+    assert!(!read.needs(&[], &[notion()], &opened).lacks_something());
+
+    let older = serde_json::to_value(PlanCard::new(id("a"), monday())).unwrap();
+    assert!(older.get("apps").is_none());
+    let read: PlanCard = serde_json::from_value(older).unwrap();
+    assert!(read.apps.is_empty() && read.needs(&[], &[], &opened).is_empty());
+}
+
+/// What an app says about itself is never among the instructions, and a turn that only
+/// plans is not told it at all.
+#[test]
+fn what_an_app_can_do_is_told_with_what_is_known_of_this_chat() {
+    let facts = |plans| TurnFacts {
+        plans,
+        about_it: plans.is_none(),
+        open: plans.is_none().then(|| NamedWorkflow {
+            id: workflow("w"),
+            title: "Monday tasks".into(),
+            on: false,
+            is: None,
+            undone: false,
+        }),
+        needs: Needs::of_plan(&["Notion".into()], &[], &[], &BTreeSet::new()),
+        apps: Some("What it says of itself".into()),
+        guide: Some(easy_guide(
+            &crate::workflows::builtin_actions(),
+            &crate::workflows::pickable_actions(),
+            None,
+        )),
+        ..TurnFacts::default()
+    };
+    let told = facts(None).told();
+    let (standing, now) = (told.standing.unwrap(), told.now.unwrap());
+    assert!(now.contains("What it says of itself") && now.contains("Notion is not connected"));
+    assert!(now.contains("Write no step in an app that is not ready"));
+    assert!(!standing.contains("What it says of itself") && !standing.contains("not connected"));
+
+    let told = facts(Some(PlanAsk::New)).told();
+    let (standing, now) = (told.standing.unwrap(), told.now.unwrap());
+    assert!(
+        now.contains("Plan with them as if they were there"),
+        "{now}"
+    );
+    assert!(!now.contains("What it says of itself"));
+    assert!(!standing.contains("not connected"));
+}

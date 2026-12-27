@@ -8,13 +8,14 @@
 use serde::Serialize;
 use serde_json::{Map, Value as Json, json};
 
+use super::apps::as_part;
 use super::read::{Known, Reader};
 use super::words::{braced, length_words, name_of, plain, start_words};
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCatalogue, AskKind, Comparison, Definition, FieldKind, Input, OnExpiry, Step, Value,
-    WaitFor, When, Who,
+    ActionCatalogue, ActionName, AskKind, Comparison, Definition, FieldKind, Input, OnExpiry, Step,
+    TextRule, Value, WaitFor, When, Who,
 };
 
 /// A workflow in the easy form.
@@ -144,6 +145,28 @@ fn input(given: &Input) -> Option<Json> {
     })
 }
 
+/// Something in an app's own form, as the list or the group it is when that says all of it.
+fn own_form(
+    given: &Input,
+    action: &ActionName,
+    name: &str,
+    catalogue: &ActionCatalogue,
+) -> Option<Json> {
+    let Input::Value(Value::Text(text)) = given else {
+        return None;
+    };
+    let wanted = catalogue.get(action)?.inputs.get(name)?;
+    if wanted.rule != Some(TextRule::OwnForm) {
+        return None;
+    }
+    let whole: Option<Json> = serde_json::from_str(text).ok();
+    let is_written_so = |whole: &Json| {
+        let written = whole.to_string();
+        written == *text
+    };
+    Some(whole.filter(is_written_so).unwrap_or_else(|| json!(text)))
+}
+
 /// `step` in the easy form. `None` when there are no words for a part of it.
 fn in_words(
     step: &Step,
@@ -157,9 +180,14 @@ fn in_words(
     say("id", json!(step.id()));
     match step {
         Step::Do(step) => {
-            say("do", json!(step.action));
+            let called = reader.apps.short(&step.action);
+            say("do", json!(called.unwrap_or(step.action.as_str())));
             for (name, given) in &step.inputs {
-                say(name, input(given)?);
+                let value = match own_form(given, &step.action, name, catalogue) {
+                    Some(whole) => whole,
+                    None => input(given)?,
+                };
+                say(&as_part(&step.action, name), value);
             }
         }
         Step::AskMeFirst(step) => {

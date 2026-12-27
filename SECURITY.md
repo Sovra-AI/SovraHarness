@@ -480,6 +480,15 @@ The pane says that there are changes and shows the steps of the version in use b
 steps as they are now, with a word on each line that differs. A difference that no line
 puts into words is not marked. Read the lines before you press **Use this version**.
 
+**What a connected app says about itself reaches the AI as the app's words.** When a plan
+or a workflow is about an app you connected, such as Notion, the AI that chat uses gets the
+app's name, the names of what it can do there, and at most 100 letters of the app's own
+description of each, marked as the app's words. Such a description can still mislead the AI.
+It cannot let a workflow do more than you allowed under **What may workflows do in …?**, and
+it cannot take away the question a workflow asks you before it changes something in an app.
+Sovra never connects an app by itself, and uses only the official address from its own
+list or one that you typed.
+
 **A try asks before it reads a folder the helper chose.** Trying a workflow changes
 nothing, but it does look into the folders the workflow names. Before a workflow has been
 on, Sovra's helper can enter a folder in it without asking. So before the first try Sovra

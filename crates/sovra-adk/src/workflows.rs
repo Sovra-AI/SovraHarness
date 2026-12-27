@@ -34,9 +34,9 @@ use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::models::UiLanguage;
 use sovra_core::workflow_builder::{
-    BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow, MAX_ASSUMPTIONS,
-    MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard,
-    ReadAsk, Refused, TurnFacts, WorkflowBuilder, built_words, listing, reading,
+    AskedFirst, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
+    MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan,
+    PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder, built_words, listing, reading,
 };
 use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
 use sovra_core::workflows::{FindingKind, StepId, WorkflowId, in_quotes};
@@ -73,8 +73,10 @@ them to press Build it on the card. After Not now, do not bring the plan up agai
 - A workflow that is already made needs no plan to change: use workflow_edit.
 - Build it with one call of workflow_edit that holds the name, what starts it and every step. \
 All of a call is made, or nothing.
-- Put a yes-or-no question directly before any step that cannot be undone, in the same change. \
-Sovra refuses the step otherwise and says so.
+- Sovra puts a yes-or-no question before a step that cannot be undone, and before one that hands \
+an earlier result to an app, by itself. Do not add one of your own there.
+- A workflow can use the apps the person has connected. When one they name is not connected, \
+Sovra shows them a button for it: do not explain how, and never make up an address.
 - Leave a blank with a question for anything you do not know. Never make up a folder or a \
 place: unless the person gave its full location, leave it blank and ask, like \"Which folder \
 holds your invoices?\".
@@ -564,6 +566,34 @@ fn to_compare(compare: &ComparePlan) -> String {
 const TOOK_OUT: &str = "The change is made, and the steps under quoted.taken_out are no longer \
      in the workflow. Name them, and tell";
 
+/// What Sovra put into the change by itself, so that the helper neither adds it again nor
+/// takes it out.
+fn sovra_asks(asked_first: &[AskedFirst]) -> String {
+    let mut said = String::new();
+    for one in asked_first {
+        let (question, step) = (
+            in_quotes(one.question.as_str()),
+            in_quotes(one.before.as_str()),
+        );
+        let _ = if one.kept {
+            write!(
+                said,
+                "The question {question} stays before the step {step}, which needs a yes each time. "
+            )
+        } else {
+            write!(
+                said,
+                "Sovra has put the question {question} before the step {step}, which needs a yes \
+                 each time. "
+            )
+        };
+    }
+    if !said.is_empty() {
+        said.push_str("Leave it there and add no other. ");
+    }
+    said
+}
+
 /// What comes after a change that was made. The workflow is done when nothing
 /// in it is wrong, and then the person is told and the reply ends: a model that
 /// is not told so changes it once more.
@@ -572,22 +602,26 @@ fn applied_next(
     newly: bool,
     compare: Option<&ComparePlan>,
     took_out: bool,
+    asked_first: &[AskedFirst],
 ) -> String {
+    let asks = sovra_asks(asked_first);
     if view.report.needs_mending() {
-        return "The change is made. Something in the workflow still has to be put right: see \
-                what is under quoted.findings, and do that with one more call."
-            .to_owned();
+        return format!(
+            "{asks}The change is made. Something in the workflow still has to be put right: see \
+             what is under quoted.findings, and do that with one more call."
+        );
     }
     let blank = view
         .report
         .findings
         .iter()
         .any(|finding| finding.kind == FindingKind::Blank);
-    let mut next = match compare {
+    let next = match compare {
         Some(compare) => format!("{} When everything is there, tell", to_compare(compare)),
         None if took_out => TOOK_OUT.to_owned(),
         None => "The change is made. Tell".to_owned(),
     };
+    let mut next = format!("{asks}{next}");
     next.push_str(" the person in one or two short sentences what the workflow does now");
     if newly {
         next.push_str(", with what it is newly let do as newly_lets_it says it");
@@ -633,6 +667,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             widened,
             compare,
             taken_out,
+            asked_first,
             filled: _,
         } => {
             let newly: Vec<&str> = widened
@@ -642,8 +677,9 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             let next = applied_next(
                 &view,
                 !newly.is_empty(),
-                compare.as_ref(),
+                compare.as_deref(),
                 !taken_out.is_empty(),
+                &asked_first,
             );
             let mut told = with_reading(
                 "applied",
@@ -885,8 +921,13 @@ impl WorkflowTool {
                     &list_of_lines(job, &parts, "assumptions")?,
                 )?;
                 let answer = self.builder.ask(BuilderRequest::Plan(plan)).await;
-                let card = if let BuilderAnswer::PlanNoted { plan: id, noted } = &answer {
-                    Some(PlanCard::new(id.clone(), noted.clone()))
+                let card = if let BuilderAnswer::PlanNoted {
+                    plan: id,
+                    noted,
+                    apps,
+                } = &answer
+                {
+                    Some(PlanCard::new(id.clone(), noted.clone()).about(apps.clone()))
                 } else {
                     None
                 };

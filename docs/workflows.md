@@ -887,6 +887,57 @@ A plan is written by an AI. The card shows its words as plain text. Marks that a
 AI writes to make words bold or to start a list are left out. A character that does not show is written as "[hidden
 character]", and the card says so.
 
+### When the plan needs one of your apps
+
+You can name an app you use: "Every Monday morning check my Notion for tasks due this
+week and tell me." The card then has a part **What it needs**, with a line for each app.
+You connect it there, without leaving the chat:
+
+1. Press **Connect Notion**. Your browser opens Notion's own page. Sovra uses only
+   Notion's official address, which the card names.
+2. Sign in there. The card says **Finish signing in to Notion in your browser**. If you
+   lost the page, press **Open it again**.
+3. The card says that Notion is connected. Under **What may workflows do in Notion?** you
+   choose: **Look things up**, which is on at first, and **Change things (Sovra asks you
+   every time)**, which is off.
+4. Press **Build it**. Until everything the plan needs is there, that button waits, and
+   the line above it says what for.
+
+What else the line of an app can say:
+
+| It says | What you do |
+| --- | --- |
+| Notion is connected | Nothing. An app that is connected already is found and not connected twice |
+| Notion is paused | Press **Resume** |
+| Notion needs you to sign in | Press **Sign in** |
+| Notion could not be connected, and why | Press **Try again** |
+| Notion needs one more thing from you | Press **Open Connections**, where it is asked |
+| Notion changed what it can do | Press **Look at what changed**. No workflow uses that part before you have looked |
+| It is at another address, which is not Notion's official one | Go on only if you know that address |
+
+**Leave it out** asks the helper for the plan again without that app, and keeps what you
+changed on the card.
+
+**Sovra does not know every app.** For Slack, Trello, Jira, GitHub and others it has no
+address that it checked. The card says so and never guesses one. If the app or your
+workplace gave you an address, **Add it yourself** opens the page for it.
+
+**You do not need a plan for this.** Write "connect my Notion" in any chat, or ask for a
+change such as "also add what you find to my Notion page" with a workflow open. The same
+part stands under the chat. When a change to a workflow had to wait for the app, **Go on
+with it** sends your message again.
+
+**Sovra puts the question in by itself.** A workflow asks you before each step that
+changes something in an app, and before one that hands an app what came from somewhere
+else. You see exactly what would go out. The helper cannot leave that question away.
+
+**One step in a workflow can change something in an app, and it comes last.** What was
+done there cannot be taken back by Sovra, so nothing may follow it that could still stop
+the workflow.
+
+**What an app says about itself is not trusted.** The helper reads a short piece of it,
+marked as the app's own words. It can never let a workflow do more than you allowed.
+
 ### Watch it being built
 
 A pane opens as soon as you press **Build it**, before there is a workflow.
@@ -963,7 +1014,7 @@ that workflow and does nothing else. No plan is needed for a change.
   workflow and open your workflows.
 
 On a paired phone the plan is written out in the chat. **Build it** is pressed
-on the computer.
+on the computer, and so is everything an app needs before it.
 
 The computer can already be asked about workflows by a phone without its window:
 to list them, try, run and stop one, turn it on or off, answer its questions, and

@@ -106,6 +106,8 @@ mod workflow_editing;
 mod workflow_flow;
 #[path = "styling/workflow_in_a_project.rs"]
 mod workflow_in_a_project;
+#[path = "styling/workflow_needs.rs"]
+mod workflow_needs;
 #[path = "styling/workflow_plan.rs"]
 mod workflow_plan;
 #[path = "styling/workflow_questions.rs"]

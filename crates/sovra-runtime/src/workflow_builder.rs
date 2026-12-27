@@ -44,24 +44,28 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_channel::Sender;
 use async_trait::async_trait;
 use serde_json::Value as Json;
+use sovra_core::mcp::McpService;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
-    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
-    Gone, MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact,
-    PlanId, PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan,
-    easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone,
-    steps_twice,
+    ApprovedPlan, AskedFirst, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan,
+    EasyWorkflow, EditsAsked, Gone, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan, PlanAsk,
+    PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, TurnFacts,
+    WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan, connected_apps,
+    easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults,
+    sounds_like_every_time, steps_gone, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
 use sovra_core::workflows::{
-    ActionCatalogue, Edit, StepId, WorkflowId, apply_edits, pickable_actions, sentences,
+    ActionCatalogue, Edit, Step, StepId, WorkflowId, apply_edits, connected_tool, pickable_actions,
+    sentences,
 };
 use sovra_core::{ConversationContext, Event, LocalZone};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+use crate::mcp::ServicesNow;
 use crate::workflow_desk::DeskReader;
 
 /// The built-in skill that switches building workflows in chat on and off.
@@ -88,6 +92,8 @@ fn asked_for(skills: &SkillCatalog, prompt: &str) -> Option<String> {
 /// What every port shares.
 struct Shared {
     desk: DeskReader,
+    /// The person's connections, for what a plan needs and what an app can do.
+    services: ServicesNow,
     /// Tells the screens where a plan stands.
     events: Sender<Event>,
     /// Counts up: a later plan, and a later request, has a later number.
@@ -188,7 +194,9 @@ impl Shared {
     /// Notes the plan the helper made, in the place of an older one. Every
     /// screen has been told by the time this returns, so a plan's card is
     /// never on show before its plan can be answered.
-    async fn note(&self, session: &str, plan: Plan) -> BuilderAnswer {
+    ///
+    /// `apps` are the apps the person named on the way to it.
+    async fn note(&self, session: &str, plan: Plan, apps: Vec<String>) -> BuilderAnswer {
         let Ok(secret) = crate::private_storage::random_secret() else {
             return BuilderAnswer::Failed {
                 message: "Sovra could not note the plan just now. Try again.".to_owned(),
@@ -198,11 +206,9 @@ impl Shared {
         let mut told = Vec::new();
         {
             let mut plans = self.plans();
-            let replaced = plans.entry(session.to_owned()).or_default().noted(
-                id.clone(),
-                plan.clone(),
-                self.next(),
-            );
+            let planning = plans.entry(session.to_owned()).or_default();
+            let replaced = planning.noted(id.clone(), plan.clone(), self.next());
+            planning.about(apps.clone());
             if let Some((older, standing)) = replaced {
                 told.push((session.to_owned(), older, standing));
             }
@@ -232,6 +238,7 @@ impl Shared {
         BuilderAnswer::PlanNoted {
             plan: id,
             noted: plan,
+            apps,
         }
     }
 
@@ -319,10 +326,16 @@ pub(crate) struct ChatBuilders {
 impl ChatBuilders {
     /// `events` must be the sender the desk itself was given: a screen then
     /// hears that a workflow was made before it hears which plan it is from.
-    pub(crate) fn new(desk: DeskReader, events: Sender<Event>, handle: &Handle) -> Self {
+    pub(crate) fn new(
+        desk: DeskReader,
+        services: ServicesNow,
+        events: Sender<Event>,
+        handle: &Handle,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 desk,
+                services,
                 events,
                 count: AtomicU64::new(0),
                 plans: Mutex::new(BTreeMap::new()),
@@ -366,6 +379,9 @@ impl ChatBuilders {
                 .filter(|_| asks_for_a_plan(prompt, None).is_none());
             let beside = context.and_then(ConversationContext::open_workflow);
             let about_it = beside.is_some() && is_only_words(prompt);
+            let plans = asks_for_a_plan(prompt, open.map(|open| open.ask));
+            let before = open.map(|open| open.said.clone());
+            let apps = self.apps_named(session_id, plans, before.as_deref(), prompt);
             WorkflowTurn {
                 builder: Arc::new(self.port(
                     session_id,
@@ -373,13 +389,52 @@ impl ChatBuilders {
                     context.map(written_before),
                     beside.cloned(),
                     about_it,
+                    apps,
                 )),
                 words: asked_for(skills, prompt),
-                plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
-                before: open.map(|open| open.said.clone()),
+                plans,
+                before,
                 message: prompt.to_owned(),
             }
         })
+    }
+
+    /// The apps a plan made in this turn is about, as the person said it. A plan that is
+    /// still waiting and is changed keeps the ones it had, unless one is to be left out.
+    fn apps_named(
+        &self,
+        session_id: &str,
+        plans: Option<PlanAsk>,
+        before: Option<&str>,
+        prompt: &str,
+    ) -> Vec<String> {
+        let had = match plans {
+            Some(PlanAsk::New) => Vec::new(),
+            Some(PlanAsk::Changed) | None => self
+                .shared
+                .plans()
+                .get(session_id)
+                .map_or_else(Vec::new, Planning::apps_of_the_waiting),
+        };
+        let said = before.into_iter().chain([prompt]);
+        apps_said(had, said, &self.shared.services.now())
+    }
+
+    /// Why this press of **Build it** does nothing yet: an app the plan needs is not there.
+    pub(crate) fn why_it_waits(&self, command: &PlanCommand) -> Option<String> {
+        let PlanCommand::Build {
+            session_id,
+            plan,
+            assumptions,
+        } = command
+        else {
+            return None;
+        };
+        self.shared.plans().get(session_id)?.why_it_waits(
+            plan,
+            assumptions,
+            &self.shared.services.now(),
+        )
     }
 
     /// Whether this message has to reach the helper with its workflow tools,
@@ -413,13 +468,22 @@ impl ChatBuilders {
                 plan,
                 assumptions,
             } => {
-                let answered = self
-                    .shared
-                    .plans()
-                    .get_mut(&session_id)
-                    .map_or(Err(PlanStanding::Forgotten), |planning| {
+                let services = self.shared.services.now();
+                let answered = self.shared.plans().get_mut(&session_id).map_or(
+                    Err(PlanStanding::Forgotten),
+                    |planning| {
+                        // The card holds its button back for the same reason. A press can
+                        // come from an older screen, and an app can go away meanwhile.
+                        if planning
+                            .why_it_waits(&plan, &assumptions, &services)
+                            .is_some()
+                        {
+                            tracing::info!(%session_id, "a plan waits for an app it needs");
+                            return Err(PlanStanding::Waiting);
+                        }
                         planning.approve(&plan, &assumptions)
-                    });
+                    },
+                );
                 match answered {
                     Ok(approved) => {
                         tracing::info!(%session_id, "a plan for a workflow was approved");
@@ -476,6 +540,7 @@ impl ChatBuilders {
         before: Option<String>,
         beside: Option<WorkflowId>,
         about_it: bool,
+        apps: Vec<String>,
     ) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
@@ -488,6 +553,7 @@ impl ChatBuilders {
                 before,
                 beside,
                 about_it,
+                apps,
                 compared: AtomicBool::new(false),
                 left_out: Mutex::new(BTreeSet::new()),
             }),
@@ -524,6 +590,8 @@ struct Turn {
     beside: Option<WorkflowId>,
     /// Whether the message is about that workflow and nothing else.
     about_it: bool,
+    /// The apps the person named on the way to a plan, this message included.
+    apps: Vec<String>,
     /// Whether the helper was asked in this turn to compare the plan with what it
     /// made. Once is enough.
     compared: AtomicBool,
@@ -777,6 +845,16 @@ impl WorkflowTurn {
         facts.belongs_to = known(own).await;
         facts.open = known(turn.beside.clone()).await;
         facts.made_here = known(made).await;
+        let services = shared.services.now();
+        facts.needs = self.needs(&services, &facts);
+        if facts.needs.is_empty()
+            && facts.changes().is_none()
+            && !build_now
+            && sounds_like_every_time(&self.message)
+        {
+            facts.needs = Needs::of_plan(&turn.apps, &[], &services, &BTreeSet::new());
+            facts.may_plan = !facts.needs.is_empty();
+        }
         // A plan is made on these turns, or steps are likely to be written. On
         // any other the helper asks for this with a tool, and most need none of
         // it.
@@ -787,13 +865,55 @@ impl WorkflowTurn {
         {
             facts.guide = Some(easy_guide(&catalogue, &pickable_actions(), None));
         }
+        let mut about = facts.needs.services();
+        if !facts.ends_with_a_plan() {
+            about.extend(Needs::services_named(&self.message, &services));
+            for known in [&facts.belongs_to, &facts.open, &facts.made_here] {
+                if let Some(workflow) = known
+                    && let Ok(view) = shared.read(&workflow.id).await
+                {
+                    about.extend(apps_used(&view));
+                }
+            }
+        }
+        let apps = app_guides(&catalogue, &services, &about, None);
+        facts.apps = apps_in_words(&apps, &catalogue);
         // How a step is written is most of what the tools say, and a plan has no steps.
         // Where a workflow is changed after all, `workflow_actions` tells it.
         if (facts.guide.is_some() || facts.only_workflows()) && !facts.ends_with_a_plan() {
-            facts.step_schema = Some(easy_step_schema(&catalogue, &pickable_actions()));
+            facts.step_schema = Some(easy_step_schema(&catalogue, &pickable_actions(), &apps));
         }
         facts
     }
+
+    /// What this turn needs of the person's apps: the ones of the plan it makes or builds,
+    /// and otherwise the ones the message asks for.
+    fn needs(&self, services: &[McpService], facts: &TurnFacts) -> Needs {
+        let opened = BTreeSet::new();
+        if facts.planning().is_some() {
+            return Needs::of_plan(&self.builder.turn.apps, &[], services, &opened);
+        }
+        if facts.build_now {
+            let plans = self.builder.shared.plans();
+            return plans
+                .get(&self.builder.session)
+                .map_or_else(Needs::default, |planning| planning.needs_to_build(services));
+        }
+        let about_a_workflow = facts.open.is_some() || facts.belongs_to.is_some();
+        Needs::of_message(&self.message, about_a_workflow, services, &opened)
+    }
+}
+
+/// The connections the steps of a workflow use, by what they are saved under.
+fn apps_used(view: &WorkflowView) -> BTreeSet<String> {
+    view.definition
+        .outline()
+        .iter()
+        .filter_map(|row| match row.step {
+            Step::Do(step) => connected_tool(&step.action).map(|(service, _)| service.to_owned()),
+            Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+        })
+        .collect()
 }
 
 /// Whether a part of a call holds anything.
@@ -995,14 +1115,17 @@ impl ChatPort {
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
             told: told.as_deref(),
         };
-        let edits = match edits_asked(asked, &on) {
+        let EditsAsked {
+            edits,
+            asked_first: questions,
+        } = match edits_asked(asked, &on) {
             Ok(edits) => edits,
             Err(refused) => return BuilderAnswer::Refused(refused),
         };
         if let Err(refused) = place_faults(&view.definition, &edits, &catalogue) {
             return BuilderAnswer::Refused(refused);
         }
-        if let Some(refused) = self.is_there_already(&view, &edits, &catalogue, &zone) {
+        if let Some(refused) = self.is_there_already(&view, &edits, &questions, &on) {
             return BuilderAnswer::Refused(refused);
         }
         // A call that does nothing but take a step out is made for that. An empty list
@@ -1043,11 +1166,13 @@ impl ChatPort {
             view: now,
             compare,
             taken_out,
+            asked_first,
             filled,
             ..
         } = &mut told
         {
-            *compare = self.to_compare(now, &catalogue);
+            *asked_first = questions;
+            *compare = self.to_compare(now, &catalogue).map(Box::new);
             *filled = compare.is_none() && self.is_filled(&view, now);
             if on.steps_are_all {
                 *taken_out = sentences(&view.definition, &catalogue, on.zone)
@@ -1124,18 +1249,20 @@ impl ChatPort {
     }
 
     /// Why a change is not made that puts a step into the workflow once more, unless
-    /// the person has written since the helper was sent to ask them about it.
+    /// the person has written since the helper was sent to ask them about it. `questions`
+    /// are Sovra's own, and two of them can say the same.
     fn is_there_already(
         &self,
         view: &WorkflowView,
         edits: &[Edit],
-        catalogue: &ActionCatalogue,
-        zone: &LocalZone,
+        questions: &[AskedFirst],
+        on: &On<'_>,
     ) -> Option<Refused> {
-        let working = &view.definition;
+        let (working, catalogue) = (&view.definition, on.catalogue);
         // What the desk refuses it refuses in its own words.
         let applied = apply_edits(working, edits, catalogue).ok()?;
-        let found = steps_twice(working, &applied.definition);
+        let mut found = steps_twice(working, &applied.definition);
+        found.retain(|twice| !questions.iter().any(|one| one.question == twice.step));
         if found.is_empty() {
             return None;
         }
@@ -1170,7 +1297,7 @@ impl ChatPort {
         );
         Some(Refused::for_twice(
             &found,
-            &sentences(working, catalogue, zone),
+            &sentences(working, catalogue, on.zone),
         ))
     }
 
@@ -1228,12 +1355,25 @@ impl WorkflowBuilder for ChatPort {
                 if saved {
                     BuilderAnswer::SavedForms(Box::new(guide(&actions, &pickable, find)))
                 } else {
-                    BuilderAnswer::Actions(Box::new(easy_guide(&actions, &pickable, find)))
+                    let services = self.shared.services.now();
+                    // Without a word to look for, the apps this chat is about are told of
+                    // at the start of the turn, and here is only which there are.
+                    let apps = match find {
+                        Some(find) => app_guides(&actions, &services, &BTreeSet::new(), Some(find)),
+                        None => Vec::new(),
+                    };
+                    let connected = match find {
+                        Some(_) => Vec::new(),
+                        None => connected_apps(&actions),
+                    };
+                    let guide = easy_guide(&actions, &pickable, find).with_apps(apps, &connected);
+                    BuilderAnswer::Actions(Box::new(guide))
                 }
             }
             BuilderRequest::Plan(plan) => {
                 let plan = plan.without_examples(self.told().as_deref());
-                self.shared.note(&self.session, plan).await
+                let apps = self.turn.apps.clone();
+                self.shared.note(&self.session, plan, apps).await
             }
             BuilderRequest::Create { name, description } => self.create(name, description).await,
             BuilderRequest::Change { workflow, asked } => self.change(workflow, &asked).await,

@@ -18,6 +18,10 @@
 //! the workflow to one after it: what the person waits for in each turn, and for each request
 //! how many tokens the model still had and how many it read.
 //!
+//! `workflow_live::a_real_ai_uses_a_connected_app` does "check my Notion every Monday": the
+//! plan, connecting a stand-in for Notion that this test serves, the build, and then "also add
+//! it to my Notion page". It needs no account and does not reach Notion.
+//!
 //! Nothing leaves this computer: every request goes to 127.0.0.1, whatever
 //! else is set. The folders it names do not exist, and nothing looks.
 
@@ -42,6 +46,7 @@ use sovra_core::workflows::{
     SequenceRef, Slot, StartDay, StartTime, Step, Template, Value as Data, WaitFor, When,
 };
 
+use crate::workflow_apps_in_chat::{MONDAY, Person, app, notions, tool};
 use crate::workflow_chat_tools::Chat;
 use crate::workflow_plan_card::Window;
 
@@ -1300,4 +1305,154 @@ async fn a_step_the_person_wants_gone_goes() {
         5 * rounds
     ));
     chat.stop().await;
+}
+
+/// A stand-in with the tools Notion has, as far as they matter here, and words as long.
+fn notion_like() -> crate::http::Server {
+    let long = " Use it when it helps, and read all of this first.".repeat(40);
+    let mut tools = notions();
+    for (name, says, needs, looks) in [
+        ("notion-fetch", "Read one page by its ID.", "id", true),
+        ("notion-get-users", "Find members.", "query", true),
+        ("notion-get-comments", "Read comments.", "page_id", true),
+        ("notion-create-pages", "Create pages.", "pages", false),
+        ("notion-move-pages", "Move pages.", "page_ids", false),
+        ("notion-duplicate-page", "Copy a page.", "page_id", false),
+        ("notion-create-comment", "Comment.", "page_id", false),
+    ] {
+        tools.push(tool(name, &format!("{says}{long}"), needs, looks));
+    }
+    app(tools)
+}
+
+/// What is wrong with the Monday workflow, if anything is.
+fn checks_notion_on_mondays(workflow: &Definition, service: &str) -> Result<(), String> {
+    use sovra_core::workflows::StartDay;
+    match &workflow.when {
+        When::AtATime {
+            cadence:
+                StartTime::Weekly {
+                    weekday: StartDay::Monday,
+                    ..
+                },
+        } => {}
+        other => return Err(format!("it starts {other:?}")),
+    }
+    let used: Vec<String> = workflow.actions().iter().map(ToString::to_string).collect();
+    let of_the_app = format!("connected.{service}.");
+    if !used.iter().any(|action| action.starts_with(&of_the_app)) {
+        return Err(format!("it does not look in Notion: {used:?}"));
+    }
+    let tells = workflow.outline().iter().any(|row| match row.step {
+        Step::Do(step) => {
+            ["notify.show", "chat.say"].contains(&step.action.as_str())
+                && says(step, "text", "answer").is_ok()
+        }
+        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => false,
+    });
+    if tells {
+        Ok(())
+    } else {
+        Err(format!("it does not tell what it found: {used:?}"))
+    }
+}
+
+/// The whole journey with an app: what a small AI makes of it, round after round.
+#[tokio::test]
+#[ignore = "asks a real AI on this computer, which takes minutes and answers differently each time"]
+async fn a_real_ai_uses_a_connected_app() {
+    let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen2.5-coder:7b".to_owned());
+    let rounds: u128 = set("SOVRA_LIVE_ROUNDS")
+        .and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(1);
+    let (mut built, mut added) = (0, 0);
+    for round in 0..rounds {
+        let relay = Relay::start();
+        let chat = Chat::start_with_a_real_ai(&model, PATIENCE, relay.url()).await;
+        let notion = notion_like();
+        let mut person = Person::in_a(chat, 800 + round);
+        let mut plain = person
+            .window
+            .says_to_a_real_ai(&person.chat, MONDAY)
+            .await
+            .is_ok();
+        if person.window.cards().is_empty() {
+            plain = false;
+            let asked = format!("/workflows {MONDAY}");
+            let _ = person.window.says_to_a_real_ai(&person.chat, &asked).await;
+        }
+        let Some(card) = person.window.cards().pop() else {
+            line(&format!("round {round}: NO PLAN"));
+            person.chat.stop().await;
+            continue;
+        };
+        line(&format!(
+            "\nround {round}: planned {}\n  {:?}\n  {:?}",
+            if plain {
+                "from the words alone"
+            } else {
+                "with /workflows"
+            },
+            card.lines,
+            person.needs().why_it_waits()
+        ));
+        let service = person.connects("Notion", &notion).await;
+        person.lets(&service, true, false).await;
+        if let Some(why) = person.needs().why_it_waits() {
+            line(&format!("  the plan needs more than Notion: {why}"));
+            person.chat.stop().await;
+            continue;
+        }
+        let before = relay.so_far().await.len();
+        let answers = vec![AssumptionAnswer::AsItWas; card.assumptions.len()];
+        let came = person
+            .window
+            .builds_with_a_real_ai(&person.chat, answers)
+            .await;
+        let asked = relay.so_far().await.split_off(before);
+        let Some(row) = person.chat.workflows().await.pop() else {
+            line(&format!("  NO WORKFLOW: {came:?}"));
+            person.chat.stop().await;
+            continue;
+        };
+        let view = person.chat.open(&row.id).await;
+        let right = checks_notion_on_mondays(&view.definition, &service.id);
+        built += u32::from(right.is_ok());
+        line(&format!(
+            "  {} in {:.0} s, {} calls\n  {}",
+            right
+                .as_ref()
+                .map_or_else(Clone::clone, |()| "right".to_owned()),
+            asked
+                .iter()
+                .map(|one| one.took)
+                .sum::<Duration>()
+                .as_secs_f64(),
+            answers_in(&asked).len(),
+            view.definition.canonical_json()
+        ));
+
+        person.lets(&service, true, true).await;
+        person.window.state.workflow_beside = Some((person.window.session(), row.id.clone()));
+        let before = relay.so_far().await.len();
+        let also = "Also add what you find to my Notion page";
+        let _ = person.window.says_to_a_real_ai(&person.chat, also).await;
+        let asked = relay.so_far().await.split_off(before);
+        let view = person.chat.open(&row.id).await;
+        let kinds = crate::workflow_apps_in_chat::does(&view);
+        let changes = format!("connected.{}.notion-add-text", service.id);
+        let right = kinds.contains(&changes) && view.report.errors().next().is_none();
+        added += u32::from(right);
+        line(&format!(
+            "  {also}: {kinds:?}{}",
+            if right { "" } else { "  NOT AS ASKED" }
+        ));
+        if !right {
+            line(&format!("  Sovra: {:?}", answers_in(&asked)));
+        }
+        person.chat.stop().await;
+    }
+    line(&format!(
+        "\n{built} of {rounds} built as asked, {added} of {rounds} with the addition"
+    ));
 }

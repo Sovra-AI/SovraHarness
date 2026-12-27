@@ -119,7 +119,7 @@ impl FakeBuilder {
             plan: planning.fact(),
             to_fill: Some(EasyWorkflow::of(&seen(&[]).definition, &actions)),
             guide: Some(easy_guide(&actions, &pickable, None)),
-            step_schema: Some(easy_step_schema(&actions, &pickable)),
+            step_schema: Some(easy_step_schema(&actions, &pickable, &[])),
             ..TurnFacts::default()
         }
     }
@@ -166,6 +166,7 @@ impl WorkflowBuilder for FakeBuilder {
                 BuilderAnswer::PlanNoted {
                     plan: id,
                     noted: plan,
+                    apps: Vec::new(),
                 }
             }
             BuilderRequest::Create { .. } => {
@@ -192,7 +193,7 @@ impl WorkflowBuilder for FakeBuilder {
                     told: None,
                 };
                 match edits_asked(&asked, &on) {
-                    Ok(edits) => self.edits.lock().unwrap().extend(edits),
+                    Ok(read) => self.edits.lock().unwrap().extend(read.edits),
                     Err(refused) => return BuilderAnswer::Refused(refused),
                 }
                 self.edit
@@ -204,6 +205,7 @@ impl WorkflowBuilder for FakeBuilder {
                         widened: Vec::new(),
                         compare: None,
                         taken_out: Vec::new(),
+                        asked_first: Vec::new(),
                         filled: true,
                     })
             }
@@ -459,7 +461,11 @@ fn the_helper_has_six_workflow_tools_and_none_can_say_what_only_a_person_may() {
         ["change", "move", "remove"].map(str::to_owned).into()
     );
     let filling = WorkflowTool {
-        step: Some(easy_step_schema(&builtin_actions(), &pickable_actions())),
+        step: Some(easy_step_schema(
+            &builtin_actions(),
+            &pickable_actions(),
+            &[],
+        )),
         ..tool(&Arc::default(), Job::Edit)
     };
     let mut named = BTreeSet::new();
@@ -596,7 +602,8 @@ fn the_advice_says_what_the_helper_must_and_must_never_do() {
         "what you assumed",
         "end your reply",
         "one call of workflow_edit",
-        "yes-or-no question directly before any step that cannot be undone",
+        "Sovra puts a yes-or-no question before a step that cannot be undone",
+        "never make up an address",
         "Leave a blank with a question",
         "Never make up a folder",
         "read the reason and the fix",
@@ -688,6 +695,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         }],
         compare: None,
         taken_out: Vec::new(),
+        asked_first: Vec::new(),
         filled: false,
     });
     let widened = call(
@@ -710,15 +718,16 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     builder.answer_edits_with(BuilderAnswer::Applied {
         view: seen(&[say("hello", "Hello")]),
         widened: Vec::new(),
-        compare: Some(ComparePlan {
+        compare: Some(Box::new(ComparePlan {
             lines: vec![
                 "Read the list".into(),
                 "If it says \"paid\", tell you".into(),
             ],
             steps: 1,
             unused: vec![StepId::from("read")],
-        }),
+        })),
         taken_out: Vec::new(),
+        asked_first: Vec::new(),
         filled: false,
     });
     let short = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
@@ -743,11 +752,23 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         widened: Vec::new(),
         compare: None,
         taken_out: vec!["2. Wait 5 minutes.".into()],
+        asked_first: vec![AskedFirst {
+            question: "ask".into(),
+            before: "notify".into(),
+            kept: false,
+        }],
         filled: false,
     });
     let fewer = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
     assert_eq!(fewer["quoted"]["taken_out"], json!(["2. Wait 5 minutes."]));
     let next = fewer["next"].as_str().unwrap();
+    assert!(
+        next.starts_with(
+            "Sovra has put the question \"ask\" before the step \"notify\", which needs a yes each \
+             time. Leave it there and add no other. "
+        ),
+        "{next}"
+    );
     assert!(
         next.contains("no longer in the workflow. Name them, and tell the person"),
         "{next}"
@@ -1746,7 +1767,7 @@ async fn a_change_of_the_workflow_leaves_everything_before_the_message_as_it_was
             made_here: workflow,
             guide: about_it.then(|| easy_guide(&builtin_actions(), &pickable_actions(), None)),
             step_schema: about_it
-                .then(|| easy_step_schema(&builtin_actions(), &pickable_actions())),
+                .then(|| easy_step_schema(&builtin_actions(), &pickable_actions(), &[])),
             ..TurnFacts::default()
         }
     };
@@ -1796,7 +1817,11 @@ async fn a_change_of_the_workflow_leaves_everything_before_the_message_as_it_was
 #[test]
 fn the_schema_of_a_call_comes_through_every_service_we_send_it_to() {
     let schema = WorkflowTool {
-        step: Some(easy_step_schema(&builtin_actions(), &pickable_actions())),
+        step: Some(easy_step_schema(
+            &builtin_actions(),
+            &pickable_actions(),
+            &[],
+        )),
         ..tool(&Arc::default(), Job::Edit)
     }
     .parameters_schema()

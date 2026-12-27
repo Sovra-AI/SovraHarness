@@ -92,7 +92,7 @@ impl Window {
     /// The same, until the card says that the helper is done with its workflow
     /// and the reply is over, however that came about. The two are told apart,
     /// in either order.
-    async fn until_the_building_ends(&mut self, chat: &Chat) {
+    pub(crate) async fn until_the_building_ends(&mut self, chat: &Chat) {
         while self.state.is_generating
             || matches!(self.faces().last(), Some(PlanFace::Building { .. }))
         {
@@ -111,7 +111,7 @@ impl Window {
         }
     }
 
-    async fn until(&mut self, chat: &Chat, wanted: impl Fn(&Event) -> bool) -> Event {
+    pub(crate) async fn until(&mut self, chat: &Chat, wanted: impl Fn(&Event) -> bool) -> Event {
         loop {
             let event = self.folds_one(chat).await;
             if wanted(&event) {
@@ -154,12 +154,22 @@ impl Window {
     }
 
     /// The person presses **Build it**, and nothing else.
-    async fn builds(&mut self, chat: &Chat, answers: Vec<AssumptionAnswer>, script: Vec<Says>) {
+    pub(crate) async fn builds(
+        &mut self,
+        chat: &Chat,
+        answers: Vec<AssumptionAnswer>,
+        script: Vec<Says>,
+    ) {
         self.presses_build(chat, answers, script);
         self.until_the_reply_ends(chat).await;
     }
 
-    fn presses_build(&self, chat: &Chat, answers: Vec<AssumptionAnswer>, script: Vec<Says>) {
+    pub(crate) fn presses_build(
+        &self,
+        chat: &Chat,
+        answers: Vec<AssumptionAnswer>,
+        script: Vec<Says>,
+    ) {
         *chat.script.lock().unwrap() = script.into();
         let card = self.cards().pop().expect("a card is in the chat");
         chat.client
@@ -294,7 +304,7 @@ pub(crate) fn read_by_the_model(request: &Request) -> String {
 }
 
 /// What the last call of the last turn was answered.
-fn last_result(chat: &Chat) -> Value {
+pub(crate) fn last_result(chat: &Chat) -> Value {
     let requests = chat.requests();
     let messages = requests.last().unwrap().body["messages"]
         .as_array()

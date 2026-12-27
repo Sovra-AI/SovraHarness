@@ -1046,6 +1046,57 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
     assert_eq!(phone.does(3, decline).await["kind"], "gone");
 }
 
+/// A phone cannot connect an app, so it is told where that is done, and the plan stays.
+#[tokio::test]
+async fn a_plan_that_needs_an_app_is_not_approved_from_a_phone_before_the_app_is_there() {
+    const CHAT: &str = "a-chat";
+    let computer = Computer::start().await;
+    computer.window(WindowState::Open);
+    let mut phone = computer.phone().await;
+    let planned = vec![
+        Says::Call(
+            "workflow_plan",
+            json!({"lines": ["Every Monday", "Look in your Notion", "Tell you"]}),
+        ),
+        Says::Words("The plan is on the card."),
+    ];
+    computer
+        .chat
+        .person_says(CHAT, "Every Monday check my Notion and tell me.", planned)
+        .await;
+    let approve = || WorkflowOperation::ApprovePlan {
+        chat: CHAT.into(),
+        plan: computer.chat.plan_in(CHAT),
+        assumptions: Vec::new(),
+    };
+    let refused = tokio::time::timeout(WAIT, async {
+        loop {
+            match phone.send(press(1), approve()).await {
+                // The window has not been noticed yet.
+                RemoteResponse::Error {
+                    code: ErrorCode::Disabled,
+                    ..
+                } => tokio::time::sleep(Duration::from_millis(20)).await,
+                RemoteResponse::Result { value } => return value,
+                other => panic!("an outcome: {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        (&refused["outcome"], &refused["reason"]),
+        (
+            &json!("refused"),
+            &json!(
+                "Build it waits until Notion is connected. You can do that on the plan's card in \
+                 Sovra on your computer."
+            )
+        )
+    );
+    assert_eq!(computer.chat.workflows().await, Vec::new());
+}
+
 #[tokio::test]
 async fn a_plan_is_put_aside_from_a_phone_with_the_window_closed() {
     const CHAT: &str = "a-chat";

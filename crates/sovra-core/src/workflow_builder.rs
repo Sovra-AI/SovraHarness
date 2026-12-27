@@ -43,8 +43,10 @@ use serde::Serialize;
 use crate::workflow_desk::{DeskRefusal, HelperAnswer, WorkflowRow, WorkflowView};
 use crate::workflows::{ActionCatalogue, StepId, Widening, WorkflowId};
 
+mod apps_in_chat;
 mod easy;
 mod guide;
+mod needs;
 mod parse;
 mod plan;
 mod reading;
@@ -53,13 +55,18 @@ mod unasked;
 mod watching;
 
 #[cfg(test)]
+mod testing;
+#[cfg(test)]
 mod tests;
 
+pub use apps_in_chat::{AppsInChat, AskedInChat};
 pub use easy::{
-    ChangeAsked, EasyGuide, EasyLine, EasyWorkflow, On, Wrong, easy_guide, easy_step_schema,
+    AppGuide, AppLine, AppSays, AskedFirst, ChangeAsked, EasyGuide, EasyLine, EasyWorkflow,
+    EditsAsked, On, Wrong, app_guides, apps_in_words, connected_apps, easy_guide, easy_step_schema,
     edits_asked, is_one_step,
 };
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
+pub use needs::{AppNeed, NeedState, Needs, apps_said, without_it};
 pub use parse::{parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
@@ -70,7 +77,7 @@ pub use plan::{
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_something,
-    is_only_words, note_without_a_plan, only_asks, still_planning,
+    is_only_words, note_without_a_plan, only_asks, sounds_like_every_time, still_planning,
 };
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
@@ -178,6 +185,8 @@ pub enum BuilderAnswer {
         plan: PlanId,
         /// The plan as it goes on the card.
         noted: Plan,
+        /// The apps the person named when they asked for it, for its card.
+        apps: Vec<String>,
     },
     Created {
         view: Box<WorkflowView>,
@@ -189,10 +198,12 @@ pub enum BuilderAnswer {
         view: Box<WorkflowView>,
         widened: Vec<Widening>,
         /// The plan it was built from, when the workflow may not do all of it yet.
-        compare: Option<ComparePlan>,
+        compare: Option<Box<ComparePlan>>,
         /// The steps that are gone, as sentences, when the helper wrote every step
         /// again and left them out twice.
         taken_out: Vec<String>,
+        /// The questions Sovra put before a step, or kept there, by itself.
+        asked_first: Vec<AskedFirst>,
         /// The workflow was empty, and this one call put in a step for every line of its
         /// plan and nothing to mend: nothing is left for the helper to do.
         filled: bool,
@@ -229,6 +240,7 @@ impl BuilderAnswer {
                 widened,
                 compare: None,
                 taken_out: Vec::new(),
+                asked_first: Vec::new(),
                 filled: false,
             },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },

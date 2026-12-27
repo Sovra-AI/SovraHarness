@@ -2542,11 +2542,16 @@ flowchart LR
 | `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
 | `crates/sovra-core/src/workflow_builder/easy.rs` | The easy form: what a call of `workflow_edit` holds (`ChangeAsked`), the edits it means (`edits_asked`), a workflow written that way (`EasyWorkflow`), its short guide (`easy_guide`) and its schema (`easy_step_schema`). Pure. |
+| `crates/sovra-core/src/workflow_builder/easy/apps.rs` | The short names of what connected apps can do (`AppNames`), and what the helper is told of them (`app_guides`, `apps_in_words`). Pure. |
+| `crates/sovra-core/src/workflow_builder/easy/ask_first.rs` | The question Sovra puts before a step that needs one (`ask_first`). Pure. |
+| `crates/sovra-core/src/workflow_builder/needs.rs` | What a plan or a message needs of the person's apps, and how far each is (`Needs`). Pure. |
+| `crates/sovra-core/src/workflow_builder/apps_in_chat.rs` | Which message of a chat shows that without a plan (`AppsInChat`). Pure. |
 | `crates/sovra-core/src/workflow_builder/parse.rs` | Reading edits written in the saved form (`parse_edits`), and refusing a place the helper made up (`place_faults`). |
 | `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
 | `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
 | `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which chat a call is in, what the person approved there, and who is given the tools. |
 | `crates/sovra-ui/src/workflow_plan_card.rs` | The card in the chat. |
+| `crates/sovra-ui/src/workflow_needs.rs` | The lines for the apps, on that card and under a chat. |
 
 ### The tools
 
@@ -2565,7 +2570,7 @@ else by the same word.
 | Tool | Takes | Answers |
 | --- | --- | --- |
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
-| `workflow_actions` | `find`, and `form` if wanted | How a step is written, with examples, and one line for each action a person may pick: what it takes and what it gives back. With `"form": "saved"`, every saved form instead |
+| `workflow_actions` | `find`, and `form` if wanted | How a step is written, with examples, and one line for each action a person may pick: what it takes and what it gives back. The connected apps by name, and with `find` what in them fits it. With `"form": "saved"`, every saved form instead |
 | `workflow_read` | `workflow`, and `step`, `skip` or `form` if wanted | The steps as the numbered sentences a person sees, the same steps in the easy form (with `"form": "saved"`, the saved form), what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
 | `workflow_plan` | `lines`, and `assumptions` if wanted | That the plan is noted, and the card the chat shows |
 | `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it, with the approved plan under `quoted` |
@@ -2655,6 +2660,15 @@ So the helper writes a workflow in a flat form that reads like the plan:
 - **A step that says when it is done is an If around it** (`with_its_condition`):
   `{"do": "chat.say", "text": "Milk.", "if": "{read.text}", "contains": "milk"}`. With
   steps of its own beside that, it is refused as two things at once.
+- **The question before a step that needs one is put there by Sovra** (`ask_first`). The
+  rules of the engine refuse a step that cannot be undone, and one that hands a connected
+  app what came from somewhere else, unless a yes-or-no question stands directly before
+  it ([What is refused](#what-is-refused-and-what-is-only-unfinished)). There is one right
+  place, so the change is made with the question in it, for Sovra's own actions and for
+  those of an app alike. A question that a change would take away stays. One that goes on
+  without an answer is made to stop. The answer names each (`BuilderAnswer::Applied`,
+  `asked_first`), so the helper adds no second one. Edits in the saved form get it too. It
+  never makes a workflow do more, and the desk still checks the whole change.
 - **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
   `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
 - **Steps that are there already are not added twice.** `steps` that hold a copy of a
@@ -2685,6 +2699,34 @@ A call is read strictly:
   a reader's own message alone.
 - **A change is bounded** before anything is read into it: at most
   `MAX_EDITS_PER_CHANGE` edits, and `MAX_EDITS_BYTES` as written.
+
+### The person's apps in chat
+
+A connected app adds actions to the catalogue. Everything here is worked out from that
+list and from the connections as they are at that moment (`ServicesNow`).
+
+- **What is needed is never saved as a fact.** The card keeps the names of the apps the
+  person said (`PlanCard::apps`). `Needs::of_plan` looks them up again, with those the
+  lines of the plan name, each time a connection changes. A name is looked up in Sovra's
+  own list (`mcp/directory.rs`), among the person's connections, and in a list of known
+  apps without a checked address. A name nobody knows, and an address in a plan, is no app.
+- **One rule holds Build it back** (`Needs::why_it_waits`). The card reads it for its
+  button. `ChatBuilders::answer` reads it before it takes the press, whoever sent it.
+- **The helper is told how far they are** (`Needs::for_the_helper`), with what is true of
+  this chat and not among the instructions. It plans with an app that is not there yet,
+  and writes no step in it.
+- **Only what this is about is described.** `app_guides` takes the connections the plan or
+  the message names, and those the open workflow uses: at most 3 apps, with 6 look-ups and
+  3 changes each, and at most 12 more by their names only. `workflow_actions` with `find`
+  looks through all of them. So a service with 40 tools costs no more than one with ten.
+- **What a service says is quoted and cut.** One piece of at most 100 letters goes under
+  `says`, with a note that these are the app's words. Its name, its description and its
+  parts reach a model only inside a line of JSON, never as a sentence of Sovra's.
+- **Short names.** `connected.svc-1a2b.notion-search` is `notion.search` to the helper
+  (`AppNames`). A short name stands for one tool of one connected service, or for none: two
+  connections of one app are `notion_1` and `notion_2`, and two tools that would read alike
+  keep their whole names. Sovra's own names come first. One that is not clear is refused
+  with the names that are. What is saved is always the whole name.
 
 ### A turn for a workflow has these tools and no others
 

@@ -11,8 +11,8 @@ use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, MAX_PROPOSALS, PersonAt, Proposer, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionName, AskKind, AskStep, DoStep, Edit, FindingKind, Input, OnExpiry, Part, Reference,
-    SequenceRef, Slot, StartTime, Step, StepId, Template, Value, When, Who, Widening,
+    ActionName, DoStep, Edit, FindingKind, Input, Part, Reference, SequenceRef, Slot, StartTime,
+    Step, StepId, Template, Value, When, Widening,
 };
 
 use super::*;
@@ -48,7 +48,12 @@ impl Fixture {
             },
             &Handle::current(),
         );
-        let builders = ChatBuilders::new(desk.reader(), plans, &Handle::current());
+        let builders = ChatBuilders::new(
+            desk.reader(),
+            ServicesNow::default(),
+            plans,
+            &Handle::current(),
+        );
         Self {
             desk,
             builders,
@@ -59,7 +64,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, "", None, None, false))
+        Arc::new(self.builders.port(chat, "", None, None, false, Vec::new()))
     }
 
     /// The person sends a message in the chat.
@@ -262,17 +267,6 @@ fn replace() -> Step {
             ("replace", Input::Value(Value::YesNo(true))),
         ],
     )
-}
-
-fn ask_first() -> Step {
-    Step::AskMeFirst(AskStep {
-        id: StepId::from("ask"),
-        question: Template::plain("Move invoice.pdf into Paid, replacing the one there?"),
-        answer: AskKind::Approval,
-        who: vec![Who::Me],
-        expires_after_ms: 1_800_000,
-        on_expiry: OnExpiry::Refuse,
-    })
 }
 
 fn edit(view: &WorkflowView, edits: &[Edit]) -> BuilderRequest {
@@ -1296,7 +1290,7 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
+async fn a_draft_is_built_in_small_edits_and_sovra_puts_the_question_in() {
     let fixture = Fixture::new();
     let (turn, view) = made(&fixture).await;
     assert!(!view.report.is_ready(), "an empty workflow is not ready");
@@ -1334,30 +1328,37 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
         [sovra_core::workflow_desk::TRY_IT_FIRST]
     );
 
-    // A step that cannot be undone, with no question before it: refused in
-    // the engine's words, with the fix, and nothing is changed.
-    let BuilderAnswer::Refused(refused) = turn.ask(edit(&view, &[add(2, replace())])).await else {
-        panic!("a step that cannot be undone needs its question");
-    };
-    assert_eq!(refused.edit, None, "the result is what was refused");
-    assert!(
-        refused.reasons[0].contains("cannot be undone")
-            && refused.reasons[0].contains("yes-or-no question directly before it")
-    );
-    assert_eq!(
-        refused.fix.as_deref(),
-        Some("Put a yes-or-no question directly before the new step.")
-    );
-    assert_eq!(fixture.open(&view.id).await.hash, view.hash);
-
-    // The fix, as the reason said: the question and the step together.
-    let BuilderAnswer::Applied { view, .. } = turn
-        .ask(edit(&view, &[add(2, ask_first()), add(3, replace())]))
-        .await
+    // A step that cannot be undone, with no question before it: Sovra puts it there, and
+    // the helper is told.
+    let BuilderAnswer::Applied {
+        view, asked_first, ..
+    } = turn.ask(edit(&view, &[add(2, replace())])).await
     else {
-        panic!("the question and the step are accepted together");
+        panic!("Sovra adds the question by itself");
     };
-    assert_eq!(view.definition.steps.len(), 4);
+    let [asked] = &asked_first[..] else {
+        panic!("one question: {asked_first:?}");
+    };
+    assert_eq!((asked.before.as_str(), asked.kept), ("move", false));
+    let ids: Vec<&StepId> = view.definition.steps.iter().map(Step::id).collect();
+    assert_eq!(
+        ids,
+        [
+            &StepId::from("list"),
+            &StepId::from("tell"),
+            &asked.question,
+            &StepId::from("move")
+        ]
+    );
+
+    // Taking the question away alone changes nothing: the step still needs it.
+    let gone = Edit::RemoveStep {
+        step: asked.question.clone(),
+    };
+    let hash = view.hash;
+    let answer = turn.ask(edit(&view, &[gone])).await;
+    assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+    assert_eq!(fixture.open(&view.id).await.hash, hash);
     assert!(
         view.report.is_ready(),
         "the checker calls it ready: {:?}",

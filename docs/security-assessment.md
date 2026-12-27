@@ -1126,6 +1126,23 @@ change things there. This part was written and tested on 27 December 2026.
   `a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_alone`,
   `a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone`,
   `a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_after`.
+- **An app is described to the helper in its own words, cut short.** On a turn about a
+  connected app the model reads what the app's tools are called and the first sentence of what
+  each says of itself, at most 100 letters, inside a line of JSON that says whose words they
+  are. It stands with what is known of the chat and never among the instructions. At most 3
+  apps, 9 actions of each and 12 more names are told. A name the model writes is looked up
+  among the actions the person allowed and is never guessed. The question before a change
+  comes from Sovra (`ask_first`), and the engine refuses the change without it. **Limit:** a
+  description can still mislead the model within what is allowed. Tests:
+  `a_hostile_description_stays_a_quote_that_is_cut_short`,
+  `an_app_that_is_connected_twice_is_never_guessed`,
+  `a_change_by_writing_waits_for_the_app_and_gets_its_question`,
+  `what_an_app_can_do_is_told_with_what_is_known_of_this_chat`.
+- **A plan is not built before its apps are there.** What it needs is worked out from the
+  connections each time and never read from the saved card. One rule holds the button back
+  and refuses the press, from the window and from a phone alike. Tests:
+  `a_plan_waits_for_notion_and_is_then_built_with_it`,
+  `a_plan_that_needs_an_app_is_not_approved_from_a_phone_before_the_app_is_there`.
 - **A try reads no folder the helper chose without a yes.** A try really lists and reads
   what the workflow names, and before a workflow has been on the helper can enter any
   folder that a workflow may name, such as `/etc`. The desk keeps which folders the person

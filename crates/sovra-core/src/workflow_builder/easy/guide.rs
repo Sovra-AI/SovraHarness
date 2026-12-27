@@ -8,10 +8,11 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json, json};
 
 use super::super::guide::{chosen, plain_value};
+use super::apps::AppGuide;
 use super::read::{NOBODYS_HOME, may_be_left_out, short_name};
 use crate::workflows::{
     ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, PickableAction,
-    Shape, TextRule, Value,
+    Shape, TextRule, Value, in_quotes,
 };
 
 /// What a workflow can be built from, in the easy form.
@@ -22,6 +23,12 @@ pub struct EasyGuide {
     /// Said when there are more actions than are described here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_actions: Option<String>,
+    /// What the connected apps can do that this is about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<AppGuide>,
+    /// Said when the person has connected apps, and this was not asked about one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more_apps: Option<String>,
     pub how: [&'static str; 3],
     /// Changes to a workflow that is there.
     pub edits: Vec<EasyLine>,
@@ -64,6 +71,10 @@ const HOW: [&str; 3] = [
 /// What starts a workflow, for a plan.
 const STARTS: &str = "Start by hand, every few minutes or hours, every day, every weekday or once \
                       a week, at a set time";
+
+/// What the person's own apps add, for a plan. Which ones there are is said with the plan.
+const IN_APPS: &str = "Look things up in an app the person has connected, such as Notion, and \
+                       change one thing there after they say yes";
 
 /// The steps that are no action.
 fn other_steps() -> Vec<EasyLine> {
@@ -140,7 +151,12 @@ fn example_of(action: &ActionName, name: &str) -> Option<&'static str> {
 }
 
 /// An example of an input. `folders` is how many places the step has so far.
-fn example(action: &ActionName, name: &str, spec: &InputSpec, folders: &mut usize) -> Json {
+pub(super) fn example(
+    action: &ActionName,
+    name: &str,
+    spec: &InputSpec,
+    folders: &mut usize,
+) -> Json {
     if let Some(example) = example_of(action, name) {
         return json!(example);
     }
@@ -181,7 +197,8 @@ fn may_take(action: &ActionName, name: &str, spec: &InputSpec) -> String {
 
 /// One action, written out as a step.
 fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
-    const ASK_FIRST: &str = "it cannot be undone, and needs an \"ask\" step directly before it.";
+    const ASK_FIRST: &str =
+        "it cannot be undone, so Sovra puts a question for the person before it by itself.";
     let id = short_name(&spec.name);
     let mut write = Map::new();
     write.insert("do".to_owned(), json!(spec.name));
@@ -256,12 +273,33 @@ pub fn easy_guide(
     EasyGuide {
         steps,
         more_actions,
+        apps: Vec::new(),
+        more_apps: None,
         how: HOW,
         edits: edits(),
     }
 }
 
 impl EasyGuide {
+    #[must_use]
+    pub fn with_apps(mut self, apps: Vec<AppGuide>, connected: &[String]) -> Self {
+        let told = |name: &&String| apps.iter().any(|app| app.app == **name);
+        let others: Vec<String> = connected
+            .iter()
+            .filter(|name| !told(name))
+            .map(|name| in_quotes(name))
+            .collect();
+        self.more_apps = (!others.is_empty()).then(|| {
+            format!(
+                "The person has connected {}. To see what one of them can do, call \
+                 workflow_actions with its name in \"find\".",
+                others.join(", ")
+            )
+        });
+        self.apps = apps;
+        self
+    }
+
     /// The guide as plain text, for a turn that writes steps. `changes` adds
     /// how a workflow is changed that is there.
     pub fn words(&self, changes: bool) -> String {
@@ -293,7 +331,7 @@ impl EasyGuide {
                 .iter()
                 .map(|line| line.to.as_str())
                 .chain(self.more_actions.as_deref())
-                .chain([STARTS])
+                .chain([IN_APPS, STARTS])
                 .map(|can| format!("- {can}")),
         );
         said.join("\n")
@@ -305,12 +343,17 @@ impl EasyGuide {
 ///
 /// Kept to what every service takes: no condition between parts, one level of
 /// steps, and a type for everything.
-pub fn easy_step_schema(catalogue: &ActionCatalogue, pickable: &[PickableAction]) -> Json {
+pub fn easy_step_schema(
+    catalogue: &ActionCatalogue,
+    pickable: &[PickableAction],
+    apps: &[AppGuide],
+) -> Json {
     let specs: Vec<&ActionSpec> = pickable
         .iter()
         .filter_map(|pick| catalogue.get(&ActionName::from(pick.action.name())))
         .collect();
-    let names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
+    let mut names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
+    names.extend(apps.iter().flat_map(AppGuide::names));
     let mut parts = Map::new();
     let mut say = |name: &str, schema: Json| {
         parts.entry(name.to_owned()).or_insert(schema);
@@ -335,6 +378,9 @@ pub fn easy_step_schema(catalogue: &ActionCatalogue, pickable: &[PickableAction]
                 }
             },
         );
+    }
+    for (name, schema) in apps.iter().flat_map(AppGuide::parts) {
+        say(name, schema);
     }
     let text = |what: &str| json!({ "type": "string", "description": what });
     let steps =
