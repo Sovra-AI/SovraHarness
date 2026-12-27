@@ -35,9 +35,11 @@ impl Server {
     }
 
     async fn at(port: u16, kind: &'static str) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
         let port = listener.local_addr().unwrap().port();
-        let task = tokio::spawn(async move {
+        let task = tokio::runtime::Handle::current().spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = [0u8; 2048];
                 let _ = stream.read(&mut request).await;
@@ -147,7 +149,9 @@ async fn until(
     tokio::time::timeout(DEADLINE, async {
         loop {
             match heard.recv().await.expect("Code is still there") {
-                Event::Code(CodeEvent::LiveOutput { session_id, live }) if session_id == session => {
+                Event::Code(CodeEvent::LiveOutput { session_id, live })
+                    if session_id == session =>
+                {
                     if want(&live) {
                         return live;
                     }
@@ -239,14 +243,19 @@ async fn a_page_is_shown_before_the_service_behind_it() {
     assert_eq!(live.page().unwrap().port(), page.port);
 
     // By itself the service is shown, after a page had its chance.
-    told.printed("b", CallKind::Command, &format!("API on {}\n", service.url()));
+    told.printed(
+        "b",
+        CallKind::Command,
+        &format!("API on {}\n", service.url()),
+    );
     let live = told.until("b", running).await;
     assert_eq!(live.page().unwrap().port(), service.port);
     // Named by the helper, a page takes its place.
     told.answered("b", &format!("Open {}", page.url()));
     let live = told
         .until("b", |live| {
-            live.page().is_some_and(|address| address.port() == page.port)
+            live.page()
+                .is_some_and(|address| address.port() == page.port)
         })
         .await;
     assert!(running(&live));
@@ -258,7 +267,11 @@ async fn each_session_has_its_own_page() {
     let first = Server::answering("text/html").await;
     let second = Server::answering("text/html").await;
     told.printed("a", CallKind::Command, &format!("Local: {}\n", first.url()));
-    told.printed("b", CallKind::Command, &format!("Local: {}\n", second.url()));
+    told.printed(
+        "b",
+        CallKind::Command,
+        &format!("Local: {}\n", second.url()),
+    );
     let a = told.until("a", running).await;
     assert_eq!(a.page().unwrap().port(), first.port);
     told.pages().forget("a");
@@ -275,7 +288,10 @@ async fn a_server_started_in_the_persons_own_terminal_is_found() {
     let server = Server::answering("text/html").await;
     let listener = told.pages().overhear("a");
     // In pieces, as a terminal gives them.
-    for piece in format!("Serving on http://0.0.0.0:{}/ ...\r\n", server.port).as_bytes().chunks(7) {
+    for piece in format!("Serving on http://0.0.0.0:{}/ ...\r\n", server.port)
+        .as_bytes()
+        .chunks(7)
+    {
         listener.hear(piece);
     }
     let live = told.until("a", running).await;
@@ -307,8 +323,10 @@ async fn a_start_moves_from_its_last_line_to_its_page_and_back() {
     // The tool starts its server again at another address.
     let next = Server::answering("text/html").await;
     drop(server);
-    told.until("a", |live| matches!(phase(live), Some(LivePhase::Starting { .. })))
-        .await;
+    told.until("a", |live| {
+        matches!(phase(live), Some(LivePhase::Starting { .. }))
+    })
+    .await;
     listener.hear(format!("Local: {}\r\n", next.url()).as_bytes());
     let live = told.until("a", running).await;
     assert_eq!(live.page().unwrap().port(), next.port);
@@ -673,7 +691,11 @@ async fn a_failed_start_says_why_and_the_next_one_takes_its_terminal() {
     stage.press(plan);
     let second = stage
         .until(|live| {
-            failed(live) && live.run.as_ref().is_some_and(|run| run.number != first.number)
+            failed(live)
+                && live
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| run.number != first.number)
         })
         .await
         .run
@@ -686,8 +708,9 @@ async fn a_failed_start_says_why_and_the_next_one_takes_its_terminal() {
 #[tokio::test]
 async fn nothing_outlives_its_terminal_its_session_or_sovra() {
     let stage = Stage::new(STUBBORN).await;
-    let started =
-        |live: &LiveOutput| live.run.as_ref().is_some_and(|run| run.console.is_some()) && live.busy();
+    let started = |live: &LiveOutput| {
+        live.run.as_ref().is_some_and(|run| run.console.is_some()) && live.busy()
+    };
 
     // The person closes its terminal.
     let plan = stage.run().await;

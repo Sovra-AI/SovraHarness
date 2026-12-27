@@ -35,7 +35,10 @@ impl Drop for Served {
 }
 
 impl Served {
-    pub(in crate::code) async fn start(folder: &Path) -> Result<Self, String> {
+    pub(in crate::code) async fn start(
+        folder: &Path,
+        spawner: &tokio::runtime::Handle,
+    ) -> Result<Self, String> {
         let failed = |error: std::io::Error| format!("The page can't be shown: {error}.");
         // Links inside the folder are followed only to places inside it.
         let root: Arc<Path> = tokio::fs::canonicalize(folder)
@@ -46,7 +49,7 @@ impl Served {
             .await
             .map_err(failed)?;
         let address = listener.local_addr().map_err(failed)?;
-        let task = tokio::spawn(async move {
+        let task = spawner.spawn(async move {
             let mut clients = JoinSet::new();
             loop {
                 tokio::select! {
@@ -165,7 +168,7 @@ async fn open(root: &Path, wanted: &Path) -> Option<(tokio::fs::File, u64)> {
     }
     let file = tokio::fs::File::open(&real).await.ok()?;
     let kind = file.metadata().await.ok()?;
-    kind.is_file().then(|| (file, kind.len()))
+    kind.is_file().then_some((file, kind.len()))
 }
 
 /// The project path an address asks for. `None` for a hidden file, a step up, or
@@ -281,7 +284,9 @@ mod tests {
             std::os::unix::fs::symlink(outside.path(), root.join("out")).unwrap();
             std::os::unix::fs::symlink(root.join(".env"), root.join("env.txt")).unwrap();
         }
-        let served = Served::start(root).await.unwrap();
+        let served = Served::start(root, &tokio::runtime::Handle::current())
+            .await
+            .unwrap();
         let port = served.port();
 
         let page = get(port, "/?a=1").await;

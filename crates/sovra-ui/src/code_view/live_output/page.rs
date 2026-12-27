@@ -494,6 +494,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_window_that_holds_no_page_says_what_to_do(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = sovra_runtime::Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
         let address = PageAddress::parse("http://localhost:5173/").expect("an address");
         let window = cx.open_window(size(gpui_kit::px(400.), gpui_kit::px(300.)), |_, cx| {
             LivePage::new(address, PageWidth::Full, cx)

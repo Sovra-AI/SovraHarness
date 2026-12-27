@@ -99,14 +99,21 @@ fn name(list: &mut Vec<Named>, address: PageAddress, told: bool, until: Option<I
     list.push(Named::new(address, told, until));
 }
 
+/// The program Sovra started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Program {
+    Going,
+    /// Still going, and the person pressed Ctrl+C in its terminal.
+    Interrupted,
+    /// It ended, or there never was one.
+    Ended,
+}
+
 /// What is on the page now, with what the page is not told.
 #[derive(Debug)]
 struct Shown {
     live: LiveRun,
-    /// The program Sovra started has not ended.
-    alive: bool,
-    /// The person pressed Ctrl+C in its terminal.
-    interrupted: bool,
+    program: Program,
     /// When the page came or went.
     since: Instant,
     /// When it last printed something.
@@ -123,11 +130,10 @@ struct Shown {
 }
 
 impl Shown {
-    fn new(live: LiveRun, alive: bool, now: Instant) -> Self {
+    fn new(live: LiveRun, program: Program, now: Instant) -> Self {
         Self {
             live,
-            alive,
-            interrupted: false,
+            program,
             since: now,
             heard: now,
             named: Vec::new(),
@@ -149,9 +155,13 @@ impl Shown {
         self.gone = None;
     }
 
+    fn alive(&self) -> bool {
+        self.program != Program::Ended
+    }
+
     /// Sovra started it and it is still going, so nothing else takes its place.
     fn holds(&self) -> bool {
-        self.alive && self.live.started_by == StartedBy::Sovra
+        self.alive() && self.live.started_by == StartedBy::Sovra
     }
 }
 
@@ -283,7 +293,7 @@ impl Desk {
                     why: Stopped::NoAnswer,
                 },
             },
-            false,
+            Program::Ended,
             now,
         );
         shown.show(named.address, answer == Answer::Plain, now);
@@ -395,9 +405,11 @@ impl Shown {
                 }
                 // A page beside the plain answer that is shown.
                 if self.plain && now.duration_since(self.since) < GIVE_UP {
-                    for named in self.named.iter_mut().filter(|named| {
-                        !named.asking && !named.address.same_server(address)
-                    }) {
+                    for named in self
+                        .named
+                        .iter_mut()
+                        .filter(|named| !named.asking && !named.address.same_server(address))
+                    {
                         named.asking = true;
                         asks.push(ask(&named.address, false));
                     }
@@ -436,8 +448,8 @@ impl Shown {
             }
             Answer::Page => {
                 let waits = matches!(self.live.phase, LivePhase::Starting { .. });
-                if self.alive && (waits || self.plain) {
-                    let address = named.address.clone();
+                let address = named.address.clone();
+                if self.alive() && (waits || self.plain) {
                     self.show(address, false, now);
                 }
             }
@@ -458,7 +470,7 @@ impl Shown {
                 if self.misses < MISSES {
                     return;
                 }
-                if self.alive {
+                if self.alive() {
                     // Its program is still going: it is starting its server again,
                     // perhaps at another address.
                     self.heard = now;
@@ -538,7 +550,7 @@ impl Pages {
                         slow: false,
                     },
                 },
-                true,
+                Program::Going,
                 now,
             ));
             number
@@ -613,8 +625,10 @@ impl Pages {
         if !data.contains('\u{3}') {
             return;
         }
-        if let Some(shown) = self.desk().in_terminal(session, console) {
-            shown.interrupted = true;
+        if let Some(shown) = self.desk().in_terminal(session, console)
+            && shown.alive()
+        {
+            shown.program = Program::Interrupted;
         }
     }
 
@@ -623,7 +637,7 @@ impl Pages {
         self.change(|desk| {
             if let Some(shown) = desk.in_terminal(session, console) {
                 shown.live.console = None;
-                if shown.alive {
+                if shown.alive() {
                     stop(shown);
                 }
             }
@@ -647,7 +661,7 @@ impl Pages {
     pub(super) fn ended_console(&self, session: &str) -> Option<u32> {
         let desk = self.desk();
         let shown = desk.sessions.get(session)?.shown.as_ref()?;
-        (!shown.alive).then_some(shown.live.console).flatten()
+        (!shown.alive()).then_some(shown.live.console).flatten()
     }
 
     /// The session is archived: nothing of it is served or asked for any more.
@@ -719,7 +733,7 @@ fn names_something(text: &str) -> bool {
 }
 
 fn stop(shown: &mut Shown) {
-    shown.alive = false;
+    shown.program = Program::Ended;
     shown.gone = None;
     shown.named.clear();
     // Dropping it ends the server.
@@ -754,7 +768,10 @@ impl Listener {
             return;
         };
         self.pages.change(|desk| {
-            let Some(shown) = desk.shown(&self.session, number).filter(|shown| shown.alive) else {
+            let Some(shown) = desk
+                .shown(&self.session, number)
+                .filter(|shown| shown.alive())
+            else {
                 return;
             };
             shown.heard = Instant::now();
@@ -781,13 +798,17 @@ impl Listener {
             reader.last_lines()
         };
         self.pages.change(|desk| {
-            let Some(shown) = desk.shown(&self.session, number).filter(|shown| shown.alive) else {
+            let Some(shown) = desk
+                .shown(&self.session, number)
+                .filter(|shown| shown.alive())
+            else {
                 return;
             };
-            shown.alive = false;
+            let interrupted = shown.program == Program::Interrupted;
+            shown.program = Program::Ended;
             shown.named.clear();
             let opened = shown.live.address().is_some();
-            shown.live.phase = if shown.interrupted {
+            shown.live.phase = if interrupted {
                 LivePhase::Stopped {
                     why: Stopped::ByPerson,
                 }
@@ -943,8 +964,7 @@ async fn listens(address: &PageAddress) -> bool {
         "127.0.0.1" => connects(Ipv4Addr::LOCALHOST.into()).await,
         "[::1]" => connects(Ipv6Addr::LOCALHOST.into()).await,
         _ => {
-            connects(Ipv4Addr::LOCALHOST.into()).await
-                || connects(Ipv6Addr::LOCALHOST.into()).await
+            connects(Ipv4Addr::LOCALHOST.into()).await || connects(Ipv6Addr::LOCALHOST.into()).await
         }
     }
 }
