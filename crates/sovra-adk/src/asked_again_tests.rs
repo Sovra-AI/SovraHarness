@@ -9,6 +9,8 @@ use crate::workflows::Given;
 struct Scripted {
     replies: Mutex<Vec<Reply>>,
     asked: Mutex<Vec<Vec<Content>>>,
+    /// Whether the conversation was left out, each time it was asked.
+    alone: Mutex<Vec<bool>>,
 }
 
 #[async_trait::async_trait]
@@ -19,9 +21,11 @@ impl Llm for Scripted {
 
     async fn generate_content(
         &self,
-        request: LlmRequest,
+        mut request: LlmRequest,
         _stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
+        let alone = crate::admission::is_without_conversation(&mut request)?;
+        self.alone.lock().unwrap().push(alone);
         self.asked.lock().unwrap().push(request.contents);
         let parts = self.replies.lock().unwrap().remove(0).parts()?;
         Ok(given(vec![LlmResponse {
@@ -76,7 +80,7 @@ fn answer(tool: &str, response: Value) -> Content {
     Content {
         role: "function".to_owned(),
         parts: vec![Part::FunctionResponse {
-            function_response: adk_core::FunctionResponseData::new(tool, response),
+            function_response: FunctionResponseData::new(tool, response),
             id: None,
             annotations: None,
         }],
@@ -94,14 +98,20 @@ struct Turn {
 
 impl Turn {
     fn new(given: Given, replies: Vec<Reply>) -> Self {
+        Self::with(given, replies, Claims::Believed)
+    }
+
+    /// [`Self::new`], with an AI whose claims are checked.
+    fn with(given: Given, replies: Vec<Reply>, claims: Claims) -> Self {
         let model = Arc::new(Scripted {
             replies: Mutex::new(replies),
             asked: Mutex::default(),
+            alone: Mutex::default(),
         });
         let inner: Arc<dyn Llm> = Arc::clone(&model) as _;
         Self {
             model,
-            llm: AskedAgain::wrap(inner, given.wanted().unwrap()),
+            llm: AskedAgain::wrap(inner, given.wanted().unwrap(), claims),
         }
     }
 
@@ -269,6 +279,101 @@ fn what_was_meant_for_a_tool_is_never_shown_to_the_person() {
     }
 }
 
+/// Seen live with `qwen2.5-coder:7b`: it wrote one step and nothing around it, and when it
+/// was asked once more, that the change is made.
+#[test]
+fn a_step_alone_changes_nothing_and_the_person_is_not_told_that_it_did() {
+    let last = |said: &str, second: &str| {
+        let step = "{\"ask\":\"Is the number right?\"}";
+        let turn = Turn::new(Given::ToChangeOne, vec![says(step), says(second)]);
+        turn.next(vec![Content::new("user").with_text(said)])
+    };
+    let claims = "Understood. The workflow now asks you first.";
+    assert_eq!(
+        last("Ask me first.", claims),
+        "I could not make this change to the workflow."
+    );
+    // A question of its own is for the person, and so is the answer to theirs.
+    for (said, second) in [
+        ("Ask me first.", "Which number do you mean?"),
+        ("Does it ask me first?", "No, it does not."),
+    ] {
+        assert_eq!(last(said, second), second);
+    }
+}
+
+/// Seen live with `qwen2.5-coder:7b` and `qwen3-coder:30b`: after replies of its own like
+/// "The workflow now …" it said that again when the person asked for a change, and
+/// changed nothing.
+#[test]
+fn a_change_an_ai_only_says_it_made_is_asked_for_by_itself() {
+    let claims = "The workflow now starts every Monday at 10:00.";
+    let asks = |said: &str| vec![Content::new("user").with_text(said)];
+    let monday = "Start it every Monday at ten.";
+    for checks in [Claims::Replaced, Claims::Checked] {
+        let turn = |replies: Vec<Reply>| Turn::with(Given::ToChangeOne, replies, checks);
+        let asked = turn(vec![says(claims), call(EDIT)]);
+        assert_eq!(asked.next(asks(monday)), "call workflow_edit");
+        // It is the same request without the conversation, and nothing is added to it.
+        assert_eq!(*asked.model.alone.lock().unwrap(), [false, true]);
+        let asked = asked.model.asked.lock().unwrap();
+        assert_eq!(json!(asked[0]), json!(asked[1]));
+
+        // There was nothing to change. Without its earlier replies before it a small AI
+        // says what is true, and a larger one may have needed them.
+        let left = turn(vec![says(claims), says("Understood.")]);
+        let read = match checks {
+            Claims::Replaced => "Understood.",
+            Claims::Believed | Claims::Checked => claims,
+        };
+        assert_eq!(left.next(asks("Never mind, leave it.")), read);
+        // When there is nothing to read in that, the first reply stands.
+        for second in [says(" "), says("{\"steps\":[]}"), Reply::NotRead] {
+            assert_eq!(turn(vec![says(claims), second]).next(asks(monday)), claims);
+        }
+
+        // A question has nothing to call, and a workflow that was changed in this reply
+        // is only told about.
+        let mut changed = asks(monday);
+        changed.push(Content::new("model").with_text("…"));
+        changed.push(answer(EDIT, json!({ "result": "applied" })));
+        for contents in [asks("When does it start?"), changed] {
+            let once = turn(vec![says(claims)]);
+            assert_eq!(once.next(contents), claims);
+            assert_eq!(once.times_asked(), 1);
+        }
+        // Carry on: every step may be there already.
+        let filled = Given::ToFillOne { empty: false };
+        let once = Turn::with(filled, vec![says(claims)], checks);
+        assert_eq!(once.next(asks("Build it")), claims);
+    }
+}
+
+/// Another request costs money at a provider, and nobody saw one of its AIs do this.
+#[test]
+fn only_an_ai_on_the_persons_computer_or_a_small_one_is_asked_whether_it_changed_anything() {
+    use sovra_core::models::ProviderKind;
+    let of = |authentication, size: &str| {
+        let mut connection = ModelConnection::new("local", ProviderKind::Ollama);
+        connection.authentication = authentication;
+        let model = ModelInfo {
+            parameter_size: Some(size.into()),
+            ..Default::default()
+        };
+        Claims::of(&connection, &model)
+    };
+    assert_eq!(of(Authentication::None, "7.6B"), Claims::Replaced);
+    assert_eq!(of(Authentication::None, "30.5B"), Claims::Checked);
+    assert_eq!(of(Authentication::Bearer, "7.6B"), Claims::Replaced);
+    assert_eq!(of(Authentication::Bearer, "480B"), Claims::Believed);
+
+    let claims = "The workflow now starts every Monday at 10:00.";
+    let turn = Turn::new(Given::ToChangeOne, vec![says(claims)]);
+    let monday = Content::new("user").with_text("Start it every Monday at ten.");
+    assert_eq!(turn.next(vec![monday]), claims);
+    assert_eq!(turn.times_asked(), 1);
+}
+
 /// Seen live with `qwen2.5-coder:7b`: asked to put a question before the notification of
 /// the open workflow, it wrote the step alone, and no call.
 #[test]
@@ -284,10 +389,11 @@ fn a_step_that_is_no_call_is_asked_for_once_more_where_words_would_do() {
         Given::ToChangeOne,
         vec![says(step), says("It counts your invoices.")],
     );
-    assert_eq!(turn.next(person()), "It counts your invoices.");
-    // Words for the person are never asked about.
+    let question = || vec![Content::new("user").with_text("What does it do?")];
+    assert_eq!(turn.next(question()), "It counts your invoices.");
+    // Words that answer a question are never asked about.
     let turn = Turn::new(Given::ToChangeOne, vec![says("It counts your invoices.")]);
-    assert_eq!(turn.next(person()), "It counts your invoices.");
+    assert_eq!(turn.next(question()), "It counts your invoices.");
     assert_eq!(turn.times_asked(), 1);
     let turn = Turn::new(Given::ToChangeOne, vec![says(step), says(step)]);
     assert_eq!(

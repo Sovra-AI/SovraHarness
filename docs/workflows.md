@@ -897,6 +897,10 @@ With a workflow open beside the chat, a mark stands over the message box: **Abou
 instead of nine" changes it, and "What does it do?" is answered. Sovra's helper changes
 that workflow and does nothing else. No plan is needed for a change.
 
+- **With an AI on your own computer, say what you want and do not ask for it**:
+  "Start at ten", and not "Can it start at ten?". Such an AI can say that it made a
+  change and not make it. Sovra then asks it once more by itself, but not when your
+  message is a question. The steps beside the chat always show what is really there.
 - **To ask about anything else**, take the mark off with its cross. **Write about
   "Count my invoices"** in the same place puts it on again.
 - The mark is on by itself each time you open a workflow.

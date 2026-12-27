@@ -188,6 +188,7 @@ impl Given {
                              {\"name\":\"workflow_plan\",\"arguments\":{\"lines\":[\"…\",\"…\",\"…\"],\
                              \"assumptions\":[\"…\"]}} If a workflow cannot do this, say that in one \
                              sentence instead."),
+                may_claim: false,
                 refused: "Sovra: that plan was refused, so nobody has seen it. Put right what the \
                           answer says and send the whole plan again. Reply with the call and \
                           nothing else.",
@@ -200,6 +201,7 @@ impl Given {
                              called. Reply with that call and nothing else, like \
                              {\"name\":\"workflow_edit\",\"arguments\":{\"name\":\"…\",\"when\":\"by \
                              hand\",\"steps\":[{\"do\":\"…\"},{\"ask\":\"…\"}]}}"),
+                may_claim: false,
                 refused: "Sovra: that call was refused, so nothing was made. Put right what the \
                           answer says and send the whole call again. Reply with the call and \
                           nothing else.",
@@ -210,6 +212,7 @@ impl Given {
             Self::ToChangeOne => Some(Wanted {
                 tool: EDIT,
                 not_called: None,
+                may_claim: true,
                 refused: "Sovra: that call was refused, so nothing was changed. Put right what the \
                           answer says and send the whole call again. Reply with the call and \
                           nothing else.",

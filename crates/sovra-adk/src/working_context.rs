@@ -4,6 +4,7 @@ use crate::{AdkHarness, Error};
 use adk_core::{Content, Llm, LlmRequest, LlmResponseStream};
 use adk_session::InMemorySessionService;
 use futures::StreamExt as _;
+use sovra_core::workflow_builder::asks_something;
 use sovra_core::{ConversationContext, SaidBy};
 use std::sync::Arc;
 
@@ -44,7 +45,11 @@ impl Llm for ContextModel {
                 GUIDANCE.into()
             }),
         ];
-        history.extend(self.context.messages().iter().map(|message| {
+        let mut earlier = self.context.messages();
+        if crate::admission::is_without_conversation(&mut request)? {
+            earlier = last_question(earlier);
+        }
+        history.extend(earlier.iter().map(|message| {
             let text = message.text();
             match &message.speaker {
                 // A service knows two voices. A workflow's words are no reply
@@ -70,6 +75,17 @@ impl Llm for ContextModel {
         })))
     }
 }
+/// What a message needs of the conversation before it when it is read by itself: the
+/// question the helper asked last, which it may be the answer to, and what that question
+/// was about.
+fn last_question(messages: &[sovra_core::ContextMessage]) -> &[sovra_core::ContextMessage] {
+    let asked = messages.last().is_some_and(|last| {
+        matches!(last.speaker, SaidBy::Helper(_)) && asks_something(&last.text())
+    });
+    let kept = if asked { messages.len().min(2) } else { 0 };
+    &messages[messages.len() - kept..]
+}
+
 /// Where this turn's own conversation begins: its user message, after the agent
 /// instructions ADK sends ahead of it as user-role text, and before any tool
 /// calls the turn has made. Earlier messages go here. Placed in front of the
@@ -411,6 +427,31 @@ mod tests {
             [instruction, guidance, first, reply, current]
         );
         assert_eq!(current, request.contents.len() - 1);
+    }
+
+    /// An answer to the helper's own question says nothing without that question. All
+    /// else that was said before is left out of a message that is read by itself.
+    #[test]
+    fn a_message_by_itself_keeps_only_the_question_it_may_be_the_answer_to() {
+        let kept = |last: &str| {
+            let context = ConversationContext::before_current_turn(&[
+                ChatMessage::user("u1", "Count my invoices.", ""),
+                ChatMessage::assistant("a1", "The workflow counts them.", "", vec![]),
+                ChatMessage::user("u2", "Can it keep a note?", ""),
+                ChatMessage::assistant("a2", last, "", vec![]),
+                ChatMessage::user("u3", "~/notes", ""),
+            ]);
+            last_question(context.messages())
+                .iter()
+                .map(|message| message.text().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kept("In which folder?"),
+            ["Can it keep a note?", "In which folder?"]
+        );
+        assert_eq!(kept("The workflow now keeps a note."), [""; 0]);
+        assert!(last_question(&[]).is_empty());
     }
 
     struct Board(Mutex<u64>);

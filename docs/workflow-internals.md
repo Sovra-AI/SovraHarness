@@ -2665,7 +2665,19 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   at that, and for an answer the AI's own service could not read. It happens once in a
   turn. A question counts only when it is all the reply says (`only_asks`): "There are
   12 files. Is that right?" was never looked up. Nothing is planned, approved or built
-  by this. A second reply that holds no words for a person is replaced with a sentence.
+  by this. A second reply that holds no words for a person is replaced with a sentence. So
+  is one in words after a first that was a part of a call for a change: nothing was
+  changed, whatever it says.
+- **A change that was only claimed** (`Wanted::may_claim`). With replies like "The
+  workflow now starts at nine" before it in the chat, an AI on the person's computer
+  answers the next change with one more of them, and calls nothing. So where a message
+  with the mark on holds no question mark and brought no call, Sovra sends the same
+  request once more without the conversation (`admission::without_conversation`). The
+  question the helper asked last stays, because the message may be the answer to it. A
+  call that comes then is taken. Of two replies in words the second counts for a small AI,
+  because it does not see what it claimed before, and the first for a larger one. A large
+  AI of a provider is believed (`Claims::of`): none was seen to do this, and each request
+  costs money.
 - **Compared with the plan once.** After the first change on the turn that builds a plan,
   Sovra counts (`ComparePlan`): fewer steps than lines, or a step that reads something no
   other step uses. The answer then holds the lines of the plan and asks the helper to add

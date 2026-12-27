@@ -110,6 +110,8 @@ struct Marks {
     message: Option<usize>,
     /// Contents that say something new on every message, with the first part that does.
     changing: Vec<(usize, usize)>,
+    /// Whether the conversation before the message is left out of this one request.
+    alone: bool,
 }
 impl Marks {
     fn positions(&mut self) -> impl Iterator<Item = &mut usize> {
@@ -170,6 +172,22 @@ fn take_marks(request: &mut LlmRequest) -> adk_core::Result<Marks> {
             || Ok(Marks::default()),
             |value| serde_json::from_value(value).map_err(|_| error()),
         )
+}
+
+/// Asks for the reply to the newest message by itself, without the conversation before
+/// it. The instructions, the tools and the note stay as they were, so they are not read
+/// again.
+pub(crate) fn without_conversation(request: &mut LlmRequest) -> adk_core::Result<()> {
+    let mut marks = take_marks(request)?;
+    marks.alone = true;
+    put_marks(request, &marks)
+}
+
+/// Whether the conversation is to be left out of `request`.
+pub(crate) fn is_without_conversation(request: &mut LlmRequest) -> adk_core::Result<bool> {
+    let marks = take_marks(request)?;
+    put_marks(request, &marks)?;
+    Ok(marks.alone)
 }
 
 pub(crate) fn mark_history(

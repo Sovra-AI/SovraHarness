@@ -69,8 +69,8 @@ pub use plan::{
 };
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
-    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, is_only_words,
-    note_without_a_plan, only_asks, still_planning,
+    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_something,
+    is_only_words, note_without_a_plan, only_asks, still_planning,
 };
 pub use unasked::{Twice, steps_gone, steps_twice};
 pub use watching::{

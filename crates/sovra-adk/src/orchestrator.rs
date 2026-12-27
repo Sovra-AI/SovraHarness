@@ -19,7 +19,7 @@ use sovra_core::{
 };
 
 use crate::Error;
-use crate::asked_again::AskedAgain;
+use crate::asked_again::{AskedAgain, Claims};
 use crate::capabilities::{self, CapabilityProvider};
 use crate::required_delegation::{FirstCall, RequiredFirstCall};
 use crate::sources_footer::SourcesFooter;
@@ -157,6 +157,8 @@ pub(crate) struct OrchestratorParts {
     pub delegates_enabled: bool,
     /// Whether the turn is for workflows alone.
     pub given: Given,
+    /// What is done when the AI claims a change of a workflow it did not make.
+    pub claims: Claims,
     /// Connected folders, consulted before a question is forced to the web.
     pub own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     /// What the person asked earlier in this chat, newest first.
@@ -274,7 +276,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         .map(|spec| spec.id.clone());
     let parent_llm = SourcesFooter::wrap(parts.llm);
     let parent_llm = match parts.given.wanted() {
-        Some(wanted) => AskedAgain::wrap(parent_llm, wanted),
+        Some(wanted) => AskedAgain::wrap(parent_llm, wanted, parts.claims),
         None => RequiredFirstCall::wrap_checking_records(
             parent_llm,
             FirstCall::Delegate { procedure_requests },
