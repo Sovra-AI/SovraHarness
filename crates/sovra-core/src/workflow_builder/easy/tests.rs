@@ -2246,7 +2246,7 @@ fn the_same_steps_once_more_are_told_to_be_there_already() {
         );
     }
     // With another step inside the If, that step is what changes.
-    let mut other = steps.clone();
+    let mut other = steps;
     other[1]["then"][0]["text"] = json!("A lot.");
     let made = rewritten(&was, &json!({ "steps": other }));
     assert_eq!(made.steps.len(), 2);

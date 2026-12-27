@@ -451,7 +451,7 @@ mod tests {
             ["Can it keep a note?", "In which folder?"]
         );
         assert_eq!(kept("The workflow now keeps a note."), [""; 0]);
-        assert!(last_question(&[]).is_empty());
+        assert_eq!(last_question(&[]), []);
     }
 
     struct Board(Mutex<u64>);

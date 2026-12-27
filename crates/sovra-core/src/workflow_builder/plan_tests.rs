@@ -779,6 +779,9 @@ impl TurnFacts {
     }
 }
 
+/// What a turn of one kind is told in a chat whose workflow has this name.
+type OfAChat<'a> = &'a dyn Fn(&str) -> TurnFacts;
+
 /// An AI goes on from what it has read, up to the first difference. So what stands in
 /// front reads the same for every chat, plan and workflow, and holds nothing of them.
 #[test]
@@ -834,7 +837,7 @@ fn what_a_kind_of_turn_is_there_for_reads_the_same_in_every_chat() {
         guide: guide(),
         ..TurnFacts::default()
     };
-    let kinds: [(&str, &dyn Fn(&str) -> TurnFacts); 4] = [
+    let kinds: [(&str, OfAChat); 4] = [
         ("a plan", &plans),
         ("an empty workflow", &fills),
         ("a change", &changes),
