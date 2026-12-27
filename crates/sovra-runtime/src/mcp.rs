@@ -219,9 +219,33 @@ struct PendingSignIn {
     proof: SignInProof,
 }
 
+/// Every connection as it is now, for what decides beside the actor. The actor replaces
+/// the list; readers only look.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ServicesNow(Arc<RwLock<Arc<Vec<McpService>>>>);
+
+impl ServicesNow {
+    pub(crate) fn now(&self) -> Arc<Vec<McpService>> {
+        Arc::clone(
+            &self
+                .0
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) fn put(&self, services: Vec<McpService>) {
+        *self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(services);
+    }
+}
+
 /// Connected tools a chat turn may call. The actor replaces the list; readers clone it.
 #[derive(Debug, Default)]
 struct ToolBoard {
+    services: ServicesNow,
     offers: RwLock<Vec<ToolOffer>>,
     pi_services: RwLock<HashMap<String, sovra_core::raspberry_pi::PiSetup>>,
     pi_sessions: RwLock<HashMap<String, String>>,
@@ -387,6 +411,11 @@ impl McpRuntime {
             board,
             caller,
         }
+    }
+
+    /// Every connection, as it is whenever it is read.
+    pub(crate) fn services(&self) -> ServicesNow {
+        self.board.services.clone()
     }
 
     pub(crate) fn handle(&self, command: McpCommand) {
@@ -2810,6 +2839,8 @@ impl Actor {
             })
             .collect();
         self.board.replace(offers);
+        let services = self.services.iter().map(|live| live.service.clone());
+        self.board.services.put(services.collect());
     }
 
     fn view_state(&self) -> McpState {
