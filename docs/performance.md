@@ -340,6 +340,26 @@ in GPUI. After **Training** has been opened once, the graphics library keeps one
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
 
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
+
 ## Workflows between the window, the phone and the files
 
 What a press on a workflow takes until its answer is there, on one Linux development
@@ -403,10 +423,10 @@ Tried and left out, because nobody would notice:
 - Judging a folder with fewer questions to the disk. Each file step asks about 800 times
   whether its folder is closed, which takes 1.2 ms and could take 0.5. A copy or a move
   takes 8 to 20 ms, nearly all of it for waiting until the disk has what was written.
-- Letting the system copy a file (`copy_file_range`). A copy of 1 GB takes 6.7 seconds.
-  Copying it with `dd` takes 2.5 to 4.3 and with the system's own copy 5 to 11, because
-  the disk is what takes the time. The file would also have to be read once more for its
-  mark.
+- Letting the system copy a file (`copy_file_range`). A copy of 1 GB takes 3 to 7 seconds,
+  after how busy the disk is. Copying it with `dd` takes 2.5 to 4.3 and with the system's
+  own copy 5 to 11, because the disk is what takes the time. The file would also have to be
+  read once more for its mark. A move of 1 GB on the same disk takes half a second.
 
 Measure it again with:
 
@@ -419,26 +439,6 @@ cargo nextest run -p sovra-files --run-ignored only --no-capture workflow_files:
 
 The second and the last write to the temporary folder. Where that is in memory, set
 `TMPDIR` to a folder on a disk, or the files say nothing about one.
-
-## Follow-up messages
-
-The time to the first word of the same four short questions, asked in the app one after
-another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
-10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
-version 0.66.0.
-
-| Message | Before | After | Tokens it did not read again |
-| --- | --- | --- | --- |
-| First | 7.1 s | 6.0 s | none |
-| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
-| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
-| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
-
-After each message Sovra also asks once what to remember. It used to ask three times.
-
-With two small folders connected, 0.66.0 refused every question to this AI: "This request
-cannot fit the selected model's input budget". It guessed the size of a request too high.
-Now it goes by the size the AI itself reports, and answers from the folders.
 
 ## Schedules
 
