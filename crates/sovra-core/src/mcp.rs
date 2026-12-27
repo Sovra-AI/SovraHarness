@@ -6,11 +6,15 @@
 //! review before a program runs, search) is in [`servers`]. HTTP, processes and
 //! the browser hand-off live in `sovra-runtime`. Design: `docs/connected-services.md`.
 
+mod answers;
 mod directory;
+mod renewal;
 mod servers;
 mod workflow_access;
 
+pub use answers::{CallEnd, EventReader, MAX_SAID_CHARS, answer_to_service, read_call_answer};
 pub use directory::{KNOWN_APPS, KnownApp, app_at, app_named, apps_in};
+pub use renewal::{Grant, Renewal, RenewalAnswer, read_renewal_answer};
 pub use servers::{
     DraftSetup, ImportHost, ImportProblem, MAX_SERVICES, MAX_TOOL_NAME, McpSummary, McpTransport,
     ProgramNote, SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint,
@@ -227,6 +231,24 @@ pub fn parse_protected_resource(body: &str) -> Option<ProtectedResource> {
     })
 }
 
+impl ProtectedResource {
+    /// Whether this document is about the service at `address`: the same place, and the
+    /// same path or one above it. A document about somewhere else may not say where to
+    /// sign in for this one (RFC 9728, 3.3).
+    pub fn is_about(&self, address: &str) -> bool {
+        let (Ok(named), Ok(service)) = (Url::parse(&self.resource), Url::parse(address)) else {
+            return false;
+        };
+        let above = named.path().trim_end_matches('/');
+        named.origin().is_tuple()
+            && named.origin() == service.origin()
+            && service
+                .path()
+                .strip_prefix(above)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
 /// The sign-in endpoints a service pointed at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationServer {
@@ -235,6 +257,18 @@ pub struct AuthorizationServer {
     pub token_endpoint: String,
     pub registration_endpoint: Option<String>,
     pub supports_client_metadata: bool,
+    /// It can renew access without the person (`refresh_token`).
+    pub offers_renewal: bool,
+    /// It checks that whoever finishes a sign-in is whoever began it (PKCE with S256).
+    pub checks_who_began: bool,
+}
+
+impl AuthorizationServer {
+    /// Whether this description is the one asked for at `issuer` (RFC 8414, 3.3). A
+    /// slash at the end is the only difference let through.
+    pub fn is_the_one_at(&self, issuer: &str) -> bool {
+        self.issuer.trim_end_matches('/') == issuer.trim_end_matches('/')
+    }
 }
 
 pub fn parse_authorization_server(body: &str) -> Option<AuthorizationServer> {
@@ -247,12 +281,22 @@ pub fn parse_authorization_server(body: &str) -> Option<AuthorizationServer> {
         .get("client_id_metadata_document_supported")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let lists = |name: &str, wanted: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(wanted)))
+    };
+    let offers_renewal = lists("grant_types_supported", "refresh_token");
+    let checks_who_began = lists("code_challenge_methods_supported", "S256");
     Some(AuthorizationServer {
         issuer,
         authorization_endpoint,
         token_endpoint,
         registration_endpoint,
         supports_client_metadata,
+        offers_renewal,
+        checks_who_began,
     })
 }
 
@@ -321,12 +365,18 @@ fn is_https_url(value: &str) -> bool {
     Url::parse(value).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some())
 }
 
-/// Document sent when a sign-in service can register this app itself.
-pub fn dynamic_registration_document(redirect_uri: &str) -> Value {
+/// Document sent when a sign-in service can register this app itself. `renews` asks to
+/// be let renew access, which is asked only of a service that offers it.
+pub fn dynamic_registration_document(redirect_uri: &str, renews: bool) -> Value {
+    let grant_types: &[&str] = if renews {
+        &["authorization_code", "refresh_token"]
+    } else {
+        &["authorization_code"]
+    };
     json!({
         "client_name": "Sovra",
         "redirect_uris": [redirect_uri],
-        "grant_types": ["authorization_code"],
+        "grant_types": grant_types,
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
         "application_type": "native"
@@ -431,6 +481,9 @@ pub enum SecretKind {
     /// Private settings for one service: a program's environment values or a web
     /// address's extra headers, as a JSON object.
     Settings,
+    /// What renews the access of one sign-in service and one connected service (see
+    /// [`Renewal`]). It is kept apart from the access, so that it is read only to renew.
+    Renewal,
 }
 
 /// A secret plus the only place it may be used. The value is omitted from `Debug`.
@@ -485,7 +538,9 @@ pub fn accept_secret<'a>(
         return None;
     }
     let matches = match kind {
-        SecretKind::Access => record.issuer == issuer && record.server == server,
+        SecretKind::Access | SecretKind::Renewal => {
+            record.issuer == issuer && record.server == server
+        }
         SecretKind::Client | SecretKind::Metadata => record.issuer == issuer && !issuer.is_empty(),
         SecretKind::Static | SecretKind::Settings => {
             record.issuer.is_empty() && record.server == server && !server.is_empty()
@@ -507,6 +562,7 @@ pub fn secret_storage_id(issuer: &str, server: &str, kind: SecretKind) -> String
         SecretKind::Static => b"static".as_slice(),
         SecretKind::Metadata => b"metadata".as_slice(),
         SecretKind::Settings => b"settings".as_slice(),
+        SecretKind::Renewal => b"renewal".as_slice(),
     });
     let digest = hasher.finalize();
     format!("mcp-{}", hex_of(&digest[..16]))
@@ -551,6 +607,8 @@ pub enum ConnectFailure {
     Unreachable,
     SignIn,
     SignInMismatch,
+    /// The sign-in page lacks a protection Sovra does not go without.
+    UnsafeSignIn,
     NeedsSecret,
     NeedsClientDetails,
     ToolUnavailable,
@@ -566,6 +624,9 @@ impl ConnectFailure {
             Self::SignIn => "This service needs you to sign in.",
             Self::SignInMismatch => {
                 "Sign-in didn't finish because the sign-in page didn't match the service. Try again."
+            }
+            Self::UnsafeSignIn => {
+                "Sovra didn't open this service's sign-in page, because the page can't make sure that only you finish the sign-in. The people who run the service can fix that."
             }
             Self::NeedsSecret => {
                 "This service needs the secret it gave you. Paste that secret and connect again."
@@ -617,6 +678,7 @@ pub fn user_facing_copy() -> Vec<&'static str> {
         ConnectFailure::Unreachable.text(),
         ConnectFailure::SignIn.text(),
         ConnectFailure::SignInMismatch.text(),
+        ConnectFailure::UnsafeSignIn.text(),
         ConnectFailure::NeedsSecret.text(),
         ConnectFailure::NeedsClientDetails.text(),
         ConnectFailure::ToolUnavailable.text(),
@@ -2073,6 +2135,60 @@ mod tests {
         .expect("server");
         assert_eq!(server.issuer, "http://127.0.0.1:9/as");
         assert!(!server.supports_client_metadata);
+        assert!(!server.offers_renewal, "it did not say so");
+        assert!(!server.checks_who_began, "it did not say so");
+    }
+
+    #[test]
+    fn a_sign_in_service_says_what_it_offers_and_is_the_one_that_was_asked() {
+        let server = parse_authorization_server(
+            r#"{"issuer":"https://auth.example","authorization_endpoint":"https://auth.example/a","token_endpoint":"https://auth.example/t","grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["plain","S256"]}"#,
+        )
+        .expect("server");
+        assert!(server.offers_renewal);
+        assert!(server.checks_who_began);
+        assert!(server.is_the_one_at("https://auth.example"));
+        assert!(server.is_the_one_at("https://auth.example/"));
+        for other in [
+            "https://auth.example.org",
+            "https://auth.example/as",
+            "http://auth.example",
+        ] {
+            assert!(!server.is_the_one_at(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_document_about_another_service_does_not_say_where_to_sign_in() {
+        let address = "https://notes.example/team/mcp";
+        let about = |resource: &str| {
+            ProtectedResource {
+                resource: resource.into(),
+                authorization_servers: Vec::new(),
+            }
+            .is_about(address)
+        };
+        for resource in [
+            address,
+            "https://notes.example/team/mcp/",
+            "https://notes.example/team",
+            "https://notes.example/",
+            "https://notes.example",
+            "https://NOTES.example:443/team/mcp",
+        ] {
+            assert!(about(resource), "{resource}");
+        }
+        for resource in [
+            "https://other.example/team/mcp",
+            "http://notes.example/team/mcp",
+            "https://notes.example:8443/team/mcp",
+            "https://notes.example/te",
+            "https://notes.example/team/mcp/admin",
+            "notes",
+            "",
+        ] {
+            assert!(!about(resource), "{resource}");
+        }
     }
 
     #[test]
@@ -2116,7 +2232,12 @@ mod tests {
             }
         );
 
-        let document = dynamic_registration_document("http://127.0.0.1:40/callback");
+        let document = dynamic_registration_document("http://127.0.0.1:40/callback", false);
+        assert_eq!(document["grant_types"], json!(["authorization_code"]));
+        assert_eq!(
+            dynamic_registration_document("http://127.0.0.1:40/callback", true)["grant_types"],
+            json!(["authorization_code", "refresh_token"])
+        );
         assert_eq!(document["application_type"], "native");
         assert_eq!(document["redirect_uris"][0], "http://127.0.0.1:40/callback");
     }
