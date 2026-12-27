@@ -264,6 +264,9 @@ struct Phone {
     generation: DeviceId,
     session: DeviceId,
     sequence: u32,
+    /// How long it waits before each request. The computer takes no more than
+    /// 32 of them in a second.
+    waits: Duration,
 }
 
 /// The name of one press, a different one for each number.
@@ -289,6 +292,7 @@ impl Phone {
             generation: DeviceId([0; 32]),
             session: DeviceId([0; 32]),
             sequence: 0,
+            waits: Duration::ZERO,
         }
     }
 
@@ -300,6 +304,9 @@ impl Phone {
         };
         let request = serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
         let (reply, response) = oneshot::channel();
+        if !self.waits.is_zero() {
+            tokio::time::sleep(self.waits).await;
+        }
         self.requests
             .send(IncomingRequest {
                 request,
@@ -1078,4 +1085,129 @@ async fn a_plan_is_put_aside_from_a_phone_with_the_window_closed() {
         )
         .await;
     assert_eq!(refused[0]["result"], "refused");
+}
+
+// ---------------------------------------------------------------------------
+// How long a look takes
+// ---------------------------------------------------------------------------
+
+/// What a phone that looks every second or two costs the computer, with a
+/// hundred workflows and a thousand runs. Not run with the others: it says
+/// numbers instead of yes or no, and takes some minutes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "says how long things take on this computer"]
+async fn how_long_a_look_of_the_phone_takes() {
+    let count = |name: &str, usual: u32| {
+        std::env::var(name)
+            .ok()
+            .and_then(|number| number.parse().ok())
+            .unwrap_or(usual)
+    };
+    let (workflows, runs_each) = (count("SOVRA_WORKFLOWS", 100), count("SOVRA_RUNS_EACH", 9));
+    let computer = Computer::start().await;
+    let mut phone = computer.phone().await;
+    let pace = Duration::from_millis(35);
+    phone.waits = pace;
+    let mut number = 1;
+    let mut made = Vec::new();
+    for index in 0..workflows {
+        let steps = (0..5).map(|step| say(&format!("say-{step}"))).collect();
+        let view = computer.workflow(&format!("Papers {index}"), steps).await;
+        made.push(view);
+    }
+    let asks = computer
+        .workflow("Asks first", vec![ask("ask"), say("say")])
+        .await;
+    for view in &made {
+        phone.puts_into_use(number, view).await;
+        number += 2;
+    }
+    for _ in 0..runs_each {
+        for view in &made {
+            let ran = phone.does(number, run_now(view)).await;
+            assert_eq!(ran["outcome"], "done", "{ran}");
+            number += 1;
+        }
+        phone
+            .until(DataQuery::Workflows { view: None }, |page| {
+                page["overall"]["running"] == 0
+            })
+            .await;
+    }
+    // One try waits for the person while the phone looks.
+    let tried = phone
+        .does(
+            number,
+            WorkflowOperation::Try {
+                id: asks.id.clone(),
+                seen: asks.hash,
+            },
+        )
+        .await;
+    let waits = RunId::from(tried["run"].as_str().unwrap());
+    phone
+        .until(DataQuery::Workflows { view: None }, |page| {
+            page["overall"]["running"] == 1 && page["overall"]["questions"] == 1
+        })
+        .await;
+
+    let last = made.last().unwrap();
+    let page = phone.ask(runs(last)).await;
+    let run = RunId::from(page["runs"][0]["run"].as_str().unwrap());
+    let looks: [(&str, Box<dyn Fn(Option<String>) -> DataQuery>); 5] = [
+        ("Workflows", Box::new(|view| DataQuery::Workflows { view })),
+        (
+            "Workflow",
+            Box::new(|view| DataQuery::Workflow {
+                id: last.id.as_str().into(),
+                view,
+            }),
+        ),
+        (
+            "WorkflowRun",
+            Box::new(|view| DataQuery::WorkflowRun {
+                run: run.as_str().into(),
+                view,
+            }),
+        ),
+        (
+            "WorkflowRun that waits",
+            Box::new(|view| DataQuery::WorkflowRun {
+                run: waits.as_str().into(),
+                view,
+            }),
+        ),
+        (
+            "WorkflowQuestions",
+            Box::new(|view| DataQuery::WorkflowQuestions { view }),
+        ),
+    ];
+    for (name, query) in looks {
+        let first = phone.ask(query(None)).await;
+        let view = first["view"].as_str().unwrap().to_owned();
+        for held in [None, Some(view)] {
+            let mut times = Vec::new();
+            let mut bytes = 0;
+            for _ in 0..41 {
+                phone.waits = Duration::ZERO;
+                tokio::time::sleep(pace).await;
+                let began = std::time::Instant::now();
+                let answer = phone.ask(query(held.clone())).await;
+                times.push(began.elapsed());
+                bytes = answer.to_string().len();
+            }
+            times.sort();
+            println!(
+                "{workflows} workflows, {} runs: {name:<24} {:<14} {:>8.2} ms at best {:>8.2} ms in the middle {bytes:>8} bytes",
+                workflows * (runs_each + 1),
+                if held.is_some() {
+                    "nothing new"
+                } else {
+                    "in full"
+                },
+                times[0].as_secs_f64() * 1_000.0,
+                times[times.len() / 2].as_secs_f64() * 1_000.0,
+            );
+        }
+    }
 }
