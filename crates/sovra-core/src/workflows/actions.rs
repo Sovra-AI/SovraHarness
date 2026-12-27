@@ -358,6 +358,20 @@ pub trait ActionRunner: Send + Sync {
         }
     }
 
+    /// The run `call` belongs to was stopped while [`Self::carry_out`] still
+    /// works on it. A runner that only waits, for a connection or for an
+    /// answer from somewhere else, answers `carry_out` at once with what is
+    /// true at that moment: "it did not happen" when nothing was sent, and
+    /// "cannot tell" when something was.
+    ///
+    /// This returns at once and says nothing. It may be asked more than once
+    /// for one call, and for a call that has ended. A runner whose calls are
+    /// over soon does nothing here, which is what this does unless a runner
+    /// says otherwise.
+    fn give_up(&self, call: &ActionCall) {
+        let _ = call;
+    }
+
     /// Clears away what `call` left of Sovra's own when it was cut off or did
     /// not work: part of a file under a working name. Never anything a person
     /// or the step itself put there, so it is not undoing the step.
