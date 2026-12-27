@@ -46,57 +46,141 @@ const PLAIN: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(4)
 };
-/// How long an address named by a helper is asked before it is forgotten.
+/// How long an address nobody pressed Run for is asked before it is forgotten, and how
+/// long one that is known to answer rests.
 const GIVE_UP: Duration = Duration::from_mins(2);
 /// How long a page that went away is still looked for.
 const COMES_BACK: Duration = Duration::from_mins(10);
 /// A start that has said nothing for this long is called slow.
 const SLOW: Duration = Duration::from_mins(1);
-/// Most addresses kept for one start.
-const MAX_ADDRESSES: usize = 8;
+/// Most addresses kept at a time. More are not taken, so that a long list printed over
+/// and over is not asked over and over.
+const MAX_ADDRESSES: usize = 24;
+
+/// Who named an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// The command the person pressed Run for.
+    Start,
+    /// A helper's step, or a terminal of the person's own, printed it.
+    Output,
+    /// A helper told the person to go there.
+    Helper,
+}
+
+impl By {
+    /// The longest wait between two questions while nothing answers.
+    const fn longest_wait(self) -> Duration {
+        match self {
+            Self::Start => Duration::from_secs(2),
+            Self::Output | Self::Helper => Duration::from_secs(5),
+        }
+    }
+}
 
 /// An address somebody named, and what is known of it.
 #[derive(Debug)]
 struct Named {
     address: PageAddress,
-    /// A helper told the person to go there, rather than a program printing it.
-    told: bool,
+    by: By,
+    /// When it is forgotten unless it is named again.
     until: Option<Instant>,
     asking: bool,
+    /// Not asked before this.
+    next: Instant,
+    /// How often it was asked since it was news.
+    tries: u32,
     /// It answers, but with something that is not a page.
     plain: Option<Instant>,
+    /// It answered with a page when it was last asked.
+    page: bool,
 }
 
 impl Named {
-    fn new(address: PageAddress, told: bool, until: Option<Instant>) -> Self {
-        Self {
-            address,
-            told,
-            until,
-            asking: false,
-            plain: None,
+    /// Whether to ask it now; it counts as asked then.
+    fn asks(&mut self, now: Instant) -> bool {
+        let asks = !self.asking && self.next <= now;
+        self.asking |= asks;
+        asks
+    }
+
+    /// What is asked. Text that nobody approved names a server, never what is requested
+    /// from it: a path can do something.
+    fn question(&self) -> PageAddress {
+        match self.by {
+            By::Start => self.address.clone(),
+            By::Output | By::Helper => self.address.first_page(),
         }
+    }
+
+    /// Each question without a page waits twice as long as the one before.
+    fn answered(&mut self, answer: Answer, now: Instant) {
+        self.asking = false;
+        self.next = now + (TICK * (1 << self.tries.min(8))).min(self.by.longest_wait());
+        self.tries += 1;
+        self.page = answer == Answer::Page;
+        match answer {
+            Answer::Plain => {
+                self.plain.get_or_insert(now);
+            }
+            Answer::Nothing | Answer::Page => self.plain = None,
+        }
+    }
+
+    /// It answers and another page is in front. Known, so naming it again asks nothing.
+    fn rest(&mut self, now: Instant) {
+        self.plain = None;
+        self.next = now + GIVE_UP;
+    }
+
+    /// Something changed that makes it worth asking at once.
+    fn ask_again(&mut self, now: Instant) {
+        self.tries = 0;
+        self.next = now;
     }
 }
 
-/// Adds `address`, or renews it. One server is asked once, at the first address it
-/// named.
-fn name(list: &mut Vec<Named>, address: PageAddress, told: bool, until: Option<Instant>) {
+/// Adds `address`, or renews it. One server is asked at one address.
+fn name(list: &mut Vec<Named>, address: PageAddress, by: By, now: Instant) {
+    let until = (by != By::Start).then(|| now + GIVE_UP);
     if let Some(known) = list
         .iter_mut()
         .find(|known| known.address.same_server(&address))
     {
         known.until = until;
-        if told {
-            known.told = true;
+        let better = match by {
+            By::Start => false,
+            // A first page opens without a question.
+            By::Output => known.by == By::Output && address.path().is_none(),
+            By::Helper => true,
+        };
+        if by == By::Helper && known.by != By::Helper {
+            known.by = by;
+            known.ask_again(now);
+        }
+        if better {
             known.address = address;
         }
         return;
     }
     if list.len() == MAX_ADDRESSES {
-        list.remove(0);
+        // What a helper tells the person counts for more than what was printed.
+        let printed = list.iter().position(|named| named.by == By::Output);
+        let Some(at) = printed.filter(|_| by == By::Helper) else {
+            return;
+        };
+        list.remove(at);
     }
-    list.push(Named::new(address, told, until));
+    list.push(Named {
+        address,
+        by,
+        until,
+        asking: false,
+        next: now,
+        tries: 0,
+        plain: None,
+        page: false,
+    });
 }
 
 /// The program Sovra started.
@@ -245,13 +329,14 @@ impl Desk {
                 .named
                 .retain(|named| named.asking || named.until.is_none_or(|until| until > now));
             if session.shown.as_ref().is_none_or(|shown| !shown.holds()) {
-                for named in session.named.iter_mut().filter(|named| !named.asking) {
-                    named.asking = true;
-                    asks.push(Ask {
-                        session: id.clone(),
-                        address: named.address.clone(),
-                        check: false,
-                    });
+                for named in &mut session.named {
+                    if named.asks(now) {
+                        asks.push(Ask {
+                            session: id.clone(),
+                            address: named.question(),
+                            check: false,
+                        });
+                    }
                 }
                 if let Some(at) = waited(&session.named, now) {
                     // An API never takes the place of a page.
@@ -262,7 +347,7 @@ impl Desk {
                     {
                         found.push((id.clone(), at));
                     } else {
-                        session.named.remove(at);
+                        session.named[at].rest(now);
                     }
                 }
             }
@@ -306,7 +391,15 @@ impl Desk {
         };
         if ask.check {
             if let Some(shown) = &mut session.shown {
+                let was_there = shown.live.address().is_some();
                 shown.checked(&ask.address, answer != Answer::Nothing, now);
+                if was_there && shown.live.address().is_none() {
+                    // A page that rested beside it can take its place: perhaps the same
+                    // project, started again somewhere else.
+                    for named in session.named.iter_mut().filter(|named| named.page) {
+                        named.ask_again(now);
+                    }
+                }
             }
             return;
         }
@@ -321,30 +414,26 @@ impl Desk {
             return;
         };
         let named = &mut session.named[at];
-        named.asking = false;
-        match answer {
-            Answer::Nothing => named.plain = None,
-            Answer::Plain => {
-                named.plain.get_or_insert(now);
-            }
-            Answer::Page => {
-                let told = named.told;
-                let takes = session.shown.as_ref().is_none_or(|shown| {
-                    !shown.holds()
-                        && match shown.live.address() {
-                            None => true,
-                            // Already in front: a button that changes its number would
-                            // open the page again for nothing.
-                            Some(current) if current.same_server(&ask.address) => false,
-                            Some(_) => told || shown.plain,
-                        }
-                });
-                if takes {
-                    self.found(&ask.session, at, Answer::Page, now);
-                } else {
-                    session.named.remove(at);
-                }
-            }
+        named.answered(answer, now);
+        if answer != Answer::Page {
+            return;
+        }
+        let told = named.by == By::Helper;
+        let takes = session.shown.as_ref().is_none_or(|shown| {
+            !shown.holds() && (shown.live.address().is_none() || told || shown.plain)
+        });
+        let in_front = session
+            .shown
+            .as_ref()
+            .and_then(|shown| shown.live.address())
+            .is_some_and(|current| current.same_server(&ask.address));
+        if in_front {
+            // A new number would open the page again for nothing.
+            session.named.remove(at);
+        } else if takes {
+            self.found(&ask.session, at, Answer::Page, now);
+        } else {
+            session.named[at].rest(now);
         }
     }
 
@@ -385,9 +474,10 @@ impl Shown {
         match &mut self.live.phase {
             LivePhase::Starting { slow, .. } => {
                 *slow = now.duration_since(self.heard) >= SLOW;
-                for named in self.named.iter_mut().filter(|named| !named.asking) {
-                    named.asking = true;
-                    asks.push(ask(&named.address, false));
+                for named in &mut self.named {
+                    if named.asks(now) {
+                        asks.push(ask(&named.question(), false));
+                    }
                 }
                 if let Some(at) = waited(&self.named, now) {
                     let address = self.named[at].address.clone();
@@ -405,13 +495,10 @@ impl Shown {
                 }
                 // A page beside the plain answer that is shown.
                 if self.plain && now.duration_since(self.since) < GIVE_UP {
-                    for named in self
-                        .named
-                        .iter_mut()
-                        .filter(|named| !named.asking && !named.address.same_server(address))
-                    {
-                        named.asking = true;
-                        asks.push(ask(&named.address, false));
+                    for named in &mut self.named {
+                        if !named.address.same_server(address) && named.asks(now) {
+                            asks.push(ask(&named.question(), false));
+                        }
                     }
                 }
             }
@@ -431,6 +518,26 @@ impl Shown {
         }
     }
 
+    /// Whether somebody named a server that is in front already, or that this start
+    /// printed itself.
+    fn knows(&mut self, address: &PageAddress) -> bool {
+        let found = self.live.started_by == StartedBy::Someone;
+        if let LivePhase::Running { address: current } = &mut self.live.phase
+            && current.same_server(address)
+        {
+            if found && current.path().is_some() && address.path().is_none() {
+                // Its first page opens without a question.
+                current.clone_from(address);
+            }
+            return true;
+        }
+        self.holds()
+            && self
+                .named
+                .iter()
+                .any(|named| named.address.same_server(address))
+    }
+
     /// One of the addresses this start printed was asked.
     fn answered(&mut self, address: &PageAddress, answer: Answer, now: Instant) {
         let Some(named) = self
@@ -440,19 +547,11 @@ impl Shown {
         else {
             return;
         };
-        named.asking = false;
-        match answer {
-            Answer::Nothing => named.plain = None,
-            Answer::Plain => {
-                named.plain.get_or_insert(now);
-            }
-            Answer::Page => {
-                let waits = matches!(self.live.phase, LivePhase::Starting { .. });
-                let address = named.address.clone();
-                if self.alive() && (waits || self.plain) {
-                    self.show(address, false, now);
-                }
-            }
+        named.answered(answer, now);
+        let waits = matches!(self.live.phase, LivePhase::Starting { .. });
+        let address = named.address.clone();
+        if answer == Answer::Page && self.alive() && (waits || self.plain) {
+            self.show(address, false, now);
         }
     }
 
@@ -476,6 +575,7 @@ impl Shown {
                     self.heard = now;
                     for named in &mut self.named {
                         named.plain = None;
+                        named.ask_again(now);
                     }
                     self.live.phase = LivePhase::Starting {
                         last_line: String::new(),
@@ -679,7 +779,7 @@ impl Pages {
                     CallKind::Command | CallKind::Service | CallKind::Subagent
                 ) && names_something(&call.output) =>
             {
-                self.said(session_id, addresses_in(&call.output), false);
+                self.said(session_id, addresses_in(&call.output), By::Output);
             }
             CodeEvent::TurnEnded { session_id, .. } => {
                 let answer: Vec<&str> = transcript
@@ -695,32 +795,28 @@ impl Pages {
                     .collect();
                 // The last thing said comes last, so it is the one in front.
                 for text in answer.into_iter().rev() {
-                    self.said(session_id, addresses_in(text), true);
+                    self.said(session_id, addresses_in(text), By::Helper);
                 }
             }
             _ => {}
         }
     }
 
-    fn said(&self, session: &str, addresses: Vec<PageAddress>, told: bool) {
+    /// Addresses nobody pressed Run for.
+    fn said(&self, session: &str, addresses: Vec<PageAddress>, by: By) {
         if addresses.is_empty() {
             return;
         }
         self.change(|desk| {
             let session = desk.sessions.entry(session.to_owned()).or_default();
-            let own = session.shown.as_ref().filter(|shown| shown.holds());
-            let until = Some(Instant::now() + GIVE_UP);
+            let now = Instant::now();
             for address in addresses {
-                let ours = own.is_some_and(|shown| {
-                    shown
-                        .named
-                        .iter()
-                        .map(|named| &named.address)
-                        .chain(shown.live.address())
-                        .any(|known| known.same_server(&address))
-                });
-                if !ours {
-                    name(&mut session.named, address, told, until);
+                let known = session
+                    .shown
+                    .as_mut()
+                    .is_some_and(|shown| shown.knows(&address));
+                if !known {
+                    name(&mut session.named, address, by, now);
                 }
             }
         });
@@ -764,7 +860,7 @@ impl Listener {
             (reader.feed(bytes), reader.last_line())
         };
         let Some(number) = self.number else {
-            self.pages.said(&self.session, addresses, false);
+            self.pages.said(&self.session, addresses, By::Output);
             return;
         };
         self.pages.change(|desk| {
@@ -774,9 +870,10 @@ impl Listener {
             else {
                 return;
             };
-            shown.heard = Instant::now();
+            let now = Instant::now();
+            shown.heard = now;
             for address in addresses {
-                name(&mut shown.named, address, false, None);
+                name(&mut shown.named, address, By::Start, now);
             }
             if let (LivePhase::Starting { last_line, slow }, Some(line)) =
                 (&mut shown.live.phase, last)

@@ -126,6 +126,59 @@ fn vite_colours_the_port_by_itself() {
 }
 
 #[test]
+fn a_path_is_told_apart_from_its_server() {
+    for (address, path) in [
+        ("http://localhost:9000", None),
+        ("http://localhost:9000/", None),
+        ("https://[::1]:9000/", None),
+        (
+            "http://localhost:9000/admin/delete?all=1",
+            Some("/admin/delete?all=1"),
+        ),
+        ("http://127.0.0.1:9000/?all=1", Some("/?all=1")),
+        ("http://localhost:9000?all=1", Some("/?all=1")),
+        ("http://localhost:9000/#/admin", Some("/#/admin")),
+        ("http://localhost:9000/a//b/", Some("/a//b/")),
+        ("http://localhost:9000//", Some("//")),
+    ] {
+        let named = page(address);
+        assert_eq!(named.path(), path, "{address}");
+        let first = named.first_page();
+        assert_eq!(first.path(), None, "{address}");
+        assert!(first.same_server(&named), "{address}");
+        assert_eq!(first.host(), named.host(), "{address}");
+        assert_eq!(
+            PageAddress::parse(first.url()).as_ref(),
+            Some(&first),
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn only_a_first_page_or_the_persons_own_start_opens_by_itself() {
+    let run = |started_by, address: &str| LiveRun {
+        number: 1,
+        started_by,
+        command: None,
+        console: None,
+        phase: LivePhase::Running {
+            address: page(address),
+        },
+    };
+    let (bare, deep) = ("http://localhost:9000/", "http://localhost:9000/x?y=1");
+    assert!(run(StartedBy::Someone, bare).opens_by_itself());
+    assert!(!run(StartedBy::Someone, deep).opens_by_itself());
+    assert!(!run(StartedBy::Someone, "http://localhost:9000/#x").opens_by_itself());
+    assert!(run(StartedBy::Sovra, deep).opens_by_itself());
+    let mut stopped = run(StartedBy::Sovra, bare);
+    stopped.phase = LivePhase::Stopped {
+        why: Stopped::ByPerson,
+    };
+    assert!(!stopped.opens_by_itself());
+}
+
+#[test]
 fn vite_moves_to_the_next_free_port() {
     assert_eq!(
         found(

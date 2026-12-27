@@ -17,9 +17,14 @@ use crate::code::turn::tests::Memory;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
+/// The kind of a server that takes every request and hangs up.
+const SAYS_NOTHING: &str = "";
+
 /// A small server that answers everything with `kind` until it is dropped.
 struct Server {
     port: u16,
+    /// The first line of every request, such as `GET / HTTP/1.1`.
+    asked: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -39,21 +44,35 @@ impl Server {
             .await
             .unwrap();
         let port = listener.local_addr().unwrap().port();
+        let asked = Arc::<Mutex<Vec<String>>>::default();
+        let heard = Arc::clone(&asked);
         let task = tokio::runtime::Handle::current().spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = [0u8; 2048];
-                let _ = stream.read(&mut request).await;
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]);
+                // A bare connection is only a look whether something listens.
+                if let Some(line) = request.lines().next() {
+                    heard.lock().unwrap().push(line.to_owned());
+                }
+                if kind == SAYS_NOTHING {
+                    continue;
+                }
                 let answer = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
                 );
                 let _ = stream.write_all(answer.as_bytes()).await;
             }
         });
-        Self { port, task }
+        Self { port, asked, task }
     }
 
     fn url(&self) -> String {
         format!("http://localhost:{}/", self.port)
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
     }
 }
 
@@ -296,6 +315,162 @@ async fn a_server_started_in_the_persons_own_terminal_is_found() {
     }
     let live = told.until("a", running).await;
     assert_eq!(live.run.unwrap().started_by, StartedBy::Someone);
+}
+
+/// Words alone must not send a request of their choosing: a helper that may run nothing
+/// could name an address whose path does something.
+#[tokio::test]
+async fn a_named_address_is_only_ever_asked_for_its_first_page() {
+    type Names = fn(&Told, &str);
+    // A helper's answer, one of its steps, and a terminal of the person's own.
+    let ways: [(&str, &str, Names); 3] = [
+        ("answer", "text/html", |told, address| {
+            told.answered("a", &format!("It runs at {address}"));
+        }),
+        ("step", "application/json", |told, address| {
+            told.printed("a", CallKind::Command, &format!("Local: {address}\n"));
+        }),
+        ("terminal", "text/html", |told, address| {
+            let own = told.pages().overhear("a");
+            own.hear(format!("see {address}\r\n").as_bytes());
+        }),
+    ];
+    for (way, kind, names) in ways {
+        let told = Told::new();
+        let server = Server::answering(kind).await;
+        let deletes = format!("{}admin/delete?all=1", server.url());
+        names(&told, &deletes);
+        let live = told.until("a", running).await;
+        // The whole address is kept for the person's own press.
+        assert_eq!(live.page().unwrap().url(), deletes, "{way}");
+        assert!(!live.run.unwrap().opens_by_itself(), "{way}");
+        tokio::time::sleep(CHECK * 4).await;
+        let asked = server.asked();
+        assert!(!asked.is_empty(), "{way}");
+        assert!(
+            asked.iter().all(|line| line == "GET / HTTP/1.1"),
+            "{way}: {asked:?}"
+        );
+    }
+}
+
+/// A step that fetched one file of the project names it before the helper says where
+/// the project is.
+#[tokio::test]
+async fn a_servers_first_page_takes_over_from_a_path_of_it() {
+    let told = Told::new();
+    let server = Server::answering("text/html").await;
+    told.printed(
+        "a",
+        CallKind::Command,
+        &format!("GET {}src/main.js 200\n", server.url()),
+    );
+    let live = told.until("a", running).await;
+    let run = live.run.unwrap();
+    assert!(!run.opens_by_itself());
+    told.answered("a", &format!("It runs at {}", server.url()));
+    let live = told
+        .until("a", |live| {
+            live.run.as_ref().is_some_and(LiveRun::opens_by_itself)
+        })
+        .await;
+    assert_eq!(live.run.unwrap().number, run.number, "it is the same page");
+    // And back again it does not go: the first page is the one to show.
+    told.answered("a", &format!("See {}src/main.js", server.url()));
+    told.quiet("a").await;
+    assert!(server.asked().iter().all(|line| line == "GET / HTTP/1.1"));
+}
+
+/// Started again, a server often takes the next port while the old one still counts.
+#[tokio::test]
+async fn a_page_beside_it_takes_the_place_of_one_that_went_away() {
+    let told = Told::new();
+    let old = Server::answering("text/html").await;
+    let new = Server::answering("text/html").await;
+    told.printed("a", CallKind::Command, &format!("Local: {}\n", old.url()));
+    told.until("a", running).await;
+    told.printed("a", CallKind::Command, &format!("Local: {}\n", new.url()));
+    drop(old);
+    let live = told
+        .until("a", |live| {
+            live.page()
+                .is_some_and(|address| address.port() == new.port)
+        })
+        .await;
+    assert!(running(&live));
+}
+
+/// A long list printed over and over is not asked over and over.
+#[test]
+fn a_full_list_takes_only_what_a_helper_says() {
+    let at = |port: usize| PageAddress::parse(&format!("http://localhost:{port}/")).unwrap();
+    let now = Instant::now();
+    let mut list = Vec::new();
+    for _ in 0..3 {
+        for port in 0..MAX_ADDRESSES + 10 {
+            name(&mut list, at(4000 + port), By::Output, now);
+        }
+        assert_eq!(list.len(), MAX_ADDRESSES);
+        assert!(list.iter().all(|named| named.address.port() >= 4000));
+        for named in &mut list {
+            if named.asks(now) {
+                named.answered(Answer::Nothing, now);
+            }
+        }
+    }
+    assert!(list.iter().all(|named| named.tries == 1));
+    name(&mut list, at(5173), By::Helper, now);
+    assert_eq!(list.len(), MAX_ADDRESSES);
+    assert!(list.iter().any(|named| named.address.port() == 5173));
+}
+
+/// What the person pressed Run for is asked as it was printed.
+#[tokio::test]
+async fn an_address_of_the_persons_own_start_is_asked_whole() {
+    let told = Told::new();
+    let server = Server::answering("text/html").await;
+    let number = told.pages().begin("a", Some("npm run dev"));
+    let listener = told.pages().listen("a", number);
+    listener.hear(format!("Local: {}garden/?key=1\r\n", server.url()).as_bytes());
+    let live = told.until("a", running).await;
+    assert!(live.run.unwrap().opens_by_itself());
+    assert_eq!(server.asked(), ["GET /garden/?key=1 HTTP/1.1"]);
+}
+
+#[tokio::test]
+async fn an_address_that_never_answers_is_asked_less_and_less() {
+    let told = Told::new();
+    let server = Server::answering(SAYS_NOTHING).await;
+    let own = told.pages().overhear("a");
+    for _ in 0..8 {
+        // Said again and again, as by a log.
+        own.hear(format!("see {}\r\n", server.url()).as_bytes());
+        tokio::time::sleep(TICK).await;
+    }
+    let asked = server.asked().len();
+    assert!(
+        (2..=4).contains(&asked),
+        "{asked} requests in {:?}",
+        TICK * 8
+    );
+}
+
+/// A log that names a server beside the page that is shown does not ask it each time.
+#[tokio::test]
+async fn a_page_that_is_not_wanted_is_not_asked_again() {
+    let told = Told::new();
+    let shown = Server::answering("text/html").await;
+    let beside = Server::answering("text/html").await;
+    told.answered("a", &format!("It runs at {}", shown.url()));
+    told.until("a", running).await;
+    let first = shown.asked().len();
+    let own = told.pages().overhear("a");
+    for _ in 0..6 {
+        own.hear(format!("{} {}\r\n", shown.url(), beside.url()).as_bytes());
+        tokio::time::sleep(TICK).await;
+    }
+    assert_eq!(shown.asked().len(), first, "it is on the page already");
+    assert_eq!(beside.asked().len(), 1);
 }
 
 // --- What a start goes through ------------------------------------------------
