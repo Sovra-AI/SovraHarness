@@ -180,6 +180,70 @@ pub fn text_tool_call_start(text: &str, from: usize) -> Option<usize> {
         })
 }
 
+/// Where `text` ends with the opening of a call and nothing in it: one of the [`TAGS`],
+/// alone, with its closing tag, or either of them cut off half way. It can still become
+/// a call, or words about such a tag, once more of it streams in.
+pub fn empty_call_start(text: &str) -> Option<usize> {
+    let is_one = |tail: &str| {
+        TAGS.iter()
+            .any(|(open, close)| match tail.strip_prefix(open) {
+                Some(rest) => close.starts_with(rest.trim_start()),
+                None => open.starts_with(tail),
+            })
+    };
+    let body = text.trim_end();
+    body.rmatch_indices('<')
+        .take(2)
+        .map(|(start, _)| start)
+        .find(|&start| is_one(&body[start..]))
+}
+
+/// What stands before the empty calls a finished reply ends with, or `None` when it ends
+/// with none. A model that meant to call something and stopped leaves such a tag behind.
+/// Words about one stay: in code, or as a part of a sentence.
+pub fn before_an_empty_call(text: &str) -> Option<&str> {
+    let mut before = None;
+    let mut rest = text;
+    while let Some(start) = empty_call_start(rest) {
+        let is_whole = TAGS.iter().any(|(open, _)| rest[start..].starts_with(open));
+        if !is_left_behind(&rest[..start], is_whole) {
+            break;
+        }
+        rest = rest[..start].trim_end();
+        before = Some(rest);
+    }
+    before
+}
+
+/// Whether a tag after `before` belongs to no sentence and to no code. `is_whole` is
+/// false for one that was cut off, which may as well be a "less than".
+fn is_left_behind(before: &str, is_whole: bool) -> bool {
+    let is_fence = |line: &str| line.trim_start().starts_with("```");
+    if before.lines().filter(|line| is_fence(line)).count() % 2 == 1 {
+        return false;
+    }
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    if line.trim().is_empty() || is_fence(line) {
+        return true;
+    }
+    if line.matches('`').count() % 2 == 1 {
+        return false;
+    }
+    let said = line.trim_end();
+    let is_ended = said
+        .trim_end_matches([')', '"', '\'', '*', '_', '”', '’', '»'])
+        .ends_with(['.', '!', '?', '…', '。', '！', '？', '؟', '۔', '।']);
+    // Nobody writes about a tag without a space before it, unless a mark opens there.
+    let is_glued = || {
+        let word = said.rsplit(char::is_whitespace).next().unwrap_or_default();
+        said.len() == line.len()
+            && word.contains(|letter: char| {
+                !letter.is_ascii_punctuation() && !['“', '‘', '«', '„'].contains(&letter)
+            })
+    };
+    is_ended || (is_whole && is_glued())
+}
+
 /// True while `body` still reads like the opening of `{"name"…` or `{"function"…`.
 fn json_call_prefix(body: &str) -> bool {
     let compact: String = body
@@ -415,6 +479,22 @@ fn loose_call(value: Value, offered: &[&str], known_by: &[(&str, &str)]) -> Opti
     let Value::Object(mut parts) = value else {
         return None;
     };
+    // {"name":"Count my invoices","arguments":{"steps":[…]}}: no tool has a name with
+    // spaces, so this is the name of what is made.
+    let title = parts
+        .get("name")
+        .filter(|name| {
+            name.as_str()
+                .is_some_and(|name| name.trim().contains(char::is_whitespace))
+        })
+        .cloned();
+    if let Some(title) = title
+        && ARGUMENT_KEYS.iter().any(|key| parts.contains_key(*key))
+        && let Some(Value::Object(mut inside)) = arguments(&parts)
+    {
+        inside.entry("name").or_insert(title);
+        parts = inside;
+    }
     let named = parts
         .get("name")
         .and_then(Value::as_str)
@@ -638,10 +718,25 @@ mod tests {
             .expect("the arguments of the other tool");
         assert_eq!(call.name, "write_steps");
         assert_eq!(call.args["name"], "File my invoices");
+        // It stands where the name of the tool goes. No tool has a name with spaces.
+        for arguments in [
+            r#"{"steps":[{"wait":"1 minute"}]}"#,
+            r#"{"steps":[{"wait":"1 minute"}],"name":"File my invoices"}"#,
+        ] {
+            let text = format!(r#"{{"name":"File my invoices","arguments":{arguments}}}"#);
+            let (_, call) = read(&text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(call.name, "write_steps");
+            let steps = json!([{ "wait": "1 minute" }]);
+            assert_eq!(
+                call.args,
+                json!({ "name": "File my invoices", "steps": steps })
+            );
+        }
 
         for text in [
             // Another tool, an answer read out again, and words with braces.
             r#"{"name":"rm_rf","arguments":{"lines":["One"]}}"#,
+            r#"{"name":"File my invoices","arguments":{"folder":"/home"}}"#,
             r#"<tool_response>{"what":"Show a notification"}</tool_response>"#,
             "It takes {lines} of text.",
             "{lines} is what it takes.",
@@ -724,6 +819,54 @@ mod tests {
             parse_text_tool_call(r#"{"name": "web_search"}"#, OFFERED).map(|call| call.args),
             Some(json!({}))
         );
+    }
+
+    /// Seen live with `qwen3-coder:30b`: `You can run it manually when needed.<tool_call>`
+    #[test]
+    fn an_empty_call_at_the_end_is_told_from_words_about_one() {
+        let said = "It is updated. You can run it when needed.";
+        for (open, close) in TAGS {
+            for left in [
+                open.to_owned(),
+                format!(" {open}\n"),
+                format!("\n\n{open}{close}"),
+                format!("\n{open}\n{close}\n"),
+                format!("\n{open}{open}"),
+                format!("\n{open}{}", &close[..4]),
+                format!(" {}", &open[..4]),
+            ] {
+                let reply = format!("{said}{left}");
+                assert_eq!(before_an_empty_call(&reply), Some(said), "{reply}");
+                assert!(empty_call_start(&reply).is_some());
+            }
+            assert_eq!(before_an_empty_call(open), Some(""));
+        }
+        for (reply, before) in [
+            ("It is done ✅<tool_call>", "It is done ✅"),
+            ("Titled \"Look\"<tool_call>", "Titled \"Look\""),
+            ("```\nlet a = 1;\n```\n<tool_call>", "```\nlet a = 1;\n```"),
+            ("انتهى الأمر؟ <tool_call>", "انتهى الأمر؟"),
+        ] {
+            assert_eq!(before_an_empty_call(reply), Some(before));
+        }
+        for stays in [
+            said,
+            "",
+            "Some models write <tool_call> before a call.",
+            "A call begins with <tool_call>",
+            "A call begins with `<tool_call>`.",
+            "A call begins with `<tool_call>",
+            "It is called \"<tool_call>",
+            "It ends like this:\n\n```\n<tool_call>\n```",
+            "```xml\nOne.\n<tool_call>",
+            "It is true when a <",
+            "It is true when x<t",
+            "Use Vec<tool",
+            "<tool_call>{\"name\":\"web_search\"",
+            "It is updated.<tool_call>{\"name\"",
+        ] {
+            assert_eq!(before_an_empty_call(stays), None, "{stays}");
+        }
     }
 
     #[test]

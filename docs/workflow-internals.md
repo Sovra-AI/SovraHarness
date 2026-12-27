@@ -2569,6 +2569,9 @@ So the helper writes a workflow in a flat form that reads like the plan:
   with an `id` of its own, or with more than a **Stop** under its "otherwise", stays.
 - **So is a second If for the no** (`never_comes`), when it asks the same and only stops.
   The no has ended the workflow by then.
+- **A question that also names `chat.say` is a question,** when there is no `"text"` to
+  say: `{"do":"chat.say","ask":"Is that right?"}`. Sovra refused it as two things at once.
+  With a text it still does, because nothing says which comes first.
 - **A step that says when it is done is an If around it** (`with_its_condition`):
   `{"do": "chat.say", "text": "Milk.", "if": "{read.text}", "contains": "milk"}`. With
   steps of its own beside that, it is refused as two things at once.
@@ -2701,7 +2704,7 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   no call, it said that the change is made. Sovra now asks for every step in order, with
   this one in its place. That holds for a workflow short enough to be written again, and
   for a message without a question mark. The text is the best of four that were tried on
-  replies of qwen2.5-coder 7B: 8 of 11 were put right. Naming only the place put most steps
+  replies of qwen2.5-coder 7B: 7 of 10 were put right. Naming only the place put most steps
   in the wrong one. Showing the call in the instruction itself cost another change its steps.
 - **A change that was only claimed** (`Wanted::may_claim`). With replies like "The
   workflow now starts at nine" before it in the chat, an AI on the person's computer
@@ -2722,8 +2725,10 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
 - **A call that is not quite one.** All tools of such a turn check the whole of a call
   before they do anything, so its text is read more forgivingly
   (`split_loose_tool_call`): a call without its last braces, one with more written after
-  it, one that is only what goes into the call, and one that is the whole workflow in the
-  form Sovra told it in (`written_out`). It has to be the end the model gave
+  it, one that is only what goes into the call, one with the name of the workflow where the
+  name of the tool goes, and one that is the whole workflow in the
+  form Sovra told it in (`written_out`). A name with no space in it that is no tool here
+  is another tool, and is not read. It has to be the end the model gave
   it: a reply that ran out of room is not read so. A reply that goes on past 24,000
   letters is stopped, and one that writes the same 400 for the third time.
 - **An end without a plan.** When a turn that plans ends well with no plan, no workflow
