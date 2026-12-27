@@ -662,7 +662,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a project…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
@@ -2969,7 +2969,7 @@ impl CodeView {
         if let Some(draft) = self.drafts.get(&session.id) {
             return draft.input.clone();
         }
-        let (least, most) = self.draft_lines();
+        let (least, most) = self.draft_lines(cx);
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx)
                 .placeholder("Ask for a change, a fix or an explanation…")
@@ -4588,9 +4588,12 @@ impl CodeView {
             .min_w_0()
             .flex_shrink_0()
             // In a short window the conversation keeps at least half the height.
-            // Someone who dragged the box taller asked for more than that.
+            // Someone who dragged the box taller asked for more than that, and with the
+            // terminal open in one, half would hide the row that sends.
             .max_h(gpui_kit::relative(if self.box_lines.is_some() {
                 0.8
+            } else if self.cut_short(cx) {
+                0.7
             } else {
                 0.5
             }))

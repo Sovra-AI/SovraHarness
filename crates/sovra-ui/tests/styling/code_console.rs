@@ -783,6 +783,11 @@ fn the_terminal_stands_under_the_session_at_every_size(cx: &mut TestAppContext) 
                     panel.bottom() <= area.bottom() + px(1.),
                     "{at}: both fit without scrolling"
                 );
+                let send = window.find("code-send").bounds();
+                assert!(
+                    send.top() >= box_.top() && send.bottom() <= box_.bottom(),
+                    "{at}: Send stays in view: {send:?} in {box_:?}"
+                );
             }
             // Down to the last row, where the prompt is.
             aim(window, cx);

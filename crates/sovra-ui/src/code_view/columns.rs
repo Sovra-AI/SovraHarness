@@ -221,6 +221,12 @@ impl CodeView {
             .is_none_or(|(_, down)| down.saturating_sub(terminal) >= ENOUGH)
     }
 
+    /// Whether the terminal under the session leaves it little more than its message
+    /// box, as in the smallest window.
+    pub(super) fn cut_short(&self, cx: &App) -> bool {
+        self.terminal_docked(cx) && !self.room_for_heading(cx)
+    }
+
     /// The most `pane` can have now, with the other panes as they are.
     fn most_for(&self, pane: Pane) -> u16 {
         let others = self

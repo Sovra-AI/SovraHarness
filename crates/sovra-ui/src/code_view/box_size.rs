@@ -8,6 +8,9 @@ use sovra_core::models::ModelCommand;
 
 /// Lines the box grows between on its own.
 const AUTO_LINES: (usize, usize) = (2, 8);
+/// The same in a session cut short by the terminal under it, where a second empty
+/// line would push **Send** out of view.
+const SHORT_LINES: (usize, usize) = (1, 8);
 /// The least and most lines it can be dragged to.
 const MIN_LINES: usize = 2;
 const MAX_LINES: usize = 40;
@@ -26,8 +29,9 @@ pub(super) struct BoxDrag {
 }
 
 /// The least and most lines the box shows for a chosen height.
-pub(super) fn lines_shown(chosen: Option<u8>) -> (usize, usize) {
-    chosen.map_or(AUTO_LINES, |lines| {
+pub(super) fn lines_shown(chosen: Option<u8>, short: bool) -> (usize, usize) {
+    let auto = if short { SHORT_LINES } else { AUTO_LINES };
+    chosen.map_or(auto, |lines| {
         let lines = usize::from(lines).clamp(MIN_LINES, MAX_LINES);
         (lines, lines)
     })
@@ -58,11 +62,11 @@ impl CodeView {
     }
 
     /// The least and most lines a message box shows on the page in front.
-    pub(super) fn draft_lines(&self) -> (usize, usize) {
+    pub(super) fn draft_lines(&self, cx: &App) -> (usize, usize) {
         match self.page {
             Page::Agents => PANE_LINES,
             Page::Start | Page::New | Page::Git | Page::Terminal | Page::Session => {
-                lines_shown(self.box_lines)
+                lines_shown(self.box_lines, self.cut_short(cx))
             }
         }
     }
@@ -70,7 +74,7 @@ impl CodeView {
     /// Gives every draft the height of the page in front, when that changed: one
     /// draft is shown in its agent's pane and in its conversation.
     pub(super) fn fit_boxes(&mut self, cx: &mut Context<Self>) {
-        let (least, most) = self.draft_lines();
+        let (least, most) = self.draft_lines(cx);
         if self.box_fit == Some((least, most)) {
             return;
         }
@@ -96,12 +100,13 @@ impl CodeView {
         if let Some(lines) = self.box_lines {
             return usize::from(lines);
         }
+        let (least, most) = lines_shown(None, self.cut_short(cx));
         self.active(cx)
             .and_then(|session| self.drafts.get(&session.id))
-            .map_or(AUTO_LINES.0, |draft| {
+            .map_or(least, |draft| {
                 draft.input.read(cx).value().lines().count()
             })
-            .clamp(AUTO_LINES.0, AUTO_LINES.1)
+            .clamp(least, most)
     }
 
     /// The most lines the box can have while the conversation keeps a strip to read.
