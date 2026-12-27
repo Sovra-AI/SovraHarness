@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::workflow_builder::steps_twice;
 use crate::workflows::{
     AskKind, AskStep, Comparison, DoStep, FieldKind, FormField, IfStep, Number, OnExpiry, Part,
     Reference, StartDay, StartTime, StopStep, Template, Value, WaitFor, WaitStep, WorkflowId,
@@ -2196,6 +2197,63 @@ fn steps_that_are_written_again_under_other_names_are_still_those_steps() {
     assert_eq!(ids(&made), ["list", "tell", "list_mine"]);
 }
 
+/// Seen with a small AI: it put the new step first, and wrote what a step gives with a
+/// space on both sides. It was refused for a step that "is there already", twice.
+#[test]
+fn a_new_step_may_come_first_when_every_step_is_written_again() {
+    let was = counts();
+    let paid = json!({ "do": "files.list", "id": "list_paid", "folder": "/home/sam/Paid" });
+    let mine = json!({ "do": "files.list", "id": "list_mine", "folder": "/home/sam/Invoices" });
+    let tell_paid = json!({ "do": "notify.show", "id": "tell_paid", "title": "Paid",
+        "text": "{ list_paid.count }" });
+    let tell_mine = json!({ "do": "notify.show", "id": "tell_mine", "title": "Invoices",
+        "text": "{ list_mine.count }" });
+    let whole = json!({ "steps": [paid, mine, tell_paid, tell_mine] });
+    let made = rewritten(&was, &whole);
+    assert_eq!(ids(&made), ["list_paid", "list", "tell_paid", "tell"]);
+    assert_eq!(
+        [&made.steps[1], &made.steps[3]],
+        [&was.steps[0], &was.steps[1]]
+    );
+    assert_eq!(steps_twice(&was, &made), []);
+
+    // With one of the two missing, or from a helper that was not told that its steps are
+    // all of them, the same step may be meant once more. The person is asked.
+    let part = json!({ "steps": [paid, mine, tell_paid] });
+    let twice = steps_twice(&was, &rewritten(&was, &part));
+    assert_eq!(twice.len(), 1, "{twice:?}");
+    let twice = steps_twice(&was, &changed(&was, &whole));
+    assert_eq!(twice.len(), 2, "{twice:?}");
+}
+
+/// Seen with `qwen3-coder:30b`: it sent the same steps after they were made, with no name
+/// for the ones inside the If, was told that a step is there "once more", and tried three
+/// more calls.
+#[test]
+fn the_same_steps_once_more_are_told_to_be_there_already() {
+    let steps = json!([
+        list_step(),
+        { "if": "{list.count}", "is_more_than": 3,
+            "then": [{ "do": "chat.say", "text": "Many." }],
+            "otherwise": [{ "stop": "Only a few." }] },
+    ]);
+    let was = changed(&empty(), &json!({ "steps": steps }));
+    for all in [true, false] {
+        let refused = read_as(&was, &json!({ "steps": steps }), all).unwrap_err();
+        assert!(
+            refused.reasons[0].contains("is in the workflow already, as it is written here"),
+            "{refused:?}"
+        );
+    }
+    // With another step inside the If, that step is what changes.
+    let mut other = steps.clone();
+    other[1]["then"][0]["text"] = json!("A lot.");
+    let made = rewritten(&was, &json!({ "steps": other }));
+    assert_eq!(made.steps.len(), 2);
+    assert_ne!(made.steps[1], was.steps[1]);
+    assert_eq!(made.steps[0], was.steps[0]);
+}
+
 /// "What is left out is taken out" is said where a change is asked for, and it
 /// holds for a call about the steps. A call for something else that copies half of them is
 /// asked what it means.
@@ -2217,6 +2275,12 @@ fn steps_that_are_only_half_copied_are_not_taken_for_a_removal() {
           \"edits\". To keep everything as it is, leave \"steps\" out of the call."
         ]
     );
+    // Seen with a small AI: it sent the start along as it was, was refused three times
+    // and took nothing out. What is as it was does not say what the call is for.
+    let monday = changed(&was, &json!({ "when": "every Monday at 10:00" }));
+    let call = json!({ "name": "Count my invoices", "when": "every Monday at 10:00",
+        "steps": [list] });
+    assert_eq!(ids(&rewritten(&monday, &call)), ["list"]);
     // Copied whole, they change nothing beside it.
     let edits = read_as(
         &was,

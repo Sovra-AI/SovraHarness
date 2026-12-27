@@ -162,8 +162,13 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
         starts: Vec::new(),
         places: Vec::new(),
         only_steps: false,
+        steps_were_sent: !listed(&asked.steps).is_empty(),
     };
-    work.only_steps = asked.name.is_null() && asked.when.is_null();
+    // A name or a start that the workflow has already says nothing.
+    let name = asked.name.as_str().map(str::trim);
+    let start = || words::start(&opened(&asked.when), on.now, on.zone);
+    work.only_steps = (asked.name.is_null() || name == Some(on.workflow.title.as_str()))
+        && (asked.when.is_null() || start() == Ok(on.workflow.when));
     work.rename(&asked.name);
     for (index, item) in listed(&edits).iter().enumerate() {
         work.change(item, &format!("Edit {}", index + 1));
@@ -270,8 +275,10 @@ struct Work<'a> {
     starts: Vec<Json>,
     /// Where in the call each new step stands.
     places: Vec<(StepId, String)>,
-    /// Whether the call says nothing of the workflow's name and its start.
+    /// Whether the call says nothing new of the workflow's name and its start.
     only_steps: bool,
+    /// Whether the call holds steps of the workflow, beside its edits.
+    steps_were_sent: bool,
 }
 
 impl Work<'_> {
@@ -460,7 +467,7 @@ impl Work<'_> {
     /// was begun again.
     fn written_again(&self, items: &[Json]) -> Option<Vec<Json>> {
         let there = easy_steps(&self.now, self.on.catalogue);
-        let renamed = under_their_own_names(items, &there);
+        let renamed = under_their_own_names(items, &there, self.on.steps_are_all);
         let items = renamed.as_deref().unwrap_or(items);
         let mut left: Vec<&Json> = there.iter().collect();
         let mut found = false;
@@ -785,6 +792,16 @@ impl Work<'_> {
         if !self.wrong.is_empty() {
             return Err(refused(self.wrong));
         }
+        if self.edits.is_empty() && self.steps_were_sent {
+            return Err(Refused::plain(
+                "This call changes nothing: every step in it is in the workflow already, as it \
+                 is written here.",
+            )
+            .with_fix(
+                "Do not send it again. If nothing else is to be changed, tell the person what \
+                 the workflow does.",
+            ));
+        }
         if self.edits.is_empty() {
             return Err(Refused::plain("This call changes nothing.").with_fix(
                 "Send \"steps\" to add steps, or \"edits\" to change what is there, like \
@@ -876,10 +893,11 @@ impl Work<'_> {
 
 /// `items` with the names the steps of `there` have. A small AI that is to write every
 /// step again gives them names of its own, and a step under another name would be one
-/// more. `None` when they do not begin as the workflow does, are fewer than its steps, or
-/// are one alone: then a step like one that is there may be meant once more, and the
-/// person is asked ([`steps_twice`](super::steps_twice)).
-fn under_their_own_names(items: &[Json], there: &[Json]) -> Option<Vec<Json>> {
+/// more. `None` when they are fewer than its steps, are one alone, or do not begin as the
+/// workflow does: then a step like one that is there may be meant once more, and the
+/// person is asked ([`steps_twice`](super::steps_twice)). When the helper was told to
+/// write `all` of them, a new step may come first, if every step that is there is in them.
+fn under_their_own_names(items: &[Json], there: &[Json], all: bool) -> Option<Vec<Json>> {
     let is_named = |item: &Json, steps: &[Json]| {
         let id = item.get("id");
         id.is_some() && steps.iter().any(|step| step.get("id") == id)
@@ -892,7 +910,8 @@ fn under_their_own_names(items: &[Json], there: &[Json]) -> Option<Vec<Json>> {
         (!is_named(item, there) && !is_named(step, items) && is_a_copy(&nameless, step))
             .then(|| Some((new.as_str()?.to_owned(), own.to_owned())))?
     };
-    if items.len() < there.len().max(2) || own_name(items.first()?, there.first()?).is_none() {
+    let begins = own_name(items.first()?, there.first()?).is_some();
+    if items.len() < there.len().max(2) || !(begins || all && there.len() > 1) {
         return None;
     }
     let mut left: Vec<&Json> = there.iter().collect();
@@ -906,6 +925,9 @@ fn under_their_own_names(items: &[Json], there: &[Json]) -> Option<Vec<Json>> {
             left.remove(at);
             names.push(name);
         }
+    }
+    if !begins && !left.is_empty() {
+        return None;
     }
     Some(items.iter().map(|item| with_names(item, &names)).collect())
 }
@@ -951,15 +973,36 @@ fn is_a_copy(item: &Json, step: &Json) -> bool {
     if item.len() == 1 {
         return named;
     }
-    // Sovra shows a model "{ list.count}", with a space the harness needs.
-    let plain = |value: &Json| value.to_string().replace("{ ", "{");
-    let same = |(name, value): (&String, &Json)| match item.get(name) {
-        Some(given) => plain(given) == plain(value),
-        None => name == "id" || name == "within",
+    (named || !item.contains_key("id")) && says_the_same(item, step)
+}
+
+/// Whether every part of `item` is as it is in `step`. A name may be missing.
+fn says_the_same(item: &Map<String, Json>, step: &Map<String, Json>) -> bool {
+    // Sovra shows a model "{ list.count}", with a space the harness needs, and some write
+    // one on the other side as well.
+    let plain = |value: &Json| match value {
+        // It stands between quotation marks in what a model reads.
+        Json::Number(number) => format!("\"{number}\""),
+        other => other.to_string().replace("{ ", "{").replace(" }", "}"),
     };
-    (named || !item.contains_key("id"))
-        && step.iter().all(same)
-        && item.keys().all(|name| step.contains_key(name))
+    // A step inside an If. One word may be all there is of it, like {"stop":"…"}.
+    let inside = |item: &Json, step: &Json| {
+        let item = opened(item);
+        is_a_copy(&item, step)
+            || item
+                .as_object()
+                .zip(step.as_object())
+                .is_some_and(|(item, step)| !item.contains_key("id") && says_the_same(item, step))
+    };
+    let same = |(name, value): (&String, &Json)| match (item.get(name), value) {
+        (Some(Json::Array(given)), Json::Array(steps)) if steps.iter().all(Json::is_object) => {
+            let mut both = given.iter().zip(steps);
+            given.len() == steps.len() && both.all(|(item, step)| inside(item, step))
+        }
+        (Some(given), value) => plain(given) == plain(value),
+        (None, _) => name == "id" || name == "within",
+    };
+    step.iter().all(same) && item.keys().all(|name| step.contains_key(name))
 }
 
 /// The smallest edits that turn `was` into `now`: one for each input of an

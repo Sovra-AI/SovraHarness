@@ -2566,8 +2566,9 @@ So the helper writes a workflow in a flat form that reads like the plan:
 - **Steps that are there already are not added twice.** `steps` that hold a copy of a
   step of the workflow, or only its name, are read as the steps it is to have: with an
   edit for each that is new, different or somewhere else. One that is left out is taken
-  out only when the helper was told so for this turn (`On::steps_are_all`). Otherwise
-  the call is refused.
+  out only when the helper was told so for this turn (`On::steps_are_all`) and the call
+  says nothing new of the name or the start. Otherwise the call is refused. When every
+  step is as it was, the answer says that they are all there.
 - **At most two mistakes are named at once**, each with the place ("Step 2, in
   "then"") and a step to copy. An If that looks at a step with a mistake of its own is
   not named as well. What is shown can be sent as it is: a result is only offered for a
@@ -2605,9 +2606,10 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   (`Given::ToChangeOne`), with that workflow in front of the helper. One of up to about
   ten steps is written again as it is to be, because a small AI copies what it sees and
   changes it on the way. Of a longer one only the changes are asked for, and one that is
-  too long to send is read first. Steps that come back under new names, in a list that
-  begins as the workflow does and is no shorter, are taken for the steps they are copies
-  of. A list that changes something and leaves a step out is refused once in a reply, with
+  too long to send is read first. Steps that come back under new names, in a list that is
+  no shorter, are taken for the steps they are copies of. Such a list begins as the
+  workflow does. Where it was asked for as all of the steps and holds each one there is,
+  a new step may also stand in front. A list that changes something and leaves a step out is refused once in a reply, with
   the step named (`ChatPort::is_forgotten`), because a small AI forgets a step as easily
   as it takes one out. The same list a second time takes it out, a list that does nothing
   else takes it out at once, and the answer says what is gone
