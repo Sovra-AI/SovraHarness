@@ -2652,6 +2652,23 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   indexed folders are not added.
 - **What still reaches the model.** The person's standing instruction, the
   earlier chat, saved details, the date and the description of the chat's project.
+- **What stays and what changes are told apart** (`TurnFacts::told`). An AI goes on from
+  what it has read, up to the first difference. So what a kind of turn is there for stands
+  in the instruction and reads the same in every chat: the task, and how steps are
+  written. The plan, the workflow as it is and which one is meant are new on each message.
+  They go into the one note that holds everything of that kind (`FactsNote`,
+  `admission::lead`), marked as text to read and not to obey. Only the helper that talks
+  to the person is told them, and no specialist.
+- **How a step looks is not sent where there is only a plan to make**
+  (`TurnFacts::ends_with_a_plan`). It is most of what the six tools say of themselves. A
+  helper that changes a workflow after all asks for it with `workflow_actions`.
+- **Sovra ends the reply itself where nothing is left to say** (`SaidBySovra`). A plan is
+  on its card. Or one call put a step for every line of the plan into the empty workflow,
+  with nothing to mend and nothing to compare (`BuilderAnswer::Applied::filled`). The
+  tool's answer then holds the closing words, and the AI is not asked again. A helper
+  whose steps come one call at a time is asked after each, as ever. The words are English,
+  so this is only done while the person has replies in English. What a change did is for
+  the AI to say, because it may have something to ask.
 - **What a turn that plans is told** (`TurnFacts::task`). What a workflow can do stands
   in front of the helper, in plain words made from the catalogue (`EasyGuide::can_do`),
   with what its reply is to be and one example of it. It is not told to look anything

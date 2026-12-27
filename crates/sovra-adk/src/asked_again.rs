@@ -212,6 +212,59 @@ impl Llm for AskedAgain {
     }
 }
 
+/// Under this name a tool's answer holds the words that end the reply, when nothing is
+/// left for the model to say or do.
+pub(crate) const CLOSING: &str = "closing";
+
+/// Ends a reply with Sovra's own words where a tool's answer holds them. A plan is on its
+/// card and a workflow stands beside the chat: one more question to the model would only
+/// have it say so.
+pub(crate) struct SaidBySovra(Arc<dyn Llm>);
+
+impl SaidBySovra {
+    pub(crate) fn wrap(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
+        Arc::new(Self(inner))
+    }
+}
+
+/// The words that end the reply, when the last thing in `request` is an answer that holds
+/// them.
+fn closing(request: &LlmRequest) -> Option<&str> {
+    match request.contents.last()?.parts.last()? {
+        Part::FunctionResponse {
+            function_response: answer,
+            ..
+        } if [PLAN, EDIT].contains(&answer.name.as_str()) => answer.response.get(CLOSING)?.as_str(),
+        _ => None,
+    }
+}
+
+#[async_trait::async_trait]
+impl Llm for SaidBySovra {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn schema_adapter(&self) -> &dyn SchemaAdapter {
+        self.0.schema_adapter()
+    }
+
+    fn uses_interactions_api(&self) -> bool {
+        self.0.uses_interactions_api()
+    }
+
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        match closing(&request) {
+            Some(words) => Ok(given(vec![in_words(words)])),
+            None => self.0.generate_content(request, stream).await,
+        }
+    }
+}
+
 /// A whole reply that is `words`.
 fn in_words(words: &str) -> LlmResponse {
     LlmResponse {

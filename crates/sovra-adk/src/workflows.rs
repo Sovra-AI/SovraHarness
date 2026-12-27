@@ -29,18 +29,19 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use adk_core::{Tool, ToolContext};
+use adk_core::{Llm, LlmRequest, LlmResponseStream, Tool, ToolContext};
 use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
+use sovra_core::models::UiLanguage;
 use sovra_core::workflow_builder::{
     BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, MAX_ASSUMPTIONS,
     MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard,
-    ReadAsk, Refused, TurnFacts, WorkflowBuilder, listing, reading,
+    ReadAsk, Refused, TurnFacts, WorkflowBuilder, built_words, listing, reading,
 };
 use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
 use sovra_core::workflows::{FindingKind, StepId, WorkflowId, in_quotes};
 
-use crate::asked_again::Wanted;
+use crate::asked_again::{CLOSING, Wanted};
 
 pub(crate) const LIST: &str = "workflow_list";
 pub(crate) const ACTIONS: &str = "workflow_actions";
@@ -103,6 +104,8 @@ const DRAFT_NEXT: &str = "It is an empty draft, and it is off. Add all of its st
      of workflow_edit. Build what quoted.approved_plan says: it is the plan as the person left \
      it, and it counts over anything you remember. Do not build on what is under \
      taken_out_by_the_person. Only the person can turn the workflow on, from the Workflows page.";
+/// The end of a reply that shows a plan.
+const ON_THE_CARD: &str = "The plan is on the card. Press Build it to start.";
 const PLAN_NEXT: &str = "Sovra is showing the person this plan on a card, with the buttons Build \
      it, Change the plan and Not now. Do not write the plan out again. Say in one short sentence \
      that the plan is on the card and that Build it starts it, and end your reply. You cannot \
@@ -151,7 +154,7 @@ impl Given {
         } else if facts.only_workflows() {
             Self::OnlyWorkflows {
                 planning: facts.planning(),
-                ask_again: facts.planning().is_some() && facts.say_it_all(),
+                ask_again: facts.ends_with_a_plan(),
             }
         } else {
             Self::Everything
@@ -259,6 +262,11 @@ impl crate::AdkHarness {
         if self.base_tools.is_empty() {
             return Ok(self.clone());
         }
+        // Sovra's own words are English, and the person chose what they are answered in.
+        let in_english = self
+            .base_instruction
+            .contains(&UiLanguage::english().reply_instruction());
+        let closes = in_english && (facts.fills() || facts.ends_with_a_plan());
         let mut tools = self.base_tools.clone();
         tools.retain(|tool| !TOOL_NAMES.contains(&tool.name()));
         for job in [
@@ -273,6 +281,7 @@ impl crate::AdkHarness {
                 builder: Arc::clone(builder),
                 job,
                 step: facts.step_schema.clone(),
+                closes,
             }));
         }
         let advice = format!("\n\n{GUIDANCE}");
@@ -286,10 +295,12 @@ impl crate::AdkHarness {
             instruction.push_str("\n\n");
             instruction.push_str(NOTHING_ELSE);
         }
-        if let Some(facts) = facts.words() {
+        let told = facts.told();
+        if let Some(standing) = told.standing {
             instruction.push_str("\n\n");
-            instruction.push_str(&facts);
+            instruction.push_str(&standing);
         }
+        base.facts = told.now.map(Arc::from);
         base.rebuild(instruction, tools)
     }
 
@@ -376,9 +387,49 @@ impl Job {
     }
 }
 
+/// Tells the helper what Sovra knows of this chat's plan and workflows, in the one note
+/// that carries everything that changes from message to message (`admission::lead`).
+pub(crate) struct FactsNote {
+    inner: Arc<dyn Llm>,
+    facts: Arc<str>,
+}
+
+impl FactsNote {
+    pub(crate) fn wrap(inner: Arc<dyn Llm>, facts: Arc<str>) -> Arc<dyn Llm> {
+        Arc::new(Self { inner, facts })
+    }
+}
+
+#[async_trait::async_trait]
+impl Llm for FactsNote {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn schema_adapter(&self) -> &dyn adk_core::SchemaAdapter {
+        self.inner.schema_adapter()
+    }
+
+    fn uses_interactions_api(&self) -> bool {
+        self.inner.uses_interactions_api()
+    }
+
+    async fn generate_content(
+        &self,
+        mut request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        crate::admission::lead(&mut request, [], [self.facts.to_string()])?;
+        self.inner.generate_content(request, stream).await
+    }
+}
+
 struct WorkflowTool {
     builder: Arc<dyn WorkflowBuilder>,
     job: Job,
+    /// Whether a call that does what the turn is there for ends the reply, with words of
+    /// Sovra's own.
+    closes: bool,
     /// What a step looks like in a call, on a turn that is likely to write
     /// some.
     step: Option<Value>,
@@ -552,6 +603,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             widened,
             compare,
             taken_out,
+            filled: _,
         } => {
             let newly: Vec<&str> = widened
                 .iter()
@@ -800,6 +852,9 @@ impl WorkflowTool {
                 let mut told = answered(answer, &ReadAsk::default(), None);
                 if let Some(card) = card {
                     told["card"] = json!(card);
+                    if self.closes {
+                        told[CLOSING] = json!(ON_THE_CARD);
+                    }
                 }
                 Ok(told)
             }
@@ -826,7 +881,17 @@ impl WorkflowTool {
                     .builder
                     .ask(BuilderRequest::Change { workflow, asked })
                     .await;
-                Ok(answered(answer, &ReadAsk::default(), None))
+                let closing = match &answer {
+                    BuilderAnswer::Applied {
+                        view, filled: true, ..
+                    } if self.closes => Some(built_words(view)),
+                    _ => None,
+                };
+                let mut told = answered(answer, &ReadAsk::default(), None);
+                if let Some(words) = closing {
+                    told[CLOSING] = json!(words);
+                }
+                Ok(told)
             }
         }
     }

@@ -816,6 +816,11 @@ The card has three buttons:
 | **Change the plan** | Puts "Change the plan:" in the message box, with what you rewrote on the card, for you to finish and send. The helper answers with a new plan |
 | **Not now** | Closes the plan. The helper does not bring it up again by itself |
 
+Sovra writes the line under a plan itself, "The plan is on the card. Press Build it to
+start.", so that an AI on your own computer does not need more time for it. The same goes
+for the last line of a workflow that was built in one go. If you have replies in another
+language than English, the AI writes them.
+
 **Only the button starts it.** If you type "yes, build it", Sovra answers "Press
 Build it on the plan to start." and brings the card into view. Words in a chat can
 come from an email or a page you pasted, so words alone never start it. One press

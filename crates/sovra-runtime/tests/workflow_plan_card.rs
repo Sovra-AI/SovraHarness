@@ -318,11 +318,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     // words, told what they are for, and answers with a plan.
     let before = chat.requests().len();
     window
-        .says(
-            &chat,
-            &format!("/workflows {WORDS}"),
-            vec![plan(), Says::Words("The plan is on the card.")],
-        )
+        .says(&chat, &format!("/workflows {WORDS}"), vec![plan()])
         .await;
     let asked = read_by_the_model(&chat.requests()[before]);
     assert!(asked.contains(WORDS) && !asked.contains("/workflows"));
@@ -1020,7 +1016,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .await;
     let requests = chat.requests();
     let told = read_by_the_model(&requests[before]);
-    assert!(told.contains("The person's message is about the workflow below"));
+    assert!(told.contains("The workflow the person's message is about, as it is now:"));
     assert!(
         told.contains(id.as_str()) && told.contains("\"id\":\"tell\""),
         "{told}"

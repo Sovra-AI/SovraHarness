@@ -374,6 +374,32 @@ fn only_an_ai_on_the_persons_computer_or_a_small_one_is_asked_whether_it_changed
     assert_eq!(turn.times_asked(), 1);
 }
 
+/// The plan is on its card, or the workflow stands beside the chat.
+#[test]
+fn words_of_sovras_own_end_a_reply_without_another_question_to_the_ai() {
+    let answered = |tool: &str, response: Value| {
+        let model = Arc::new(Scripted {
+            replies: Mutex::new(vec![says("From the AI.")]),
+            asked: Mutex::default(),
+            alone: Mutex::default(),
+        });
+        let turn = Turn {
+            llm: SaidBySovra::wrap(Arc::clone(&model) as _),
+            model,
+        };
+        let mut contents = person();
+        contents.push(answer(tool, response));
+        (turn.next(contents), turn.times_asked())
+    };
+    let done = json!({ "result": "applied", CLOSING: "It is made." });
+    assert_eq!(answered(EDIT, done.clone()), ("It is made.".into(), 0));
+    assert_eq!(answered(PLAN, done.clone()), ("It is made.".into(), 0));
+    // Only the workflow tools can say so.
+    assert_eq!(answered("read_page", done), ("From the AI.".into(), 1));
+    let open = json!({ "result": "applied" });
+    assert_eq!(answered(EDIT, open), ("From the AI.".into(), 1));
+}
+
 /// Seen live with `qwen2.5-coder:7b`: asked to put a question before the notification of
 /// the open workflow, it wrote the step alone, and no call.
 #[test]

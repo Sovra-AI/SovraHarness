@@ -23,6 +23,8 @@ use crate::workflow_plan_card::{Window, create, plan, read_by_the_model};
 
 const CHAT: &str = "chat-1";
 const COMMAND: &str = "run_terminal_command";
+/// How a reply ends that was asked for a plan and shows one. Sovra says it itself.
+const ON_THE_CARD: &str = "The plan is on the card. Press Build it to start.";
 
 fn the_six() -> BTreeSet<String> {
     TOOLS.iter().map(|name| (*name).to_owned()).collect()
@@ -119,16 +121,13 @@ async fn a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_
     for (chat_id, shortcut) in [("chat-2", "/workflows"), ("chat-3", "/automate")] {
         let before = chat.requests().len();
         let told = chat
-            .person_says(
-                chat_id,
-                &format!("{shortcut} {task}"),
-                vec![look(), plan(), Says::Words("The plan is on the card.")],
-            )
+            .person_says(chat_id, &format!("{shortcut} {task}"), vec![look(), plan()])
             .await;
         assert!(told[0].to_string().contains("not found"), "{told:?}");
-        assert_eq!(told[1]["result"], "plan_noted");
+        // The plan is on its card, and Sovra says so without another request.
+        let _ = chat.plan_in(chat_id);
         let asked = asked_since(&chat, before);
-        assert_eq!(asked.len(), 3);
+        assert_eq!(asked.len(), 2);
         for request in &asked {
             assert_eq!(offered_in(request), the_six());
             let read = read_by_the_model(request);
@@ -152,22 +151,17 @@ async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
         .says(
             &chat,
             "/workflows Count my invoices, and ask me whether the number is right",
-            vec![
-                Says::Words("There are 12 files. Is that right?"),
-                plan(),
-                Says::Words("The plan is on the card."),
-            ],
+            vec![Says::Words("There are 12 files. Is that right?"), plan()],
         )
         .await;
     // What a workflow can do was in front of it, and Sovra asked again. The
     // person sees the plan and nothing of what came before it.
     let asked = chat.requests();
-    assert_eq!(asked.len(), 3);
+    assert_eq!(asked.len(), 2);
     assert!(read_by_the_model(&asked[0]).contains("What a workflow can do:"));
     assert!(read_by_the_model(&asked[1]).contains("nobody has seen a plan yet"));
-    assert!(!read_by_the_model(&asked[2]).contains("12 files"));
     assert_eq!(window.cards().len(), 1);
-    assert_eq!(read_last(&window), "The plan is on the card.");
+    assert_eq!(read_last(&window), ON_THE_CARD);
     assert!(
         window
             .state
@@ -210,12 +204,8 @@ async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
 #[tokio::test]
 async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     let (chat, _folder) = beside_a_folder().await;
-    chat.person_says(
-        CHAT,
-        "/workflows Count my invoices",
-        vec![plan(), Says::Words("The plan is on the card.")],
-    )
-    .await;
+    chat.person_says(CHAT, "/workflows Count my invoices", vec![plan()])
+        .await;
     let approved = chat
         .person_presses_build(CHAT, vec![AssumptionAnswer::AsItWas; 2])
         .await;
@@ -294,8 +284,7 @@ async fn the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_
         let place = folder.path().display().to_string();
         let asks_again = vec![Says::Words("Only the PDF files?")];
         with_the_six(&mut window, &chat, &place, asks_again).await;
-        let plans = vec![plan(), Says::Words("The plan is on the card.")];
-        with_the_six(&mut window, &chat, "Yes, only those", plans).await;
+        with_the_six(&mut window, &chat, "Yes, only those", vec![plan()]).await;
         assert_eq!(window.cards().len(), 1);
 
         // The plan is there, and the next message is an ordinary one.
@@ -321,8 +310,7 @@ async fn a_change_of_the_plan_has_the_workflow_tools_alone_until_there_is_anothe
 
     let asks = || vec![Says::Words("At ten in the morning?")];
     with_the_six(&mut window, &chat, "Change the plan: at ten", asks()).await;
-    let plans = vec![plan(), Says::Words("The new plan is on the card.")];
-    with_the_six(&mut window, &chat, "In the morning, yes", plans).await;
+    with_the_six(&mut window, &chat, "In the morning, yes", vec![plan()]).await;
     assert_eq!(window.cards().len(), 2);
     with_every_tool(&mut window, &chat, "How many are there now?").await;
 
@@ -386,11 +374,8 @@ async fn a_reply_with_neither_a_plan_nor_a_question_says_that_there_is_no_plan()
         .says(&chat, "The usual one", says("All right."))
         .await;
     assert_eq!(read_last(&window), format!("All right.\n\n{NO_PLAN}"));
-    let on_the_card = "The plan is on the card.";
-    window
-        .says(&chat, "~/Invoices", vec![plan(), Says::Words(on_the_card)])
-        .await;
-    assert_eq!(read_last(&window), on_the_card);
+    window.says(&chat, "~/Invoices", vec![plan()]).await;
+    assert_eq!(read_last(&window), ON_THE_CARD);
 
     window
         .says(&chat, "Change the plan: at ten", says("All right."))

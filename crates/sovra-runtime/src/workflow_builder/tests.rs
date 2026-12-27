@@ -468,7 +468,7 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
     let facts = carried.facts().await;
     assert!(facts.build_now);
-    let words = facts.words().unwrap();
+    let words = everything_told(&facts);
     // It has no steps yet, so it is told as at the start.
     assert!(
         words.contains("Sovra has made its workflow, which is empty"),
@@ -504,6 +504,12 @@ async fn a_workflow_is_built_until_its_reply_is_over_and_carry_on_goes_on_with_i
     writing.ended(false);
     assert_eq!(fixture.plans_told(), []);
     fixture.desk.stop().await;
+}
+
+fn everything_told(facts: &TurnFacts) -> String {
+    let told = facts.told();
+    let said: Vec<String> = [told.standing, told.now].into_iter().flatten().collect();
+    said.join("\n\n")
 }
 
 /// The turn a press on **Build it** begins, with the workflow Sovra made for
@@ -542,7 +548,7 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     assert!(view.definition.steps.is_empty() && !view.on && view.helper_built);
     let facts = builds.facts().await;
     assert!(facts.fills() && facts.step_schema.is_some());
-    let words = facts.words().unwrap();
+    let words = everything_told(&facts);
     assert!(words.contains("Sovra has made its workflow, which is empty"));
     assert!(words.contains(view.id.as_str()));
     assert!(
@@ -556,16 +562,34 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
 
     // A small AI stops halfway. It is asked once to compare, with what is wrong.
     let half = json!({ "steps": [{ "do": "files.list", "folder": folder("Invoices") }] });
-    let BuilderAnswer::Applied { compare, .. } = port.ask(change(None, &half)).await else {
+    let BuilderAnswer::Applied {
+        compare,
+        filled: false,
+        ..
+    } = port.ask(change(None, &half)).await
+    else {
         panic!("a part of it is a change too");
     };
     let compare = compare.expect("one step of a plan of three lines");
     assert_eq!((compare.lines.len(), compare.steps), (3, 1));
     assert_eq!(compare.unused.len(), 1);
     let out = json!({ "edits": [{ "remove": "list" }] });
-    let BuilderAnswer::Applied { compare: None, .. } = port.ask(change(None, &out)).await else {
-        panic!("and only once in a reply");
-    };
+    let more = json!({ "steps": [{ "do": "chat.say", "text": "Counted." }] });
+    for part in [&more, &json!({ "edits": [{ "remove": "say" }] }), &out] {
+        // Steps that come one call at a time are never taken for the whole plan.
+        let answer = port.ask(change(None, part)).await;
+        assert!(
+            matches!(
+                answer,
+                BuilderAnswer::Applied {
+                    compare: None,
+                    filled: false,
+                    ..
+                }
+            ),
+            "and only once in a reply: {answer:?}"
+        );
+    }
 
     let whole = json!({
         "name": "Count my invoices",
@@ -579,7 +603,11 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     // Nobody has to copy a long name to fill the one workflow there is, and
     // one that was copied wrong is still about it.
     let wrong = WorkflowId::from("art-0-0");
-    let BuilderAnswer::Applied { view: filled, .. } = port.ask(change(Some(&wrong), &whole)).await
+    let BuilderAnswer::Applied {
+        view: filled,
+        filled: true,
+        ..
+    } = port.ask(change(Some(&wrong), &whole)).await
     else {
         panic!("one call fills it");
     };
@@ -993,14 +1021,8 @@ async fn a_change_in_a_later_reply_takes_a_broken_off_build_up_again() {
         Some((_, PlanStanding::Built { .. }))
     ));
     let typed = turn(&fixture, "Please go on with the steps");
-    assert!(
-        typed
-            .facts()
-            .await
-            .words()
-            .unwrap()
-            .contains("your reply broke off")
-    );
+    let words = everything_told(&typed.facts().await);
+    assert!(words.contains("your reply broke off"), "{words}");
     let writing = typed.writing().await;
     while fixture.events.try_recv().is_ok() {}
     typed.port().ask(edit(&view, &[add(0, tell())])).await;

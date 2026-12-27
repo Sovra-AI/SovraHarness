@@ -245,6 +245,9 @@ pub struct AdkHarness {
     documents_only: bool,
     /// Whether this turn has every tool it was given, or the workflow tools alone.
     given: workflows::Given,
+    /// What Sovra knows of this chat's plan and workflows as the turn begins. It is told
+    /// to the helper that talks to the person, and to no specialist.
+    facts: Option<Arc<str>>,
     references: Option<document_references::References>,
     citation_reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     file_reader: Option<Arc<files::ReadAttachment>>,
@@ -323,6 +326,7 @@ impl AdkHarness {
             .standing_instruction
             .clone_from(&scoped.base_instruction);
         scoped.base_tools.clear();
+        scoped.facts = None;
         scoped.references = None;
         scoped.citation_reader = None;
         scoped.file_reader = None;
@@ -1074,6 +1078,7 @@ impl AdkHarness {
             // be available to answer a documents-only question.
             delegates_enabled: tools_enabled && !documents_only && given.is_everything(),
             given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
             claims: parent.map_or_else(Default::default, |parent| parent.claims),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
@@ -1104,6 +1109,7 @@ impl AdkHarness {
             standing_instruction,
             documents_only,
             given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
             references: parent.and_then(|parent| parent.references.clone()),
             citation_reader: parent.and_then(|parent| parent.citation_reader.clone()),
             file_reader: None,

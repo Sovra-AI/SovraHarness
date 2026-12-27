@@ -64,7 +64,7 @@ pub use parse::{parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
     ChangedAssumption, MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand,
-    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, TurnFacts,
+    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Told, TurnFacts,
     within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
@@ -75,7 +75,7 @@ pub use talk::{
 pub use unasked::{Twice, steps_gone, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
-    QUIET_AFTER_SECONDS, ToChoose, Watched, chat_now, first_look, to_choose, watching,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose, watching,
 };
 
 // ---------------------------------------------------------------------------
@@ -191,6 +191,9 @@ pub enum BuilderAnswer {
         /// The steps that are gone, as sentences, when the helper wrote every step
         /// again and left them out twice.
         taken_out: Vec<String>,
+        /// The workflow was empty, and this one call put in a step for every line of its
+        /// plan and nothing to mend: nothing is left for the helper to do.
+        filled: bool,
     },
     /// The change lets the workflow do more, so it was not made. It has been
     /// put in front of the person to accept or decline.
@@ -224,6 +227,7 @@ impl BuilderAnswer {
                 widened,
                 compare: None,
                 taken_out: Vec::new(),
+                filled: false,
             },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),

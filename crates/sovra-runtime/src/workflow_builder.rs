@@ -753,7 +753,9 @@ impl WorkflowTurn {
         {
             facts.guide = Some(easy_guide(&catalogue, &pickable_actions(), None));
         }
-        if facts.guide.is_some() || facts.only_workflows() {
+        // How a step is written is most of what the tools say, and a plan has no steps.
+        // Where a workflow is changed after all, `workflow_actions` tells it.
+        if (facts.guide.is_some() || facts.only_workflows()) && !facts.ends_with_a_plan() {
             facts.step_schema = Some(easy_step_schema(&catalogue, &pickable_actions()));
         }
         facts
@@ -942,7 +944,7 @@ impl ChatPort {
             catalogue: &catalogue,
             now: crate::now(),
             zone: &zone,
-            // As the words of this turn say it (`TurnFacts::words`).
+            // As the words of this turn say it (`TurnFacts::told`).
             steps_are_all: self.turn.about_it
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
         };
@@ -990,10 +992,12 @@ impl ChatPort {
             view: now,
             compare,
             taken_out,
+            filled,
             ..
         } = &mut told
         {
             *compare = self.to_compare(now, &catalogue);
+            *filled = compare.is_none() && self.is_filled(&view, now);
             if on.steps_are_all {
                 *taken_out = sentences(&view.definition, &catalogue, on.zone)
                     .into_iter()
@@ -1102,6 +1106,22 @@ impl ChatPort {
             &found,
             &sentences(working, catalogue, zone),
         ))
+    }
+
+    /// Whether one call has put the whole plan into its empty workflow: a step for every
+    /// line, and nothing to mend. The line that says when it starts wants one too, so that
+    /// a helper whose steps come one call at a time is not taken to be done.
+    fn is_filled(&self, before: &WorkflowView, now: &WorkflowView) -> bool {
+        let plans = self.shared.plans();
+        let lines = plans
+            .get(&self.session)
+            .filter(|planning| planning.workflow() == Some(&now.id))
+            .and_then(Planning::to_build)
+            .map(|plan| plan.lines.len());
+        self.turn.goes_on
+            && before.definition.steps.is_empty()
+            && !now.report.needs_mending()
+            && lines.is_some_and(|lines| now.definition.outline().len() >= lines)
     }
 
     /// The plan this turn builds, when the workflow may not do all of it yet and the

@@ -343,6 +343,31 @@ pub fn first_look<'a>(
     })
 }
 
+/// The end of a reply that built an approved plan. The plan says what the workflow does
+/// and the workflow stands beside the chat, so what is left to say is what the person has
+/// to choose, and that nothing runs yet.
+pub fn built_words(view: &WorkflowView) -> String {
+    let name = in_quotes(view.definition.title.trim());
+    let blanks: Vec<&str> = view
+        .report
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == FindingKind::Blank)
+        .map(|finding| finding.message.trim())
+        .collect();
+    let steps = match view.definition.outline().len() {
+        1 => "one step".to_owned(),
+        steps => format!("{steps} steps"),
+    };
+    let mut said = format!("The workflow {name} is made, with {steps}.");
+    if !blanks.is_empty() {
+        said.push_str(" Still for you to fill in: ");
+        said.push_str(&blanks.join(" "));
+    }
+    said.push_str(" It is off until you turn it on, on the Workflows page.");
+    said
+}
+
 /// The last words of the helper, for a pane that covers the chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatNow {
