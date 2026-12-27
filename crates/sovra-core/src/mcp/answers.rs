@@ -6,8 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{parse_tool_text, parse_tool_widget};
-use crate::agui::AgUiWidget;
+use super::parse_tool_text;
 
 /// Most of the words of an app that Sovra repeats when something did not work.
 pub const MAX_SAID_CHARS: usize = 400;
@@ -15,11 +14,9 @@ pub const MAX_SAID_CHARS: usize = 400;
 /// How one call ended, as far as anyone on this computer can know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallEnd {
-    /// The service did it and answered.
-    Answered {
-        text: String,
-        widget: Option<AgUiWidget>,
-    },
+    /// The service did it and answered. What it answered is text, also where it sent a
+    /// card to look at: a step hands on words.
+    Answered { text: String },
     /// The service answered that it did not do it. The words are its own.
     SaidNo { words: String },
     /// The service wants an answer from a person before it goes on.
@@ -61,8 +58,7 @@ pub fn read_call_answer(status: u16, reply: Option<&Value>) -> CallEnd {
             words: words_of(&text),
         };
     }
-    let widget = parse_tool_widget(result);
-    let text = if text.trim().is_empty() && widget.is_none() {
+    let text = if text.trim().is_empty() {
         // Some apps answer with data alone.
         result
             .get("structuredContent")
@@ -72,7 +68,7 @@ pub fn read_call_answer(status: u16, reply: Option<&Value>) -> CallEnd {
     } else {
         text
     };
-    CallEnd::Answered { text, widget }
+    CallEnd::Answered { text }
 }
 
 /// What an app said, on one line and not too long.
@@ -169,8 +165,7 @@ mod tests {
         assert_eq!(
             read_call_answer(200, Some(&ok)),
             CallEnd::Answered {
-                text: "Made it".into(),
-                widget: None
+                text: "Made it".into()
             }
         );
         let failed = json!({ "result": { "isError": true,
@@ -207,16 +202,14 @@ mod tests {
         assert_eq!(
             read_call_answer(200, Some(&data)),
             CallEnd::Answered {
-                text: r#"{"id":7}"#.into(),
-                widget: None
+                text: r#"{"id":7}"#.into()
             }
         );
         let nothing = json!({ "result": { "content": [] } });
         assert_eq!(
             read_call_answer(200, Some(&nothing)),
             CallEnd::Answered {
-                text: String::new(),
-                widget: None
+                text: String::new()
             },
             "done, with nothing to say about it"
         );

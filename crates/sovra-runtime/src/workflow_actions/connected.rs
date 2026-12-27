@@ -83,7 +83,7 @@ struct UnderWay<'a> {
 impl<'a> UnderWay<'a> {
     fn new(runner: &'a ConnectedRunner, key: &'a RepeatKey) -> Self {
         let stopped = Arc::new(Notify::new());
-        runner.under_way().insert(key.clone(), Arc::clone(&stopped));
+        runner.under_way().insert(*key, Arc::clone(&stopped));
         Self {
             runner,
             key,
@@ -133,7 +133,7 @@ fn away(app: &str, why: Away) -> String {
 /// What the end of a call means for the step.
 fn outcome(app: &str, end: AppEnd) -> ActionOutcome {
     match end {
-        AppEnd::Ended(CallEnd::Answered { text, widget: _ }) => ActionOutcome::Happened {
+        AppEnd::Ended(CallEnd::Answered { text }) => ActionOutcome::Happened {
             result: connected_result(&text),
         },
         AppEnd::Ended(CallEnd::SaidNo { words }) if words.is_empty() => {
@@ -262,7 +262,6 @@ mod tests {
             "Pages",
             AppEnd::Ended(CallEnd::Answered {
                 text: "Two pages".into(),
-                widget: None,
             }),
         );
         assert_eq!(
