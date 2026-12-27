@@ -40,6 +40,8 @@ const MAX_GROUPS: usize = 4;
 const MAX_POINTERS: usize = 8;
 /// Beside a box for something a workflow has no kind of value for.
 const OWN_FORM: &str = "In the app's own form (JSON).";
+/// What a connected action's sentence begins with, before what the app calls it.
+const USE: &str = "use ";
 /// What the second phrase of a connected action's sentence begins with, before the app.
 const IN: &str = "in ";
 const MAX_TITLE_CHARS: usize = 60;
@@ -67,6 +69,21 @@ pub fn connected_app<'a>(action: &ActionName, sentence: &'a [Phrase]) -> Option<
         [Phrase::Words(_), Phrase::Words(app), ..] => app.strip_prefix(IN),
         _ => None,
     }
+}
+
+/// The app `spec` works in and what it does there, as its sentence says them but without
+/// the quotes: "Notion" and "Search". Both are in letters that cannot end a sentence.
+/// `None` for an action of Sovra's own.
+pub fn connected_words(spec: &ActionSpec) -> Option<(&str, &str)> {
+    let app = connected_app(&spec.name, &spec.sentence)?;
+    let Phrase::Words(does) = spec.sentence.first()? else {
+        return None;
+    };
+    let title = does
+        .strip_prefix(USE)?
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    Some((app, title))
 }
 
 /// What a connected action is called when nothing is known of it but its name, in
@@ -125,7 +142,7 @@ pub fn connected_action(service: &McpService, tool: &McpToolInfo) -> Result<Acti
     // What the service calls it stands in quotes, as every word does that is not
     // Sovra's own. The app is a phrase by itself, for [`connected_app`].
     let mut sentence = vec![
-        Phrase::Words(format!("use {}", in_quotes(&title_of(service, tool)))),
+        Phrase::Words(format!("{USE}{}", in_quotes(&title_of(service, tool)))),
         Phrase::Words(format!("{IN}{app}")),
     ];
     for field in fields.all.iter().filter(|field| field.required) {

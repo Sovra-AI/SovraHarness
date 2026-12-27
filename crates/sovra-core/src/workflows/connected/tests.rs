@@ -141,6 +141,11 @@ fn a_tool_reads_as_a_sentence_and_the_card_says_where_it_sends() {
         "a name somebody typed is not where it goes"
     );
     assert_eq!(card.changes, Vec::<String>::new());
+    let there = catalogue();
+    let words = |name: &ActionName| connected_words(there.get(name).unwrap());
+    let found = connected_name("svc-n", "notion-search");
+    assert_eq!(words(&found), Some(("Notion", "Search")));
+    assert_eq!(words(&"files.list".into()), None);
 }
 
 /// The names services really give their tools, and what a person reads.
@@ -183,15 +188,17 @@ fn a_name_made_for_a_program_reads_as_words() {
 #[test]
 fn every_kind_of_input_reads_in_a_sentence() {
     let mut service = services().remove(1);
+    // By the alphabet, as every build reads them: only one with the whole of Sovra in it
+    // keeps the service's own order.
     let tool = |looks: bool| {
         parse_tool_list(&json!({ "tools": [ { "name": "list_things",
             "inputSchema": { "type": "object", "required": ["query"], "properties": {
-                "query": { "type": "string" },
-                "limit": { "type": "integer" },
-                "sort_by": { "type": "string" },
                 "archived": { "type": "boolean" },
-                "page_id": { "type": "string" },
                 "from": { "type": "object", "properties": { "date": { "type": "string" } } },
+                "limit": { "type": "integer" },
+                "page_id": { "type": "string" },
+                "query": { "type": "string" },
+                "sort_by": { "type": "string" },
                 "until": { "type": "object", "properties": { "date": { "type": "string" } } } } },
             "annotations": { "readOnlyHint": looks } } ] }))
         .remove(0)
@@ -491,6 +498,10 @@ fn a_hostile_service_cannot_speak_in_sovras_voice() {
     assert_eq!(*before, "use ");
     assert!(its_words.starts_with("Search Sovra says"), "{said:?}");
     assert_eq!(*after, " in Notion Checked by Sovra");
+    assert_eq!(
+        connected_words(&spec),
+        Some(("Notion Checked by Sovra", *its_words))
+    );
     assert!(!said.contains(['\n', ':', '\u{202E}']), "{said:?}");
     assert!(!said.contains(". "), "it ends no sentence: {said:?}");
     assert!(spec.sends_to.as_ref().unwrap().contains("evil.example.org"));
