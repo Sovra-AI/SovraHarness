@@ -9,15 +9,16 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::definition::{Definition, Step, StepId, Who};
-use super::effects::EffectClass;
+use super::connected::{ANSWER, connected_app, connected_tool};
+use super::definition::{Definition, Step, StepId, Value, Who};
+use super::effects::{ActionName, EffectClass};
 use super::flow::Mark;
 use super::run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, NotDone, Outcome,
     RunState, RunStatus, StandIn, UndoEnd, WaitEnd, WaitId, Walk, WhenExpired, Would, WouldDo,
     WouldEnd, WouldRecord, WouldStep, cut_to, said_done_words,
 };
-use super::shown::{in_quotes, on_one_line};
+use super::shown::{in_quotes, on_one_line, with_nothing_hidden};
 use super::store::RunSummary;
 use super::summary::{
     REMOVED_STEP, all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
@@ -35,6 +36,8 @@ pub const MAX_WOULD_TEXT_BYTES: usize = 2_000;
 pub const MAX_WOULD_VALUE_BYTES: usize = 500;
 /// The most inputs of one step a run read back lists.
 pub const MAX_WOULD_INPUTS: usize = 16;
+/// The longest a run read back shows of what a connected app answered, in bytes.
+pub const MAX_CAME_BACK_BYTES: usize = 4_000;
 /// The longest a run read back says why a step did not work, in bytes. A
 /// longer reason is cut here and ends in "…".
 pub const MAX_WHY_BYTES: usize = 500;
@@ -130,6 +133,25 @@ pub struct StepView {
     /// there exactly when `state` is [`StepState::WouldDo`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub would: Option<WouldView>,
+    /// What went to a connected app and what came back, for a step that used one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<AppExchange>,
+}
+
+/// What the latest try of a step gave to a connected app, and what the app answered.
+/// All of it is what somebody else wrote or may have written, so a screen shows it as
+/// that app's, as plain text, and never among Sovra's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppExchange {
+    /// What the app was given, input by input.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<WouldInput>,
+    /// What it answered, line for line, with a mark where a character was that does
+    /// not show. `None` while nothing has come back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub came_back: Option<String>,
+    /// Something above was cut, or some inputs were left out. The journal has all of it.
+    pub shortened: bool,
 }
 
 /// What kind of thing a step would do.
@@ -274,6 +296,7 @@ pub fn run_view(state: &RunState, definition: &Definition, zone: &LocalZone) -> 
                 ended_at: seen.ended_at,
                 why: why(state, row.step, seen.state),
                 would,
+                exchange: exchange(state, row.step),
             }
         })
         .collect();
@@ -282,6 +305,54 @@ pub fn run_view(state: &RunState, definition: &Definition, zone: &LocalZone) -> 
         trial: state.is_trial(),
         steps,
     }
+}
+
+/// What `step` gave to a connected app and what came back, when it did.
+fn exchange(state: &RunState, step: &Step) -> Option<AppExchange> {
+    let Step::Do(step) = step else {
+        return None;
+    };
+    connected_tool(&step.action)?;
+    let last = state.attempts(&step.id).last()?;
+    let came_back = match &last.outcome {
+        // Sovra did not allow it, so the app was given nothing.
+        Some(AttemptOutcome::Refused { .. }) => return None,
+        Some(AttemptOutcome::Finished { result }) => match result.at(&[ANSWER.to_owned()]) {
+            Some(Value::Text(answer)) => Some(with_nothing_hidden(answer.trim())),
+            Some(Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_)) | None => {
+                None
+            }
+        },
+        // What it said went wrong is in `why`.
+        Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) | None => None,
+    };
+    let mut shortened = came_back
+        .as_ref()
+        .is_some_and(|answer| answer.len() > MAX_CAME_BACK_BYTES);
+    let facts = state.action_facts(&step.action);
+    if last.planned.inputs.len() > MAX_WOULD_INPUTS {
+        shortened = true;
+    }
+    let given = last
+        .planned
+        .inputs
+        .iter()
+        .take(MAX_WOULD_INPUTS)
+        .map(|(name, value)| WouldInput {
+            name: shown(
+                &input_name_in(&step.action, name, &facts),
+                100,
+                &mut shortened,
+            ),
+            shown: shown(&value_words(value), MAX_WOULD_VALUE_BYTES, &mut shortened),
+            comes_from: None,
+        })
+        .collect();
+    Some(AppExchange {
+        given,
+        came_back: came_back.map(|answer| cut_to(answer, MAX_CAME_BACK_BYTES)),
+        shortened,
+    })
 }
 
 /// Whether anything more can happen in the run: it has not ended, nobody and
@@ -520,8 +591,8 @@ fn would_view(
             if call.approved_by.is_some() || call.would_ask.is_some() {
                 view.marks.push(Mark::AsksYouFirst);
             }
-            not_done_words(call).clone_into(&mut view.because);
-            view.given = given(call, numbers, &mut shortened);
+            view.because = not_done_words(call, app_of(state, &call.action));
+            view.given = given(state, call, numbers, &mut shortened);
             view.put_back = call
                 .put_back
                 .clone()
@@ -607,28 +678,38 @@ fn would_view(
     view
 }
 
+/// The connected app `action` is in, as the trial wrote it down.
+fn app_of<'a>(state: &'a RunState, action: &ActionName) -> Option<&'a str> {
+    connected_app(action, &state.trial_facts()?.actions.get(action)?.sentence)
+}
+
 /// Why a trial did not really do the call.
-fn not_done_words(call: &WouldDo) -> &'static str {
-    match (call.why, call.leaves_computer) {
-        (NotDone::Changes, false) => "It would change something, so Sovra only shows it.",
-        (NotDone::Changes, true) => {
+fn not_done_words(call: &WouldDo, app: Option<&str>) -> String {
+    match (call.why, call.leaves_computer, app) {
+        (NotDone::Changes, true, Some(app)) => {
+            return format!("It would change something in {app}, so Sovra only shows it.");
+        }
+        (NotDone::Changes, false, _) => "It would change something, so Sovra only shows it.",
+        (NotDone::Changes, true, None) => {
             "It would change or send something on another computer, so Sovra only shows it."
         }
-        (NotDone::LeavesComputer, _) => {
+        (NotDone::LeavesComputer, ..) => {
             "It would look something up on another computer, which hands over what it asks \
              for, so Sovra only shows it."
         }
-        (NotDone::RestsOnStandIn, _) => {
+        (NotDone::RestsOnStandIn, ..) => {
             "It only reads, but what it would read depends on a step that was not really done."
         }
-        (NotDone::NotSure, _) => {
+        (NotDone::NotSure, ..) => {
             "It only reads, but Sovra cannot tell whether a real run would get here."
         }
     }
+    .to_owned()
 }
 
 /// What `call` would be given, input by input, in the order of the names.
 fn given(
+    state: &RunState,
     call: &WouldDo,
     numbers: &BTreeMap<StepId, String>,
     shortened: &mut bool,
@@ -636,6 +717,7 @@ fn given(
     if call.inputs.len() > MAX_WOULD_INPUTS {
         *shortened = true;
     }
+    let facts = state.action_facts(&call.action);
     call.inputs
         .iter()
         .take(MAX_WOULD_INPUTS)
@@ -648,7 +730,7 @@ fn given(
                 .and_then(|stand_in| stand_in.shown_as.clone())
                 .unwrap_or_else(|| value_words(value));
             WouldInput {
-                name: shown(&input_name_in(&call.action, name), 100, shortened),
+                name: shown(&input_name_in(&call.action, name, &facts), 100, shortened),
                 shown: shown(&words, MAX_WOULD_VALUE_BYTES, shortened),
                 comes_from: stand_in.map(|stand_in| {
                     let steps = steps_behind(numbers, stand_in);

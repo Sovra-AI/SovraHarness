@@ -12,6 +12,8 @@
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
 mod projects;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
@@ -34,12 +36,13 @@ use sovra_core::group::{
     DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
     sharing_state,
 };
-use sovra_core::workflows::{Definition, Sentence, WorkflowId, builtin_actions, sentences};
+use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
 use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
+use crate::workflow_panel::WorkflowApps;
 
 /// The icon for a kind's semantic key (`KindInfo::icon`).
 pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
@@ -118,19 +121,40 @@ enum CardBlurb {
     },
 }
 
+/// What a workflow's sentences are written with: the apps it can use, and the person's
+/// time zone, for a moment a **Wait** names.
+#[derive(Debug, Clone)]
+struct ReadAs {
+    apps: Rc<WorkflowApps>,
+    zone: LocalZone,
+}
+
+impl ReadAs {
+    fn of(shell: &Shell) -> Self {
+        Self {
+            apps: shell.workflow_apps.clone(),
+            zone: shell.workspace().local_zone_or_utc(),
+        }
+    }
+}
+
 /// A saved workflow as its steps read, the way its own page says them. `None`
 /// for every other kind, and for a workflow Sovra cannot read: that one shows
 /// the text it was saved as.
 fn workflow_sentences(
     kind: ArtifactKind,
     content: &str,
-    zone: &LocalZone,
+    read_as: &ReadAs,
 ) -> Option<Vec<Sentence>> {
     if kind != ArtifactKind::Workflow {
         return None;
     }
     let definition = Definition::from_json(content).ok()?;
-    Some(sentences(&definition, &builtin_actions(), zone))
+    Some(sentences(
+        &definition,
+        read_as.apps.actions(),
+        &read_as.zone,
+    ))
 }
 
 /// `sentence` is only asked for when the card shows words, not source.
@@ -138,10 +162,10 @@ fn card_blurb(
     kind: ArtifactKind,
     language: &str,
     content: &str,
-    zone: &LocalZone,
+    read_as: &ReadAs,
     sentence: impl FnOnce() -> String,
 ) -> CardBlurb {
-    if let Some(steps) = workflow_sentences(kind, content, zone) {
+    if let Some(steps) = workflow_sentences(kind, content, read_as) {
         let steps: Vec<String> = steps.into_iter().map(|step| step.text).collect();
         return CardBlurb::Sentence(snippet(&steps.join(" ")));
     }
@@ -297,11 +321,11 @@ fn open_piece(
     kind: ArtifactKind,
     language: &str,
     content: &str,
-    zone: &LocalZone,
+    read_as: &ReadAs,
     cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
     let t = design::tokens(cx);
-    let steps = workflow_sentences(kind, content, zone);
+    let steps = workflow_sentences(kind, content, read_as);
     let role = if steps.is_some() {
         gpui_kit::Role::List
     } else if kind.previews_as_source() {
@@ -528,7 +552,7 @@ pub(crate) struct ArtifactsView {
     /// The open artifact as last drawn. Buttons share this one copy, and it is
     /// kept while the library's piece is unchanged: a piece carries its text and
     /// every earlier version, far too much to copy per button on every frame.
-    open_copy: Option<std::rc::Rc<Artifact>>,
+    open_copy: Option<Rc<Artifact>>,
     editing: bool,
     edit_original: Option<(String, String)>,
     pending_exit: Option<EditExit>,
@@ -706,7 +730,7 @@ impl ArtifactsView {
 
     fn glance(&self, with_cards: bool, cx: &Context<Self>) -> Option<GroupGlance> {
         let shell = self.shell.upgrade()?;
-        let zone = shell.read(cx).state.local_zone_or_utc();
+        let read_as = ReadAs::of(shell.read(cx));
         let groups = shell.read(cx).groups(cx);
         let group = groups.group.as_ref()?;
         let cards = groups
@@ -723,7 +747,7 @@ impl ArtifactsView {
                     artifact.kind,
                     &artifact.language,
                     &artifact.content,
-                    &zone,
+                    &read_as,
                     || snippet(&artifact.content),
                 ),
                 two_versions: matches!(artifact.status, DetailStatus::Disputed { .. }),
@@ -989,11 +1013,15 @@ impl ArtifactsView {
         Some(read(&shell.read(cx).workspace().artifacts))
     }
 
-    /// The person's time zone, for a moment a workflow's **Wait** names.
-    fn zone(&self, cx: &Context<Self>) -> LocalZone {
-        self.shell.upgrade().map_or_else(LocalZone::utc, |shell| {
-            shell.read(cx).state.local_zone_or_utc()
-        })
+    /// What a workflow's sentences are written with.
+    fn read_as(&self, cx: &Context<Self>) -> ReadAs {
+        self.shell.upgrade().map_or_else(
+            || ReadAs {
+                apps: Rc::default(),
+                zone: LocalZone::utc(),
+            },
+            |shell| ReadAs::of(shell.read(cx)),
+        )
     }
 
     fn build_status(&self, id: &str, cx: &Context<Self>) -> Option<String> {
@@ -1219,7 +1247,7 @@ impl Render for ArtifactsView {
                         .and_then(|id| library.get(id))
                         .map(|live| match &self.open_copy {
                             Some(copy) if **copy == *live => copy.clone(),
-                            _ => std::rc::Rc::new(live.clone()),
+                            _ => Rc::new(live.clone()),
                         });
                 (open, library.notice.clone())
             })
@@ -1228,7 +1256,7 @@ impl Render for ArtifactsView {
         let shared = self
             .open_shared
             .and_then(|id| self.shared(&id, cx))
-            .map(|(artifact, may_withdraw)| (std::rc::Rc::new(artifact), may_withdraw));
+            .map(|(artifact, may_withdraw)| (Rc::new(artifact), may_withdraw));
         let body = match (open, shared) {
             (Some(artifact), _) => self.detail(&artifact, cx).into_any_element(),
             (None, Some((artifact, may_withdraw))) => self
@@ -1313,13 +1341,13 @@ impl ArtifactsView {
             .into_iter()
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
-        let zone = state.local_zone_or_utc();
+        let read_as = ReadAs::of(shell.read(cx));
         let results = library.browse(
             projects,
             self.projects.scope.as_deref(),
             self.projects.section,
             &filter,
-            &zone,
+            &read_as.zone,
         );
         let matching = results.items.len();
         let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
@@ -1355,7 +1383,7 @@ impl ArtifactsView {
                 .enumerate()
                 .skip(page * PAGE_SIZE)
                 .take(PAGE_SIZE)
-                .map(|(index, entry)| projects::card(entry, index, now, &zone, cx))
+                .map(|(index, entry)| projects::card(entry, index, now, &read_as, cx))
                 .collect(),
             matching,
             page,
@@ -1632,11 +1660,7 @@ impl ArtifactsView {
             .child(content)
     }
 
-    fn detail(
-        &self,
-        artifact: &std::rc::Rc<Artifact>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn detail(&self, artifact: &Rc<Artifact>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let info = artifact.kind.info();
         let made_by = if artifact.source.author.is_empty() {
@@ -2058,7 +2082,7 @@ impl ArtifactsView {
                 artifact.kind,
                 &artifact.language,
                 &artifact.content,
-                &self.zone(cx),
+                &self.read_as(cx),
                 cx,
             )
         };
@@ -2277,7 +2301,7 @@ impl ArtifactsView {
     /// Someone's shared artifact: read it, keep a copy, or stop sharing it.
     fn shared_detail(
         &self,
-        artifact: &std::rc::Rc<SharedArtifact>,
+        artifact: &Rc<SharedArtifact>,
         may_withdraw: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2379,7 +2403,7 @@ impl ArtifactsView {
             artifact.kind,
             &artifact.language,
             &artifact.content,
-            &self.zone(cx),
+            &self.read_as(cx),
             cx,
         );
         v_flex()
@@ -2634,7 +2658,7 @@ fn artifact_card(
     projects: &[&sovra_core::projects::Project],
     index: usize,
     now: Timestamp,
-    zone: &LocalZone,
+    read_as: &ReadAs,
     cx: &Context<ArtifactsView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -2712,7 +2736,7 @@ fn artifact_card(
                 artifact.kind,
                 &artifact.language,
                 &artifact.content,
-                zone,
+                read_as,
                 || artifact.preview(),
             ),
             cx,

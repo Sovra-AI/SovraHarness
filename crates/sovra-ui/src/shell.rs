@@ -218,6 +218,10 @@ pub struct Shell {
     pub(crate) workflows: crate::workflows_view::WorkflowsPage,
     /// The workflow open beside the chat (`workflow_panel/pane.rs`).
     pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
+    /// Everything a workflow can use, Sovra's own and what the connected apps can do.
+    pub(crate) workflow_apps: std::rc::Rc<crate::workflow_panel::WorkflowApps>,
+    /// Which workflows use each connected app, for its card under Connections.
+    pub(crate) app_uses: crate::workflow_panel::used_by::AppUses,
     /// The questions workflows wait on (`workflow_panel/questions.rs`).
     pub(crate) workflow_questions: Entity<crate::workflow_panel::questions::Questions>,
     pub(crate) voice: crate::voice_view::VoiceUi,
@@ -330,6 +334,7 @@ pub struct Shell {
     _show_local_ai: Subscription,
     _show_models: Subscription,
     _open_groups: Subscription,
+    _open_workflow: Subscription,
     _install_phone: Subscription,
     _team_ask: Subscription,
     _try_asking: Subscription,
@@ -528,6 +533,12 @@ impl Shell {
             &models,
             |shell, _, _: &crate::models_view::OpenGroups, cx| {
                 shell.select_tab(NavTab::Groups, cx);
+            },
+        );
+        let open_workflow = cx.subscribe(
+            &models,
+            |shell, _, open: &crate::models_view::OpenWorkflow, cx| {
+                shell.open_workflow(open.0.clone(), cx);
             },
         );
         let install_phone = cx.subscribe(
@@ -1079,6 +1090,7 @@ impl Shell {
                                     .retain(|id| services.service(id).is_some());
                                 cx.notify();
                             });
+                            shell.workflow_apps_follow(cx);
                         }
                         if matches!(
                             event,
@@ -1388,6 +1400,7 @@ impl Shell {
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
                             shell.workflow_desk_event(event, cx);
                         }
+                        shell.app_uses_follow(&event, cx);
                         if let sovra_core::Event::Workflow(event) = &event {
                             shell.workflow_run_event(event, cx);
                         }
@@ -1784,6 +1797,7 @@ impl Shell {
             _show_local_ai: show_local_ai,
             _show_models: show_models,
             _open_groups: open_groups,
+            _open_workflow: open_workflow,
             _install_phone: install_phone,
             focus_handle,
             keyboard,
@@ -1816,6 +1830,8 @@ impl Shell {
             screen: crate::screen_pane::ScreenPane::default(),
             workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
             workflow_pane,
+            workflow_apps: std::rc::Rc::default(),
+            app_uses: crate::workflow_panel::used_by::AppUses::default(),
             workflow_questions,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::new(cx),
@@ -2512,6 +2528,24 @@ impl Shell {
         let _ = client.send(Command::Connections(
             sovra_core::connections::ConnectionCommand::Refresh,
         ));
+        self.refresh(cx);
+    }
+
+    /// Opens the page of the connected apps, under Connections. What is open beside the
+    /// chat stays as it is.
+    pub(crate) fn open_connected_services(&mut self, cx: &mut Context<Self>) {
+        self.state.select_tab(NavTab::Connections);
+        self.models.update(cx, |models, cx| {
+            models.groups_page = false;
+            models.settings_open = false;
+            models.home_open = false;
+            models.connections_page = true;
+            models.open_kind = Some(sovra_core::CatalogueKind::WebAddress);
+            models.connection_form = None;
+            models.form_subscriptions.clear();
+            models.manual_form = None;
+            cx.notify();
+        });
         self.refresh(cx);
     }
 

@@ -12,12 +12,13 @@ use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActionSpec, AskKind, AskStep, BuiltinAction, CallTest, ClockTime, Comparison, DoStep,
     EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, OnExpiry, Shape, Step, StopStep,
-    Value, WaitFor, WaitStep, Wanted, Who, result_words,
+    Value, WaitFor, WaitStep, Wanted, Who, connected_tool, result_words,
 };
 
 use super::super::new_step::NEW_WAIT_MS;
+use super::super::parts::shown;
 use super::super::step_words::{
-    SpanUnit, action_words, blank_question, guards_final, input_order, label_of,
+    SpanUnit, action_words, blank_question, guards_final, input_order, label_of, wrapping_button,
 };
 use super::boxes::{is_a_folder, limit_of_its_own, ways_to_give};
 use super::edits::{compared_shape, text_given, value_text};
@@ -138,7 +139,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
-        let catalogue = self.catalogue.clone();
+        let catalogue = self.apps.actions().clone();
         let spec = catalogue.get(&step.action);
         // Something the action does not take has no field to say it beside.
         let names: FieldNames = spec
@@ -178,25 +179,27 @@ impl StepEditor {
             ));
         }
 
-        let (title, description) = action_words(&step.action).map_or_else(
-            || {
-                (
-                    format!("\"{}\"", step.action),
-                    "This Sovra does not have this action. Choose another.".to_owned(),
-                )
-            },
-            |words| (words.title.to_owned(), words.description.to_owned()),
-        );
+        let in_an_app = connected_tool(&step.action).is_some();
         let choosing = self.choosing_action;
         let list = choosing.then(|| self.action_list(false, window, cx));
-        parts.push(
-            Self::section("workflow-step-does", "What this step does", cx)
+        let mut does = Self::section("workflow-step-does", "What this step does", cx);
+        if in_an_app {
+            does = does
+                .children(self.where_and_what(&step.action, cx))
+                .children(self.in_its_way(&step.action, cx));
+        } else {
+            let (title, about) = action_words(&self.apps, &step.action).map_or_else(
+                || {
+                    (
+                        format!("\"{}\"", step.action),
+                        "This Sovra does not have this action. Choose another.".to_owned(),
+                    )
+                },
+                |words| (words.title, words.about),
+            );
+            does = does
                 .child(Self::label(&title, cx))
-                .child(Self::help(
-                    "workflow-step-does-help".to_owned(),
-                    &description,
-                    cx,
-                ))
+                .child(Self::help("workflow-step-does-help".to_owned(), &about, cx))
                 .child(
                     h_flex().w_full().min_w_0().flex_wrap().child(
                         design::button(
@@ -210,38 +213,61 @@ impl StepEditor {
                         )
                         .ghost()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.choosing_action = !this.choosing_action;
+                            if this.choosing_action {
+                                this.close_the_list();
+                            } else {
+                                this.choose_what_it_does(false);
+                            }
                             cx.notify();
                         }))
                         .map(design::in_sight),
                     ),
-                )
-                .when(choosing, |section| {
-                    section.child(Self::help(
-                        "workflow-step-change-help".to_owned(),
-                        "What the step is given now is kept where it still fits. Every other \
-                         part becomes a blank for you to fill in.",
-                        cx,
-                    ))
-                })
-                .children(list)
-                .children(self.field_notes(&FieldId::Action, cx))
-                .into_any_element(),
+                );
+        }
+        parts.push(
+            does.when(choosing, |section| {
+                section.child(Self::help(
+                    "workflow-step-change-help".to_owned(),
+                    "What the step is given now is kept where it still fits. Every other part \
+                     becomes a blank for you to fill in.",
+                    cx,
+                ))
+            })
+            .children(list)
+            .children(self.field_notes(&FieldId::Action, cx))
+            .into_any_element(),
         );
 
         if let Some(spec) = spec {
             parts.extend(Self::choose_a_file(step, spec, cx));
-            for name in input_order(spec) {
-                if let Some(wanted) = spec.inputs.get(name) {
-                    let stricter = spec.stricter.iter().any(|case| {
-                        case.class == EffectClass::Final
-                            && matches!(
-                                &case.when,
-                                CallTest::InputIs { input, value }
-                                    if input == name && *value == Value::YesNo(true)
-                            )
-                    });
-                    parts.push(self.input_part(step, name, wanted, stricter, &names, window, cx));
+            // What an app takes besides what it needs can be a long list, so it is
+            // folded away until it is asked for. What the step is given, or what
+            // something is said about, is never hidden.
+            let order = input_order(spec);
+            let is_extra = |name: &String| {
+                in_an_app && spec.inputs.get(name).is_some_and(|input| !input.required)
+            };
+            let in_use = |name: &String| {
+                step.inputs.contains_key(name)
+                    || self.has_words_about(name)
+                    || !self.findings_beside(name, &names).is_empty()
+            };
+            let (extra, first): (Vec<&String>, Vec<&String>) = order
+                .into_iter()
+                .partition(|name| is_extra(name) && (self.in_other.more_inputs || !in_use(name)));
+            for name in first {
+                parts.extend(self.input_of(step, spec, name, &names, window, cx));
+            }
+            if !extra.is_empty() {
+                let labels: Vec<&str> = extra
+                    .iter()
+                    .filter_map(|name| Some(spec.inputs.get(*name)?.label.as_str()))
+                    .collect();
+                parts.push(self.more_choices(&labels, cx));
+                if self.in_other.more_inputs {
+                    for name in extra {
+                        parts.extend(self.input_of(step, spec, name, &names, window, cx));
+                    }
                 }
             }
         }
@@ -288,6 +314,77 @@ impl StepEditor {
             );
         }
         parts
+    }
+
+    /// One input of the step shown, when its action takes it.
+    fn input_of(
+        &mut self,
+        step: &DoStep,
+        spec: &ActionSpec,
+        name: &str,
+        names: &FieldNames,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let wanted = spec.inputs.get(name)?;
+        let stricter = spec.stricter.iter().any(|case| {
+            case.class == EffectClass::Final
+                && matches!(
+                    &case.when,
+                    CallTest::InputIs { input, value }
+                        if input == name && *value == Value::YesNo(true)
+                )
+        });
+        Some(self.input_part(step, name, wanted, stricter, names, window, cx))
+    }
+
+    /// The button that shows, or puts away, everything a step in an app can be given
+    /// besides what it needs.
+    fn more_choices(&self, labels: &[&str], cx: &mut Context<Self>) -> AnyElement {
+        /// How many are named beside the button before it says "and more".
+        const NAMED: usize = 4;
+        let t = design::tokens(cx);
+        let open = self.in_other.more_inputs;
+        let mut named = labels
+            .iter()
+            .take(NAMED)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if labels.len() > NAMED {
+            named.push_str(" and more");
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.hair)
+            .child(
+                wrapping_button(
+                    "workflow-step-more-inputs",
+                    if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    format!("More choices ({})", labels.len()),
+                    cx,
+                )
+                .toggled(open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.in_other.more_inputs = !this.in_other.more_inputs;
+                    cx.notify();
+                }))
+                .map(design::in_sight),
+            )
+            .when(!open, |block| {
+                block.child(Self::help(
+                    "workflow-step-more-inputs-help".to_owned(),
+                    &format!("The step works without these: {named}."),
+                    cx,
+                ))
+            })
+            .into_any_element()
     }
 
     /// The button that gives a step its file and the folder it is in at once,
@@ -564,9 +661,40 @@ impl StepEditor {
                 }
             }
             How::Type => match wanted.shape {
+                Shape::Text if !wanted.choices.is_empty() => {
+                    let chosen = match given {
+                        Some(Input::Value(Value::Text(text))) => {
+                            wanted.choices.iter().position(|choice| choice == text)
+                        }
+                        Some(_) | None => None,
+                    };
+                    let (of, choices) = (name.to_owned(), wanted.choices.clone());
+                    block = block.child(Self::choices(
+                        &format!("workflow-step-choice-of-{name}"),
+                        &label,
+                        wanted
+                            .choices
+                            .iter()
+                            .enumerate()
+                            .map(|(at, choice)| (at, shown(choice.clone()).to_string()))
+                            .collect(),
+                        chosen,
+                        &pick(move |this, at, _, cx| {
+                            let Some(choice) = choices.get(at) else {
+                                return;
+                            };
+                            let built =
+                                this.set_input(&of, Input::Value(Value::text(choice.as_str())));
+                            this.send_or_say(&FieldId::How(of.clone()), built, cx);
+                        }),
+                        cx,
+                    ));
+                }
                 Shape::YesNo => {
                     let of = name.to_owned();
-                    let blank = matches!(given, Some(Input::Blank { .. }));
+                    // An app decides for itself what an answer nobody gave means.
+                    let blank = matches!(given, Some(Input::Blank { .. }))
+                        || (given.is_none() && connected_tool(&step.action).is_some());
                     block = if blank {
                         // A switch would show a no that nobody gave.
                         block.child(Self::choices(
@@ -628,6 +756,13 @@ impl StepEditor {
                     };
                     let typed = FieldId::Typed(name.to_owned());
                     let input = self.text_box(&typed, &label, &accepted, "", window, cx);
+                    if matches!(wanted.shape, Shape::List(_)) {
+                        block = block.child(Self::help(
+                            format!("workflow-step-part-{name}-lines"),
+                            "Write one on each line.",
+                            cx,
+                        ));
+                    }
                     block = block.child(input).children(self.field_notes(&typed, cx));
                 }
             },
@@ -739,7 +874,7 @@ impl StepEditor {
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
         let mut parts = self.top_notes(&FieldNames::new(), cx);
-        let guards = guards_final(&self.definition, &self.catalogue, &step.id);
+        let guards = guards_final(&self.definition, self.apps.actions(), &step.id);
 
         let question =
             self.text_with_results(&Owner::Question, "Question", &step.question, window, cx);

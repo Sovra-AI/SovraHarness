@@ -133,6 +133,36 @@ where
     }
 }
 
+/// For a short list that scrolls inside a page that scrolls. It follows the keyboard, and
+/// the wheel moves the list for as long as there is more of it that way, and then the page.
+/// GPUI alone moves both at once, so that what is read runs away twice as fast.
+#[must_use]
+pub fn scrolls_before_its_page<E>(scroll: &ScrollHandle, area: E) -> impl IntoElement + use<E>
+where
+    E: StatefulInteractiveElement + IntoElement,
+{
+    let list = scroll.clone();
+    let area = area.on_scroll(move |event, window, cx| {
+        let by = event.delta.pixel_delta(window.line_height()).y;
+        if moved_by(by, list.offset().y, list.max_offset().y) {
+            cx.stop_propagation();
+        }
+    });
+    follows_keyboard(scroll, area)
+}
+
+/// Whether a list that is at `now` got there because the wheel turned `by`. GPUI has added
+/// that already, even past an end of the list, which the next frame puts right. `most` is
+/// how far the list goes.
+fn moved_by(by: Pixels, now: Pixels, most: Pixels) -> bool {
+    let before = now - by;
+    if by < Pixels::ZERO {
+        before > SLACK - most
+    } else {
+        by > Pixels::ZERO && before < -SLACK
+    }
+}
+
 /// For a GPUI `List` in an area that scrolls. The list follows the keyboard by
 /// itself, and forgets what was asked for beside it: this keeps it for the
 /// area around the list.
@@ -576,6 +606,23 @@ mod tests {
         let mut squeezed = at(150., 50.);
         squeezed.open.size.height = px(0.);
         assert_eq!(edges(squeezed), (false, false));
+    }
+
+    #[test]
+    fn a_list_has_the_wheel_until_it_is_at_its_end() {
+        let moved = |by: f32, before: f32| moved_by(px(by), px(before + by), px(100.));
+        assert!(moved(-20., 0.), "down from the top");
+        assert!(
+            moved(-20., -90.),
+            "the last of it, though the wheel went further"
+        );
+        assert!(!moved(-20., -100.), "at the end the page has it");
+        assert!(moved(20., -100.), "and back up");
+        assert!(!moved(20., 0.));
+        assert!(!moved(0., -50.), "a wheel that only goes sideways");
+        // A list that fits never holds the page back.
+        assert!(!moved_by(px(-20.), px(-20.), px(0.)));
+        assert!(!moved_by(px(20.), px(20.), px(0.)));
     }
 
     #[test]

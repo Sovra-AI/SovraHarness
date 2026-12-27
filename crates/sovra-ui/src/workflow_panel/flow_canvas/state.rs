@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 // Named apart from this module's own `StepState`, which has the same states
 // and adds how each one looks.
 use sovra_core::workflows::StepState as RunStepState;
-use sovra_core::workflows::{BoxKind, Mark};
+use sovra_core::workflows::{BoxKind, Mark, StepApp};
 
 /// How one step stands in a run, or in a **Try it**. The page that owns the
 /// picture works this out from the run; the picture only shows it.
@@ -165,6 +165,15 @@ pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
         BoxKind::If => IconName::Split,
         BoxKind::Wait => IconName::Hourglass,
         BoxKind::Stop => IconName::CircleStop,
+    }
+}
+
+/// The sign of a step in a connected app: a plug, which no kind of step has. One whose
+/// app is not here has its own, so that the two are told apart without their words.
+pub(super) const fn app_icon(app: &StepApp) -> IconName {
+    match app {
+        StepApp::Named(_) => IconName::Plug,
+        StepApp::NotHere => IconName::Unplug,
     }
 }
 

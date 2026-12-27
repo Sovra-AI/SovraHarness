@@ -514,12 +514,12 @@ pub(super) fn card(
     entry: Entry<'_>,
     index: usize,
     now: Timestamp,
-    zone: &LocalZone,
+    read_as: &ReadAs,
     cx: &Context<ArtifactsView>,
 ) -> AnyElement {
     let t = design::tokens(cx);
     if let Destination::Saved(a) = entry.destination {
-        return artifact_card(a, &entry.projects, index, now, zone, cx).into_any_element();
+        return artifact_card(a, &entry.projects, index, now, read_as, cx).into_any_element();
     }
     let Some(project) = entry.projects.first() else {
         return div().into_any_element();

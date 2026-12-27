@@ -75,7 +75,13 @@ the credential store for the program or exact web address they were saved for.
 
 ## Adding
 
-Open **Skills → Add an MCP server**, or type `/connect-service` in chat.
+**Apps you can connect** comes first: the apps in `KNOWN_APPS`
+(`crates/sovra-core/src/mcp/directory.rs`), whose makers give the address
+themselves. Press **Connect** and sign in in the browser. One that is connected
+is a card, and is not offered again.
+
+For any other server, open **Skills → Add an MCP server**, or type
+`/connect-service` in chat.
 Paste the server's web address, command or configuration and press **Add server**.
 Sovra detects the connection type. For a separate name or key, choose **From a web
 address**; for private settings or a starting folder, choose **Local command**.
@@ -109,6 +115,34 @@ connection and excludes private connection settings.
   Entries marked `"disabled": true` arrive paused. Reserved headers are dropped:
   `Content-Type`, `Mcp-*` and `Origin`, so saved headers can't override what Sovra
   sets.
+
+## What may workflows do here?
+
+Every card has this question, for [workflows](workflows.md#a-step-in-another-app)
+that use the service:
+
+- **Look things up** lets a step read. It runs by itself.
+- **Change things (Sovra asks you every time)** lets a step change something
+  there, after your yes each time it runs.
+
+For an app of Sovra's own list, **Look things up** is on once it is connected.
+Everything else is off until you switch it on.
+
+A switch says nothing about chats, which use the tool switches above it. A tool
+that is switched off there is off for workflows too.
+
+Your answer is about the tools as they were when you gave it. When the service
+changes or adds one, workflows leave it alone, and the card shows what it says
+now beside **Allow again**. A switch pressed meanwhile does not count as having
+looked.
+
+A tool counts as looking only when the service marks it read-only. Everything
+else counts as changing something. What a service says about itself is shown in
+quotes.
+
+**Workflows that use Notion** lists them, read from the workflows as they are
+saved. Press one to open it. When one of them is on, **Remove** says which, and
+the switch that pauses the service asks first.
 
 ## Before a program runs
 
@@ -170,7 +204,8 @@ automatically on later launches. Any change to those asks again.
     services;
   - services that need the person sorted first;
   - tool lists folded behind "N of M tools on";
-  - Remove asks once more in place.
+  - Remove asks once more in place, and names the workflows that are on and use the
+    service.
 
 ## A sign-in that lasts
 
@@ -206,11 +241,10 @@ and the sign-in service must support PKCE with `S256`. Otherwise the card says w
 page opens. The rules are in `sovra-core/src/mcp/renewal.rs` and
 `sovra-core/src/mcp.rs`, the work in `sovra-runtime/src/mcp/renewal.rs`.
 
-## What workflows may do here
+## How a workflow's call is made
 
-A person decides for each service whether workflows may look things up, change things,
-both or neither (`McpCommand::LetWorkflows`, kept in the saved list as `workflows`). What
-was allowed is remembered with a mark of each tool as it was then. A tool that says
+What the person allowed (`McpCommand::LetWorkflows`, kept in the saved list as
+`workflows`) is remembered with a mark of each tool as it was then. A tool that says
 something else about itself later is refused until the person has seen it.
 
 - The choice survives a restart, a pause and connecting the same address again. It belongs
@@ -255,6 +289,8 @@ it was asked. Stop it with Ctrl+C.
 | Program tasks | `crates/sovra-runtime/src/mcp/programs.rs` |
 | Tool exposure to the model | `crates/sovra-adk/src/remote_tools.rs` |
 | Screen | `crates/sovra-ui/src/service_connect_view.rs` |
+| What workflows may do, on the card and in a step | `crates/sovra-ui/src/workflow_panel/access.rs` |
+| Apps to connect, workflows that use a service, warnings | `crates/sovra-ui/src/service_workflows_view.rs`, `crates/sovra-ui/src/workflow_panel/used_by.rs` |
 
 ## Account connections
 
@@ -271,8 +307,9 @@ its own card. None of them is an MCP server, and none of them is added with
 ## Limits
 
 - No approval card per tool call. The person controls which tools are on instead.
-- A tool's own mark that it only reads (`readOnlyHint`) counts for workflows and screens.
-  In a chat no use is made of it.
+- In chat, a tool's own mark that it only reads (`readOnlyHint`) is not used. Workflows
+  and screens use it to tell looking from changing: see
+  [What may workflows do here?](#what-may-workflows-do-here).
 - Resources, prompts, sampling and elicitation are not supported. A service that asks a
   question during a call is told no.
 - A sign-in service that does not say it supports PKCE with `S256` cannot be used.

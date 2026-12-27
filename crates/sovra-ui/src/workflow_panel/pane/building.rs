@@ -188,7 +188,7 @@ impl WorkflowPane {
     pub(super) fn drawing(&self, definition: &Definition) -> Drawing {
         let (definition, catalogue, zone) = (
             definition.clone(),
-            self.catalogue.clone(),
+            self.apps.actions().clone(),
             self.zone.clone(),
         );
         Rc::new(move |shape| layout_as(&definition, &catalogue, &zone, shape))
@@ -705,7 +705,7 @@ impl WorkflowPane {
         match &look.next {
             FirstThing::CarryOn => Some(self.carry_on_button(cx)),
             FirstThing::Finish(finding) => {
-                let fix = Fix::all(finding, &view.definition, self.clock())
+                let fix = Fix::all(finding, &view.definition, &self.apps, self.clock())
                     .into_iter()
                     .next()?;
                 let words = fix.words(&view.definition);

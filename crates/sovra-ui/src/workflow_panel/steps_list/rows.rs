@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use gpui_kit::SharedString;
 use sovra_core::workflows::{
     BoxKind, Definition, Finding, FindingKind, FlowScene, MAX_READ_DEPTH, Mark, Report, Sentence,
-    SequenceRef, Severity, Slot, Step, StepId,
+    SequenceRef, Severity, Slot, Step, StepApp, StepId,
 };
 
 use super::super::parts::shown;
@@ -37,6 +37,8 @@ pub(super) struct StepRow {
     /// for Sovra's words.
     pub(super) label: Option<SharedString>,
     pub(super) marks: Vec<Mark>,
+    /// The connected app it is in, when it is in one.
+    pub(super) app: Option<StepApp>,
     /// The question of each blank still to be filled in.
     pub(super) blanks: Vec<SharedString>,
     pub(super) findings: Vec<Found>,
@@ -245,12 +247,9 @@ impl<'a> Builder<'a> {
             let id = step.id();
             let (number, sentence) = self.words.get(id).copied().unwrap_or_default();
             let sentence = shown(sentence.to_owned());
-            let marks = self
-                .boxes
-                .get(id)
-                .and_then(|at| self.scene.boxes.get(*at))
-                .map(|one| one.marks.clone())
-                .unwrap_or_default();
+            let drawn = self.boxes.get(id).and_then(|at| self.scene.boxes.get(*at));
+            let marks = drawn.map(|one| one.marks.clone()).unwrap_or_default();
+            let app = drawn.and_then(|one| one.app.clone());
             let findings = self
                 .found
                 .get(id)
@@ -271,6 +270,7 @@ impl<'a> Builder<'a> {
                         .filter(|label| !label.trim().is_empty())
                         .map(|label| shown(format!("\u{201c}{}\u{201d}", label.trim()))),
                     marks,
+                    app,
                     blanks: blanks_of(step).into_iter().map(shown).collect(),
                     findings,
                     inside: steps_inside(step),

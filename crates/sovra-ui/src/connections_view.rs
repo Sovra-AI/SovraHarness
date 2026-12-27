@@ -11,6 +11,7 @@ use gpui_kit::component::{
     switch::Switch,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
@@ -1003,7 +1004,6 @@ impl ModelsView {
                     .id("connections-scroll")
                     .role(gpui_kit::Role::ScrollView)
                     .aria_label("Connections")
-                    .track_scroll(&self.connections_scroll)
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -1020,7 +1020,8 @@ impl ModelsView {
                             .mx_auto()
                             .gap(t.space.medium)
                             .child(body),
-                    ),
+                    )
+                    .map(|page| design::follows_keyboard(&self.connections_scroll, page)),
             )
             .into_any_element()
     }

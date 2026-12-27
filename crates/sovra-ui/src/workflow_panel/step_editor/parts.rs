@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, button::ButtonVariants as _, h_flex, input::Input,
-    v_flex,
+    ActiveTheme as _, Icon, Selectable as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -20,6 +19,7 @@ use sovra_core::workflows::{
 
 use super::super::parts::shown;
 use super::super::step_words::{NewStep, wrapping_button};
+use super::in_apps::pick_row;
 use super::{FieldId, Picker, StepEditor};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
@@ -243,10 +243,10 @@ impl StepEditor {
     ) -> AnyElement {
         let input = self.field(field, accepted, placeholder, window, cx);
         self.names.insert(self.key(field), name.to_owned());
-        Input::new(&input)
-            .id(SharedString::from(field.dom()))
-            .aria_label(SharedString::from(name.to_owned()))
-            .into_any_element()
+        input.draw(
+            SharedString::from(field.dom()),
+            SharedString::from(name.to_owned()),
+        )
     }
 
     /// A text box with its label, one line of help, and what is said about
@@ -283,10 +283,10 @@ impl StepEditor {
 
     /// A row of choices of which one is chosen. The chosen one has a tick as
     /// well as its look, and each is a button the Tab key reaches.
-    pub(super) fn choices(
+    pub(super) fn choices<K: std::fmt::Display>(
         group: &str,
         label: &str,
-        options: Vec<Option2>,
+        options: Vec<(K, String)>,
         chosen: Option<usize>,
         pick: &Pick,
         cx: &mut Context<Self>,
@@ -540,7 +540,7 @@ impl StepEditor {
             return div().into_any_element();
         };
         let mut steps: Vec<EarlierStep> =
-            earlier_results(&self.definition, &self.catalogue, &user, input, wanted);
+            earlier_results(&self.definition, self.apps.actions(), &user, input, wanted);
         for step in &mut steps {
             step.fields.retain(|field| field.offered);
         }
@@ -646,7 +646,7 @@ impl StepEditor {
                     .overflow_y_scroll()
                     .gap(t.space.hair)
                     .children(rows)
-                    .map(|area| design::follows_keyboard(&self.sources_scroll, area)),
+                    .map(|area| design::scrolls_before_its_page(&self.sources_scroll, area)),
             )
             .into_any_element()
     }
@@ -677,8 +677,9 @@ impl StepEditor {
     // Choosing what a step does
     // -----------------------------------------------------------------------
 
-    /// The actions a person may pick, to choose one from. `others` adds the
-    /// kinds of step that are not an action, for a new step.
+    /// The actions a person may pick, to choose one from: Sovra's own, and what the
+    /// connected apps can do ([`Self::in_apps`]). `others` adds the kinds of step that
+    /// are not an action, for a new step.
     pub(super) fn action_list(
         &mut self,
         others: bool,
@@ -686,7 +687,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let catalogue = self.catalogue.clone();
+        let catalogue = self.apps.actions().clone();
         let offered: Vec<_> = pickable_actions()
             .into_iter()
             .filter(|pick| {
@@ -694,16 +695,14 @@ impl StepEditor {
                 catalogue.get(&name).is_some() && !catalogue.is_undo_only(&name)
             })
             .collect();
-        let search = (offered.len() > 6).then(|| {
-            self.text_box(
-                &FieldId::ActionSearch,
-                "Find what the step should do",
-                "",
-                "Type to find, such as file or note",
-                window,
-                cx,
-            )
-        });
+        let search = self.text_box(
+            &FieldId::ActionSearch,
+            "Find what the step should do",
+            "",
+            "Type to find, such as file or note",
+            window,
+            cx,
+        );
         let looked_for = self
             .text_of(&FieldId::ActionSearch, cx)
             .unwrap_or_default()
@@ -721,37 +720,7 @@ impl StepEditor {
                    description: &str,
                    picked: NewStep,
                    cx: &mut Context<Self>| {
-            let said = SharedString::from(format!("{title}. {description}"));
-            design::button(SharedString::from(id), "", cx)
-                .ghost()
-                .w_full()
-                .h_auto()
-                .justify_start()
-                .py(t.space.compact)
-                .icon(icon)
-                .accessibility_label(said)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(SharedString::from(title.to_owned())),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(SharedString::from(description.to_owned())),
-                        ),
-                )
+            pick_row(id, icon, title, description, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.kind_picked(&picked, cx)))
                 .map(design::in_sight)
                 .into_any_element()
@@ -795,13 +764,33 @@ impl StepEditor {
             }
         }
         rows.append(&mut mentions);
-        if rows.is_empty() {
+        let in_apps = self.in_apps(&looked_for, cx);
+        if rows.is_empty() && in_apps.is_none() {
             rows.push(Self::help(
                 "workflow-step-actions-none".to_owned(),
                 "Nothing matches. Try another word.",
                 cx,
             ));
         }
+        // A step that is in an app already is changed to something else there first.
+        let apps_first = !others && self.is_in_an_app();
+        let (before, after) = if apps_first {
+            (in_apps, None)
+        } else {
+            (None, in_apps)
+        };
+        let own = (!rows.is_empty()).then(|| {
+            v_flex()
+                .id("workflow-step-actions-scroll")
+                .w_full()
+                .min_w_0()
+                .when(!others, |list| {
+                    list.max_h(t.workflow.picker_max_height).overflow_y_scroll()
+                })
+                .gap(t.space.hair)
+                .children(rows)
+                .map(|area| design::scrolls_before_its_page(&self.actions_scroll, area))
+        });
         v_flex()
             .id("workflow-step-actions")
             .test_support()
@@ -810,36 +799,37 @@ impl StepEditor {
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
-            .children(search)
-            .child(
-                v_flex()
-                    .id("workflow-step-actions-scroll")
-                    .w_full()
-                    .min_w_0()
-                    .when(!others, |list| {
-                        list.max_h(t.workflow.picker_max_height).overflow_y_scroll()
-                    })
-                    .gap(t.space.hair)
-                    .children(rows)
-                    .map(|area| design::follows_keyboard(&self.actions_scroll, area)),
-            )
+            .child(search)
+            .children(before)
+            .when(apps_first && own.is_some(), |list| {
+                list.child(Self::label("Something Sovra does itself", cx))
+            })
+            .children(own)
+            .children(after)
             .into_any_element()
     }
 
     /// A person picked what a step does: for a new step that adds it, and
     /// for a step that is there it changes its action.
-    fn kind_picked(&mut self, picked: &NewStep, cx: &mut Context<Self>) {
+    pub(super) fn kind_picked(&mut self, picked: &NewStep, cx: &mut Context<Self>) {
         self.fields.remove(&FieldId::ActionSearch);
-        if self.step_id().is_none() {
+        let Some(step) = self.step_id().cloned() else {
             self.add(picked, cx);
             return;
-        }
-        self.choosing_action = false;
+        };
+        self.close_the_list();
         if let NewStep::Do(action) = picked {
             self.save_rows(None, cx);
             let (built, notice) = self.action_changed(action);
+            let built = built.map(|edits| self.with_its_question(&step, edits));
+            let asks = built.as_ref().is_ok_and(|edits| edits.len() > 1);
             self.send_or_say(&FieldId::Action, built, cx);
-            self.notice = notice.map(SharedString::from);
+            let also = asks.then(|| {
+                "An Ask me first was added before this step, because it changes something."
+                    .to_owned()
+            });
+            let words: Vec<String> = also.into_iter().chain(notice).collect();
+            self.notice = (!words.is_empty()).then(|| SharedString::from(words.join(" ")));
         }
         cx.notify();
     }

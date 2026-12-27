@@ -15,14 +15,15 @@ use std::fmt;
 use serde::Serialize;
 
 use super::builtin::{BuiltinAction, OutputLabel};
+use super::connected::{ANSWER, connected_tool, input_words, unknown_words};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep,
     FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor,
     When, Who,
 };
 use super::effects::{
-    ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
-    UndoDeclaration, UndoSource, folder_name,
+    ActionCatalogue, ActionFacts, ActionName, ActionSpec, EffectClass, InputSpec, Phrase,
+    PlaceKind, TextRule, UndoDeclaration, UndoSource, folder_name,
 };
 use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line, shortened};
@@ -152,20 +153,20 @@ pub fn can_do_card(
                 else {
                     // Nobody has said what this does, so the card says the
                     // most it could do.
+                    let called = unknown_words(&step.action)
+                        .unwrap_or_else(|| in_quotes(step.action.as_str()));
                     add(
                         &mut card.changes,
                         format!(
-                            "Whatever {} changes. Sovra does not know what it does, so it \
-                             treats it as something that cannot be put back",
-                            in_quotes(step.action.as_str())
+                            "Whatever {called} changes. Sovra does not know what it does, so \
+                             it treats it as something that cannot be put back"
                         ),
                     );
                     add(
                         &mut card.sends,
                         format!(
-                            "Wherever {} sends. Sovra does not know what it does, so it \
-                             treats it as sending information out",
-                            in_quotes(step.action.as_str())
+                            "Wherever {called} sends. Sovra does not know what it does, so \
+                             it treats it as sending information out"
                         ),
                     );
                     continue;
@@ -310,6 +311,12 @@ impl Called {
     pub(super) fn of(made_by: MadeBy<'_>, field: &[String]) -> Self {
         let label = match (made_by, field) {
             (MadeBy::Question(asked), [name]) => return Self::answer(asked, name),
+            // Not to be taken for what a person answered.
+            (MadeBy::Action(action), [name])
+                if name == ANSWER && connected_tool(action).is_some() =>
+            {
+                return Self::thing("the app's answer".to_owned());
+            }
             (MadeBy::Action(action), [name]) => {
                 BuiltinAction::named(action).and_then(|action| action.output_label(name))
             }
@@ -986,8 +993,16 @@ pub(super) fn input_name(name: &str, spec: Option<&InputSpec>) -> String {
 }
 
 /// [`input_name`] of an input of `action`, for a run. A run does not write
-/// labels down, so they come from the actions built into this Sovra.
-pub(super) fn input_name_in(action: &ActionName, name: &str) -> String {
+/// labels down, so they come from the actions built into this Sovra. Those of a
+/// connected app are made again from what the run did write down, `facts`.
+pub(super) fn input_name_in(action: &ActionName, name: &str, facts: &ActionFacts) -> String {
+    if connected_tool(action).is_some()
+        && let Some(input) = facts.inputs.get(name)
+    {
+        let names: Vec<&str> = facts.inputs.keys().map(String::as_str).collect();
+        let looks = facts.class == EffectClass::Reads;
+        return input_words(name, &input.shape, looks, &names).label;
+    }
     let spec = BuiltinAction::named(action).map(BuiltinAction::spec);
     input_name(name, spec.as_ref().and_then(|spec| spec.inputs.get(name)))
 }
@@ -1041,6 +1056,9 @@ pub(super) fn place_words(input: &Input) -> String {
 
 /// How an action Sovra does not have is named in place of its sentence.
 pub(super) fn not_known(action: &ActionName) -> String {
+    if let Some(called) = unknown_words(action) {
+        return format!("use {called} in an app that is not connected here");
+    }
     format!(
         "use {}, which this Sovra does not have",
         in_quotes(action.as_str())
@@ -1827,7 +1845,11 @@ It will ask:
     #[test]
     fn a_field_has_the_name_the_editor_gives_it() {
         let named = |action: BuiltinAction, name: &str| {
-            input_name_in(&ActionName::from(action.name()), name)
+            input_name_in(
+                &ActionName::from(action.name()),
+                name,
+                &ActionFacts::UNKNOWN,
+            )
         };
         assert_eq!(
             named(BuiltinAction::FilesMakeFolder, "folder"),
@@ -1849,7 +1871,11 @@ It will ask:
             "out of reach"
         );
         assert_eq!(
-            input_name_in(&ActionName::from("mail.move"), "back_into"),
+            input_name_in(
+                &ActionName::from("mail.move"),
+                "back_into",
+                &ActionFacts::UNKNOWN
+            ),
             "back into"
         );
     }

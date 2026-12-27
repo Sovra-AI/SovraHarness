@@ -42,6 +42,7 @@ mod tests {
         App, AppContext as _, Entity, Keystroke, TestAppContext, Window, WindowHandle, px, size,
     };
     use sovra_core::group::ContentHash;
+    use sovra_core::mcp::{McpEvent, McpPhase, McpService, McpState, parse_tool_list};
     use sovra_core::workflow_builder::{Plan, PlanCard, PlanEvent, PlanId, PlanStanding};
     use sovra_core::workflow_desk::{
         DeskEvent, DeskRecord, Tried, ViewParts, WorkflowRow, WorkflowView, view,
@@ -184,6 +185,7 @@ mod tests {
                     ended_at: (at < done).then_some(Timestamp(START + 1_000)),
                     would: None,
                     why: None,
+                    exchange: None,
                 })
                 .collect(),
             entries: u64::try_from(done).expect("a small number"),
@@ -451,6 +453,68 @@ mod tests {
             stage.watch(cx, &definition, over);
             assert_eq!(quiet_second(cx), nothing, "a run that is over, {tab}");
         }
+    }
+
+    /// Five connected apps with forty things each, as they are once `phase` is theirs.
+    fn busy_apps(phase: McpPhase) -> Vec<McpService> {
+        (0..5)
+            .map(|app| {
+                let tools: Vec<serde_json::Value> = (0..40)
+                    .map(|at| {
+                        serde_json::json!({ "name": format!("look-up-{at}"),
+                            "annotations": { "readOnlyHint": true } })
+                    })
+                    .collect();
+                let mut service = McpService {
+                    id: format!("svc-{app}"),
+                    name: format!("App {app}"),
+                    address: format!("https://app{app}.example.com/mcp"),
+                    phase,
+                    tools: parse_tool_list(&serde_json::json!({ "tools": tools })),
+                    ..McpService::default()
+                };
+                service.let_workflows(true, false);
+                service
+            })
+            .collect()
+    }
+
+    /// An app that connects, waits or drops out says so many times. None of that is
+    /// anything to the picture of a workflow. The pane is built once for each, as for all
+    /// news of the services and AIs a person has.
+    #[gpui_kit::test]
+    fn how_an_app_is_doing_is_nothing_to_the_picture(cx: &mut TestAppContext) {
+        let stage = Stage::open(cx);
+        let definition = workflow("w1", 2);
+        let state = McpState {
+            services: busy_apps(McpPhase::Connected),
+            ..McpState::default()
+        };
+        stage.tell(cx, Event::Mcp(McpEvent::Loaded(state)));
+        stage.show(cx, &definition);
+        settle(cx);
+        let built = built_while(cx, |cx| {
+            for phase in [
+                McpPhase::Connecting,
+                McpPhase::NeedsSignIn,
+                McpPhase::Connecting,
+                McpPhase::Connected,
+            ] {
+                for service in busy_apps(phase) {
+                    stage.tell(cx, Event::Mcp(McpEvent::Upsert(service)));
+                }
+            }
+        });
+        assert!(times(&built, Built::Pane) <= 4 * 5, "{built:?}");
+        assert_eq!(times(&built, Built::Picture), 0, "{built:?}");
+        // Nor is what an app can do, when no step is in that app.
+        let mut changed = busy_apps(McpPhase::Connected).remove(0);
+        changed.enabled = false;
+        let built = built_while(cx, |cx| {
+            stage.tell(cx, Event::Mcp(McpEvent::Upsert(changed)));
+        });
+        assert!(times(&built, Built::Pane) <= 1, "{built:?}");
+        assert_eq!(times(&built, Built::Picture), 0, "{built:?}");
     }
 
     #[gpui_kit::test]

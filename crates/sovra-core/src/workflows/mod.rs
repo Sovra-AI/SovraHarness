@@ -124,8 +124,9 @@ pub use builtin::{
 };
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
 pub use connected::{
-    ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_name, connected_result,
-    connected_tool, connected_words, with_connected,
+    ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_app, connected_app_name,
+    connected_name, connected_result, connected_tool, connected_tool_words, connected_words,
+    with_connected,
 };
 pub use dates::date_findings;
 pub use definition::{
@@ -150,7 +151,7 @@ pub use effects::{
 pub use flow::{
     BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
     FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
-    Neighbours, UndoItem, UndoLane, layout, layout_as, slot_at,
+    Neighbours, StepApp, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
 pub use gate::{GateAnswer, decide};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
@@ -185,8 +186,9 @@ pub use trial_report::{
 };
 pub use typed_time::{MomentFault, typed_clock, typed_moment};
 pub use view::{
-    MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView,
-    StepState, StepView, WouldInput, WouldKind, WouldView, run_view,
+    AppExchange, MAX_CAME_BACK_BYTES, MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES,
+    MAX_WOULD_VALUE_BYTES, RunView, StepState, StepView, WouldInput, WouldKind, WouldView,
+    run_view,
 };
 
 /// Everything in this module that can be refused: a workflow that cannot be read,

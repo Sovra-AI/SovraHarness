@@ -121,6 +121,7 @@ pub(super) fn watch(model: &Model, run: &str, trial: bool) -> RunWatch {
                 ended_at: None,
                 would: None,
                 why: None,
+                exchange: None,
             })
             .collect(),
         entries: 1,
@@ -994,7 +995,7 @@ fn tried_mover(model: &Model) -> RunWatch {
 }
 
 /// Starts looking at `run`, as opening its workflow does for one that is going.
-fn look_at(desk: &Desk, cx: &mut TestAppContext, model: &Model, run: RunWatch) {
+pub(super) fn look_at(desk: &Desk, cx: &mut TestAppContext, model: &Model, run: RunWatch) {
     let going = RunRow {
         trial: run.trial,
         ..row(run.run.as_str(), 100)

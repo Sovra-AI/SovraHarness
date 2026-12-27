@@ -124,7 +124,7 @@ pub(super) fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
 /// Opens a step from its line in the step list.
 pub(super) fn open_from_list(desk: &Desk, cx: &mut TestAppContext, name: &str) {
     let line = format!("workflow-steps-sentence-{name}");
-    desk.with(cx, |window, cx| window.click(line, cx));
+    desk.with(cx, |window, cx| press(window, line, cx));
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-step-editor"), "{name} opens");
     });

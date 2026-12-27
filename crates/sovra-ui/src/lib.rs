@@ -64,6 +64,7 @@ mod screen_pane;
 mod screen_questions;
 mod server_settings;
 mod service_connect_view;
+mod service_workflows_view;
 mod settings_view;
 mod shell;
 mod side_pane;

@@ -263,6 +263,14 @@ impl WorkflowPane {
                 location,
             } => self.use_folder(step, input, location, None, cx),
             StepEditorEvent::GoTo(subject) => self.go_to(subject.clone(), cx),
+            StepEditorEvent::AskApp(command) => self.ask_app(command.clone(), cx),
+            StepEditorEvent::OpenConnections => {
+                // As for leaving: the shell changes this pane in turn.
+                let shell = self.shell.clone();
+                cx.defer(move |cx| {
+                    shell.update(cx, Shell::open_connected_services).ok();
+                });
+            }
         }
     }
 

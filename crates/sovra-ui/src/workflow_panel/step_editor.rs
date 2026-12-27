@@ -16,6 +16,7 @@
 
 mod boxes;
 mod edits;
+mod in_apps;
 mod kinds;
 mod moments;
 mod parts;
@@ -30,7 +31,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon,
     button::ButtonVariants as _,
     h_flex,
-    input::{InputEvent, InputState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -40,14 +41,16 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     Window, div,
 };
+use sovra_core::mcp::McpCommand;
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, Edit, Finding, FindingKind, RefusalKind, Report, Slot, Step,
-    StepId, apply_edits, sentences,
+    Definition, Edit, EffectClass, Finding, FindingKind, Part, RefusalKind, Report, Shape, Slot,
+    Step, StepId, TextRule, Value, apply_edits, connected_tool, sentences,
 };
 use sovra_core::{LocalZone, Timestamp};
 
-use super::fixes::{Clock, Fix, GO_AHEAD, with_a_question};
+use super::apps::WorkflowApps;
+use super::fixes::{Clock, Fix, asks_the_app, the_question, with_a_question};
 use super::parts::shown;
 use super::step_words::{
     NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
@@ -55,6 +58,7 @@ use super::step_words::{
 use super::words::{has_hidden, visible};
 use crate::design::{self, Sight, SovraStyled as _, Surface, TextRole, WidthClass};
 pub(super) use edits::typed_value;
+use in_apps::InOther;
 use parts::Owner;
 
 /// What the person did in the editor. The editor has changed nothing.
@@ -95,6 +99,11 @@ pub enum StepEditorEvent {
     },
     /// Something said here is put right in another part: open that one.
     GoTo(EditorSubject),
+    /// Ask this of a connected app, or connect one, as the Connections page does. What
+    /// comes of it is told with [`StepEditor::set_apps`].
+    AskApp(McpCommand),
+    /// The person needs the page where apps are connected.
+    OpenConnections,
 }
 
 /// What the editor shows.
@@ -273,9 +282,46 @@ pub enum FolderWindow {
     Closed,
 }
 
+/// A box to type in: of one line, or of several for a list and for what is written in an
+/// app's own form.
+#[derive(Clone)]
+pub(super) enum TextBox {
+    Line(Entity<InputState>),
+    Lines(Entity<TextareaState>),
+}
+
+impl TextBox {
+    fn text(&self, cx: &App) -> String {
+        match self {
+            Self::Line(input) => input.read(cx).value().to_string(),
+            Self::Lines(input) => input.read(cx).value().to_string(),
+        }
+    }
+
+    fn set(&self, text: String, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(input) => input.update(cx, |input, cx| input.set_value(text, window, cx)),
+            Self::Lines(input) => input.update(cx, |input, cx| input.set_value(text, window, cx)),
+        }
+    }
+
+    fn draw(&self, id: SharedString, name: SharedString) -> AnyElement {
+        match self {
+            Self::Line(input) => Input::new(input).id(id).aria_label(name).into_any_element(),
+            Self::Lines(input) => div()
+                .id(id)
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .child(Textarea::new(input).aria_label(name))
+                .into_any_element(),
+        }
+    }
+}
+
 /// One text box and what the workflow holds for it.
 struct Field {
-    input: Entity<InputState>,
+    input: TextBox,
     /// What the workflow holds, as this box writes it.
     accepted: String,
     /// The whole of what the workflow holds, when the box cannot show all of
@@ -362,12 +408,16 @@ fn on_one_line(text: &str) -> Cow<'_, str> {
 
 /// The start of `text`, for naming it inside a sentence.
 fn shortened(text: &str) -> String {
-    const MOST: usize = 60;
+    shortened_to(text, 60)
+}
+
+/// The first `most` letters of `text`, on one line.
+fn shortened_to(text: &str, most: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= MOST {
+    if line.chars().count() <= most {
         return line;
     }
-    let start: String = line.chars().take(MOST).collect();
+    let start: String = line.chars().take(most).collect();
     format!("{}…", start.trim_end())
 }
 
@@ -385,7 +435,8 @@ enum Look {
 pub struct StepEditor {
     definition: Rc<Definition>,
     report: Rc<Report>,
-    catalogue: Rc<ActionCatalogue>,
+    /// Everything a step can use, Sovra's own and the connected apps'.
+    apps: Rc<WorkflowApps>,
     zone: LocalZone,
     now: Timestamp,
     /// The sentence of each step and its number, and the **When** line.
@@ -421,6 +472,8 @@ pub struct StepEditor {
     notice: Option<SharedString>,
     picker: Option<Picker>,
     choosing_action: bool,
+    /// Where the person is among the things a step can do in another app.
+    in_other: InOther,
     how: HashMap<Key, How>,
     /// The inputs the person chose to leave for later, in this workflow. Any
     /// other blank opens ready to be filled in.
@@ -470,9 +523,9 @@ impl Focusable for StepEditor {
 }
 
 impl StepEditor {
-    /// An editor that shows nothing yet. `catalogue` is the actions this
+    /// An editor that shows nothing yet. `apps` is the actions this
     /// Sovra has, the same one the workflow is checked against.
-    pub fn new(catalogue: ActionCatalogue, cx: &mut Context<Self>) -> Self {
+    pub fn new(apps: Rc<WorkflowApps>, cx: &mut Context<Self>) -> Self {
         let nothing = Rc::new(Definition::draft(
             sovra_core::workflows::WorkflowId::from("none"),
             "",
@@ -481,7 +534,7 @@ impl StepEditor {
             definition: nothing.clone(),
             ahead: nothing,
             report: Rc::new(Report::default()),
-            catalogue: Rc::new(catalogue),
+            apps,
             zone: LocalZone::utc(),
             now: Timestamp(0),
             words: HashMap::new(),
@@ -502,6 +555,7 @@ impl StepEditor {
             notice: None,
             picker: None,
             choosing_action: false,
+            in_other: InOther::new(cx),
             how: HashMap::new(),
             left: HashSet::new(),
             units: HashMap::new(),
@@ -517,6 +571,20 @@ impl StepEditor {
             closes: Closes::Part,
             height: EditorHeight::Fills,
             day_picker: None,
+        }
+    }
+
+    /// Tells the editor what a step can use, when an app was connected, changed or
+    /// taken away.
+    pub fn set_apps(&mut self, apps: Rc<WorkflowApps>, cx: &mut Context<Self>) {
+        let other_actions = !self.apps.has_the_actions_of(&apps);
+        self.apps = apps;
+        if other_actions {
+            self.read_words();
+            self.look_ahead();
+        }
+        if self.subject.is_some() {
+            cx.notify();
         }
     }
 
@@ -604,7 +672,7 @@ impl StepEditor {
     fn look_ahead(&mut self) {
         self.ahead = self.definition.clone();
         for sent in &self.sent {
-            if let Ok(applied) = apply_edits(&self.ahead, &sent.edits, &self.catalogue) {
+            if let Ok(applied) = apply_edits(&self.ahead, &sent.edits, self.apps.actions()) {
                 self.ahead = Rc::new(applied.definition);
             }
         }
@@ -622,7 +690,7 @@ impl StepEditor {
             if self.resync.contains(&key) {
                 continue;
             }
-            let text = known.input.read(cx).value().to_string();
+            let text = known.input.text(cx);
             if text == known.accepted {
                 self.drafts.remove(&key);
             } else {
@@ -660,7 +728,7 @@ impl StepEditor {
     fn read_words(&mut self) {
         self.words.clear();
         self.when_words.clear();
-        for sentence in sentences(&self.definition, &self.catalogue, &self.zone) {
+        for sentence in sentences(&self.definition, self.apps.actions(), &self.zone) {
             match (sentence.step, sentence.number) {
                 (Some(step), Some(number)) => {
                     self.words.entry(step).or_insert((number, sentence.text));
@@ -695,12 +763,19 @@ impl StepEditor {
         self.more = subject == Some(EditorSubject::Limits);
         self.subject = subject;
         self.picker = None;
-        self.choosing_action = false;
+        self.close_the_list();
+        self.in_other.more_inputs = false;
         self.removing = false;
         self.notice = None;
         self.stay();
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
+    }
+
+    /// Puts the list of what a step can do away, with whatever was open in it.
+    fn close_the_list(&mut self) {
+        self.choosing_action = false;
+        self.in_other.close();
     }
 
     /// The editor is not closing, or no longer is.
@@ -737,15 +812,18 @@ impl StepEditor {
         let with_a_question = refused.as_ref().and_then(|sent| {
             let step = refusal.steps.first()?;
             (refusal.kind == Some(RefusalKind::NeedsAskFirst))
-                .then(|| with_a_question(&self.ahead, &self.catalogue, step, &sent.edits))?
+                .then(|| with_a_question(&self.ahead, &self.apps, step, &sent.edits))?
         });
         let (subject, field) = match refused {
             Some(sent) => {
                 // A new step that was refused is not coming: ask again what
                 // it should do.
-                if let Some(Edit::AddStep { step, .. }) = sent.edits.first()
-                    && self.adding.as_ref().is_some_and(|(_, id)| id == step.id())
-                {
+                let was_new = self.adding.as_ref().is_some_and(|(_, id)| {
+                    sent.edits
+                        .iter()
+                        .any(|edit| matches!(edit, Edit::AddStep { step, .. } if step.id() == id))
+                });
+                if was_new {
                     self.choose_again();
                 }
                 self.answered(sent.from.clone(), sent.text.as_deref());
@@ -794,11 +872,71 @@ impl StepEditor {
             return;
         };
         let from = refused.field.unwrap_or(FieldId::Action);
+        let says = Self::question_added(&edits);
         self.send_from((refused.subject, from), None, edits, cx);
-        self.notice = Some(SharedString::from(format!(
-            "An Ask me first was added before this step. It asks \u{201c}{GO_AHEAD}\u{201d} \
-             Open it to write your own words."
-        )));
+        self.notice = says;
+    }
+
+    /// What is said when `edits` put a question before a step.
+    fn question_added(edits: &[Edit]) -> Option<SharedString> {
+        let asks = edits.iter().find_map(|edit| {
+            if let Edit::AddStep {
+                step: Step::AskMeFirst(asked),
+                ..
+            } = edit
+                && let [Part::Text(asks)] = asked.question.0.as_slice()
+            {
+                Some(asks)
+            } else {
+                None
+            }
+        })?;
+        Some(SharedString::from(format!(
+            "An Ask me first was added before this step. It asks \u{201c}{asks}\u{201d} Open it \
+             to write your own words."
+        )))
+    }
+
+    /// Puts the question `step` needs directly before it, or opens the place it goes when
+    /// Sovra cannot.
+    fn ask_before(&mut self, step: &StepId, cx: &mut Context<Self>) {
+        match the_question(&self.ahead, &self.apps, step) {
+            Ok(edits) => {
+                let says = Self::question_added(&edits);
+                self.send(&FieldId::Action, edits, cx);
+                self.notice = says;
+            }
+            Err(Some(place)) => cx.emit(StepEditorEvent::GoTo(place)),
+            Err(None) => {}
+        }
+    }
+
+    /// `edits` with the question in front that `step` needs once they are made, when it
+    /// is one that changes something in a connected app. The list said that Sovra asks
+    /// every time, so the question comes along and is not refused first.
+    fn with_its_question(&self, step: &StepId, edits: Vec<Edit>) -> Vec<Edit> {
+        let changes = edits.iter().any(|edit| {
+            if let Edit::AddStep {
+                step: Step::Do(new),
+                ..
+            }
+            | Edit::ReplaceStep {
+                with: Step::Do(new),
+                ..
+            } = edit
+            {
+                let facts = self.apps.actions().facts(&new.action);
+                new.id == *step
+                    && connected_tool(&new.action).is_some()
+                    && facts.strictest_class(&new.inputs) == EffectClass::Final
+            } else {
+                false
+            }
+        });
+        if !changes || apply_edits(&self.ahead, &edits, self.apps.actions()).is_ok() {
+            return edits;
+        }
+        with_a_question(&self.ahead, &self.apps, step, &edits).unwrap_or(edits)
     }
 
     /// A step that was being added is not coming. The editor asks again what
@@ -850,20 +988,19 @@ impl StepEditor {
             Some(Look::Looking { typed } | Look::Refused { typed }) => typed,
             None => None,
         };
-        let built = edits::folder(&self.ahead, &self.catalogue, step, input, location).and_then(
-            |mut edits| {
+        let built = edits::folder(&self.ahead, self.apps.actions(), step, input, location)
+            .and_then(|mut edits| {
                 if let Some((input, name)) = file {
                     edits.extend(edits::file(
                         &self.ahead,
-                        &self.catalogue,
+                        self.apps.actions(),
                         step,
                         input,
                         name,
                     )?);
                 }
                 Ok(edits)
-            },
-        );
+            });
         match built {
             Ok(edits) => {
                 if let Some((input, _)) = file {
@@ -929,7 +1066,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = folder_key(step, input);
-        match edits::folder(&self.ahead, &self.catalogue, step, input, location) {
+        match edits::folder(&self.ahead, self.apps.actions(), step, input, location) {
             Ok(_) => true,
             Err(why) => {
                 let typed = self.typed_for(&key);
@@ -1095,15 +1232,25 @@ impl StepEditor {
         placeholder: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
+    ) -> TextBox {
         let key = self.key(field);
+        let several = self.takes_lines(field);
         let again = self.resync.remove(&key);
         let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
         // A box is one line, and takes the line breaks out of what it is
         // given. What it is compared with is written the same way, or a step
         // that was only looked at would seem to have been changed.
-        let unseen = has_hidden(accepted).then(|| accepted.to_owned());
-        let one_line = on_one_line(accepted);
+        let unseen = if several {
+            accepted.lines().any(has_hidden)
+        } else {
+            has_hidden(accepted)
+        }
+        .then(|| accepted.to_owned());
+        let one_line = if several {
+            Cow::Borrowed(accepted)
+        } else {
+            on_one_line(accepted)
+        };
         let accepted: &str = &one_line;
         if let Some(known) = self.fields.get_mut(field) {
             known.unseen.clone_from(&unseen);
@@ -1117,13 +1264,12 @@ impl StepEditor {
             // arrive. The box follows the workflow when what it held was
             // sent or refused, and when the workflow changed under a box
             // nobody had typed in.
-            let shown = input.read(cx).value().to_string();
+            let shown = input.text(cx);
             let untouched = shown == was && !self.drafts.contains_key(&key);
             if again || untouched {
                 self.drafts.remove(&key);
                 if shown != accepted {
-                    let accepted = accepted.to_owned();
-                    input.update(cx, |input, cx| input.set_value(accepted, window, cx));
+                    input.set(accepted.to_owned(), window, cx);
                 }
             } else if shown == accepted {
                 self.drafts.remove(&key);
@@ -1157,32 +1303,58 @@ impl StepEditor {
         };
         let start = draft.unwrap_or_else(|| accepted.to_owned());
         let placeholder = placeholder.to_owned();
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(placeholder);
-            state.set_value(start, window, cx);
-            state
-        });
-        let events = cx.subscribe_in(&input, window, {
-            let field = field.clone();
-            move |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::Change => this.typed(&field, cx),
-                InputEvent::PressEnter { .. } => {
-                    // A folder that could not be used is looked for again:
-                    // the disk may be there now.
-                    if let FieldId::Folder(input) = &field {
-                        let of = this.key(&FieldId::How(input.clone()));
-                        if matches!(this.looks.get(&of), Some(Look::Refused { .. })) {
-                            this.looks.remove(&of);
-                        }
+        let (input, events) = if several {
+            let input = cx.new(|cx| {
+                let mut state = TextareaState::new(window, cx)
+                    .placeholder(placeholder)
+                    .auto_grow(2, 8);
+                state.set_value(start, window, cx);
+                state
+            });
+            let events = cx.subscribe_in(&input, window, {
+                let field = field.clone();
+                move |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => this.typed(&field, cx),
+                    // Enter begins the next line here.
+                    InputEvent::PressEnter {
+                        secondary: true, ..
                     }
-                    this.commit(&field, cx);
+                    | InputEvent::Blur => {
+                        this.commit(&field, cx);
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Focus => {}
                 }
-                InputEvent::Blur => {
-                    this.commit(&field, cx);
+            });
+            (TextBox::Lines(input), events)
+        } else {
+            let input = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(placeholder);
+                state.set_value(start, window, cx);
+                state
+            });
+            let events = cx.subscribe_in(&input, window, {
+                let field = field.clone();
+                move |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => this.typed(&field, cx),
+                    InputEvent::PressEnter { .. } => {
+                        // A folder that could not be used is looked for again:
+                        // the disk may be there now.
+                        if let FieldId::Folder(input) = &field {
+                            let of = this.key(&FieldId::How(input.clone()));
+                            if matches!(this.looks.get(&of), Some(Look::Refused { .. })) {
+                                this.looks.remove(&of);
+                            }
+                        }
+                        this.commit(&field, cx);
+                    }
+                    InputEvent::Blur => {
+                        this.commit(&field, cx);
+                    }
+                    InputEvent::Focus => {}
                 }
-                InputEvent::Focus => {}
-            }
-        });
+            });
+            (TextBox::Line(input), events)
+        };
         self.fields.insert(
             field.clone(),
             Field {
@@ -1197,9 +1369,26 @@ impl StepEditor {
 
     /// What a text box holds now: `None` when it is not on screen.
     pub(super) fn text_of(&self, field: &FieldId, cx: &App) -> Option<String> {
-        self.fields
-            .get(field)
-            .map(|field| field.input.read(cx).value().to_string())
+        self.fields.get(field).map(|field| field.input.text(cx))
+    }
+
+    /// What the step shown takes for the input a box is typed for.
+    fn typed_for_input(&self, field: &FieldId) -> Option<&sovra_core::workflows::InputSpec> {
+        let FieldId::Typed(name) = field else {
+            return None;
+        };
+        let Step::Do(step) = self.definition.find(self.step_id()?)? else {
+            return None;
+        };
+        self.apps.actions().get(&step.action)?.inputs.get(name)
+    }
+
+    /// Whether a box holds several lines: a list has one thing on each, and an app's own
+    /// form is written with line breaks.
+    fn takes_lines(&self, field: &FieldId) -> bool {
+        self.typed_for_input(field).is_some_and(|wanted| {
+            matches!(wanted.shape, Shape::List(_)) || wanted.rule == Some(TextRule::OwnForm)
+        })
     }
 
     fn typed(&mut self, field: &FieldId, cx: &mut Context<Self>) {
@@ -1209,6 +1398,21 @@ impl StepEditor {
         // Whether the text is saved is read from the box when it is drawn.
         // What was said about the old text no longer holds.
         self.problems.remove(&self.key(field));
+        // Nobody writes an app's own form by heart, so it is looked at with every letter.
+        let own_form = self
+            .typed_for_input(field)
+            .filter(|wanted| wanted.rule == Some(TextRule::OwnForm));
+        if let Some(wanted) = own_form
+            && let Some(text) = self
+                .text_of(field, cx)
+                .filter(|text| !text.trim().is_empty())
+            && let Some(why) = wanted.refuses(&Value::text(text))
+        {
+            self.problems.insert(
+                self.key(field),
+                SharedString::from(format!("This cannot be used yet, because {why}.")),
+            );
+        }
         cx.notify();
     }
 
@@ -1219,7 +1423,7 @@ impl StepEditor {
         let Some(known) = self.fields.get(field) else {
             return true;
         };
-        let text = known.input.read(cx).value().to_string();
+        let text = known.input.text(cx);
         let key = self.key(field);
         if text == known.accepted || self.is_on_its_way(&key, &text) {
             return true;
@@ -1356,7 +1560,7 @@ impl StepEditor {
         } else {
             self.looks.remove(&key);
         }
-        if let Ok(applied) = apply_edits(&self.ahead, &edits, &self.catalogue) {
+        if let Ok(applied) = apply_edits(&self.ahead, &edits, self.apps.actions()) {
             self.ahead = Rc::new(applied.definition);
         }
         self.sent.push_back(Sent {
@@ -1405,7 +1609,7 @@ impl StepEditor {
         let Some(EditorSubject::NewStep(slot)) = self.subject.clone() else {
             return;
         };
-        let step = match new_step(&self.ahead, &self.catalogue, &slot, picked) {
+        let step = match new_step(&self.ahead, &self.apps, &slot, picked) {
             Ok(step) => step,
             Err(why) => {
                 self.problems
@@ -1415,18 +1619,18 @@ impl StepEditor {
             }
         };
         let id = step.id().clone();
-        self.send(
-            &FieldId::Action,
-            vec![Edit::AddStep {
-                at: slot.clone(),
-                step,
-            }],
-            cx,
-        );
+        let alone = vec![Edit::AddStep {
+            at: slot.clone(),
+            step,
+        }];
+        let edits = self.with_its_question(&id, alone);
+        let says = Self::question_added(&edits).filter(|_| edits.len() > 1);
+        self.send(&FieldId::Action, edits, cx);
+        self.notice = says;
         self.adding = Some((slot, id.clone()));
         self.subject = Some(EditorSubject::Step(id));
         self.fields.clear();
-        self.choosing_action = false;
+        self.close_the_list();
         cx.notify();
     }
 
@@ -1452,7 +1656,8 @@ impl StepEditor {
         self.picker = None;
         self.adding = None;
         self.removing = false;
-        self.choosing_action = false;
+        self.close_the_list();
+        self.in_other.more_inputs = false;
         self.stay();
         cx.notify();
     }
@@ -1775,11 +1980,17 @@ impl StepEditor {
             now: self.now,
             zone: &self.zone,
         };
-        let ways = Fix::all(finding, &self.definition, clock)
+        let ways = Fix::all(finding, &self.definition, &self.apps, clock)
             .into_iter()
             .filter(|fix| match fix {
                 Fix::Open(subject) => self.subject.as_ref() != Some(subject),
-                Fix::MoreTime { .. } => true,
+                // The step shown has what its app changed further down.
+                Fix::LookAgain { step, .. } => self.step_id() != Some(step),
+                Fix::MoreTime { .. }
+                | Fix::AddQuestion { .. }
+                | Fix::Allow { .. }
+                | Fix::UseAgain { .. }
+                | Fix::Connect { .. } => true,
                 Fix::Rename => false,
             })
             .map(|fix| {
@@ -1800,7 +2011,17 @@ impl StepEditor {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| match &fix {
                     Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
+                    Fix::LookAgain { step, .. } => {
+                        cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
+                    }
                     Fix::MoreTime { step, .. } => this.give_time(step, cx),
+                    Fix::AddQuestion { step } => this.ask_before(step, cx),
+                    Fix::Allow { .. } | Fix::UseAgain { .. } => {
+                        if let Some(command) = asks_the_app(&fix, &this.apps) {
+                            this.ask_app(command, cx);
+                        }
+                    }
+                    Fix::Connect { app, .. } => this.connect(app, cx),
                     Fix::Rename => {}
                 }))
                 .map(design::in_sight)
@@ -2041,26 +2262,34 @@ impl StepEditor {
             // Sovra's helper, or Undo, may change the workflow under a box a
             // person is typing in. Their words stay, and are said to replace
             // what is there now.
-            let now = self.fields.get(field).map(|known| known.accepted.as_str());
+            let known = self.fields.get(field);
+            let now = known.map(|known| known.accepted.as_str());
+            // Enter begins a new line in a box of several.
+            let several = known.is_some_and(|known| matches!(known.input, TextBox::Lines(_)));
+            let (saves, begins) = if several {
+                ("leave this box", "Leave this box")
+            } else {
+                (
+                    "press Enter or leave this box",
+                    "Press Enter or leave this box",
+                )
+            };
             let words = match (draft.over.as_deref(), now) {
                 // What cannot be used is not saved by pressing Enter again.
                 (Some(_) | None, Some(_) | None) if self.problems.contains_key(&key) => {
-                    "Not saved. Change it, then press Enter or leave this box to save it."
-                        .to_owned()
+                    format!("Not saved. Change it, then {saves} to save it.")
                 }
-                (Some(over), Some("")) if !over.is_empty() => {
-                    "Not saved yet. This was emptied while you were typing. Press Enter or \
-                     leave this box to save what you typed."
-                        .to_owned()
-                }
+                (Some(over), Some("")) if !over.is_empty() => format!(
+                    "Not saved yet. This was emptied while you were typing. {begins} to save \
+                     what you typed."
+                ),
                 (Some(over), Some(now)) if over != now => format!(
                     "Not saved yet. This was changed to \u{201c}{}\u{201d} while you were \
-                     typing. What you typed replaces that when you press Enter or leave this \
-                     box.",
+                     typing. What you typed replaces that when you {saves}.",
                     shortened(now)
                 ),
                 (Some(_) | None, Some(_) | None) => {
-                    "Not saved yet. Press Enter or leave this box to save it.".to_owned()
+                    format!("Not saved yet. {begins} to save it.")
                 }
             };
             notes.push(Self::line(
@@ -2077,7 +2306,11 @@ impl StepEditor {
             .get(field)
             .and_then(|known| known.unseen.as_deref())
         {
-            let words = if unseen.contains(['\n', '\r']) {
+            let one_line = matches!(
+                self.fields.get(field).map(|known| &known.input),
+                Some(TextBox::Line(_))
+            );
+            let words = if one_line && unseen.contains(['\n', '\r']) {
                 format!(
                     "This box cannot show the line breaks in \u{201c}{}\u{201d}. If you change \
                      it here, they become spaces.",

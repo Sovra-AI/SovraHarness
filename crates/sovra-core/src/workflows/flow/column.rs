@@ -259,6 +259,7 @@ impl<'a> Column<'a> {
             number: None,
             slot: None,
             sentence: words.when,
+            app: None,
             marks: Vec::new(),
             rect: self.rect(0, 0, FLOW_BOX_HEIGHT),
             tidy: FlowPoint { x: 0, y: 0 },
@@ -267,7 +268,8 @@ impl<'a> Column<'a> {
                 ..Neighbours::default()
             },
         });
-        for (index, (node, sentence)) in tree.nodes.iter().zip(words.steps).enumerate() {
+        let said = words.steps.into_iter().zip(words.apps);
+        for (index, (node, (sentence, app))) in tree.nodes.iter().zip(said).enumerate() {
             let rect = self.of(index);
             boxes.push(FlowBox {
                 step: Some(node.step.id().clone()),
@@ -275,6 +277,7 @@ impl<'a> Column<'a> {
                 number: Some(node.number.to_owned()),
                 slot: Some(node.slot(tree)),
                 sentence,
+                app,
                 marks: cares[index].marks.clone(),
                 rect,
                 tidy: FlowPoint {

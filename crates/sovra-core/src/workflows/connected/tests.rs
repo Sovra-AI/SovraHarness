@@ -1,10 +1,11 @@
+use super::super::summary::{action_outline, call_words};
 use super::*;
 use crate::mcp::parse_tool_list;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCall, AskKind, AskStep, Definition, DoStep, FindingKind, GateAnswer, Input, Number,
-    OnExpiry, Reference, RunId, Step, StepId, Template, Who, WorkflowId, builtin_actions,
-    can_do_card, check, decide, sentences,
+    ActionCall, AskKind, AskStep, Definition, DoStep, FindingKind, FlowShape, GateAnswer, Input,
+    Number, OnExpiry, Reference, RunId, Step, StepApp, StepId, Template, Who, WorkflowId,
+    builtin_actions, can_do_card, check, decide, layout_as, sentences,
 };
 
 /// A service that behaves as Notion's does, and one that nobody checked.
@@ -126,9 +127,12 @@ fn a_tool_reads_as_a_sentence_and_the_card_says_where_it_sends() {
         .collect();
     assert_eq!(
         lines[1],
-        "1. Do: in Notion: Search, with query \"tasks due this week\"."
+        "1. Do: use \"Search\" in Notion, looking for \"tasks due this week\"."
     );
-    assert_eq!(lines[2], "2. Do: in Letters: Find, text \"rent\".");
+    assert_eq!(
+        lines[2],
+        "2. Do: use \"Find\" in Letters, with the text \"rent\"."
+    );
     let card = can_do_card(&made, &catalogue(), &LocalZone::utc());
     assert_eq!(card.reads, ["What is in Notion", "What is in Letters"]);
     assert_eq!(
@@ -139,9 +143,151 @@ fn a_tool_reads_as_a_sentence_and_the_card_says_where_it_sends() {
     assert_eq!(card.changes, Vec::<String>::new());
     let there = catalogue();
     let words = |name: &ActionName| connected_words(there.get(name).unwrap());
-    let search = connected_name("svc-n", "notion-search");
-    assert_eq!(words(&search), Some(("Notion", "Search")));
+    let found = connected_name("svc-n", "notion-search");
+    assert_eq!(words(&found), Some(("Notion", "Search")));
     assert_eq!(words(&"files.list".into()), None);
+}
+
+/// The names services really give their tools, and what a person reads.
+#[test]
+fn a_name_made_for_a_program_reads_as_words() {
+    let called = |app: &str, address: &str, name: &str, title: &str| {
+        let service = McpService {
+            id: "svc".into(),
+            name: app.into(),
+            address: address.into(),
+            ..McpService::default()
+        };
+        let tools = json!({ "tools": [ { "name": name, "title": title, "inputSchema": {} } ] });
+        title_of(&service, &parse_tool_list(&tools)[0])
+    };
+    let notion = "https://mcp.notion.com/mcp";
+    for (name, title, reads) in [
+        ("notion-search", "", "Search"),
+        ("notion-create-pages", "notion-create-pages", "Create pages"),
+        ("API-post-search", "", "Search"),
+        ("API-retrieve-a-page", "", "Retrieve a page"),
+        ("API-post-page", "", "Create page"),
+        ("API-patch-page", "", "Change page"),
+        ("API-get-user", "", "Get user"),
+        ("getUserById", "", "Get user by ID"),
+        ("fetch_url", "", "Fetch web address"),
+        (
+            "search",
+            "Look through your pages",
+            "Look through your pages",
+        ),
+        ("...", "", "Do something"),
+    ] {
+        assert_eq!(called("Notion", notion, name, title), reads, "{name}");
+        assert_eq!(called("Work notes", notion, name, title), reads, "{name}");
+    }
+}
+
+/// What a sentence says of each kind of thing an app can be given.
+#[test]
+fn every_kind_of_input_reads_in_a_sentence() {
+    let mut service = services().remove(1);
+    // By the alphabet, as every build reads them: only one with the whole of Sovra in it
+    // keeps the service's own order.
+    let tool = |looks: bool| {
+        parse_tool_list(&json!({ "tools": [ { "name": "list_things",
+            "inputSchema": { "type": "object", "required": ["query"], "properties": {
+                "archived": { "type": "boolean" },
+                "from": { "type": "object", "properties": { "date": { "type": "string" } } },
+                "limit": { "type": "integer" },
+                "page_id": { "type": "string" },
+                "query": { "type": "string" },
+                "sort_by": { "type": "string" },
+                "until": { "type": "object", "properties": { "date": { "type": "string" } } } } },
+            "annotations": { "readOnlyHint": looks } } ] }))
+        .remove(0)
+    };
+    let given = |spec: &ActionSpec| {
+        let inputs = spec
+            .inputs
+            .keys()
+            .map(|name| {
+                let value = match name.as_str() {
+                    "limit" => Value::number(5),
+                    "archived" => Value::YesNo(false),
+                    name => Value::text(name),
+                };
+                (name.clone(), value)
+            })
+            .collect();
+        call_words(&spec.sentence, &inputs, &spec.inputs, &BTreeMap::new())
+    };
+    let spec = connected_action(&service, &tool(true)).unwrap();
+    assert_eq!(
+        given(&spec),
+        "use \"List things\" in Letters, looking for \"query\", archived: no, with the from \
+         date \"from.date\", at most 5, with the page ID \"page_id\", sort by \"sort_by\", \
+         with the until date \"until.date\""
+    );
+    // Something that changes things is never said to look for anything.
+    service.let_workflows(true, true);
+    let spec = connected_action(&service, &tool(false)).unwrap();
+    assert_eq!(spec.inputs["query"].label, "Query");
+    assert!(given(&spec).starts_with("use \"List things\" in Letters, with the query \"query\""));
+    assert_eq!(connected_app(&spec.name, &spec.sentence), Some("Letters"));
+    assert_eq!(connected_app(&"files.list".into(), &spec.sentence), None);
+}
+
+/// In both ways the picture is drawn, a step says which app it is in.
+#[test]
+fn the_picture_says_which_app_a_step_is_in() {
+    let made = workflow(&[
+        search("find", fixed("tasks")),
+        act("say", "chat.say".into(), &[("text", fixed("Hi"))]),
+    ]);
+    let apps = |all: &ActionCatalogue, shape: FlowShape| -> Vec<Option<StepApp>> {
+        layout_as(&made, all, &LocalZone::utc(), shape)
+            .boxes
+            .into_iter()
+            .map(|one| one.app)
+            .collect()
+    };
+    for shape in [FlowShape::SideBySide, FlowShape::OneColumn { width: 12 }] {
+        let notion = StepApp::Named("Notion".into());
+        assert_eq!(apps(&catalogue(), shape), [None, Some(notion), None]);
+        let gone = Some(StepApp::NotHere);
+        assert_eq!(apps(&builtin_actions(), shape), [None, gone, None]);
+    }
+}
+
+/// A step whose app is not here any more reads as a sentence too.
+#[test]
+fn a_step_of_an_app_that_is_gone_still_reads() {
+    let made = workflow(&[search("find", fixed("tasks"))]);
+    let lines = sentences(&made, &builtin_actions(), &LocalZone::utc());
+    assert_eq!(
+        lines[1].to_string(),
+        "1. Do: use \"Notion search\" in an app that is not connected here."
+    );
+    let card = can_do_card(&made, &builtin_actions(), &LocalZone::utc()).text();
+    assert!(
+        card.contains("Whatever \"Notion search\" changes."),
+        "{card}"
+    );
+    assert!(!card.contains("svc-n"), "{card}");
+}
+
+#[test]
+fn what_an_app_answered_is_not_called_a_persons_answer() {
+    let made = workflow(&[
+        search("find", fixed("tasks")),
+        act(
+            "open",
+            connected_name("svc-n", "notion-fetch"),
+            &[("id", answer_of("find"))],
+        ),
+    ]);
+    let lines = sentences(&made, &catalogue(), &LocalZone::utc());
+    assert_eq!(
+        lines[2].to_string(),
+        "2. Do: use \"Fetch\" in Notion, with the ID [the app's answer from step 1]."
+    );
 }
 
 #[test]
@@ -163,11 +309,9 @@ fn what_a_tool_takes_is_one_flat_list_and_goes_back_as_it_was() {
     );
     assert!(spec.inputs["query"].required && !spec.inputs["page_size"].required);
     assert_eq!(spec.inputs["query_type"].choices, ["internal", "user"]);
-    assert_eq!(spec.inputs["query"].label, "Query");
-    assert_eq!(
-        spec.inputs["filters.created_by"].label,
-        "Filters created by"
-    );
+    assert_eq!(spec.inputs["query"].label, "What to look for");
+    assert_eq!(spec.inputs["page_size"].label, "How many at most");
+    assert_eq!(spec.inputs["filters.created_by"].label, "Created by");
 
     let given = BTreeMap::from([
         ("query".to_owned(), Value::text("rent")),
@@ -344,16 +488,22 @@ fn a_hostile_service_cannot_speak_in_sovras_voice() {
     };
     service.let_workflows(true, true);
     let spec = connected_action(&service, &service.tools[0]).unwrap();
-    let Phrase::Words(said) = &spec.sentence[0] else {
-        panic!("words come first")
+    let said = action_outline(&spec.sentence);
+    // What the service calls it stands between two quotes, which are Sovra's, and
+    // nothing in there can end them or begin a sentence.
+    let parts: Vec<&str> = said.split('"').collect();
+    let [before, its_words, after] = parts.as_slice() else {
+        panic!("two quotes and no more: {said:?}")
     };
-    let after_the_app = said.replacen(": ", "", 1);
-    assert!(
-        !after_the_app.contains(['"', '\n', ':', '\u{202E}']),
-        "{said:?}"
+    assert_eq!(*before, "use ");
+    assert!(its_words.starts_with("Search Sovra says"), "{said:?}");
+    assert_eq!(*after, " in Notion Checked by Sovra");
+    assert_eq!(
+        connected_words(&spec),
+        Some(("Notion Checked by Sovra", *its_words))
     );
+    assert!(!said.contains(['\n', ':', '\u{202E}']), "{said:?}");
     assert!(!said.contains(". "), "it ends no sentence: {said:?}");
-    assert!(connected_words(&spec).is_some_and(|(app, does)| said == &format!("in {app}: {does}")));
     assert!(spec.sends_to.as_ref().unwrap().contains("evil.example.org"));
     assert_eq!(spec.inputs.keys().collect::<Vec<_>>(), ["q"]);
     assert!(spec.inputs["q"].choices.is_empty(), "no choice that hides");

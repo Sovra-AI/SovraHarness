@@ -28,9 +28,9 @@ use sovra_core::workflow_desk::{
     evaluate_proposal, saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
-    ActionName, AskKind, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place,
-    Reference, SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, WorkflowId,
-    apply_edits, builtin_actions, layout, widenings,
+    ActionCatalogue, ActionName, AskKind, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep,
+    Input, Place, Reference, SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor,
+    WaitStep, WorkflowId, apply_edits, builtin_actions, layout, widenings,
 };
 use sovra_core::{Command, Event, LocalZone, NavTab, Timestamp};
 use sovra_runtime::Client;
@@ -155,17 +155,23 @@ pub(super) struct Model {
     /// Turning on waits for a try that worked, and most tests are about
     /// everything else that decides it.
     pub(super) tried: bool,
+    /// Everything a workflow can use: Sovra's own, and in a test about them, what
+    /// connected apps can do.
+    pub(super) catalogue: ActionCatalogue,
 }
 
 impl Model {
     pub(super) fn new(id: &str, title: &str, edits: &[Edit]) -> Self {
+        Self::using(builtin_actions(), id, title, edits)
+    }
+
+    /// A workflow in a Sovra where `catalogue` is everything a step can do.
+    pub(super) fn using(catalogue: ActionCatalogue, id: &str, title: &str, edits: &[Edit]) -> Self {
         let draft = Definition::draft(WorkflowId::from(id), title);
         let definition = if edits.is_empty() {
             draft
         } else {
-            apply_edits(&draft, edits, &builtin_actions())
-                .unwrap()
-                .definition
+            apply_edits(&draft, edits, &catalogue).unwrap().definition
         };
         Self {
             definition,
@@ -175,6 +181,7 @@ impl Model {
             redo: false,
             clock: 1_800_000_000_000,
             tried: true,
+            catalogue,
         }
     }
 
@@ -192,7 +199,7 @@ impl Model {
             .proposals
             .iter()
             .filter_map(|stored| {
-                evaluate_proposal(stored, &self.definition, &builtin_actions(), &zone()).ok()
+                evaluate_proposal(stored, &self.definition, &self.catalogue, &zone()).ok()
             })
             .collect()
     }
@@ -219,13 +226,13 @@ impl Model {
                 updated_at: Timestamp(self.clock),
                 now: Timestamp(self.clock),
             },
-            &builtin_actions(),
+            &self.catalogue,
             &zone(),
         ))
     }
 
     pub(super) fn scene(&self) -> FlowScene {
-        layout(&self.definition, &builtin_actions(), &zone())
+        layout(&self.definition, &self.catalogue, &zone())
     }
 
     pub(super) fn opened(&self) -> DeskEvent {
@@ -234,7 +241,7 @@ impl Model {
 
     /// The person's change, made as the desk makes it.
     pub(super) fn edit(&mut self, edits: &[Edit]) -> DeskEvent {
-        let applied = apply_edits(&self.definition, edits, &builtin_actions()).unwrap();
+        let applied = apply_edits(&self.definition, edits, &self.catalogue).unwrap();
         self.definition = applied.definition;
         self.record
             .note_change(Proposer::Person, &PersonAt::ThisComputer);
@@ -256,7 +263,7 @@ impl Model {
             || Definition::draft(self.id(), ""),
             |kept| Definition::from_json(&kept.content).unwrap(),
         );
-        let widened = widened_words(&before, &self.definition, &builtin_actions());
+        let widened = widened_words(&before, &self.definition, &self.catalogue);
         self.versions.push(ArtifactVersion {
             content: saved_text(&self.definition).unwrap(),
             saved_at: at,
@@ -508,6 +515,21 @@ pub(super) fn wheel(window: &mut Window, scroller: &'static str, delta: Pixels, 
 pub(super) fn wheel_over(window: &mut Window, list: &'static str, delta: Pixels, cx: &mut App) {
     let middle = window.find(list).bounds().center();
     wheel_at(window, middle, delta, cx);
+}
+
+/// The same with the pointer on the part of `list` that `page` has in sight.
+pub(super) fn wheel_in_sight(
+    window: &mut Window,
+    page: &'static str,
+    list: &'static str,
+    delta: Pixels,
+    cx: &mut App,
+) {
+    let seen = window
+        .find(list)
+        .bounds()
+        .intersect(&window.find(page).bounds());
+    wheel_at(window, seen.center(), delta, cx);
 }
 
 fn wheel_at(window: &mut Window, position: Point<Pixels>, delta: Pixels, cx: &mut App) {

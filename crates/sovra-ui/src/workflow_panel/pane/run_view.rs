@@ -6,6 +6,9 @@
 //! on, and neither can be changed. **Back to editing** in the bar over the
 //! pane (`running.rs`) puts the workflow as it is now back.
 
+use std::borrow::Cow;
+use std::rc::Rc;
+
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -19,9 +22,11 @@ use sovra_core::workflows::{
 
 use super::{Tab, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::workflow_panel::apps::{uses_an_app, what_a_try_does, what_a_try_is};
 use crate::workflow_panel::flow_canvas::PictureFor;
 use crate::workflow_panel::parts::{self, Sign, Tone};
-use crate::workflow_panel::{RunSteps, StepState, run_step, words};
+use crate::workflow_panel::run_step::Around;
+use crate::workflow_panel::{RunSteps, StepState, WorkflowApps, run_step, words};
 
 /// What the picture and the list show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,13 +44,28 @@ impl WorkflowPane {
         self.running.shown.is_some()
     }
 
+    /// The apps a try of the workflow the run on screen was made from really looks in.
+    pub(super) fn run_looks_in(&self, runs: &RunsState) -> Vec<String> {
+        runs.made_from()
+            .and_then(MadeFrom::definition)
+            .map(|definition| self.apps.a_try_looks_in(definition))
+            .unwrap_or_default()
+    }
+
     /// Draws the run that is looked at in the picture and the list, each step
     /// with its state. Nothing changes while the run has not arrived.
     pub(super) fn draw_run(&mut self, runs: &RunsState, cx: &mut Context<Self>) {
         let Some(watched) = self.shown_in(runs) else {
             return;
         };
-        let steps = RunSteps::new(&watched.steps, self.zone.clone());
+        let made_from = runs.made_from().and_then(MadeFrom::definition);
+        let in_apps = made_from.map(|definition| self.apps.of_steps(definition));
+        let steps = RunSteps::new(
+            &watched.steps,
+            self.zone.clone(),
+            Rc::new(in_apps.unwrap_or_default()),
+            watched.trial,
+        );
         let run = watched.run.clone();
         let states = watched
             .steps
@@ -53,9 +73,9 @@ impl WorkflowPane {
             .map(|step| (step.step.clone(), StepState::from(step.state)))
             .collect();
         let drawn = matches!(&self.drawn, Drawn::Run { run: of, .. } if *of == run);
-        if !drawn && let Some(definition) = runs.made_from().and_then(MadeFrom::definition) {
-            let lines = sentences(definition, &self.catalogue, &self.zone);
-            let scene = layout(definition, &self.catalogue, &self.zone);
+        if !drawn && let Some(definition) = made_from {
+            let lines = sentences(definition, self.apps.actions(), &self.zone);
+            let scene = layout(definition, self.apps.actions(), &self.zone);
             if self
                 .selected
                 .as_ref()
@@ -91,7 +111,7 @@ impl WorkflowPane {
             return;
         }
         if let Some(view) = self.open_view(cx).cloned() {
-            let scene = layout(&view.definition, &self.catalogue, &self.zone);
+            let scene = layout(&view.definition, self.apps.actions(), &self.zone);
             self.draw_working(&view, scene, cx);
         }
     }
@@ -115,10 +135,17 @@ impl WorkflowPane {
         let selected = self.selected.clone();
         let picture = self.picture_for(view);
         let (newest, drawing) = (self.newest(), self.drawing(&view.definition));
+        // The desk's own sentences, except where an app is in them: the list then says
+        // what the picture beside it says, however lately the app changed.
+        let lines = if uses_an_app(&view.definition) {
+            Cow::Owned(sentences(&view.definition, self.apps.actions(), &self.zone))
+        } else {
+            Cow::Borrowed(&view.sentences)
+        };
         self.list.update(cx, |list, cx| {
             list.set_editable(true, cx);
             list.set_run(None, cx);
-            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
+            list.set_workflow(&view.definition, &lines, &view.report, &scene, cx);
             list.set_selected(selected.clone(), cx);
         });
         self.canvas.update(cx, |canvas, cx| {
@@ -144,11 +171,16 @@ impl WorkflowPane {
         let shown = self.running.shown.as_ref()?;
         let runs = self.runs(cx)?;
         let t = design::tokens(cx);
+        let looks_in = self.run_looks_in(runs);
         let card = v_flex()
             .id("workflow-run-card")
             .test_support()
             .role(Role::Group)
-            .aria_label(if shown.trial { "Simulated" } else { "This run" })
+            .aria_label(if shown.trial {
+                what_a_try_is(&looks_in)
+            } else {
+                "This run"
+            })
             .w_full()
             .max_w(t.layout.reading_width)
             .min_w_0()
@@ -194,7 +226,11 @@ impl WorkflowPane {
             .children((watched.trial && watched.in_progress).then(|| {
                 parts::words(
                     "workflow-run-simulated",
-                    "This is a try. Nothing is changed and nothing is sent.",
+                    if looks_in.is_empty() {
+                        "This is a try. Nothing is changed and nothing is sent.".to_owned()
+                    } else {
+                        format!("This is a try. {}", what_a_try_does(&looks_in))
+                    },
                     Role::Note,
                     TextRole::Body,
                     Tone::Plain,
@@ -368,6 +404,12 @@ impl WorkflowPane {
                     .into_any_element(),
             );
         };
+        let app = runs_app(&self.apps, self.runs(cx), &step.step);
+        let around = Around {
+            zone: &self.zone,
+            app: app.as_deref(),
+            trial: watched.trial,
+        };
         let sentence = lines
             .iter()
             .find(|line| line.step.as_ref() == Some(&step.step))
@@ -383,9 +425,10 @@ impl WorkflowPane {
                 .child(run_step::state_tag(
                     SharedString::from("workflow-run-step-state"),
                     step,
+                    around,
                     cx,
                 ))
-                .children(run_step::details("workflow-run-step", step, &self.zone, cx))
+                .children(run_step::details("workflow-run-step", step, around, cx))
                 .into_any_element(),
         )
     }
@@ -402,6 +445,12 @@ const fn how_a_try_ended(end: TryEnd) -> (&'static str, Sign) {
             ("The try ended early", Sign::WorthKnowing)
         }
     }
+}
+
+/// The connected app `step` of the run on screen is in, when it is in one.
+fn runs_app(apps: &WorkflowApps, runs: Option<&RunsState>, step: &StepId) -> Option<String> {
+    let definition = runs?.made_from().and_then(MadeFrom::definition)?;
+    apps.of_steps(definition).remove(step)
 }
 
 fn find<'a>(steps: &'a [StepView], step: &StepId) -> Option<&'a StepView> {

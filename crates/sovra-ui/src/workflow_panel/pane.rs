@@ -28,6 +28,7 @@ mod sheets;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
@@ -38,23 +39,26 @@ use gpui_kit::{
     ScrollHandle, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     Task, TestSupportExt as _, WeakEntity, Window, div,
 };
+use sovra_core::mcp::McpCommand;
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DeskCommand, DeskEvent, DeskRefusal, DeskState, PersonAt, ProposalId,
     Proposer, Settled, WorkflowView,
 };
+use sovra_core::workflow_runs::{MadeFrom, RunsState};
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits,
-    builtin_actions, date_findings, layout, sentences,
+    Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits, date_findings,
+    layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
+use super::apps::uses_an_app;
 use super::flow_canvas::PictureFor;
 use super::parts::{self, Tone};
 use super::words::visible;
 use super::{
     EditorSubject, FlowCanvas, FlowCanvasEvent, StepEditor, StepEditorEvent, StepsList,
-    StepsListEvent, Unfinished,
+    StepsListEvent, Unfinished, WorkflowApps,
 };
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -272,7 +276,8 @@ pub(crate) struct WorkflowPane {
     canvas: Entity<FlowCanvas>,
     list: Entity<StepsList>,
     editor: Entity<StepEditor>,
-    catalogue: ActionCatalogue,
+    /// Everything a step can use, Sovra's own and the connected apps'.
+    apps: Rc<WorkflowApps>,
     zone: LocalZone,
     /// The workflow this pane is for. `None` while the pane is put away.
     wanted: Option<WorkflowId>,
@@ -351,10 +356,11 @@ impl WorkflowPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let catalogue = builtin_actions();
+        // Empty until the shell says which apps there are.
+        let apps = Rc::new(WorkflowApps::default());
         let zone = LocalZone::utc();
         let empty = Definition::draft(WorkflowId::from("none"), "");
-        let canvas = cx.new(|cx| FlowCanvas::new(layout(&empty, &catalogue, &zone), cx));
+        let canvas = cx.new(|cx| FlowCanvas::new(layout(&empty, apps.actions(), &zone), cx));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let picture_events = cx.subscribe(&canvas, |pane, _, event: &FlowCanvasEvent, cx| {
             pane.picture_event(event, cx);
@@ -370,7 +376,7 @@ impl WorkflowPane {
         });
         let scroll = ScrollHandle::new();
         let editor = cx.new(|cx| {
-            let mut editor = StepEditor::new(catalogue.clone(), cx);
+            let mut editor = StepEditor::new(apps.clone(), cx);
             editor.lies_in(scroll.clone());
             editor
         });
@@ -382,7 +388,7 @@ impl WorkflowPane {
             canvas,
             list,
             editor,
-            catalogue,
+            apps,
             zone,
             wanted: None,
             beside: String::new(),
@@ -483,7 +489,7 @@ impl WorkflowPane {
             self.reading.start_again();
             // A new picture starts from the top, at a size its words read at.
             let empty = Definition::draft(id.clone(), "");
-            let scene = layout(&empty, &self.catalogue, zone);
+            let scene = layout(&empty, self.apps.actions(), zone);
             let canvas = cx.new(|cx| FlowCanvas::new(scene, cx));
             self.picture_events = cx.subscribe(&canvas, |pane, _, event: &FlowCanvasEvent, cx| {
                 pane.picture_event(event, cx);
@@ -518,6 +524,39 @@ impl WorkflowPane {
         };
         self.list_runs(another, cx);
         cx.notify();
+    }
+
+    /// The connected apps are now these. What is on screen is drawn again only when it
+    /// uses one, and only when what the apps can do is different.
+    pub(super) fn set_apps(
+        &mut self,
+        apps: Rc<WorkflowApps>,
+        desk: &DeskState,
+        runs: &RunsState,
+        cx: &mut Context<Self>,
+    ) {
+        let same = self.apps.has_the_actions_of(&apps);
+        self.apps = apps.clone();
+        self.editor
+            .update(cx, |editor, cx| editor.set_apps(apps, cx));
+        // How an app is doing is only ever shown in the editor, which draws itself.
+        if same {
+            return;
+        }
+        cx.notify();
+        if matches!(self.drawn, run_view::Drawn::Run { .. }) {
+            let shown = runs.made_from().and_then(MadeFrom::definition);
+            if shown.is_some_and(uses_an_app) {
+                self.drawn = run_view::Drawn::Working;
+                self.draw_run(runs, cx);
+            }
+        } else if desk
+            .open
+            .as_deref()
+            .is_some_and(|view| uses_an_app(&view.definition))
+        {
+            self.follow(desk, News::Same, cx);
+        }
     }
 
     /// What was typed about the workflow on screen is not about the next one.
@@ -829,7 +868,7 @@ impl WorkflowPane {
             FirstTry::AsksFirst
         };
         self.note_progress(view, cx);
-        let scene = layout(&view.definition, &self.catalogue, &self.zone);
+        let scene = layout(&view.definition, self.apps.actions(), &self.zone);
         let there = |step: &StepId| view.definition.find(step).is_some();
         match &self.sheet {
             Sheet::Versions {
@@ -1002,6 +1041,35 @@ impl WorkflowPane {
         sent
     }
 
+    /// Asks something of a connected app, as the Connections page does. The answer comes
+    /// to the whole window, and here with [`Self::set_apps`].
+    pub(super) fn ask_app(&mut self, command: McpCommand, cx: &mut Context<Self>) {
+        // What was last said about connecting is about something else. The shell tells
+        // this pane so in turn, once the pane's own update is over.
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            shell
+                .update(cx, |shell, cx| {
+                    let said = shell
+                        .models
+                        .update(cx, |models, _| models.services.notice.take());
+                    if said.is_some() {
+                        shell.workflow_apps_follow(cx);
+                    }
+                })
+                .ok();
+        });
+        let sent = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Mcp(command))
+            .is_ok();
+        if !sent {
+            self.problem = Some(NOT_READY.to_owned());
+        }
+        cx.notify();
+    }
+
     /// Sends a command about the open workflow.
     fn ask(&mut self, command: impl FnOnce(WorkflowId) -> DeskCommand, cx: &mut Context<Self>) {
         if let Some(id) = self.wanted.clone() {
@@ -1028,14 +1096,14 @@ impl WorkflowPane {
             Some(_) | None => None,
         };
         let id = view.id.clone();
-        let ahead = apply_edits(&view.definition, &edits, &self.catalogue)
+        let ahead = apply_edits(&view.definition, &edits, self.apps.actions())
             .ok()
             .map(|mut applied| {
                 let clock = self.clock();
                 let dates = date_findings(&applied.definition, clock.now, clock.zone);
                 applied.report.findings.extend(dates);
-                let scene = layout(&applied.definition, &self.catalogue, &self.zone);
-                let lines = sentences(&applied.definition, &self.catalogue, &self.zone);
+                let scene = layout(&applied.definition, self.apps.actions(), &self.zone);
+                let lines = sentences(&applied.definition, self.apps.actions(), &self.zone);
                 (applied, lines, scene)
             });
         self.problem = None;

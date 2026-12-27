@@ -19,6 +19,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use sovra_core::artifacts::{
     Artifact, ArtifactDraft, ArtifactKind, ArtifactSource, ArtifactVersion,
 };
+use sovra_core::mcp::{McpService, parse_tool_list};
 use sovra_core::remote_control::workflow_pages::{self as pages, RunsBeside, RunsNow};
 use sovra_core::workflow_desk::{
     Decision, DeskRecord, Proposer, Used, ViewParts, WorkflowView, decide, saved_text, view,
@@ -26,7 +27,7 @@ use sovra_core::workflow_desk::{
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, Comparison, Definition, DoStep, Edit, IfStep, Input, Part,
     Reference, Step, StepId, Template, Value, WorkflowId, builtin_actions, can_do_card, check,
-    sentences,
+    sentences, with_connected,
 };
 use sovra_core::{LocalZone, Timestamp};
 
@@ -186,6 +187,37 @@ fn set_a_field() -> Vec<Edit> {
     }]
 }
 
+/// Five connected apps that can do forty things each, all of them let into workflows.
+fn five_apps() -> Vec<McpService> {
+    (0..5)
+        .map(|app| {
+            let tools: Vec<serde_json::Value> = (0..40)
+                .map(|at| {
+                    serde_json::json!({
+                        "name": format!("look-up-{at}"),
+                        "description": "Finds pages by the words in them.",
+                        "annotations": { "readOnlyHint": at % 2 == 0 },
+                        "inputSchema": { "type": "object", "required": ["query"],
+                            "properties": {
+                                "query": { "type": "string", "description": "What to find" },
+                                "page_size": { "type": "integer" },
+                                "sort": { "type": "string", "enum": ["newest", "oldest"] } } },
+                    })
+                })
+                .collect();
+            let mut service = McpService {
+                id: format!("svc-{app}"),
+                name: format!("App {app}"),
+                address: format!("https://app{app}.example.com/mcp"),
+                tools: parse_tool_list(&serde_json::json!({ "tools": tools })),
+                ..McpService::default()
+            };
+            service.let_workflows(true, true);
+            service
+        })
+        .collect()
+}
+
 fn workflows(c: &mut Criterion<CpuTime>) {
     let catalogue = builtin_actions();
     let zone = LocalZone::fixed_offset(240);
@@ -195,6 +227,11 @@ fn workflows(c: &mut Criterion<CpuTime>) {
         .warm_up_time(Duration::from_millis(200))
         .measurement_time(Duration::from_millis(800));
     group.bench_function("actions", |b| b.iter(builtin_actions));
+    // Worked out once each time what an app can do changes, and never on a frame.
+    let apps = five_apps();
+    group.bench_function("actions_with_five_apps", |b| {
+        b.iter(|| with_connected(builtin_actions(), black_box(&apps)));
+    });
     for steps in SIZES {
         let definition = workflow(steps);
         let report = check(&definition, &catalogue);

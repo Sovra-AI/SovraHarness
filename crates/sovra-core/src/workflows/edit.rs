@@ -1188,9 +1188,9 @@ fn refusal_for(
         FindingKind::CarriesOut => Refusal::new(
             RefusalKind::NeedsAskFirst,
             format!(
-                "{} would give an app something an earlier step read, so the person has to see \
-                 it before it goes out: it needs a yes-or-no question directly before it, and one \
-                 that stops the workflow when nobody answers.",
+                "{} would give an app something an earlier step read. That goes out only after \
+                 somebody saw it and said yes, so the step needs a yes-or-no question directly \
+                 before it, and one that stops the workflow when nobody answers.",
                 start(step)
             ),
         )

@@ -88,6 +88,13 @@ pub(in crate::workflow_panel) fn typed_value(shape: &Shape, text: &str) -> Resul
             "no" => Ok(Value::YesNo(false)),
             _ => Err("Type yes or no.".to_owned()),
         },
+        Shape::List(of) if **of == Shape::Text => Ok(Value::List(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(Value::text)
+                .collect(),
+        )),
         Shape::List(_) | Shape::Record(_) => {
             Err("This cannot be typed. Use something from an earlier step.".to_owned())
         }
@@ -111,7 +118,8 @@ pub(super) fn value_text(value: &Value) -> String {
         Value::Number(number) => number.words(),
         Value::YesNo(true) => "yes".to_owned(),
         Value::YesNo(false) => "no".to_owned(),
-        Value::List(_) | Value::Record(_) => String::new(),
+        Value::List(items) => items.iter().map(value_text).collect::<Vec<_>>().join("\n"),
+        Value::Record(_) => String::new(),
     }
 }
 
@@ -163,7 +171,7 @@ impl StepEditor {
     }
 
     pub(super) fn spec_of(&self, step: &DoStep) -> Option<&ActionSpec> {
-        self.catalogue.get(&step.action)
+        self.apps.actions().get(&step.action)
     }
 
     /// The step shown, with `change` made to it, as the edit that replaces
@@ -342,9 +350,9 @@ impl StepEditor {
         if step.action == *action {
             return (Ok(Vec::new()), None);
         }
-        let Some(spec) = self.catalogue.get(action) else {
+        let Some(spec) = self.apps.actions().get(action) else {
             return (
-                Err("This Sovra does not have that action.".to_owned()),
+                Err("That is not there any more. Choose something else.".to_owned()),
                 None,
             );
         };
@@ -400,14 +408,14 @@ impl StepEditor {
 
     /// The kind of value the **If** shown looks at, when that can be told.
     pub(super) fn looked_at_shape(&self, step: &IfStep) -> Option<Shape> {
-        shape_of(&self.definition, &self.catalogue, &step.id, &step.left)
+        shape_of(&self.definition, self.apps.actions(), &step.id, &step.left)
     }
 
     /// The **If** looking at another earlier result. Its comparison is kept
     /// when it still fits what is looked at, and is "is empty" otherwise.
     pub(super) fn look_at(&self, reference: &Reference) -> Result<Vec<Edit>, String> {
         let id = self.step_id().cloned().ok_or_else(|| NOT_HERE.to_owned())?;
-        let shape = shape_of(&self.ahead, &self.catalogue, &id, reference);
+        let shape = shape_of(&self.ahead, self.apps.actions(), &id, reference);
         self.with_if(|step| {
             step.left = reference.clone();
             let fits = |value: &Input, wanted: &Shape| match value {
@@ -571,7 +579,7 @@ impl StepEditor {
                 })
             }
             FieldId::CompareValue => self.with_if(|step| {
-                let left = shape_of(&self.ahead, &self.catalogue, &step.id, &step.left);
+                let left = shape_of(&self.ahead, self.apps.actions(), &step.id, &step.left);
                 let value = Input::Value(typed_value(
                     &compared_shape(&step.test, left.as_ref()),
                     text,
@@ -585,7 +593,7 @@ impl StepEditor {
                 Ok(())
             }),
             FieldId::OneOf(at) => self.with_if(|step| {
-                let left = shape_of(&self.ahead, &self.catalogue, &step.id, &step.left);
+                let left = shape_of(&self.ahead, self.apps.actions(), &step.id, &step.left);
                 let value = typed_value(&compared_shape(&step.test, left.as_ref()), text)?;
                 if let Comparison::IsOneOf { values } = &mut step.test
                     && let Some(one) = values.get_mut(*at)
