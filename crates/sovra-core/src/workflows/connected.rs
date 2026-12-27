@@ -88,15 +88,29 @@ pub(super) fn only_looks(action: &ActionName, class: EffectClass, leaves_compute
     class == EffectClass::Reads && (!leaves_computer || connected_tool(action).is_some())
 }
 
-/// `tool` as an action a step can use. `Err` when a step cannot give it something it
-/// cannot do without.
-pub fn connected_action(service: &McpService, tool: &McpToolInfo) -> Result<ActionSpec, String> {
+/// What Sovra calls the app `service` is, in every sentence and list: its name as the
+/// person or the service wrote it, without anything that is no word.
+pub fn connected_app_name(service: &McpService) -> String {
     let app = plain_words(&service.name, MAX_TITLE_CHARS);
-    let app = if app.is_empty() {
+    if app.is_empty() {
         "a service".to_owned()
     } else {
         app
-    };
+    }
+}
+
+/// How a list shows `tool`: what it is called, as in a sentence, and what its maker says
+/// about it, on one line, cut and with hidden characters marked. The second is empty
+/// when the maker said nothing.
+pub fn connected_tool_words(service: &McpService, tool: &McpToolInfo) -> (String, String) {
+    let about = shortened(on_one_line(tool.description.trim()).trim(), MAX_HELP_CHARS);
+    (title_of(service, tool), about)
+}
+
+/// `tool` as an action a step can use. `Err` when a step cannot give it something it
+/// cannot do without.
+pub fn connected_action(service: &McpService, tool: &McpToolInfo) -> Result<ActionSpec, String> {
+    let app = connected_app_name(service);
     let fields = Fields::of(&tool.input_schema);
     if let Some(missing) = fields.missing {
         return Err(format!(
