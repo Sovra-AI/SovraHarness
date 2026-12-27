@@ -57,7 +57,7 @@ mod tests;
 
 pub use easy::{
     ChangeAsked, EasyGuide, EasyLine, EasyWorkflow, On, Wrong, easy_guide, easy_step_schema,
-    edits_asked,
+    edits_asked, is_one_step,
 };
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
 pub use parse::{parse_edits, place_faults};

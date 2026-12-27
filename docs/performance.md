@@ -385,17 +385,21 @@ Right workflows, of 20 tasks done three times each with the 7B, and once each wi
 
 | | Before | After |
 | --- | --- | --- |
-| 7B, right of 60 | 39 | 42 |
-| 7B, calls that were refused | 11 | 4 |
-| 7B, tokens in | 386,339 | 286,759 |
+| 7B, right of 60 | 39 | 43 |
+| 7B, calls that were refused | 11 | 3 |
+| 7B, tokens in | 386,339 | 293,399 |
 | 30B, right of 20 | 16 (an earlier run) | 16 |
 
 The replies of one AI to the same words hardly differ, so three right or wrong are often
-one task. Take 39 and 42 for the same.
+one task. Four runs of nearly the same build gave 41 to 43, so take 39 and 43 for almost the
+same. The 30B was not run again after the last changes to how a reply is read.
 
 Tried and left out, each because fewer workflows came out right:
 
 - The note right before the message for a small AI too: 29 of 60.
+- The call shown in the instruction for a change, so that no step comes alone: "Ask me
+  before the notification" came out right in 8 of 8 replies, and "also list this folder"
+  in none of 8, where it was 8 of 8 without. Sovra asks again after a lone step in its place.
 - One list of tools for every kind of turn: two of three presses of **Build it** made
   nothing.
 - Fewer tools on the turn that fills a workflow: 21 and 23 of 48 replies right, with 25

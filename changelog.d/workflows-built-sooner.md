@@ -10,9 +10,12 @@
   computer, a reply could say "The workflow now starts every Monday" when nothing had
   changed: nine times of nine with qwen2.5-coder 7B. Sovra now asks it once more and takes
   the change. If your message has a question mark, it does not.
+- **"Ask me before …" is put into the workflow by a small AI too.** Asked to put a question
+  before the notification, qwen2.5-coder 7B wrote only the question, and the workflow stayed
+  as it was. Sovra now asks once more for all steps with the question in its place.
 - **Fewer calls of a small AI are turned down while it builds.** An If for the no, a step
-  that says when it is done, steps that are written again with a new one first, and the
-  same steps once more are now read as what they mean: 4 were turned down in 60 tasks, and
+  that says when it is done, a question that also says it speaks in the chat, steps that are written again with a new one first, and the
+  same steps once more are now read as what they mean: 3 were turned down in 60 tasks, and
   11 before.
 - **A reply that goes round in circles is stopped** when it writes the same passage for
   the third time. One went on for two and a half minutes.

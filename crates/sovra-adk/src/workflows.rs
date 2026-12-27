@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::models::UiLanguage;
 use sovra_core::workflow_builder::{
-    BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, MAX_ASSUMPTIONS,
+    BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow, MAX_ASSUMPTIONS,
     MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard,
     ReadAsk, Refused, TurnFacts, WorkflowBuilder, built_words, listing, reading,
 };
@@ -137,7 +137,10 @@ pub(crate) enum Given {
     },
     /// The same tools, for a message about the one workflow the person has in
     /// front of them.
-    ToChangeOne,
+    ToChangeOne {
+        /// Whether it is short enough that a change is every step written again.
+        short: bool,
+    },
 }
 
 impl Given {
@@ -149,8 +152,13 @@ impl Given {
                     .as_ref()
                     .is_some_and(|workflow| workflow.steps.is_empty()),
             }
-        } else if facts.changes().is_some() {
-            Self::ToChangeOne
+        } else if let Some(workflow) = facts.changes() {
+            Self::ToChangeOne {
+                short: workflow
+                    .is
+                    .as_ref()
+                    .is_some_and(EasyWorkflow::is_written_again),
+            }
         } else if facts.only_workflows() {
             Self::OnlyWorkflows {
                 planning: facts.planning(),
@@ -164,7 +172,7 @@ impl Given {
     pub(crate) fn is_everything(self) -> bool {
         match self {
             Self::Everything => true,
-            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } | Self::ToChangeOne => false,
+            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } | Self::ToChangeOne { .. } => false,
         }
     }
 
@@ -173,7 +181,7 @@ impl Given {
         let given: &[&str] = match self {
             Self::Everything => return,
             Self::OnlyWorkflows { .. } => &TOOL_NAMES,
-            Self::ToFillOne { .. } | Self::ToChangeOne => &FILLING,
+            Self::ToFillOne { .. } | Self::ToChangeOne { .. } => &FILLING,
         };
         tools.retain(|tool| given.contains(&tool.name()));
     }
@@ -191,6 +199,7 @@ impl Given {
                              {\"name\":\"workflow_plan\",\"arguments\":{\"lines\":[\"…\",\"…\",\"…\"],\
                              \"assumptions\":[\"…\"]}} If a workflow cannot do this, say that in one \
                              sentence instead."),
+                a_step_alone: None,
                 may_claim: false,
                 refused: "Sovra: that plan was refused, so nobody has seen it. Put right what the \
                           answer says and send the whole plan again. Reply with the call and \
@@ -204,6 +213,7 @@ impl Given {
                              called. Reply with that call and nothing else, like \
                              {\"name\":\"workflow_edit\",\"arguments\":{\"name\":\"…\",\"when\":\"by \
                              hand\",\"steps\":[{\"do\":\"…\"},{\"ask\":\"…\"}]}}"),
+                a_step_alone: None,
                 may_claim: false,
                 refused: "Sovra: that call was refused, so nothing was made. Put right what the \
                           answer says and send the whole call again. Reply with the call and \
@@ -212,9 +222,17 @@ impl Given {
                 instead: "I could not write the steps of this workflow.",
             }),
             // It can be a question about the workflow, which needs no call.
-            Self::ToChangeOne => Some(Wanted {
+            Self::ToChangeOne { short } => Some(Wanted {
                 tool: EDIT,
                 not_called: None,
+                // Seen live with qwen2.5-coder:7b: asked to put a question before the
+                // notification, it wrote the question. Told only that this is no call, it
+                // said that the change is made. Asked for the place alone, it chose wrong.
+                a_step_alone: short.then_some("Sovra: that is one step and no call, so nothing has \
+                             changed. Send one call of workflow_edit, like \
+                             {\"name\":\"workflow_edit\",\"arguments\":{\"steps\":[…]}}, with every step \
+                             of the workflow in it, in order: the ones that are there, copied with \
+                             their \"id\", and this one in its place."),
                 may_claim: true,
                 refused: "Sovra: that call was refused, so nothing was changed. Put right what the \
                           answer says and send the whole call again. Reply with the call and \
@@ -233,7 +251,7 @@ impl Given {
     pub(crate) fn planning(self) -> Option<PlanAsk> {
         match self {
             Self::OnlyWorkflows { planning, .. } => planning,
-            Self::ToFillOne { .. } | Self::ToChangeOne | Self::Everything => None,
+            Self::ToFillOne { .. } | Self::ToChangeOne { .. } | Self::Everything => None,
         }
     }
 }

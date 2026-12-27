@@ -23,8 +23,15 @@ reads the result ("the observation"), and repeats until it can answer. Models
 do this through native function calling. Sovra does not parse
 "Thought: / Action:" scripts. If the whole reply is one JSON call, or one
 `<tool_call>` block, naming a tool that was offered, that text becomes the
-call. ADK (`adk-agent`'s `LlmAgent`) runs the loop. The rules and the progress
-log are pure, in `sovra-core/src/work.rs`.
+call. A `<tool_call>` at the end of a reply with nothing in it, or cut off half
+way, is left out (`before_an_empty_call`). Words about such a tag stay. ADK
+(`adk-agent`'s `LlmAgent`) runs the loop. The rules and the progress log are
+pure, in `sovra-core/src/work.rs`.
+
+What the model says before a tool call and after it is one reply. The words after
+the call begin a paragraph of their own, also where the model writes no break
+(`ClosingReply::break_before`). The screen, the saved chat and the phone get the
+same text.
 
 ```mermaid
 flowchart LR

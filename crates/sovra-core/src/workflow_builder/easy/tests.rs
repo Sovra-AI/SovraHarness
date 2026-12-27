@@ -2377,3 +2377,51 @@ fn what_an_if_asks_can_be_written_as_a_program_does() {
     let looks = json!({ "if": "{read.text}.startsWith('milk')", "then": [{ "stop": "Milk." }] });
     assert!(read_on(&empty(), &json!({ "steps": [read, looks] })).is_err());
 }
+
+/// The replies of `qwen2.5-coder:7b` to "Ask me if the number is right before it shows the
+/// notification.", and what is near to them.
+#[test]
+fn one_step_and_nothing_around_it_is_told_from_a_call() {
+    for step in [
+        "{\"ask\":\"Is the number of invoices correct?\"}",
+        "```json\n{\"do\":\"chat.say\",\"text\":\"Hello!\"}\n```",
+        " {\"wait\":\"10 minutes\"} ",
+    ] {
+        assert!(is_one_step(step), "{step}");
+    }
+    for other in [
+        "",
+        "Is the number of invoices correct?",
+        "Sure. {\"ask\":\"Is the number right?\"}",
+        "[{\"ask\":\"Is the number right?\"}]",
+        "{\"steps\":[{\"ask\":\"Is the number right?\"}]}",
+        "{\"name\":\"workflow_edit\",\"arguments\":{\"when\":\"by hand\"}}",
+    ] {
+        assert!(!is_one_step(other), "{other}");
+    }
+}
+
+/// Seen with `qwen3-coder:30b`: asked to change one title, it wrote every step again and
+/// gave the question an action as well. The whole change was turned down for that.
+#[test]
+fn a_question_that_also_says_it_speaks_in_the_chat_is_a_question() {
+    let question = json!({ "ask": "There are {list.count} files. Is that right?", "id": "ask" });
+    let tell = json!({ "do": "notify.show", "id": "tell", "title": "Invoices",
+        "text": "{list.count}" });
+    let was = changed(&empty(), &json!({ "steps": [list_step(), question, tell] }));
+    let mut asks = question;
+    asks["do"] = json!("chat.say");
+    let mut titled = tell;
+    titled["title"] = json!("Look at your invoices");
+    let made = rewritten(&was, &json!({ "steps": [list_step(), asks, titled] }));
+    assert_eq!(made.steps[..2], was.steps[..2]);
+    assert_ne!(made.steps[2], was.steps[2]);
+    // With something to say as well, they are two steps, and which comes first is not said.
+    asks["text"] = json!("I counted them.");
+    let refused =
+        read_as(&was, &json!({ "steps": [list_step(), asks, titled] }), true).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("2 things at once"),
+        "{refused:?}"
+    );
+}
