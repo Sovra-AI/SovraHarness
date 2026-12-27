@@ -130,6 +130,22 @@ fn a_long_list_is_cut_to_the_first_names_and_says_so() {
     assert_eq!(part(&result, "shortened"), &Value::YesNo(true));
     // The same folder twice is the same list.
     assert_eq!(happened(desk.run(&list_call(&desk, "Big", None))), result);
+
+    // Only the names of the rest are looked at. What is no file is not
+    // counted there either.
+    desk.folder("Big/later");
+    #[cfg(unix)]
+    let _socket = {
+        for (name, to) in [
+            ("later-file.txt", "Big/file-0000.txt"),
+            ("later-folder", "Big/later"),
+            ("later-nothing", "Big/not-there"),
+        ] {
+            std::os::unix::fs::symlink(desk.path(to), desk.path("Big").join(name)).unwrap();
+        }
+        std::os::unix::net::UnixListener::bind(desk.path("Big").join("later-pipe")).unwrap()
+    };
+    assert_eq!(happened(desk.run(&list_call(&desk, "Big", None))), result);
 }
 
 #[test]
