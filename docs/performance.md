@@ -399,7 +399,7 @@ Tried and left out, each because fewer workflows came out right:
 - The note right before the message for a small AI too: 29 of 60.
 - The call shown in the instruction for a change, so that no step comes alone: "Ask me
   before the notification" came out right in 8 of 8 replies, and "also list this folder"
-  lost a step in 8 of 8. Sovra asks again after a lone step in its place.
+  in none of 8, where it was 8 of 8 without. Sovra asks again after a lone step in its place.
 - One list of tools for every kind of turn: two of three presses of **Build it** made
   nothing.
 - Fewer tools on the turn that fills a workflow: 21 and 23 of 48 replies right, with 25
