@@ -459,6 +459,9 @@ fn the_part_fits_every_window_and_is_used_by_keyboard(cx: &mut TestAppContext) {
                 });
                 let mut reached = Vec::new();
                 for _ in 0..40 {
+                    if reached.len() == buttons.len() {
+                        break;
+                    }
                     desk.with(cx, |window, cx| window.press("tab", cx));
                     desk.with(cx, |window, _| {
                         for name in &buttons {

@@ -7,8 +7,8 @@ use super::*;
 use crate::mcp::McpService;
 use crate::workflow_builder::testing::{looks, notion, notion_to_change, service};
 use crate::workflows::{
-    ANSWER, ActionName, Applied, Reference, Value, WorkflowId, builtin_actions, connected_name,
-    pickable_actions, with_connected,
+    ANSWER, ActionName, Applied, InputSpec, Phrase, Reference, Shape, Value, WorkflowId,
+    builtin_actions, connected_name, pickable_actions, with_connected,
 };
 
 fn on_services(services: &[McpService]) -> ActionCatalogue {
@@ -548,6 +548,36 @@ fn every_line_of_the_guide_and_its_example_can_be_read() {
     let whole = made(&empty(), &catalogue, &json!({ "steps": steps }));
     assert_eq!(whole.steps.first().unwrap().id().as_str(), "search");
     assert_eq!(whole.steps.len(), steps.as_array().unwrap().len());
+}
+
+/// Where Sovra can ask the AI about a text, the example goes through that: what an app
+/// answers is long, and a person wants what matters in it.
+#[test]
+fn the_example_asks_the_ai_what_matters_where_that_can_be_done() {
+    let mut asks = builtin_actions().get(&"chat.say".into()).unwrap().clone();
+    asks.name = "ai.answer".into();
+    asks.sentence = vec![Phrase::Words("ask the AI".into())];
+    asks.inputs.insert(
+        "question".into(),
+        InputSpec::required(Shape::Text).described("Question", ""),
+    );
+    asks.output = [("answer".to_owned(), Shape::Text)].into();
+    let services = [notion()];
+    let catalogue = with_connected(builtin_actions().with([asks]), &services);
+    let guides = app_guides(&catalogue, &services, &about(&["svc-n"]), None);
+    let words = apps_in_words(&guides, &catalogue).unwrap();
+    let (_, example) = words.rsplit_once("\"steps\" is ").unwrap();
+    let steps: Json = serde_json::from_str(example).unwrap();
+    let whole = made(&empty(), &catalogue, &json!({ "steps": steps }));
+    let does: Vec<String> = whole
+        .steps
+        .iter()
+        .map(|step| action(&whole, step.id().as_str()).to_string())
+        .collect();
+    let search = of_notion("notion-search").to_string();
+    assert_eq!(does, [search.as_str(), "ai.answer", "chat.say"]);
+    assert_eq!(steps[1]["text"], "{search.answer}");
+    assert_eq!(steps[2]["text"], "{said.answer}");
 }
 
 #[test]
