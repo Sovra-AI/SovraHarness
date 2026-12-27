@@ -20,7 +20,7 @@
 mod shortcuts;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -41,12 +41,13 @@ use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
     WorkflowError, WorkflowId, apply_edits, apply_reverse, check, shared_builtin_actions,
-    widenings,
+    widenings, with_connected,
 };
 use sovra_core::{Event, MemoryStore, Timestamp};
 use tokio::sync::{Notify, oneshot};
 
 use crate::artifacts::ArtifactRuntime;
+use crate::mcp::ServicesNow;
 use crate::workflows::DefinitionSource;
 
 pub(crate) use shortcuts::ShortcutLink;
@@ -231,19 +232,34 @@ impl Folders {
 /// sending it, reads the list here, so it can never be working from a
 /// different list than the desk that will decide.
 #[derive(Clone)]
-pub(crate) struct DeskCatalogue(Arc<Mutex<Arc<ActionCatalogue>>>);
+pub(crate) struct DeskCatalogue {
+    /// Sovra's own.
+    own: Arc<Mutex<Arc<ActionCatalogue>>>,
+    apps: Arc<OnceLock<ServicesNow>>,
+}
 
 impl DeskCatalogue {
-    fn new(catalogue: Arc<ActionCatalogue>) -> Self {
-        Self(Arc::new(Mutex::new(catalogue)))
+    fn new(own: Arc<ActionCatalogue>) -> Self {
+        Self {
+            own: Arc::new(Mutex::new(own)),
+            apps: Arc::default(),
+        }
     }
 
     fn now(&self) -> Arc<ActionCatalogue> {
-        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        self.with_the_apps(&self.own.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn put(&self, catalogue: Arc<ActionCatalogue>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = catalogue;
+    /// `own`, with what the connected apps let a workflow do at this moment.
+    fn with_the_apps(&self, own: &Arc<ActionCatalogue>) -> Arc<ActionCatalogue> {
+        match self.apps.get().map(ServicesNow::now) {
+            Some(apps) if !apps.is_empty() => Arc::new(with_connected((**own).clone(), &apps)),
+            Some(_) | None => Arc::clone(own),
+        }
+    }
+
+    fn put(&self, own: Arc<ActionCatalogue>) {
+        *self.own.lock().unwrap_or_else(PoisonError::into_inner) = own;
     }
 }
 
@@ -351,6 +367,11 @@ impl WorkflowDesk {
             turned,
             task,
         }
+    }
+
+    /// Workflows may use the connected `apps` from now on, as they are at any moment.
+    pub(crate) fn follow_apps(&self, apps: ServicesNow) {
+        let _ = self.catalogue.apps.set(apps);
     }
 
     /// What each workflow is called, readable without waiting.
@@ -1082,14 +1103,15 @@ impl Worker {
     /// Takes up the list of actions as it is now. When it is not the list the
     /// ways back were made under, they are forgotten.
     fn follow_catalogue(&mut self) {
-        let now = shared_builtin_actions();
+        let own = shared_builtin_actions();
+        let now = self.shown_catalogue.with_the_apps(&own);
         // The very same list, as it is at nearly every message, needs no
         // reading to know that it is the same.
         if Arc::ptr_eq(&now, &self.catalogue) || now == self.catalogue {
             return;
         }
         self.catalogue = now;
-        self.shown_catalogue.put(Arc::clone(&self.catalogue));
+        self.shown_catalogue.put(own);
         self.read.clear();
         self.names_in_doubt = true;
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {

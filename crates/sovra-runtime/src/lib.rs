@@ -884,6 +884,7 @@ async fn serve(
         },
         &handle,
     );
+    workflow_desk.follow_apps(mcp.services());
     let workflow_builders =
         workflow_builder::ChatBuilders::new(workflow_desk.reader(), events.clone(), &handle);
     // Before the runtimes whose events become notifications (Code, updates,
