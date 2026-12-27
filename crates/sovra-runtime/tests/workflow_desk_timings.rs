@@ -174,10 +174,13 @@ pub(crate) fn started_on(store: &std::sync::Arc<DiskStore>) -> (Client, Events) 
     (client, events)
 }
 
+/// The next answer of the desk. That a try ended is news and no answer.
 fn next(events: &Events) -> DeskEvent {
     loop {
-        if let Event::WorkflowDesk(event) = recv(events) {
-            return event;
+        match recv(events) {
+            Event::WorkflowDesk(DeskEvent::Tried { .. }) => {}
+            Event::WorkflowDesk(event) => return event,
+            _ => {}
         }
     }
 }
