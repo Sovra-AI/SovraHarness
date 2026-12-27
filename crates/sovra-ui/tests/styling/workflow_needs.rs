@@ -34,11 +34,21 @@ const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
 
 /// One control of the first app on the only card, or of the chat's own part.
 fn need(name: &str) -> ElementId {
-    ElementId::Name(format!("workflow-need-{name}-0-0").into())
+    part_of(name, "0-0")
 }
 
 fn asked(name: &str) -> ElementId {
-    ElementId::Name(format!("workflow-need-{name}-chat-0").into())
+    part_of(name, "chat-0")
+}
+
+/// The two switches are the ones of the Connections page, and are named after the group
+/// they stand in.
+fn part_of(name: &str, place: &str) -> ElementId {
+    let id = match name {
+        "look" | "change" => format!("workflow-need-may-{place}-{name}"),
+        name => format!("workflow-need-{name}-{place}"),
+    };
+    ElementId::Name(id.into())
 }
 
 fn known() -> &'static KnownApp {

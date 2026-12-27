@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -31,13 +30,11 @@ use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::service_connect_view::{AddMode, FULL_TEXT};
 use crate::shell::Shell;
+use crate::workflow_panel::access::look_and_change;
 use crate::workflow_panel::parts::{self, Tone};
 use crate::workflow_plan_card;
 
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
-/// The two choices, as the Connections page has them.
-const LOOK: &str = "Look things up";
-const CHANGE: &str = "Change things (Sovra asks you every time)";
 
 /// What a window keeps for the apps its chats need. None of it says how far an app is.
 pub(crate) struct AppsOnScreen {
@@ -535,8 +532,7 @@ fn buttons(
     })
 }
 
-/// **What may workflows do in Notion?** The answer is made of the app as it is drawn here
-/// ([`McpService::let_workflows`]): what the app adds afterwards is not let in by it.
+/// **What may workflows do in Notion?** With the choices the Connections page has.
 fn choices(
     need: &AppNeed,
     service: &McpService,
@@ -546,51 +542,12 @@ fn choices(
     let t = design::tokens(cx);
     let name = &need.name;
     let question = parts::shown(format!("What may workflows do in {name}?"));
-    let choice = |id: &str, label: &'static str, means: String, on: bool| {
-        let looks = id == "look";
-        let (app, shown) = (need.app.clone(), service.clone());
-        v_flex()
-            .id(place.id(&format!("{id}-row"), at))
-            .w_full()
-            .min_w_0()
-            .gap(t.space.hair)
-            .child(
-                Switch::new(place.id(id, at))
-                    .checked(on)
-                    .label(label)
-                    .accessibility_label(parts::shown(format!("{label}. {means}")))
-                    .on_click(cx.listener(move |shell, on: &bool, _, cx| {
-                        let mut after = shown.clone();
-                        let (look, change) = (after.workflows.look, after.workflows.change);
-                        if looks {
-                            after.let_workflows(*on, change);
-                        } else {
-                            after.let_workflows(look, *on);
-                        }
-                        let command = McpCommand::LetWorkflows {
-                            id: after.id,
-                            access: after.workflows,
-                        };
-                        shell.tell_connections(&app, command, cx);
-                    })),
-            )
-            .child(parts::words(
-                place.id(&format!("{id}-means"), at),
-                means,
-                Role::Note,
-                TextRole::Caption,
-                Tone::Quiet,
-                cx,
-            ))
-            .map(design::group_in_sight)
-            .into_any_element()
-    };
-    let look = choice("look", LOOK, format!("Read what is in {name}."), need.look);
-    let change = choice(
-        "change",
-        CHANGE,
-        format!("Add, change or take away things in {name}. It stops and waits for your yes."),
-        need.change,
+    let app = need.app.clone();
+    let both = look_and_change(
+        &place.id("may", at),
+        service,
+        move |shell: &mut Shell, command, cx| shell.tell_connections(&app, command, cx),
+        cx,
     );
     let hint = need.wants_change.then(|| {
         parts::words(
@@ -623,7 +580,6 @@ fn choices(
                 .text_color(cx.theme().foreground)
                 .child(question),
         )
-        .child(look)
-        .child(change)
+        .children(both)
         .into_any_element()
 }

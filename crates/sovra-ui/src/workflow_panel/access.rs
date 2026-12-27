@@ -325,6 +325,21 @@ pub(crate) fn what_may_workflows_do<V: 'static>(
             ))
             .into_any_element();
     }
+    block
+        .children(look_and_change(dom, service, say, cx))
+        .children(changed_since(dom, service, say, cx))
+        .into_any_element()
+}
+
+/// The two choices themselves. The answer is made of the app as it is drawn here
+/// ([`McpService::let_workflows`]): what the app adds afterwards is not let in by it.
+pub(crate) fn look_and_change<V: 'static>(
+    dom: &str,
+    service: &McpService,
+    say: impl Fn(&mut V, McpCommand, &mut Context<V>) + Clone + 'static,
+    cx: &mut Context<V>,
+) -> [AnyElement; 2] {
+    let app = connected_app_name(service);
     let count = |kind: ToolKind| {
         service
             .tools
@@ -350,7 +365,7 @@ pub(crate) fn what_may_workflows_do<V: 'static>(
     };
     let (look, change) = (service.workflows.look, service.workflows.change);
     let say_with = |service: &McpService| {
-        let service = service.clone();
+        let (service, say) = (service.clone(), say.clone());
         move |view: &mut V, look: bool, change: bool, cx: &mut Context<V>| {
             let access = letting(&service, look, change);
             say(
@@ -364,23 +379,22 @@ pub(crate) fn what_may_workflows_do<V: 'static>(
         }
     };
     let (say_look, say_change) = (say_with(service), say_with(service));
-    block
-        .child(choice(
+    [
+        choice(
             &format!("{dom}-look"),
             "Look things up",
             looks,
             look,
             move |view, on, cx| say_look(view, on, change, cx),
             cx,
-        ))
-        .child(choice(
+        ),
+        choice(
             &format!("{dom}-change"),
             "Change things (Sovra asks you every time)",
             changes,
             change,
             move |view, on, cx| say_change(view, look, on, cx),
             cx,
-        ))
-        .children(changed_since(dom, service, say, cx))
-        .into_any_element()
+        ),
+    ]
 }
