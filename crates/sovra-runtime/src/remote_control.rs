@@ -150,6 +150,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 pub(crate) struct RemoteData {
     pub(crate) meetings: Option<crate::projects::Meetings>,
     pub(crate) groups: Option<tokio::sync::watch::Receiver<String>>,
+    pub(crate) groups_runtime: Option<crate::groups::GroupRuntime>,
     pub(crate) files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
@@ -180,6 +181,7 @@ impl RemoteData {
         Self {
             meetings: None,
             groups: None,
+            groups_runtime: None,
             memory: None,
             files: None,
             artifacts: None,
@@ -584,6 +586,37 @@ impl RemoteData {
                     }
                 }
             }
+            DataQuery::GroupsOverview {} => match &self.groups_runtime {
+                Some(groups) => groups.overview().await,
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupDetail {
+                group,
+                filter,
+                limit,
+                before,
+            } => match &self.groups_runtime {
+                Some(groups) => match sovra_core::group::GroupId::from_hex(&group) {
+                    Ok(group) => groups.detail(group, filter.as_deref(), limit, before).await,
+                    Err(_) => Err("Invalid group id.".to_owned()),
+                },
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupMutate { action } => match &self.groups_runtime {
+                Some(groups) => groups.mutate(action).await,
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupFileChunk { group, op, offset } => match &self.groups_runtime {
+                Some(groups) => match (
+                    sovra_core::group::GroupId::from_hex(&group),
+                    sovra_core::group::OpHash::from_hex(&op),
+                ) {
+                    (Ok(group), Ok(op)) => groups.file_chunk(group, op, offset).await,
+                    (Err(_), _) => Err("Invalid group id.".to_owned()),
+                    (_, Err(_)) => Err("Invalid file id.".to_owned()),
+                },
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {
                     let board = board.borrow().clone();

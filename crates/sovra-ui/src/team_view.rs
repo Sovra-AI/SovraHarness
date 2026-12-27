@@ -244,6 +244,8 @@ impl TeamView {
             sovra_core::group::GroupCommand::ShareTemplate {
                 template,
                 with: None,
+                space: None,
+                request_id: None,
             },
         ));
         if sent.is_ok() {
@@ -994,22 +996,49 @@ fn opened_helper(
             personality: member.personality.clone(),
         };
         let id = member.id.clone();
+        let sheet_label = member.name.clone();
+        let sheet_template = template.clone();
         let sharing = matches!(share_state, ShareState::Sharing);
-        design::button(
-            ("team-member-share", index),
-            if sharing {
-                "Sharing…"
-            } else {
-                "Share with my group"
-            },
-            cx,
-        )
-        .ghost()
-        .small()
-        .disabled(sharing)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.share(&id, template.clone(), cx);
-        }))
+        h_flex()
+            .flex_wrap()
+            .gap(t.space.hair)
+            .child(
+                design::button(
+                    ("team-member-share", index),
+                    if sharing {
+                        "Sharing…"
+                    } else {
+                        "Share with my group"
+                    },
+                    cx,
+                )
+                .ghost()
+                .small()
+                .disabled(sharing)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.share(&id, template.clone(), cx);
+                })),
+            )
+            .child(
+                design::button(("team-member-share-sheet", index), "Share…", cx)
+                    .ghost()
+                    .small()
+                    .disabled(sharing)
+                    .accessibility_label(
+                        "Choose group, circle, or person to share this helper with",
+                    )
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if let Some(shell) = view.shell.upgrade() {
+                            let item = crate::group_share_sheet::ShareItem::Template {
+                                label: sheet_label.clone(),
+                                template: sheet_template.clone(),
+                            };
+                            shell.update(cx, |shell, cx| {
+                                shell.open_share_sheet(item, window, cx);
+                            });
+                        }
+                    })),
+            )
     });
     let share_notice = match share_state {
         ShareState::Told(notice) => Some(

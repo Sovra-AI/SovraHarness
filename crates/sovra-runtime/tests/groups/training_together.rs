@@ -464,8 +464,10 @@ impl PeerHandler for Tamperer {
         } = &mut response
         {
             if from == self.changed_for {
-                let last = bytes.0.len() - 1;
-                bytes.0[last] ^= 1;
+                let mut mutated = bytes.0.to_vec();
+                let last = mutated.len() - 1;
+                mutated[last] ^= 1;
+                *bytes = sovra_core::group::Bytes::from(mutated);
             } else if from == self.stretched_for {
                 *total += 4;
             }

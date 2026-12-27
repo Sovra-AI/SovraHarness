@@ -724,26 +724,26 @@ fn render_schedule_row(
 ) -> impl IntoElement + use<> {
     // Schedules that send messages on someone's behalf are never shared.
     let shared = (can_share && item.send.is_none()).then(|| {
+        let label = item.name.clone();
         let template = sovra_core::group::Template::Schedule {
             name: item.name.clone(),
             cadence: item.cadence_label(),
             prompt: item.prompt.clone(),
         };
-        design::button(("schedule-share", idx), "Share with my group", cx)
-            .accessibility_label("Share this schedule with your group")
+        design::button(("schedule-share", idx), "Share…", cx)
+            .accessibility_label("Choose group, circle, or person to share this schedule with")
             .ghost()
             .small()
-            .on_click(move |_, _, cx| {
-                let _ = cx
-                    .global::<crate::RuntimeClient>()
-                    .0
-                    .send(sovra_core::Command::Group(
-                        sovra_core::group::GroupCommand::ShareTemplate {
-                            template: template.clone(),
-                            with: None,
-                        },
-                    ));
-            })
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_share_sheet(
+                    crate::group_share_sheet::ShareItem::Template {
+                        label: label.clone(),
+                        template: template.clone(),
+                    },
+                    window,
+                    cx,
+                );
+            }))
     });
     let confirm_delete =
         crate::shell::PendingDelete::is(cx, &crate::shell::PendingDelete::schedule(&item.id));

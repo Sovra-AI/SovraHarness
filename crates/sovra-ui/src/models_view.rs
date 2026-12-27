@@ -44,6 +44,9 @@ impl gpui_kit::EventEmitter<GoToPiChat> for ModelsView {}
 pub(crate) struct GoToChat;
 impl gpui_kit::EventEmitter<GoToChat> for ModelsView {}
 
+pub(crate) struct OpenShareSheet(pub(crate) crate::group_share_sheet::ShareItem);
+impl gpui_kit::EventEmitter<OpenShareSheet> for ModelsView {}
+
 pub(crate) struct StartSystemTour;
 impl gpui_kit::EventEmitter<StartSystemTour> for ModelsView {}
 
@@ -1123,6 +1126,21 @@ impl ModelsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(GoToChat))),
                 );
             }
+        } else {
+            let can_borrow = self.groups.memberships.iter().any(|g| g.can_borrow_ai);
+            actions = actions.child(
+                design::button(
+                    "models-borrow-group-ai",
+                    if can_borrow {
+                        "Borrow an AI from a group"
+                    } else {
+                        "Join a group to borrow an AI"
+                    },
+                    cx,
+                )
+                .small()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenGroups))),
+            );
         }
         actions = actions.child(
             design::button("models-open-settings", "AI Keys & Settings", cx)

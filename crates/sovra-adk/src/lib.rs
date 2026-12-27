@@ -226,6 +226,10 @@ pub enum Error {
 }
 
 /// High-level ADK-Rust harness managing sessions, AG-UI tools, and agent execution.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent runtime capability flags configured at construction"
+)]
 #[derive(Clone)]
 pub struct AdkHarness {
     app_name: String,
@@ -249,6 +253,7 @@ pub struct AdkHarness {
     search: Option<SearchClient>,
     web_search_enabled: bool,
     tools_enabled: bool,
+    is_borrowed_group_llm: bool,
     memory_output: memory::OutputMode,
     /// The thinking level this harness was built with; `ModelDefault` lets a Code
     /// session ask for light reasoning on whatever service and model this is.
@@ -796,12 +801,32 @@ impl AdkHarness {
 
     /// Builds an `AdkHarness` with a custom [`Llm`] and tool list (used for tests and custom models).
     /// A harness whose AI is a free computer in the person's group (work handoff).
-    /// It gets no tools: a handed-off turn answers in words only.
+    /// It gets no tools and marks itself as borrowed so the runtime strips all
+    /// private owner context before calling the remote helper.
     pub fn through_group(
         config: &AgentConfig,
         peer: Arc<dyn sovra_core::group::WorkPeer>,
     ) -> Result<Self, Error> {
-        Self::with_llm_and_tools(config, Arc::new(GroupLlm::new(peer)), Vec::new())
+        let mut harness = Self::assemble(
+            config,
+            admission::wrap(
+                Arc::new(GroupLlm::new(peer)),
+                sovra_core::ContextBudget::default(),
+            ),
+            Vec::new(),
+            None,
+            None,
+            false,
+            false,
+        )?;
+        harness.is_borrowed_group_llm = true;
+        Ok(harness)
+    }
+
+    /// True when this harness sends conversation text to another person's computer
+    /// via a Sovra group instead of running locally or against the owner's API key.
+    pub fn is_borrowed_group_llm(&self) -> bool {
+        self.is_borrowed_group_llm
     }
 
     /// This harness's AI, for answering group members' chat jobs without tools.
@@ -990,6 +1015,8 @@ impl AdkHarness {
         web_search_enabled: bool,
         tools_enabled: bool,
     ) -> Result<Self, Error> {
+        let is_borrowed_group_llm = parent.is_some_and(|parent| parent.is_borrowed_group_llm);
+        let tools_enabled = tools_enabled && !is_borrowed_group_llm;
         let web_search_enabled = web_search_enabled && tools_enabled;
         let response_model = ResponseModel {
             route: None,
@@ -1087,6 +1114,7 @@ impl AdkHarness {
             search,
             web_search_enabled,
             tools_enabled,
+            is_borrowed_group_llm,
             tool_titles: Arc::default(),
         })
     }

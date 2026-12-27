@@ -1238,64 +1238,27 @@ impl ProjectsView {
             .filter(|(_, offer)| offer.joined.is_none())
             .collect();
         if !offered.is_empty() && filing.is_none() {
-            page =
-                page.child(
-                    v_flex()
-                        .id("projects-offered")
-                        .test_support()
-                        .w_full()
-                        .gap(t.space.small)
-                        .child(section_title(
-                            "projects-offered-title",
-                            "Shared with you",
-                            cx,
-                        ))
-                        .children(offered.into_iter().enumerate().map(
-                            |(index, (group, offer))| {
-                                let offer = offer.clone();
-                                let offered_text =
-                                    format!("{}, from {} in {}", offer.name, offer.by, group);
-                                h_flex()
-                                    .id(("project-offered-row", index))
-                                    .test_support()
-                                    .w_full()
-                                    .min_w_0()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(t.space.small)
-                                    .p(t.space.medium)
-                                    .sovra_surface(Surface::Matte, cx)
-                                    .child(
-                                        div()
-                                            .id(("project-offered-text", index))
-                                            .test_support()
-                                            .role(Role::Note)
-                                            .aria_label(offered_text.clone())
-                                            .flex_1()
-                                            .min_w(t.layout.card_min_width)
-                                            .sovra_text(TextRole::Body, cx)
-                                            .child(design::paragraph(offered_text)),
-                                    )
-                                    .child(
-                                        design::button(
-                                            ("project-join", index),
-                                            "Add to my projects",
-                                            cx,
-                                        )
-                                        .small()
-                                        .accessibility_label(format!(
-                                            "Add {} to my projects",
-                                            offer.name
-                                        ))
-                                        .on_click(
-                                            cx.listener(move |view, _, _, cx| {
-                                                view.join(&offer, cx);
-                                            }),
-                                        ),
-                                    )
-                            },
-                        )),
-                );
+            // Exclusive Group Inbox: unaccepted shared projects stay in Groups -> Shared
+            // until explicitly joined. Show a subtle pointer here instead.
+            let count = offered.len();
+            page = page.child(
+                h_flex()
+                    .id("projects-group-hint")
+                    .test_support()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(format!(
+                                "{count} shared {} waiting in Groups → Open Groups to join.",
+                                if count == 1 { "project" } else { "projects" }
+                            )),
+                    ),
+            );
         }
         if !deleted.is_empty() && filing.is_none() {
             page = page.child(
@@ -1674,6 +1637,29 @@ impl ProjectsView {
                             view.reset_share(cx);
                             view.toggle(Panel::Share, cx);
                         }))
+                    })
+                    .when(shown.groups.iter().any(sharing::Target::can_share), |row| {
+                        let live_id = project.id.clone();
+                        let live_name = project.name.clone();
+                        let live_about = project.about.clone();
+                        row.child(
+                            design::button("project-share-live", "Share Live…", cx)
+                                .ghost()
+                                .tooltip("Share a live collaborative copy via the share sheet")
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if let Some(shell) = view.shell.upgrade() {
+                                        let item = crate::group_share_sheet::ShareItem::Project {
+                                            project_id: live_id.clone(),
+                                            name: live_name.clone(),
+                                            about: live_about.clone(),
+                                            live: true,
+                                        };
+                                        shell.update(cx, |shell, cx| {
+                                            shell.open_share_sheet(item, window, cx);
+                                        });
+                                    }
+                                })),
+                        )
                     })
                     .child(
                         design::button("project-more", "More", cx)

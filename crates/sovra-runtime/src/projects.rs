@@ -955,6 +955,63 @@ impl ProjectsRuntime {
         self.recorder.refresh();
     }
 
+    /// Returns a snapshot of project `id` if loaded.
+    pub(crate) async fn project(&self, id: &str) -> Option<Project> {
+        self.shared.gate.book().await.ok()?.get(id).cloned()
+    }
+
+    /// Materializes a folded [`sovra_core::group::LiveProjectState`] into the local
+    /// [`ProjectBook`] while keeping local-only fields untouched.
+    pub(crate) async fn join_live(
+        &self,
+        group: sovra_core::group::GroupId,
+        live: &sovra_core::group::LiveProjectState,
+    ) -> Result<Project, String> {
+        let local_id = crate::projects_sync::local_project_id(&group, &live.project_uid);
+        let markdown = crate::projects_sync::live_project_summary_markdown(live);
+        let fp = fingerprint(markdown.as_bytes());
+        let shared = self.shared.clone();
+        let home = shared.home(&local_id)?;
+        let note_path = home.join(note_file_name(&format!("Live - {}", live.name)));
+        let md_owned = markdown.clone();
+        let path_owned = note_path.clone();
+        tokio::task::spawn_blocking(move || std::fs::write(&path_owned, md_owned))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| reason(&error))?;
+        let live_owned = live.clone();
+        let now = crate::now();
+        let _in_order = shared.telling.lock().await;
+        let changed = shared.apply(|book| {
+            let applied = crate::projects_sync::apply_live_project_to_book(
+                book,
+                &local_id,
+                &live_owned,
+                &home,
+                &note_path,
+                fp,
+                now,
+            )?;
+            Ok(vec![applied])
+        })?;
+        let Some(project) = changed.into_iter().next() else {
+            return shared
+                .gate
+                .book()
+                .await?
+                .get(&local_id)
+                .cloned()
+                .ok_or_else(|| "Project was not saved.".to_owned());
+        };
+        shared
+            .say(ProjectEvent::Changed(Box::new(project.clone())))
+            .await;
+        if let Some(index) = &shared.services.index_commands {
+            let _ = index.send(IndexCommand::AddRoot { path: home }).await;
+        }
+        Ok(project)
+    }
+
     /// Returns once the change holds for everything that runs after it.
     pub(crate) async fn handle(
         &mut self,

@@ -459,10 +459,15 @@ fn nav_context_badge(
     connections_summary: Option<&str>,
 ) -> Option<(String, bool)> {
     match tab {
-        NavTab::Models if state.models_loaded && !state.has_active_llm => Some((
-            sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
-            true,
-        )),
+        NavTab::Models
+            if state.models_loaded && !state.has_active_llm && !state.group_can_answer =>
+        {
+            Some((
+                sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
+                true,
+            ))
+        }
+        NavTab::Groups if state.group_unread > 0 => Some((state.group_unread.to_string(), true)),
         // Coding agents waiting for the person or interrupted, wherever they are in Sovra.
         NavTab::Code => {
             let waiting = crate::code_view::waiting_for_you(&state.code.board);

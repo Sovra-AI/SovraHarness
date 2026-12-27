@@ -17,9 +17,14 @@ use crate::group::{ContentHash, DeviceId, KnowledgeBody, LaneId};
 /// How many recent lines the summary carries.
 pub const RECENT_AUDIT_LINES: usize = 8;
 
-/// The ledger name for one computer's own history.
+/// The ledger name for one computer's own history (legacy global format).
 pub fn origin_for(device: &DeviceId) -> String {
     format!("sovra-audit/{}", device.to_hex())
+}
+
+/// Group-scoped ledger origin so audit histories remain isolated per group.
+pub fn origin_for_group(group: &crate::group::GroupId, device: &DeviceId) -> String {
+    format!("sovra-audit/{}/{}", group.to_hex(), device.to_hex())
 }
 
 /// A lane as a department id ("lane-3f2a9c01e4b7"), so group spaces and company
@@ -43,11 +48,17 @@ pub fn shared_item(body: &KnowledgeBody) -> Option<(ContentHash, ItemKind)> {
             ContentHash::of(&serde_json::to_vec(template).unwrap_or_default()),
             ItemKind::Document,
         )),
+        KnowledgeBody::ShareFile { manifest, .. } => Some((manifest.root_hash, ItemKind::Document)),
+        KnowledgeBody::ProjectOp { change, .. } => Some((
+            ContentHash::of(&serde_json::to_vec(change).unwrap_or_default()),
+            ItemKind::Document,
+        )),
         KnowledgeBody::Corroborate { .. }
         | KnowledgeBody::Withdraw { .. }
         | KnowledgeBody::Redact { .. }
         | KnowledgeBody::KeyGrant { .. }
-        | KnowledgeBody::Sealed { .. } => None,
+        | KnowledgeBody::Sealed { .. }
+        | KnowledgeBody::Detached { .. } => None,
     }
 }
 
@@ -483,10 +494,8 @@ fn words(event: &AuditEvent) -> String {
         },
         AuditEvent::Replicated { to, .. } => format!("Copied to computer {}", to.fingerprint()),
         AuditEvent::Purged { .. } => "Erased the words (the record stays)".into(),
-        AuditEvent::Read { helper, .. } => match helper {
-            Some(by) => format!("Gave a memory to {by}"),
-            None => "A memory was read".into(),
-        },
+        // Omit human display names in read audit lines to minimize personal metadata leakage.
+        AuditEvent::Read { .. } => "A memory was read by a group member".into(),
         AuditEvent::EgressApproved { destination, .. } => {
             format!("Approved sending to {destination}")
         }
@@ -586,7 +595,10 @@ mod tests {
             (summary.records, summary.shared, summary.given_out),
             (2, 1, 1)
         );
-        assert_eq!(summary.recent[0].words, "Gave a memory to Sam's helpers");
+        assert_eq!(
+            summary.recent[0].words,
+            "A memory was read by a group member"
+        );
         assert_eq!(summary.fingerprint.len(), 8);
         assert!(summary.headline().starts_with("2 records, all checked"));
         let empty = summarize(&AuditLedger::new("x"), true, &FleetAudit::default(), &[]);

@@ -3,16 +3,24 @@
 //! "device"; "group", not "mesh".
 
 use super::federated::{AskRecord, FederatedSettings, GroupAnswer};
+use super::files_and_projects::{LiveProjectState, SharedFile};
 use super::fold::GroupState;
-use super::keys::{DeviceId, GroupId, OpHash, PersonId};
-use super::knowledge::SharedDetail;
+use super::keys::{ContentHash, DeviceId, GroupId, OpHash, PersonId};
+use super::knowledge::{DetailStatus, SharedDetail};
 use super::membership::Role;
 use super::pairing::{InviteId, InviteKind, PairingStage, PairingStep, PendingInvite};
 use super::shared_artifact::SharedArtifact;
+use super::space::Space;
 use super::wire::{Reachability, Route};
 use crate::Timestamp;
 use crate::artifacts::ArtifactKind;
 use sha2::Digest as _;
+
+/// Correlates a share request from a chat, library or phone with its outcome event.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct ShareRequestId(pub u64);
 
 /// A request from the UI about groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,10 +147,12 @@ pub enum GroupCommand {
     AskGroup {
         question: String,
     },
-    /// Share a helper or schedule with the whole group, or (`with`) one person.
+    /// Share a helper or schedule with the whole group, (`with`) one person, or an explicit `space`.
     ShareTemplate {
         template: super::template::Template,
         with: Option<PersonId>,
+        space: Option<Space>,
+        request_id: Option<ShareRequestId>,
     },
     /// Share a saved artifact with the whole group. `new_version_of` names the shared
     /// artifact it was copied from, so it becomes that artifact's newest version.
@@ -157,6 +167,45 @@ pub enum GroupCommand {
         /// Just one other person instead of the whole group. A new version always
         /// stays in its original's space.
         with: Option<PersonId>,
+        /// Explicit audience (for group/pair/circle sharing). Takes precedence over `with`.
+        space: Option<Space>,
+        request_id: Option<ShareRequestId>,
+    },
+    /// Share a local file by chunking and encrypting it into content-addressed blobs.
+    ShareFile {
+        path: String,
+        file_name: String,
+        mime_type: String,
+        caption: String,
+        space: Space,
+        request_id: Option<ShareRequestId>,
+    },
+    /// Decrypt and save a shared file locally (to `target_path` or the default downloads dir).
+    SaveFileLocally {
+        id: OpHash,
+        target_path: Option<String>,
+    },
+    /// Fetch missing encrypted chunks for a shared file from online group peers.
+    FetchFile {
+        id: OpHash,
+    },
+    /// Publish a project as a live causal LWW shared project in `space`.
+    ShareProjectLive {
+        project_id: String,
+        name: String,
+        about: String,
+        space: Space,
+        request_id: Option<ShareRequestId>,
+    },
+    /// Subscribe/copy a live shared project from `group` into local projects.
+    JoinLiveProject {
+        group: GroupId,
+        project_uid: String,
+    },
+    /// Fetch a shared trained model announced in `group`.
+    DownloadModel {
+        group: GroupId,
+        model: ContentHash,
     },
     /// "Use my own relay": the address typed, checked by `group::check_relay`.
     /// Empty goes back to the standard relays. Kept for this computer, every group.
@@ -241,6 +290,15 @@ pub enum GroupEvent {
     Artifacts(Vec<SharedArtifact>),
     /// Every shared helper and schedule, latest versions first.
     Templates(Vec<super::template::SharedTemplate>),
+    /// Every shared chunked file, latest versions first.
+    Files(Vec<SharedFile>),
+    /// Live shared projects folded by causal LWW-element-set rules.
+    LiveProjects(Vec<LiveProjectState>),
+    /// Download/upload progress (0..=100) for a shared file.
+    FileProgress {
+        id: OpHash,
+        percent: u8,
+    },
     /// This computer's federated recall choices and the questions it answered lately.
     Federated {
         settings: FederatedSettings,
@@ -267,6 +325,13 @@ pub enum GroupEvent {
     Shared {
         group: GroupId,
         group_name: String,
+        request_id: Option<ShareRequestId>,
+    },
+    /// A correlated share request failed.
+    ShareFailed {
+        request_id: ShareRequestId,
+        group: Option<GroupId>,
+        problem: GroupProblem,
     },
     /// How this computer is connected: its reach and the way to each computer.
     Network(GroupNetwork),
@@ -299,6 +364,84 @@ pub struct GroupSummary {
     pub shown: bool,
     /// Notes and documents that arrived since this group was last on screen.
     pub new: usize,
+    /// This computer's person's current role in that group.
+    pub role: Role,
+    /// True when this computer's person may share into that group.
+    pub can_share: bool,
+    /// True when this computer has "use group AI" turned on for this group.
+    pub can_borrow_ai: bool,
+    /// Other computers currently seen within the online window.
+    pub online_peers: usize,
+    /// Total other computers in that group.
+    pub total_peers: usize,
+    /// Smaller circles (departments) this person belongs to.
+    pub circles: Vec<(OpHash, String)>,
+    /// Other people in the group, sorted by name, for "Just <Name>" sharing.
+    pub others: Vec<(PersonId, String)>,
+}
+
+/// Kind of item shown in the unified Shared feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupFeedKind {
+    Note,
+    File,
+    Artifact,
+    Project,
+    Helper,
+    Skill,
+    Schedule,
+    Model,
+}
+
+/// Filter pill for the unified Shared feed.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedFilter {
+    #[default]
+    All,
+    Notes,
+    FilesAndDocs,
+    Projects,
+    HelpersAndSkills,
+}
+
+impl FeedFilter {
+    pub const fn matches(self, kind: GroupFeedKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Notes => matches!(kind, GroupFeedKind::Note),
+            Self::FilesAndDocs => matches!(kind, GroupFeedKind::File | GroupFeedKind::Artifact),
+            Self::Projects => matches!(kind, GroupFeedKind::Project),
+            Self::HelpersAndSkills => matches!(
+                kind,
+                GroupFeedKind::Helper
+                    | GroupFeedKind::Skill
+                    | GroupFeedKind::Schedule
+                    | GroupFeedKind::Model
+            ),
+        }
+    }
+}
+
+/// One row in the unified Shared feed, combining notes, files, docs, projects and templates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupFeedItem {
+    pub id: String,
+    pub op: Option<OpHash>,
+    pub kind: GroupFeedKind,
+    pub title: String,
+    pub preview: String,
+    pub shared_by: String,
+    pub shared_at: Timestamp,
+    pub space: Space,
+    pub status: Option<DetailStatus>,
+    pub from_former_member: bool,
+    pub disputed: bool,
+    pub agreed_count: usize,
+    pub file_progress: Option<u8>,
 }
 
 impl GroupSummary {
@@ -510,7 +653,7 @@ pub const fn role_explained(role: Role) -> &'static str {
 /// one correction settles it.
 pub fn correction_targets(detail: &SharedDetail) -> Vec<OpHash> {
     let mut targets = vec![detail.id];
-    if let super::knowledge::DetailStatus::Disputed { with, .. } = &detail.status {
+    if let DetailStatus::Disputed { with, .. } = &detail.status {
         targets.extend(with.iter().copied().filter(|other| *other != detail.id));
     }
     targets
@@ -546,6 +689,12 @@ pub struct GroupsView {
     pub artifacts: Vec<SharedArtifact>,
     /// Shared helpers and schedules, latest versions first.
     pub templates: Vec<super::template::SharedTemplate>,
+    /// Shared chunked files, latest versions first.
+    pub files: Vec<SharedFile>,
+    /// Live shared projects, newest update first.
+    pub live_projects: Vec<LiveProjectState>,
+    /// Download/upload progress (0..=100) per shared file id.
+    pub file_progress: std::collections::BTreeMap<OpHash, u8>,
     pub federated: FederatedSettings,
     /// Questions other helpers asked this computer, newest first.
     pub recent_asks: Vec<AskRecord>,
@@ -592,6 +741,9 @@ impl Default for GroupsView {
             knowledge: Vec::new(),
             artifacts: Vec::new(),
             templates: Vec::new(),
+            files: Vec::new(),
+            live_projects: Vec::new(),
+            file_progress: std::collections::BTreeMap::new(),
             federated: FederatedSettings::default(),
             recent_asks: Vec::new(),
             answers: None,
@@ -687,6 +839,11 @@ impl GroupsView {
             GroupEvent::Knowledge(details) => self.knowledge = details,
             GroupEvent::Artifacts(artifacts) => self.artifacts = artifacts,
             GroupEvent::Templates(templates) => self.templates = templates,
+            GroupEvent::Files(files) => self.files = files,
+            GroupEvent::LiveProjects(projects) => self.live_projects = projects,
+            GroupEvent::FileProgress { id, percent } => {
+                self.file_progress.insert(id, percent.min(100));
+            }
             GroupEvent::Federated { settings, recent } => {
                 self.federated = settings;
                 self.recent_asks = recent;
@@ -726,7 +883,9 @@ impl GroupsView {
                 self.memberships = memberships;
             }
             // The chat that shared it says so; the page shows the note itself.
-            GroupEvent::Shared { .. } | GroupEvent::ProjectResult { .. } => {}
+            GroupEvent::Shared { .. }
+            | GroupEvent::ShareFailed { .. }
+            | GroupEvent::ProjectResult { .. } => {}
             GroupEvent::ProjectGroups(groups) => self.project_groups = groups,
             GroupEvent::Network(network) => self.network = network,
             GroupEvent::Invites(invites) => {
@@ -769,6 +928,9 @@ impl GroupsView {
         self.knowledge.clear();
         self.artifacts.clear();
         self.templates.clear();
+        self.files.clear();
+        self.live_projects.clear();
+        self.file_progress.clear();
         self.recent_asks.clear();
         self.answers = None;
         self.last_seen.clear();
@@ -888,8 +1050,8 @@ impl GroupsView {
     }
 
     /// "Just you and Dad" for something in a two-person space; `None` for the group.
-    pub fn space_label(&self, space: &super::space::Space) -> Option<String> {
-        if let super::space::Space::Department { id } = space {
+    pub fn space_label(&self, space: &Space) -> Option<String> {
+        if let Space::Department { id } = space {
             let name = self
                 .group
                 .as_ref()
@@ -1081,8 +1243,142 @@ impl GroupsView {
     /// is in, the one on screen first.
     pub fn groups_to_share_with(&self) -> Vec<GroupSummary> {
         let mut groups = self.memberships.clone();
-        groups.sort_by_key(|group| !group.shown);
+        groups.sort_by_key(|group| (!group.can_share, !group.shown));
         groups
+    }
+
+    /// Unified reverse-chronological feed of notes, files, documents, live projects,
+    /// helpers, skills and schedules filtered by `filter` and search words `query`.
+    pub fn unified_feed(&self, filter: FeedFilter, query: &str) -> Vec<GroupFeedItem> {
+        let words = wanted_words(query);
+        let mut items: Vec<GroupFeedItem> = Vec::with_capacity(
+            self.knowledge.len()
+                + self.files.len()
+                + self.artifacts.len()
+                + self.live_projects.len()
+                + self.templates.len(),
+        );
+        if filter.matches(GroupFeedKind::Note) {
+            for detail in &self.knowledge {
+                items.push(GroupFeedItem {
+                    id: detail.id.to_hex(),
+                    op: Some(detail.id),
+                    kind: GroupFeedKind::Note,
+                    title: String::new(),
+                    preview: detail.text.clone(),
+                    shared_by: detail.shared_by.clone(),
+                    shared_at: detail.shared_at,
+                    space: detail.space,
+                    status: Some(detail.status.clone()),
+                    from_former_member: detail.from_former_member,
+                    disputed: matches!(detail.status, DetailStatus::Disputed { .. }),
+                    agreed_count: detail.agreed_by.len(),
+                    file_progress: None,
+                });
+            }
+        }
+        if filter.matches(GroupFeedKind::File) {
+            for file in &self.files {
+                items.push(GroupFeedItem {
+                    id: file.id.to_hex(),
+                    op: Some(file.id),
+                    kind: GroupFeedKind::File,
+                    title: file.manifest.file_name.clone(),
+                    preview: file.caption.clone(),
+                    shared_by: file.shared_by.clone(),
+                    shared_at: file.shared_at,
+                    space: file.space,
+                    status: Some(file.status.clone()),
+                    from_former_member: file.from_former_member,
+                    disputed: matches!(file.status, DetailStatus::Disputed { .. }),
+                    agreed_count: 0,
+                    file_progress: self.file_progress.get(&file.id).copied(),
+                });
+            }
+        }
+        for artifact in &self.artifacts {
+            let kind = if artifact.language == crate::projects::SHARED_PROJECT {
+                GroupFeedKind::Project
+            } else {
+                GroupFeedKind::Artifact
+            };
+            if filter.matches(kind) {
+                let preview: String = artifact.content.chars().take(180).collect();
+                items.push(GroupFeedItem {
+                    id: artifact.id.to_hex(),
+                    op: Some(artifact.id),
+                    kind,
+                    title: artifact.title.clone(),
+                    preview,
+                    shared_by: artifact.shared_by.clone(),
+                    shared_at: artifact.shared_at,
+                    space: artifact.space,
+                    status: Some(artifact.status.clone()),
+                    from_former_member: artifact.from_former_member,
+                    disputed: matches!(artifact.status, DetailStatus::Disputed { .. }),
+                    agreed_count: 0,
+                    file_progress: None,
+                });
+            }
+        }
+        if filter.matches(GroupFeedKind::Project) {
+            for project in &self.live_projects {
+                items.push(GroupFeedItem {
+                    id: project.project_uid.clone(),
+                    op: Some(project.latest_op),
+                    kind: GroupFeedKind::Project,
+                    title: project.name.clone(),
+                    preview: project.about.clone(),
+                    shared_by: project.shared_by.clone(),
+                    shared_at: project.updated_at,
+                    space: project.space,
+                    status: None,
+                    from_former_member: project.from_former_member,
+                    disputed: false,
+                    agreed_count: 0,
+                    file_progress: None,
+                });
+            }
+        }
+        for template in &self.templates {
+            let kind = match &template.template {
+                super::template::Template::Helper { .. } => GroupFeedKind::Helper,
+                super::template::Template::Skill { .. } => GroupFeedKind::Skill,
+                super::template::Template::Schedule { .. } => GroupFeedKind::Schedule,
+            };
+            if filter.matches(kind) {
+                let preview: String = template.template.body().chars().take(180).collect();
+                items.push(GroupFeedItem {
+                    id: template.id.to_hex(),
+                    op: Some(template.id),
+                    kind,
+                    title: template.template.name().to_owned(),
+                    preview,
+                    shared_by: template.shared_by.clone(),
+                    shared_at: template.shared_at,
+                    space: template.space,
+                    status: Some(template.status.clone()),
+                    from_former_member: template.from_former_member,
+                    disputed: matches!(template.status, DetailStatus::Disputed { .. }),
+                    agreed_count: 0,
+                    file_progress: None,
+                });
+            }
+        }
+        if !words.is_empty() {
+            items.retain(|item| {
+                held_across(
+                    [
+                        item.title.as_str(),
+                        item.preview.as_str(),
+                        item.shared_by.as_str(),
+                    ],
+                    &words,
+                )
+            });
+        }
+        items.sort_by(|a, b| b.shared_at.cmp(&a.shared_at).then_with(|| a.id.cmp(&b.id)));
+        items
     }
 }
 
@@ -1116,6 +1412,8 @@ pub fn share_from_chat(text: &str, message: &str) -> GroupCommand {
         new_version_of: None,
         local_id: format!("chat-{message}"),
         with: None,
+        space: None,
+        request_id: None,
     }
 }
 

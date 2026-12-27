@@ -413,13 +413,13 @@ impl Actor {
         self.unpublished = true;
     }
 
-    /// Leaving or changing group ends sharing at once. Nothing but a new start
-    /// with the group turns it back on.
+    /// Leaving the shared group ends sharing at once. Switching which group is
+    /// shown on screen or opening "+ Start or Join" never interrupts it.
     pub(super) async fn sync_sharing(&mut self) {
         let Some(shared) = self.state.sharing else {
             return;
         };
-        match self.groups.snapshot().await {
+        match self.groups.snapshot_of(shared).await {
             Some(group) if group.id == shared => {
                 // Keep who is online current while the group is helping.
                 let before = self.state.group.take();

@@ -814,6 +814,23 @@ fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
         Some(value) if value == "relay" => sovra_mesh::Reach::RelayOnly,
         Some(_) | None => sovra_mesh::Reach::Internet,
     };
+    let groups_dir = data_dir.join("groups");
+    let (store, more): (
+        Arc<dyn sovra_core::group::GroupStore>,
+        Option<Arc<dyn sovra_core::group::GroupStores>>,
+    ) = match sovra_mesh::SqliteGroupStore::new(&groups_dir) {
+        Ok(sqlite) => {
+            let stores = sqlite.stores();
+            (Arc::new(sqlite), Some(Arc::new(stores)))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "sqlite group store unavailable; falling back to json");
+            (
+                Arc::new(sovra_mesh::FileGroupStore::new(&groups_dir)),
+                Some(Arc::new(sovra_mesh::FileGroupStores::new(&groups_dir))),
+            )
+        }
+    };
     sovra_runtime::GroupServices {
         transport: Box::new(move |relay: Option<String>| {
             let credentials = credentials.clone();
@@ -830,16 +847,15 @@ fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
                     })
             })
         }),
-        store: Arc::new(sovra_mesh::FileGroupStore::new(data_dir.join("groups"))),
+        store,
         // The WhatsApp adapter owns the QR library; invite links reuse its encoder.
         qr: Some(Arc::new(sovra_whatsapp::qr_matrix)),
         helper_model: None,
-        // One more file beside `group.json` for each further group.
-        more: Some(Arc::new(sovra_mesh::FileGroupStores::new(
-            data_dir.join("groups"),
-        ))),
+        // One more slot per additional group inside `groups.db` (or JSON fallback).
+        more,
         // "Use my own relay", kept for this computer whichever groups it is in.
-        network: Some(data_dir.join("groups").join("network.json")),
+        network: Some(groups_dir.join("network.json")),
+        blobs_dir: Some(groups_dir.join("blobs")),
     }
 }
 

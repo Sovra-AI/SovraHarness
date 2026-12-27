@@ -380,7 +380,8 @@ fn the_agents_shortcut_and_its_other_names_open_models_at_your_chat_ai(cx: &mut 
         }
 
         // With words after it the shortcut goes straight there, and keeps the words.
-        for shortcut in ["/agents", "/share-helper"] {
+        {
+            let shortcut = "/agents";
             leave_models_scrolled_down(&shell, window, cx);
             send(
                 &shell,

@@ -12,6 +12,7 @@
 
 mod cipher;
 mod remote;
+mod sqlite_store;
 mod store;
 mod swarm;
 
@@ -21,14 +22,66 @@ use std::sync::Arc;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayUrl, SecretKey, TransportAddr};
 use sovra_core::group::{
-    DeviceId, GroupTransport, MAX_PEER_MESSAGE_BYTES, PEER_ALPN, PEER_ALPN_DEFLATE, PeerAddress,
-    PeerHandler, PeerRequest, PeerResponse, Reachability, Route, RunBlocking, Signature,
-    SignatureVerifier, Spawn, TransportError,
+    Bytes, ContentHash, DeviceId, GroupTransport, MAX_PEER_MESSAGE_BYTES, PEER_ALPN,
+    PEER_ALPN_DEFLATE, PEER_ALPN_V3, PeerAddress, PeerHandler, PeerRequest, PeerResponse,
+    Reachability, Route, RunBlocking, Signature, SignatureVerifier, Spawn, TransportError,
 };
 
+pub use cipher::{CpaceExchange, hash_to_montgomery};
 pub use remote::RemoteMesh;
+pub use sqlite_store::{SqliteGroupStore, SqliteGroupStores};
 pub use store::{FileGroupStore, FileGroupStores};
 pub use swarm::{OsRandom, SwarmKeys};
+
+/// V3 frame tags: `0x00` plain JSON (tiny control messages), `0x01` deflated JSON,
+/// `0x02` raw binary `BlobChunk` (`tag || blake3_hash[32] || raw_bytes`).
+const FRAME_V3_JSON: u8 = 0x00;
+const FRAME_V3_DEFLATE: u8 = 0x01;
+const FRAME_V3_BLOB_CHUNK: u8 = 0x02;
+/// Small messages under this threshold stay uncompressed on v3 to avoid deflate overhead.
+const V3_DEFLATE_MIN_BYTES: usize = 256;
+
+/// Negotiated peer wire protocol version derived from the QUIC ALPN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WireProtocol {
+    PlainV1,
+    DeflateV2,
+    ChunkedV3,
+}
+
+impl WireProtocol {
+    fn from_alpn(alpn: &[u8]) -> Self {
+        if alpn == PEER_ALPN_V3 {
+            Self::ChunkedV3
+        } else if alpn == PEER_ALPN_DEFLATE {
+            Self::DeflateV2
+        } else {
+            Self::PlainV1
+        }
+    }
+
+    const fn is_bidirectional(self) -> bool {
+        matches!(self, Self::DeflateV2 | Self::ChunkedV3)
+    }
+}
+
+fn peer_alpns() -> Vec<Vec<u8>> {
+    vec![
+        // The accepting side chooses: v3 chunked binary + tagged frames first,
+        // deflated v2 next, plain JSON v1 for older Sovra builds.
+        PEER_ALPN_V3.to_vec(),
+        PEER_ALPN_DEFLATE.to_vec(),
+        PEER_ALPN.to_vec(),
+        iroh_gossip::ALPN.to_vec(),
+    ]
+}
+
+fn verify_blob_hash(hash: &ContentHash, data: &[u8]) -> Result<(), TransportError> {
+    if blake3::hash(data).as_bytes() != hash.as_bytes() {
+        return Err(TransportError::Protocol("blob chunk hash mismatch".into()));
+    }
+    Ok(())
+}
 
 /// How far this computer reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,30 +150,48 @@ const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 ///
 /// Returns the count of requests travelling on the connection, for the task that
 /// answers the other computer's requests on it to share.
-fn adopt(
-    pool: &Pool,
-    from: DeviceId,
-    connection: &iroh::endpoint::Connection,
-) -> Arc<std::sync::atomic::AtomicUsize> {
-    let busy = Arc::<std::sync::atomic::AtomicUsize>::default();
+/// Keep-alive ping interval so NAT mappings and direct LAN paths stay open.
+const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Maximum idle duration (including missed keep-alives) before dropping a connection.
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn group_transport_config() -> iroh::endpoint::QuicTransportConfig {
+    let idle = iroh::endpoint::IdleTimeout::try_from(IDLE_TIMEOUT)
+        .expect("60s fits within QUIC idle timeout bounds");
+    // One-way streams keep their default: broadcasts (iroh-gossip) travel on
+    // them over this same endpoint.
+    iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(MAX_STREAMS_PER_CONNECTION.into())
+        .keep_alive_interval(KEEP_ALIVE)
+        .max_idle_timeout(Some(idle))
+        .build()
+}
+
+fn adopt_pooled(pool: &Pool, from: DeviceId, connection: &iroh::endpoint::Connection) -> Pooled {
+    let pooled = Pooled {
+        connection: connection.clone(),
+        busy: Arc::<std::sync::atomic::AtomicUsize>::default(),
+        opened: std::time::Instant::now(),
+    };
     let replaced = pool
         .lock()
         .expect("connection pool lock is never poisoned")
-        .insert(
-            from,
-            Pooled {
-                connection: connection.clone(),
-                busy: busy.clone(),
-                opened: std::time::Instant::now(),
-            },
-        );
+        .insert(from, pooled.clone());
     if let Some(replaced) = replaced
         && replaced.connection.stable_id() != connection.stable_id()
         && replaced.opened.elapsed() >= SETTLED_AFTER
     {
         replaced.connection.close(0u32.into(), b"replaced");
     }
-    busy
+    pooled
+}
+
+fn adopt(
+    pool: &Pool,
+    from: DeviceId,
+    connection: &iroh::endpoint::Connection,
+) -> Arc<std::sync::atomic::AtomicUsize> {
+    adopt_pooled(pool, from, connection).busy
 }
 
 /// Forgets `connection` once it has closed, unless the pool has moved on to
@@ -458,6 +529,13 @@ pub struct Mesh {
     known: iroh::address_lookup::memory::MemoryLookup,
     /// Joined topics and their senders.
     topics: Topics,
+    /// Peer IDs already added to each gossip topic so steady-state sync avoids
+    /// redundant `sender.join_peers()` calls.
+    gossip_peers: Arc<
+        std::sync::Mutex<
+            std::collections::BTreeMap<[u8; 32], std::collections::BTreeSet<DeviceId>>,
+        >,
+    >,
     /// Open connections to other computers, reused request after request.
     pool: Pool,
     /// Dials in progress, so requests to one computer share a dial.
@@ -472,6 +550,11 @@ pub struct Mesh {
     /// The relays this endpoint uses now: the standard ones, or the one its
     /// person chose. Swapped in place by [`GroupTransport::use_relay`].
     relays: Arc<std::sync::Mutex<Vec<RelayUrl>>>,
+    /// Standby endpoints bound to the remaining standard relays so a single
+    /// regionally blocked relay cannot isolate this computer (matching `RemoteMesh`).
+    standbys: Arc<std::sync::Mutex<Vec<Endpoint>>>,
+    /// Whether the person pinned a custom relay instead of using the standard set.
+    custom_relay: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Joined broadcast topics.
@@ -491,6 +574,11 @@ struct Topic {
 /// finding a topic nobody listens to.
 struct Joining {
     topics: Topics,
+    gossip_peers: Arc<
+        std::sync::Mutex<
+            std::collections::BTreeMap<[u8; 32], std::collections::BTreeSet<DeviceId>>,
+        >,
+    >,
     topic: [u8; 32],
     join: u64,
 }
@@ -506,6 +594,10 @@ impl Drop for Joining {
             .is_some_and(|joined| joined.join == self.join)
         {
             topics.remove(&self.topic);
+            self.gossip_peers
+                .lock()
+                .expect("gossip peer table lock is never poisoned")
+                .remove(&self.topic);
         }
     }
 }
@@ -569,9 +661,10 @@ impl Mesh {
             (Reach::LocalOnly, _) => Vec::new(),
             (Reach::Internet | Reach::RelayOnly, Some(chosen)) => vec![chosen.clone()],
             (Reach::Internet | Reach::RelayOnly, None) => {
-                iroh::RelayMode::Default.relay_map().urls()
+                iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>()
             }
         };
+        let is_custom = chosen.is_some();
         let builder = match reach {
             Reach::LocalOnly => Endpoint::builder(presets::Minimal),
             Reach::Internet => Endpoint::builder(presets::N0),
@@ -581,30 +674,41 @@ impl Mesh {
             (Reach::Internet | Reach::RelayOnly, Some(chosen)) => {
                 builder.relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from_iter([chosen])))
             }
-            _ => builder,
+            (Reach::Internet | Reach::RelayOnly, None) => {
+                if let Some(first) = relays.first() {
+                    builder.relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from_iter([
+                        first.clone()
+                    ])))
+                } else {
+                    builder
+                }
+            }
+            (Reach::LocalOnly, _) => builder,
         };
         let endpoint = builder
             .secret_key(secret.clone())
-            .alpns(vec![
-                // The accepting side chooses: deflated frames when the caller
-                // knows them, plain ones for a computer on an older Sovra.
-                PEER_ALPN_DEFLATE.to_vec(),
-                PEER_ALPN.to_vec(),
-                iroh_gossip::ALPN.to_vec(),
-            ])
-            // One-way streams keep their default: broadcasts (iroh-gossip)
-            // travel on them over this same endpoint.
-            .transport_config(
-                iroh::endpoint::QuicTransportConfig::builder()
-                    .max_concurrent_bidi_streams(MAX_STREAMS_PER_CONNECTION.into())
-                    .build(),
-            )
+            .alpns(peer_alpns())
+            .transport_config(group_transport_config())
             .bind()
             .await
             .map_err(|error| MeshError::Bind(error.to_string()))?;
+        let standbys = if matches!(reach, Reach::Internet | Reach::RelayOnly)
+            && !is_custom
+            && relays.len() > 1
+        {
+            Self::bind_standbys(&secret, reach, &relays[1..]).await
+        } else {
+            Vec::new()
+        };
         let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
         let known = iroh::address_lookup::memory::MemoryLookup::new();
-        tracing::info!(device = %endpoint.id().fmt_short(), ?reach, "group network ready");
+        tracing::info!(
+            device = %endpoint.id().fmt_short(),
+            ?reach,
+            relays = relays.len(),
+            standbys = standbys.len(),
+            "group network ready"
+        );
         let cipher = Arc::new(cipher::MeshCipher::new(&device_secret));
         // Multicast setup is best effort. A relay-only endpoint must never
         // advertise locally. Send failures after setup look like a silent LAN.
@@ -630,6 +734,7 @@ impl Mesh {
             gossip,
             known,
             topics: Arc::default(),
+            gossip_peers: Arc::default(),
             pool: Arc::default(),
             dials: Arc::default(),
             intake: Arc::default(),
@@ -637,7 +742,93 @@ impl Mesh {
             reach,
             started: std::time::Instant::now(),
             relays: Arc::new(std::sync::Mutex::new(relays)),
+            standbys: Arc::new(std::sync::Mutex::new(standbys)),
+            custom_relay: Arc::new(std::sync::atomic::AtomicBool::new(is_custom)),
         })
+    }
+
+    async fn bind_standbys(secret: &SecretKey, reach: Reach, relays: &[RelayUrl]) -> Vec<Endpoint> {
+        let opened = n0_future::join_all(relays.iter().map(|relay| {
+            let secret = secret.clone();
+            let relay = relay.clone();
+            async move {
+                let builder = match reach {
+                    Reach::LocalOnly => Endpoint::builder(presets::Minimal),
+                    Reach::Internet => Endpoint::builder(presets::N0),
+                    Reach::RelayOnly => Endpoint::builder(presets::N0).clear_ip_transports(),
+                };
+                builder
+                    .relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from_iter([
+                        relay.clone()
+                    ])))
+                    .clear_address_lookup()
+                    .secret_key(secret)
+                    .alpns(peer_alpns())
+                    .transport_config(group_transport_config())
+                    .bind()
+                    .await
+                    .map_err(|error| (relay, error))
+            }
+        }))
+        .await;
+        let mut standbys = Vec::new();
+        for result in opened {
+            match result {
+                Ok(endpoint) => standbys.push(endpoint),
+                Err((relay, error)) => {
+                    tracing::warn!(%relay, %error, "standby group relay endpoint failed to bind");
+                }
+            }
+        }
+        standbys
+    }
+
+    fn connected_relay(&self) -> Option<RelayUrl> {
+        use iroh::Watcher as _;
+        let connected_on = |ep: &Endpoint| {
+            ep.home_relay_status()
+                .get()
+                .into_iter()
+                .find(iroh::endpoint::RelayStatus::is_connected)
+                .map(|status| status.url().clone())
+        };
+        if let Some(url) = connected_on(&self.endpoint) {
+            return Some(url);
+        }
+        let standbys = self
+            .standbys
+            .lock()
+            .expect("standby endpoint lock is never poisoned");
+        standbys.iter().find_map(connected_on)
+    }
+
+    fn dial_candidates(&self) -> Vec<Endpoint> {
+        use iroh::Watcher as _;
+        let is_connected = |ep: &Endpoint| {
+            ep.home_relay_status()
+                .get()
+                .iter()
+                .any(iroh::endpoint::RelayStatus::is_connected)
+        };
+        let standbys = self
+            .standbys
+            .lock()
+            .expect("standby endpoint lock is never poisoned")
+            .clone();
+        if standbys.is_empty() {
+            return vec![self.endpoint.clone()];
+        }
+        let mut connected = Vec::new();
+        let mut other = Vec::new();
+        for ep in std::iter::once(self.endpoint.clone()).chain(standbys) {
+            if is_connected(&ep) {
+                connected.push(ep);
+            } else {
+                other.push(ep);
+            }
+        }
+        connected.extend(other);
+        connected
     }
 
     /// The pooled connection to `device`, if it is still open.
@@ -710,42 +901,57 @@ impl Mesh {
             Ok(pooled) => return Ok(pooled),
             Err(dialling) => dialling,
         };
-        let dialled = async {
-            self.endpoint
-                .connect_with_opts(
-                    Self::target(to)?,
-                    PEER_ALPN_DEFLATE,
-                    iroh::endpoint::ConnectOptions::new()
-                        .with_additional_alpns(vec![PEER_ALPN.to_vec()]),
-                )
-                .await
-                .map_err(|error| TransportError::Unreachable(error.to_string()))?
-                .await
-                .map_err(|error| TransportError::Unreachable(error.to_string()))
-        }
-        .await;
-        let connection = match dialled {
-            Ok(connection) => connection,
-            Err(error) => {
-                dialling.failed = Some(error.clone());
-                return Err(error);
-            }
+        let extra_relays = if self.reach != Reach::LocalOnly
+            && !self.custom_relay.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.relays
+                .lock()
+                .expect("relay list lock is never poisoned")
+                .clone()
+        } else {
+            Vec::new()
         };
-        let pooled = Pooled {
-            connection: connection.clone(),
-            busy: Arc::default(),
-            opened: std::time::Instant::now(),
+        let target = Self::target_with_relays(to, &extra_relays)?;
+        let candidates = self.dial_candidates();
+        let mut last_error = TransportError::Unreachable("no endpoint available".into());
+        let mut connected = None;
+        for endpoint in candidates {
+            let attempt = async {
+                endpoint
+                    .connect_with_opts(
+                        target.clone(),
+                        PEER_ALPN_V3,
+                        iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![
+                            PEER_ALPN_DEFLATE.to_vec(),
+                            PEER_ALPN.to_vec(),
+                        ]),
+                    )
+                    .await
+                    .map_err(|error| TransportError::Unreachable(error.to_string()))?
+                    .await
+                    .map_err(|error| TransportError::Unreachable(error.to_string()))
+            }
+            .await;
+            match attempt {
+                Ok(connection) => {
+                    connected = Some(connection);
+                    break;
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        let Some(connection) = connected else {
+            dialling.failed = Some(last_error.clone());
+            return Err(last_error);
         };
         // The other computer may have connected while this one was dialling;
-        // the last one in is kept, and each computer uses the other's.
-        self.pool
-            .lock()
-            .expect("connection pool lock is never poisoned")
-            .insert(to.device, pooled.clone());
-        // Both computers send requests on this one connection (only computers
-        // that deflate know to), so answer the other one's here too.
+        // route through `adopt_pooled` so any settled superseded connection closes cleanly.
+        let pooled = adopt_pooled(&self.pool, to.device, &connection);
+        let protocol = WireProtocol::from_alpn(connection.alpn());
+        // Both computers send requests on this one connection (v2 and v3 know
+        // to), so answer the other one's here too.
         if let Some((handler, spawn)) = self.serving.get()
-            && connection.alpn() == PEER_ALPN_DEFLATE
+            && protocol.is_bidirectional()
         {
             let tasks = spawn.clone();
             spawn(Box::pin(serve_requests(
@@ -753,7 +959,7 @@ impl Mesh {
                 handler,
                 tasks,
                 to.device,
-                true,
+                protocol,
                 Link {
                     pool: Some(self.pool.clone()),
                     busy: pooled.busy.clone(),
@@ -773,9 +979,9 @@ impl Mesh {
         fn unreachable(error: impl std::fmt::Display) -> TransportError {
             TransportError::Unreachable(error.to_string())
         }
-        let deflated = connection.alpn() == PEER_ALPN_DEFLATE;
+        let protocol = WireProtocol::from_alpn(connection.alpn());
         let (mut send, mut recv) = connection.open_bi().await.map_err(unreachable)?;
-        let framed = frame_off(request, deflated, offload)
+        let framed = frame_request_off(request, protocol, offload)
             .await
             .ok_or_else(|| TransportError::Protocol("message could not be packed".into()))?;
         send.write_all(&framed).await.map_err(unreachable)?;
@@ -789,7 +995,22 @@ impl Mesh {
             // stopped (a computer shutting down or starting again).
             return Err(TransportError::Unreachable("no answer".into()));
         }
-        unframe_off(bytes, deflated, MAX_PEER_MESSAGE_BYTES, offload).await
+        let response =
+            unframe_response_off(bytes, protocol, MAX_PEER_MESSAGE_BYTES, offload).await?;
+        if let PeerResponse::BlobChunk { hash, data } = &response {
+            if let PeerRequest::GetBlobChunk { hash: wanted, .. } = request
+                && hash != wanted
+            {
+                return Err(TransportError::Protocol(
+                    "unexpected blob chunk hash".into(),
+                ));
+            }
+            // `ChunkedV3` already verified the BLAKE3 hash inside `unframe_response_off`.
+            if protocol != WireProtocol::ChunkedV3 {
+                verify_blob_hash(hash, data.as_slice())?;
+            }
+        }
+        Ok(response)
     }
 
     /// The public key for a device secret, without binding anything.
@@ -798,6 +1019,13 @@ impl Mesh {
     }
 
     fn target(to: &PeerAddress) -> Result<EndpointAddr, TransportError> {
+        Self::target_with_relays(to, &[])
+    }
+
+    fn target_with_relays(
+        to: &PeerAddress,
+        extra_relays: &[RelayUrl],
+    ) -> Result<EndpointAddr, TransportError> {
         let key = PublicKey::from_bytes(to.device.as_bytes())
             .map_err(|error| TransportError::Unreachable(error.to_string()))?;
         let mut addrs = Vec::new();
@@ -805,6 +1033,12 @@ impl Mesh {
             && let Ok(url) = RelayUrl::from_str(relay)
         {
             addrs.push(TransportAddr::Relay(url));
+        }
+        for relay in extra_relays {
+            let entry = TransportAddr::Relay(relay.clone());
+            if !addrs.contains(&entry) {
+                addrs.push(entry);
+            }
         }
         addrs.extend(
             to.addrs
@@ -829,6 +1063,165 @@ fn encode<T: serde::Serialize>(value: &T) -> Vec<u8> {
 fn frame<T: serde::Serialize>(value: &T, deflated: bool) -> Vec<u8> {
     let json = encode(value);
     if deflated { deflate(&json) } else { json }
+}
+
+async fn frame_request_off(
+    request: &PeerRequest,
+    protocol: WireProtocol,
+    offload: &Offload,
+) -> Option<Vec<u8>> {
+    match protocol {
+        WireProtocol::PlainV1 => Some(encode(request)),
+        WireProtocol::DeflateV2 => frame_off(request, true, offload).await,
+        WireProtocol::ChunkedV3 => frame_v3_json_off(request, offload).await,
+    }
+}
+
+async fn frame_response_off(
+    response: &PeerResponse,
+    protocol: WireProtocol,
+    offload: &Offload,
+) -> Option<Vec<u8>> {
+    match (protocol, response) {
+        (WireProtocol::ChunkedV3, PeerResponse::BlobChunk { hash, data }) => {
+            // Blob data is already BLAKE3-verified when read from `BlobStore`.
+            let mut out = Vec::with_capacity(1 + 32 + data.len());
+            out.push(FRAME_V3_BLOB_CHUNK);
+            out.extend_from_slice(hash.as_bytes());
+            out.extend_from_slice(data.as_slice());
+            Some(out)
+        }
+        (WireProtocol::ChunkedV3, _) => frame_v3_json_off(response, offload).await,
+        (WireProtocol::DeflateV2, _) => frame_off(response, true, offload).await,
+        (WireProtocol::PlainV1, _) => Some(encode(response)),
+    }
+}
+
+async fn frame_v3_json_off<T: serde::Serialize>(value: &T, offload: &Offload) -> Option<Vec<u8>> {
+    let json = encode(value);
+    if json.len() < V3_DEFLATE_MIN_BYTES {
+        let mut out = Vec::with_capacity(1 + json.len());
+        out.push(FRAME_V3_JSON);
+        out.extend_from_slice(&json);
+        Some(out)
+    } else if json.len() < HEAVY_FRAME_BYTES {
+        let packed = deflate(&json);
+        let mut out = Vec::with_capacity(1 + packed.len());
+        out.push(FRAME_V3_DEFLATE);
+        out.extend_from_slice(&packed);
+        Some(out)
+    } else {
+        offload
+            .run(move || {
+                let packed = deflate(&json);
+                let mut out = Vec::with_capacity(1 + packed.len());
+                out.push(FRAME_V3_DEFLATE);
+                out.extend_from_slice(&packed);
+                out
+            })
+            .await
+    }
+}
+
+async fn unframe_request_off(
+    bytes: Vec<u8>,
+    protocol: WireProtocol,
+    max_bytes: usize,
+    offload: &Offload,
+) -> Result<PeerRequest, TransportError> {
+    match protocol {
+        WireProtocol::PlainV1 => unframe_off(bytes, false, max_bytes, offload).await,
+        WireProtocol::DeflateV2 => unframe_off(bytes, true, max_bytes, offload).await,
+        WireProtocol::ChunkedV3 => {
+            let Some((&tag, payload)) = bytes.split_first() else {
+                return Err(TransportError::Protocol("empty frame".into()));
+            };
+            match tag {
+                FRAME_V3_JSON => {
+                    if payload.len() > max_bytes {
+                        return Err(TransportError::Protocol("message too large".into()));
+                    }
+                    decode(payload)
+                }
+                FRAME_V3_DEFLATE => {
+                    if bytes.len() < HEAVY_PACKED_BYTES {
+                        unframe_within(payload, true, max_bytes)
+                    } else {
+                        offload
+                            .run(move || unframe_within(&bytes[1..], true, max_bytes))
+                            .await
+                            .unwrap_or_else(|| {
+                                Err(TransportError::Protocol("message could not be read".into()))
+                            })
+                    }
+                }
+                _ => Err(TransportError::Protocol(
+                    "unsupported request frame tag".into(),
+                )),
+            }
+        }
+    }
+}
+
+async fn unframe_response_off(
+    bytes: Vec<u8>,
+    protocol: WireProtocol,
+    max_bytes: usize,
+    offload: &Offload,
+) -> Result<PeerResponse, TransportError> {
+    match protocol {
+        WireProtocol::PlainV1 => unframe_off(bytes, false, max_bytes, offload).await,
+        WireProtocol::DeflateV2 => unframe_off(bytes, true, max_bytes, offload).await,
+        WireProtocol::ChunkedV3 => {
+            let Some((&tag, payload)) = bytes.split_first() else {
+                return Err(TransportError::Protocol("empty frame".into()));
+            };
+            match tag {
+                FRAME_V3_JSON => {
+                    if payload.len() > max_bytes {
+                        return Err(TransportError::Protocol("message too large".into()));
+                    }
+                    decode(payload)
+                }
+                FRAME_V3_DEFLATE => {
+                    if bytes.len() < HEAVY_PACKED_BYTES {
+                        unframe_within(payload, true, max_bytes)
+                    } else {
+                        offload
+                            .run(move || unframe_within(&bytes[1..], true, max_bytes))
+                            .await
+                            .unwrap_or_else(|| {
+                                Err(TransportError::Protocol("message could not be read".into()))
+                            })
+                    }
+                }
+                FRAME_V3_BLOB_CHUNK => {
+                    if payload.len() < 32 {
+                        return Err(TransportError::Protocol(
+                            "truncated blob chunk frame".into(),
+                        ));
+                    }
+                    let (hash_bytes, data) = payload.split_at(32);
+                    if data.len() > max_bytes {
+                        return Err(TransportError::Protocol("blob chunk too large".into()));
+                    }
+                    let hash = ContentHash(
+                        hash_bytes
+                            .try_into()
+                            .expect("split_at(32) guarantees 32 bytes"),
+                    );
+                    verify_blob_hash(&hash, data)?;
+                    Ok(PeerResponse::BlobChunk {
+                        hash,
+                        data: Bytes::from(data),
+                    })
+                }
+                _ => Err(TransportError::Protocol(
+                    "unsupported response frame tag".into(),
+                )),
+            }
+        }
+    }
 }
 
 /// [`frame`], with a large message deflated off the async threads. `None` when
@@ -982,10 +1375,24 @@ async fn serve_connection(
     pool: Pool,
     admitted: Admitted,
 ) {
-    let connection = match incoming.await {
+    let remote_addr = incoming.remote_addr();
+    let mut accepting = match incoming.accept() {
+        Ok(accepting) => accepting,
+        Err(error) => {
+            tracing::debug!(%error, remote = ?remote_addr, "incoming group connection failed");
+            return;
+        }
+    };
+    let alpn = accepting
+        .alpn()
+        .await
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let connection = match accepting.await {
         Ok(connection) => connection,
         Err(error) => {
-            tracing::debug!(%error, "incoming group connection failed");
+            tracing::debug!(%error, remote = ?remote_addr, %alpn, "incoming group connection failed");
             return;
         }
     };
@@ -996,8 +1403,8 @@ async fn serve_connection(
         return;
     }
     let from = DeviceId(*connection.remote_id().as_bytes());
-    let deflated = connection.alpn() == PEER_ALPN_DEFLATE;
-    let link = if deflated {
+    let protocol = WireProtocol::from_alpn(connection.alpn());
+    let link = if protocol.is_bidirectional() {
         Link {
             busy: adopt(&pool, from, &connection),
             pool: Some(pool),
@@ -1010,7 +1417,7 @@ async fn serve_connection(
             intake: admitted.0.clone(),
         }
     };
-    serve_requests(connection, handler, spawn, from, deflated, link).await;
+    serve_requests(connection, handler, spawn, from, protocol, link).await;
 }
 
 /// Answers every request arriving on `connection` until it closes. Each request
@@ -1022,7 +1429,7 @@ async fn serve_requests(
     handler: Arc<dyn PeerHandler>,
     spawn: Spawn,
     from: DeviceId,
-    deflated: bool,
+    protocol: WireProtocol,
     link: Link,
 ) {
     while let Ok((mut send, mut recv)) = connection.accept_bi().await {
@@ -1048,7 +1455,7 @@ async fn serve_requests(
             recv,
             handler.clone(),
             from,
-            deflated,
+            protocol,
             travelling,
             link.intake.clone(),
             arrived,
@@ -1147,7 +1554,7 @@ async fn serve_request(
     mut recv: iroh::endpoint::RecvStream,
     handler: Arc<dyn PeerHandler>,
     from: DeviceId,
-    deflated: bool,
+    protocol: WireProtocol,
     _travelling: Travelling,
     intake: Arc<Intake>,
     arrived: Arrived,
@@ -1160,9 +1567,7 @@ async fn serve_request(
     };
     let request = match read {
         // The bytes stay counted until the request is unpacked from them.
-        Ok((bytes, _held, max)) => {
-            unframe_off::<PeerRequest>(bytes, deflated, max, &intake.offload).await
-        }
+        Ok((bytes, _held, max)) => unframe_request_off(bytes, protocol, max, &intake.offload).await,
         Err(why) => {
             refuse_stream(&mut send, &mut recv, &why);
             return;
@@ -1174,13 +1579,40 @@ async fn serve_request(
             reason: sovra_core::group::Refusal::Malformed,
         },
     };
-    let Some(framed) = frame_off(&response, deflated, &intake.offload).await else {
+    let Some(framed) = frame_response_off(&response, protocol, &intake.offload).await else {
         tracing::debug!("group answer could not be packed");
         let _ = send.reset(REFUSED_STREAM.into());
         return;
     };
     if send.write_all(&framed).await.is_err() || send.finish().is_err() {
         tracing::debug!("group answer could not be sent");
+    }
+}
+
+async fn accept_endpoint(
+    endpoint: Endpoint,
+    handler: Arc<dyn PeerHandler>,
+    gossip: iroh_gossip::Gossip,
+    spawn: Spawn,
+    pool: Pool,
+    intake: Arc<Intake>,
+) {
+    while let Some(incoming) = endpoint.accept().await {
+        // Anyone who knows this computer's key can connect, so the number
+        // of connections is capped before anything else is done for one.
+        let Some(admitted) = intake.admit() else {
+            tracing::debug!("too many group connections; one was turned away");
+            incoming.refuse();
+            continue;
+        };
+        spawn(Box::pin(serve_connection(
+            incoming,
+            handler.clone(),
+            gossip.clone(),
+            spawn.clone(),
+            pool.clone(),
+            admitted,
+        )));
     }
 }
 
@@ -1215,26 +1647,75 @@ impl GroupTransport for Mesh {
                 "this computer was started in same-network mode, which uses no relay".into(),
             );
         }
+        let is_custom = relay.is_some();
         let wanted: Vec<RelayUrl> = match relay {
             Some(relay) => vec![RelayUrl::from_str(&relay).map_err(|error| error.to_string())?],
-            None => iroh::RelayMode::Default.relay_map().urls(),
+            None => iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>(),
         };
+        let primary_wanted: Vec<RelayUrl> = if is_custom {
+            wanted.clone()
+        } else {
+            wanted.first().cloned().into_iter().collect()
+        };
+        let was_custom = self.custom_relay.load(std::sync::atomic::Ordering::Relaxed);
         let current = self
             .relays
             .lock()
             .expect("relay list lock is never poisoned")
             .clone();
-        // Add the new relays before dropping the old, so this computer is never
-        // left without one in between.
-        for url in wanted.iter().filter(|url| !current.contains(url)) {
+        let current_primary: Vec<RelayUrl> = if was_custom {
+            current
+        } else {
+            current.first().cloned().into_iter().collect()
+        };
+        // Add the new primary relay before dropping the old, so this computer is
+        // never left without one in between.
+        for url in primary_wanted
+            .iter()
+            .filter(|url| !current_primary.contains(url))
+        {
             self.endpoint
                 .insert_relay(url.clone(), Arc::new(iroh::RelayConfig::from(url.clone())))
                 .await;
         }
-        for url in current.iter().filter(|url| !wanted.contains(url)) {
+        for url in current_primary
+            .iter()
+            .filter(|url| !primary_wanted.contains(url))
+        {
             self.endpoint.remove_relay(url).await;
         }
-        tracing::info!(relays = wanted.len(), "group relays changed");
+        let new_standbys = if !is_custom && wanted.len() > 1 {
+            Self::bind_standbys(&self.secret, self.reach, &wanted[1..]).await
+        } else {
+            Vec::new()
+        };
+        let old_standbys = std::mem::replace(
+            &mut *self
+                .standbys
+                .lock()
+                .expect("standby endpoint lock is never poisoned"),
+            new_standbys.clone(),
+        );
+        n0_future::join_all(old_standbys.iter().map(Endpoint::close)).await;
+        if let Some((handler, spawn)) = self.serving.get() {
+            for standby in new_standbys {
+                spawn(Box::pin(accept_endpoint(
+                    standby,
+                    handler.clone(),
+                    self.gossip.clone(),
+                    spawn.clone(),
+                    self.pool.clone(),
+                    self.intake.clone(),
+                )));
+            }
+        }
+        self.custom_relay
+            .store(is_custom, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(
+            relays = wanted.len(),
+            custom = is_custom,
+            "group relays changed"
+        );
         *self
             .relays
             .lock()
@@ -1249,10 +1730,22 @@ impl GroupTransport for Mesh {
         handler: Arc<dyn sovra_core::group::GossipHandler>,
         spawn: Spawn,
     ) {
+        let extra_relays = if self.reach != Reach::LocalOnly
+            && !self.custom_relay.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.relays
+                .lock()
+                .expect("relay list lock is never poisoned")
+                .clone()
+        } else {
+            Vec::new()
+        };
         let mut ids = Vec::new();
+        let mut peer_devices = Vec::new();
         for peer in &peers {
-            if let Ok(addr) = Self::target(peer) {
+            if let Ok(addr) = Self::target_with_relays(peer, &extra_relays) {
                 ids.push(addr.id);
+                peer_devices.push(peer.device);
                 self.known.add_endpoint_info(addr);
             }
         }
@@ -1269,8 +1762,13 @@ impl GroupTransport for Mesh {
             } else {
                 let join = NEXT_JOIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 topics.insert(topic, Topic { join, sender: None });
+                self.gossip_peers
+                    .lock()
+                    .expect("gossip peer table lock is never poisoned")
+                    .insert(topic, peer_devices.iter().copied().collect());
                 Ok(Joining {
                     topics: self.topics.clone(),
+                    gossip_peers: self.gossip_peers.clone(),
                     topic,
                     join,
                 })
@@ -1279,10 +1777,21 @@ impl GroupTransport for Mesh {
         let joining = match joining {
             Ok(joining) => joining,
             Err(sender) => {
-                // Still joining: these computers' addresses are known now, and
-                // the next refresh adds them to the topic.
-                if let Some(sender) = sender
-                    && let Err(error) = sender.join_peers(ids).await
+                // Only pass newly added peer IDs to `sender.join_peers`.
+                let new_ids: Vec<PublicKey> = {
+                    let mut known = self
+                        .gossip_peers
+                        .lock()
+                        .expect("gossip peer table lock is never poisoned");
+                    let seen = known.entry(topic).or_default();
+                    ids.into_iter()
+                        .zip(peer_devices)
+                        .filter_map(|(id, device)| seen.insert(device).then_some(id))
+                        .collect()
+                };
+                if !new_ids.is_empty()
+                    && let Some(sender) = sender
+                    && let Err(error) = sender.join_peers(new_ids).await
                 {
                     tracing::debug!(%error, "couldn't add peers to the broadcast topic");
                 }
@@ -1368,6 +1877,18 @@ impl GroupTransport for Mesh {
                 .map(|heard| heard.address.clone())
                 .collect();
             if !found.is_empty() || std::time::Instant::now() >= deadline {
+                if found.is_empty() {
+                    let heard = self
+                        .heard
+                        .lock()
+                        .expect("nearby table lock is never poisoned");
+                    let tagged = heard.values().filter(|entry| entry.tag.is_some()).count();
+                    tracing::debug!(
+                        heard_peers = heard.len(),
+                        tagged_peers = tagged,
+                        "same-room pairing discovery timed out with no matching peer"
+                    );
+                }
                 return found;
             }
             n0_future::time::sleep(POLL).await;
@@ -1375,7 +1896,18 @@ impl GroupTransport for Mesh {
     }
 
     fn address(&self) -> PeerAddress {
-        peer_address(&self.endpoint)
+        let mut address = peer_address(&self.endpoint);
+        if let Some(relay) = self.connected_relay() {
+            address.relay = Some(relay.to_string());
+        } else if address.relay.is_none() {
+            address.relay = self
+                .relays
+                .lock()
+                .expect("relay list lock is never poisoned")
+                .first()
+                .map(ToString::to_string);
+        }
+        address
     }
 
     fn offload_with(&self, run: RunBlocking) {
@@ -1391,23 +1923,30 @@ impl GroupTransport for Mesh {
             let me = self.this_device();
             spawn(Box::pin(listen_nearby(nearby, heard, me)));
         }
-        while let Some(incoming) = self.endpoint.accept().await {
-            // Anyone who knows this computer's key can connect, so the number
-            // of connections is capped before anything else is done for one.
-            let Some(admitted) = self.intake.admit() else {
-                tracing::debug!("too many group connections; one was turned away");
-                incoming.refuse();
-                continue;
-            };
-            spawn(Box::pin(serve_connection(
-                incoming,
+        let standbys = self
+            .standbys
+            .lock()
+            .expect("standby endpoint lock is never poisoned")
+            .clone();
+        for standby in standbys {
+            spawn(Box::pin(accept_endpoint(
+                standby,
                 handler.clone(),
                 self.gossip.clone(),
                 spawn.clone(),
                 self.pool.clone(),
-                admitted,
+                self.intake.clone(),
             )));
         }
+        accept_endpoint(
+            self.endpoint.clone(),
+            handler,
+            self.gossip.clone(),
+            spawn,
+            self.pool.clone(),
+            self.intake.clone(),
+        )
+        .await;
     }
 
     async fn request(
@@ -1447,17 +1986,10 @@ impl GroupTransport for Mesh {
     }
 
     fn reachability(&self) -> Reachability {
-        use iroh::Watcher as _;
         if matches!(self.reach, Reach::LocalOnly) {
             return Reachability::SameNetworkOnly;
         }
-        if self
-            .endpoint
-            .home_relay_status()
-            .get()
-            .iter()
-            .any(iroh::endpoint::RelayStatus::is_connected)
-        {
+        if self.connected_relay().is_some() {
             Reachability::Anywhere
         } else if self.started.elapsed() < CONNECTING_GRACE {
             Reachability::Connecting
@@ -1467,14 +1999,15 @@ impl GroupTransport for Mesh {
     }
 
     async fn wait_until_reachable(&self, wait_ms: u64) {
+        use n0_future::StreamExt as _;
         if matches!(self.reach, Reach::LocalOnly) {
             return;
         }
-        let _ = n0_future::time::timeout(
-            std::time::Duration::from_millis(wait_ms),
-            self.endpoint.online(),
-        )
-        .await;
+        let endpoints = self.dial_candidates();
+        let mut online =
+            n0_future::FuturesUnorderedBounded::from_iter(endpoints.iter().map(Endpoint::online));
+        let _ = n0_future::time::timeout(std::time::Duration::from_millis(wait_ms), online.next())
+            .await;
     }
 
     fn route_to(&self, device: &DeviceId) -> Option<Route> {
@@ -1508,6 +2041,13 @@ impl GroupTransport for Mesh {
             pooled.connection.close(0u32.into(), b"done");
         }
         self.serving.set(None);
+        let standbys = std::mem::take(
+            &mut *self
+                .standbys
+                .lock()
+                .expect("standby endpoint lock is never poisoned"),
+        );
+        n0_future::join_all(standbys.iter().map(Endpoint::close)).await;
         self.endpoint.close().await;
     }
 }

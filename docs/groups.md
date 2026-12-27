@@ -18,52 +18,53 @@ request. Sovra keeps messaging chats separate from Groups. A
 ## Start or join
 
 1. Open **Groups**. A computer can be in several groups at once, such as a
-   family and a team at work. Each keeps its own people, notes, invites,
-   history and choices. A note shared in one group is not copied into another.
-2. Choose **Start a new group**, then enter the group name, your name, and the
-   name of this computer. Alternatively choose **Join a group** and paste an
-   invitation link or enter the same-room code. A pasted link says which group
-   it is for, who sent it and how long it still works before you press
-   **Join the group**.
+   family and a team at work. Each keeps its own people, notes, files,
+   projects, invites, history and choices. A note shared in one group is not
+   copied into another.
+2. When you are not in a group yet, **Groups** shows three equal-height
+   onboarding cards: **Sync My Computers** (a 1-click **Personal** group preset
+   that skips asking your name and opens the **My Computer** invite modal right
+   after creation), **Start a Group**, and **Join with Link or Code**. Your name
+   and computer name are pre-filled with editable defaults (`Me`, `This computer`),
+   with hints like `Linux Desktop or MacBook` so linked machines stay easy to
+   tell apart. Alternatively paste a `sovra://join/` link or enter a 6-digit
+   same-room code. A pasted link previews which group it is for, who sent it
+   and how long it still works before you press **Join Group**.
 3. Someone has to let the new computer in: the inviting computer, or, while it
    is off, any other admin's computer that is on (see
    [Letting people in while you're away](#letting-people-in-while-youre-away)).
    If none of them answers, the joining computer shows **⏳ Still trying to
-   reach them** and **Tried once so far. Sovra tries again every few seconds.**
-   Later tries say **Tried N times so far.** The waits between tries are 3
-   seconds, then 5, then 10, then 20 seconds,
-   and 20 seconds again, until the link runs out. It joins by itself when one
-   of them answers. **Stop trying** ends it.
-   Same-room pairing asks both people to compare the four pictures and the
-   numbers, then press **Yes, they match** on both screens.
-4. Your group's name, your role and the number of people and computers appear
-   at the top. A new group opens on **Invite someone**. Once other people join,
-   **Shared notes** is the usual starting point. **Groups help** explains the choices and shows **Getting started** while there are still steps to take.
+   reach them** and retries automatically until the link expires. **Stop
+   trying** cancels the attempt. Same-room 6-digit pairing uses a CPace PAKE
+   key exchange bound to both peer keys and asks both screens to compare the
+   four pictures and digits, then press **Yes, they match** (shown as a top
+   banner even if you close the Invite modal).
+4. Inside a group, the desktop workspace uses a **two-pane master-detail
+   layout**: a persistent left **Group Rail** on wide windows (with unread
+   count pills, consistent online counts including this computer such as
+   `2 of 2 online`, and a non-destructive **+ Start or Join** modal that never
+   drops the active group) beside three clean tabs: **Shared**, **People**, and
+   **AI & Settings**. Smaller windows collapse the rail into a compact top pill
+   switcher. The header shows the group name (with inline **Rename** for
+   admins), your role, reachability, **Sync**, and **+ Invite**.
 
-Choose **Show steps** next to the task name for instructions. **More…** reveals
-**Shared helpers**, **Borrow an AI**, **Smaller circles** and **History**.
+**+ Invite** opens a modal with three single-row modes: **Link & QR** (1-click
+generate and auto-copy), **6-Digit Code** (CPace-protected same-room pairing
+with inline emoji verification and **Copy code**), and **My Computer** (with
+step-by-step instructions to link your second computer). Generated links and
+codes stay scoped to their matching tab and clearly state who or what they are
+for. Invites are single-use (deduplicated by `InviteId` during causal fold even
+when two backup admins are online simultaneously) and expire after seven days.
+Unused invites are kept in SQLite across restarts; **People → Pending invites**
+lists them with **Copy link** and **Cancel**.
 
-If discovery cannot start, choose **Create invite link** instead of a code.
+If nearby discovery cannot start, choose **Link & QR** instead of a code.
 If both computers are on the same Wi-Fi but the code cannot find the
 other computer, ask the admin for a private invitation link. Select
-**Invite link** in the same form and paste it. This uses the connection
+**Join with Link or Code** and paste it. This uses the connection
 information in the link, so multicast discovery is unnecessary. The computers
 still need a working direct connection or a permitted relay. A blocked
 hotspot may prevent direct traffic as well as discovery.
-
-An admin can create an invitation link under **Invite someone**, after typing
-the person's name and choosing what they can do (**Member** unless changed; see
-[Who can do what](#who-can-do-what)). It is copied
-for sharing privately and also shown as a QR code. The person can be anywhere
-with an internet connection. Links are single-use and expire after seven days.
-**Invites waiting to be used** lists every link nobody has used yet, with
-**Copy link again** and **Cancel invite**; cancelling stops the link at once.
-Unused invites are kept across restarts of the inviting computer. Same-room
-codes allow one attempt within two minutes and are not kept.
-**Add another of my own computers** associates another computer with your identity.
-An invite needs the person's name, and joining needs a name for the computer;
-a missing name is asked for before anything is sent, and a join that fails
-does not use up the link.
 
 A link starts with `sovra://join/`. Letter case and spaces around it are
 ignored. A link made by a newer Sovra asks you to update this computer, instead
@@ -100,25 +101,45 @@ not answer, the joining computer asks those instead.
   every admin computer that has heard from it since.
 - **Invites waiting to be used** lists only this computer's own invites.
 
-If two admin computers both cannot reach the inviter, each can admit the same
-link until it hears that the other has already spent it. There is no fixed
-wait for that notice. Cancel a link that went to the wrong person.
+If two admin computers both cannot reach the inviter, each admits a distinct
+join only for its own redemption: `MembershipBody::AddPerson` and `AddDevice`
+carry the single-use `InviteId`, and the membership fold rejects a second
+redemption of the same `InviteId` unless it is an idempotent retry for the same
+`(person, device)`.
 
-## Share a project
+## Exclusive Group Inbox & unified share sheet
 
-Open a [project](projects.md#share-it-with-a-group), press **Share** and
-choose the group. This leaves the group on the Groups page unchanged. You
-can send to everyone who can read that group or just one person. A viewer
-can receive a copy and needs permission from an admin to send one.
+All incoming group items — notes, encrypted binary files, documents/checklists,
+live and snapshot projects, helpers, skills, and schedules — stay **exclusively
+inside that group's `Shared` tab** until you explicitly save or join them
+locally. `Artifacts` and `Projects` show only a subtle hint pointing to
+**Groups → Shared** instead of auto-injecting unaccepted items.
 
-Review the project's name, instructions, active notes and file names. Tick
-the board, saved work and any chats to include them as text. Meeting notes,
-reminder settings, files and coding links stay on your computer. Review any
-meeting titles and actions in the cards you include. Press **See what they get**, review the
-audience and text and press **Share this copy**. Recipients can keep the
-text as a note using **Projects → Shared with you → Add to my projects**.
-Use **Shared** in the original project to update or withdraw each group's
-copy separately.
+- **Idempotent local imports:** Saving an artifact marks it **Saved ✓** (keeping
+  source provenance), joining a project marks it **Joined ✓**, and adding a
+  helper, skill, or schedule marks it **Added ✓**.
+- **Unified `GroupShareSheet`:** Every desktop surface (`Chat`, `Projects`,
+  `Artifacts`, `Memory`, `Team`, `Skills`, `Schedules`, and attached `Files`)
+  offers **Share…**, opening one consistent sheet: pick any **Group**
+  (read-only Viewer groups are disabled), pick any **Audience** (`Everyone`,
+  any **Circle**, or any 1-on-1 person with live search and no truncation),
+  adjust options (Note vs. Document for chat, Live Sync vs. Snapshot for
+  projects), and track completion via `ShareRequestId`.
+- **Sidebar badges:** **Groups** displays total unread items across all
+  memberships, and **Models** hides its **Setup** badge whenever any joined
+  group can answer chat turns.
+
+## Share a project (live or snapshot)
+
+Open a [project](projects.md#share-it-with-a-group), press **Share** for a
+reviewed static snapshot or **Share Live…** to open the `GroupShareSheet` in
+**Live Sync** mode. Live collaborative projects synchronize board cards, notes,
+meetings, and attached files bi-directionally via causal LWW-element-set
+operations (`ProjectSyncBody`). Private coding repo links, unticked chats, and
+personal reminder settings stay local.
+
+On the recipient's side, open **Groups → Shared** and press **Join Live
+Project** (for live projects) or **Add to my projects** (for snapshots).
 
 ## Who can do what
 
@@ -201,24 +222,33 @@ promise.
 
 ## Several groups
 
-With several groups, press **Switch group** under the current group's name.
-The list shows each group's name, size and any new items, such as **Family ·
-4 people · 2 new**. Pick a name to open it. **Start or join** shows the setup
-choices without leaving any group. You can pick a group there to go back.
+The left **Group Rail** (or compact top pill switcher on narrow windows) lists
+every membership with online counts and unread pills. Click a group to view it;
+click **+ Start or Join** to open the onboarding modal without clearing or
+leaving the active group.
 
 While Sovra is running, each group keeps its own note draft and audience,
-question and invitation details when you switch. Check the group name and
-recipient before sharing. Other groups keep receiving updates in the background.
-Sovra opens on the last group you viewed.
+question and invitation details when you switch. A multi-group runtime registry
+(`BTreeMap<GroupId, Arc<Groups>>`) keeps every group syncing, answering
+borrowed-AI requests, running training/model deliveries, and receiving gossip
+head notifications (`GroupGossip::{Heads, Presence}`) regardless of which group
+is currently on screen. Audit histories are scoped per `(GroupId, DeviceId)` so
+multi-group computers never fork their own audit chain.
 
 Leaving a group leaves only that one. A link to a group this computer is
-already in is refused here, before it is used: **This computer is already in
-that group.** Each further group is stored as `group-<32 hex digits>.json`.
-If that new file cannot be created, Sovra says **This computer can only be in
-one group. Leave it first.** Asking the group, lending or borrowing an AI and
-training with the group act on the group on screen (or the first one while
-another is being started); helpers read the shared notes and documents of
-every group.
+already in is refused before it is used: **This computer is already in that
+group.**
+
+## Share files
+
+On **Groups → Shared**, press **Attach File** in the composer (or choose
+**More options…** to send via `GroupShareSheet` to another group or circle).
+Files are encrypted in 256 KiB chunks verified by BLAKE3 `ContentHash` and
+transferred on demand over `sovra/group/3` streams with progress reporting.
+Press **Save to Computer…** on a file card to decrypt and save it locally (100%
+is emitted only after the file is written to disk). Erasing a shared file or
+detached record tombstones the DAG header and purges its ciphertext blob from
+disk (`AuditEvent::Purged`).
 
 ## Share work
 
@@ -230,26 +260,28 @@ every group.
   A longer one becomes a shared document titled with its first line, cut to
   59 characters plus an ellipsis when that line is longer than 60.
 
-- In **Shared notes**, type a note or choose **Meeting** or **Shopping list**
-  to fill the empty box. Edit the words, choose **Everyone**, a person or a
-  smaller circle, then press **Share**. Wait for confirmation. If sharing
-  fails, your draft stays available. **Write another note** clears a confirmed draft.
-- **✏️ Correct** under a note opens its words in place. **Save correction**
-  shares the right words as a correction (`GroupCommand::Correct`): everyone sees
-  the new note and helpers stop using the old one, which stays in history. On a
-  note marked **People disagree — both are shown**, one correction replaces
-  every version in the disagreement. The words stay in the box until the
-  corrected note is seen saved. Anyone who can add may correct; a correction
-  does not change the date a note is about (`valid_at` stays unset).
-- In **Knowledge** or **Artifacts**, use the sharing action on the selected item.
-  Review the audience. Others can use **Keep a copy** for shared artifacts.
-- On **Shared helpers**, read the words first, then press **Use this helper**,
-  **Use this skill** or **Add to my schedules**. That makes a copy on this
-  computer. A shared helper never brings tools. A shared skill leaves any tools
-  it asks for behind, so this computer grants them. A shared schedule does not
-  run, and does not send messages, until it is copied.
-- **Smaller circles** lets admins choose a subset of members. The code calls these
-  departments. Only members of that circle receive its new encrypted records.
+- In **Groups → Shared**, write a note in the composer (or attach a file),
+  choose an audience (`Everyone`, a **Circle**, or one person) using the
+  searchable audience dropdown, then press **Share**. Wait for confirmation. If
+  sharing fails, your draft stays available. Once confirmed, the composer
+  clears automatically without erasing newer words typed in flight.
+- **Correct** under a note opens its words in place. **Save** shares the right
+  words as a correction (`GroupCommand::Correct`): everyone sees the new note
+  and helpers stop using the old one, which stays in history. The inline box
+  stays open until the corrected note is seen saved. Anyone who can add may
+  correct; a correction does not change the date a note is about (`valid_at`
+  stays unset).
+- In **Knowledge** or **Artifacts**, use **Share…** (or quick share) to open
+  `GroupShareSheet`. Recipients save shared artifacts from **Groups → Shared**
+  with **Save to My Artifacts** (marked **Saved ✓** once saved).
+- On **Groups → Shared**, helpers, skills, and schedules appear directly in
+  the unified feed (filterable by **Helpers & Skills**). Press **Add to Team**,
+  **Add to Skills**, or **Add to Schedules** to import locally (**Added ✓**
+  idempotently). Shared helpers and skills never bring tools; shared schedules
+  do not run or send messages until added.
+- **People → Circles** lets admins create or edit smaller circles using member
+  checkboxes (departments in code). Only ticked members receive new encrypted
+  records in that circle, and newly added members receive historical lane keys.
 
 Sharing a newer version tells the group **Shared changes with the original
 audience. Their computers receive this version when they connect.** Offline
@@ -259,26 +291,25 @@ note asks first (**Delete for everyone…**, then **Yes, delete it from every
 computer**). **Stop sharing** on a shared artifact asks for a second click,
 which reads **Click again to stop sharing**. The list changes when the saved
 result comes back. Copies already kept separately are not recalled.
-Private chat history and files are not automatically copied to Shared notes.
+Private chat history and files are not automatically copied to **Groups → Shared**.
 
 ## Ask the group or borrow an AI
 
-Open **Ask the group**. Type a question or choose **Meeting time** or
-**Contact** to fill the empty box. Edit the question before you press
-**Ask my group** to send it to participating computers. **Answer questions
-from my group** lets this computer answer from its memory; **Ask the group while
-I chat** permits asking during chat. Both switches start off. Questions answered
-by this computer are visible in the group history/requests views.
+Open **Groups → AI & Settings**. Type a question and press **Ask group** to
+query participating computers. **Answer questions from my group** lets this
+computer answer from its memory; **Use group memories in my chats** permits
+asking during chat. Both switches start off. Questions answered by this
+computer are listed right below in **Recent questions asked to this computer**.
 
-**Borrow an AI** is where this computer's own choices live, under **Your
-choices for this computer**. **Help the group train**, **Lend this computer's
-AI** and **Borrow an AI when this computer has none** each start off.
-**Lend this computer's AI** lets other computers use this one's chat model;
-the cost stays on this computer's AI account, and it does not open this
-computer's files or memories. **Borrow an AI when this computer has none**
-hands a chat to a computer that is lending, and only when this computer has
-neither a selected model nor a Gemini key. The helping computer receives the
-conversation text and answers without its private tools. Embedding and
+Under **Shared AI & Training**, **Borrow an AI when I don't have one**,
+**Lend my AI to group members**, and **Help train group models when idle**
+each start off. **Lend my AI to group members** lets other computers use this
+one's chat model; the cost stays on this computer's AI account, and it does not
+open this computer's files or memories. **Borrow an AI when I don't have one**
+hands a text-only chat turn to a lending computer (tools disabled, personal
+memories, `about_you`, indexed files, and other groups' notes excluded) when
+this computer has neither a selected model nor a Gemini key. Lending computers
+enforce a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`). Embedding and
 indexing jobs are not handed off. Both computers must be online. A job is at
 most 256 KiB of text and 64 turns; one computer may send another at most 6
 jobs a minute. The helper stops a job after 120 seconds and keeps the latest
@@ -289,10 +320,11 @@ reported and is not started again.
 
 ## People, leaving, and history
 
-**People** lists members, roles, computers, and presence. A group of more than
-eight people gets a **Find a person** box, and the list shows twenty people at
-a time (**Show N more**). **Shared notes** gets a **Search the notes** box above
-eight notes and shows twenty at a time the same way.
+**People** lists members, roles (via a compact dropdown for admins), computers,
+and presence. A group of more than six people gets a **Find a person** box
+with a live match count. **Shared** always offers filter chips (**All**,
+**Notes**, **Files & Docs**, **Projects**, **Helpers & Skills**) and search,
+showing twenty items at a time (**Show more**).
 Admins choose each
 person's role under their name (see [Who can do what](#who-can-do-what)) or
 remove people/computers after confirmation. The last admin cannot
@@ -326,8 +358,8 @@ startup.
 | Piece | Where | What happens if it fails |
 | --- | --- | --- |
 | Device secret | Credential entry `group-device-key`, 32 raw bytes stored as hex | Groups are not started. Release builds use the OS keychain. A debug build launched with `SOVRA_DEV=1` (`cargo xtask dev`) uses `dev-credentials/` in app data, owner-only on Unix. |
-| Group record | `<app data>/groups/group.json` for the first group, `group-<32 hex digits>.json` beside it for each further one | A missing file is an empty record. A file that cannot be read is logged and left unchanged: that group does not start, and nothing is written over it. Opening Groups or pressing **Check now** reads it again. The file of a group that was left is deleted. |
-| Outstanding invites | `invites` in that group's own file: `<app data>/groups/group.json` for the first group, and `group-<32 hex digits>.json` for each further one. Each invite keeps its 128-bit secret until used, cancelled or expired | The file is owner-only on Unix. Anyone who can read it can use an unused invite. Leaving the group removes them. Same-room codes stay in memory only. |
+| Group store | `<app data>/groups/groups.db` (SQLite WAL mode, `0600` on Unix) and detached ciphertext blobs in `<app data>/groups/blobs/<2-hex>/<hash>.bin` | Existing `group.json` and `group-<32 hex digits>.json` files migrate automatically on startup inside a transaction and are kept as `.migrated.bak`. A corrupt file is logged and left untouched. Leaving a group deletes its rows. |
+| Outstanding invites | `pending_invites` table in `<app data>/groups/groups.db`. Each invite keeps its 128-bit secret until used, cancelled or expired | `groups.db` is owner-only (`0600`) on Unix. Anyone who can read it can use an unused invite. Leaving the group removes its rows. Same-room codes stay in memory only. |
 | Own relay | `<app data>/groups/network.json` | Missing or unreadable means the standard relays. Re-checked when read. |
 | Reach | `SOVRA_GROUP_REACH` | `local` is direct connections only. `relay` never connects directly. Any other value, including unset, is Internet reach. Read at launch. See [configuration](configuration.md). |
 
@@ -338,13 +370,15 @@ A new shared note, artifact or helper is saved before it is published to peers
 or exposed to helper recall. If saving fails, the attempted share, new key grants
 and audit entry are rolled back and an error asks you to retry.
 
-`group.json` is rewritten as a whole. The mesh store writes
-`group.json.<process id>.<save number>.tmp` with mode `0600` on Unix, syncs it,
-then renames it over the record and syncs the folder, so a crash mid-write
-does not leave a half record. Each save uses its own temporary name, so two
-saves do not write the same unfinished file. Copying
-`groups/` without the credential entry does not move the computer's identity:
-the secret never sits in that JSON file.
+`groups.db` uses SQLite WAL mode with `PRAGMA synchronous = NORMAL` and `0600`
+permissions on Unix. Updating `shown_at` or `seen_op_count` when switching
+groups is a single-row SQL `UPDATE` rather than rewriting the entire history.
+Operation logs (`membership_ops`, `knowledge_ops`) are indexed by
+`(group_id, lane_id)` so refolding processes only dirty lanes, and detached
+payload ciphertexts live under `groups/blobs/` so `Erase` / `Redact` deletes
+the ciphertext file from disk while keeping the signed tombstone header.
+Copying `groups/` without the credential entry does not move the computer's
+identity: the secret never sits in SQLite or blob files.
 
 The record (`GroupRecord`) holds this computer's person id, person name and
 computer name, the group id, the full membership log, the full knowledge log,
@@ -403,7 +437,7 @@ group's side.
   leaves **Train with my group** on and presses **Start training**. That choice
   is made for each run and is never saved: after a restart, nothing is shared
   until a run is started with the group again.
-- **Helping.** On **Groups → Borrow an AI**, under **Your choices for this
+- **Helping.** On **Groups → AI & Settings**, under **Shared AI & Training**,
   computer**, **Help the group train** lets this computer help a run a group
   member started with the group. It is off until you turn it on and it is
   remembered across restarts. With it on, this computer helps by itself only
@@ -439,8 +473,11 @@ on its recommended settings. Use the same Sovra version across the group.
 
 ## Network
 
-`sovra-mesh` is the only crate that names iroh. `Mesh::bind` builds an
-endpoint with ALPN `sovra/group/1`.
+`sovra-mesh` is the only crate that names iroh. `Mesh::bind` negotiates
+`sovra/group/3` (detached blobs, chunked encrypted file streams, and CPace
+PAKE pairing), falling back to `sovra/group/2` (deflate) and `sovra/group/1`
+(plain JSON) for older computers. Multi-relay standbys keep endpoints reachable
+if a single home relay fails.
 
 | Reach | How it is selected | Behaviour |
 | --- | --- | --- |
@@ -521,12 +558,12 @@ Current boundaries between protocol support and screen controls:
 | Correcting a note's date | **Correct** replaces the words and sets `replaces`; it does not set `valid_at`. See the [roadmap](roadmap.md). |
 | Joining when every admin computer is off | The joining computer keeps trying until one answers or the link runs out. |
 | Handed-off answers | Streamed chat text only. Stopping the chat asks the helper to stop at once; the next progress check waits up to one second. If the helper disappears before it has said anything, the job is tried on up to three further computers. Once words have arrived, a later failure is reported and is not started again. No embedding or indexing jobs (another computer's vectors are not comparable), and no tools on the helping computer. A job is at most 256 KiB and 64 turns, at most 6 a minute to one computer, and the helper stops it after 120 seconds. |
-| Same-room codes | Need both computers on one network (mDNS). No SPAKE2: one guess per code plus the picture check. |
+| Same-room codes | Need both computers on one network (mDNS). Protected by CPace PAKE bound to both peer keys, one guess per code, plus the four-picture SAS check. |
 | A second admin's extra signature to remove an admin | Not required. One admin's signature is enough. The last admin cannot be removed while other people remain, or demoted. |
 | Production relays | Internet reach uses n0's public relays unless a computer chose its own under **Relay settings…**. Sovra operates no relays. `local` turns relays off. |
 
 Removed computers stop receiving new operations once they are off the roster.
-They keep whatever they already stored outside `group.json`. After they apply
+They keep whatever they already stored outside `groups.db`. After they apply
 the removal, their own group file is cleared.
 
 ## Implementation map
@@ -536,12 +573,12 @@ the removal, their own group file is cleared.
 | Ids, membership bodies, fold, knowledge fold, links, invites, SAS, screen state | `crates/sovra-core/src/group.rs` and the modules beside it |
 | Commands the screen sends and the events it applies | `crates/sovra-core/src/group/session.rs` |
 | QUIC messages and the `GroupStore` / `GroupTransport` ports | `crates/sovra-core/src/group/wire.rs` |
-| iroh endpoint, Ed25519, `groups/group.json` | `crates/sovra-mesh/src/lib.rs`, `crates/sovra-mesh/src/store.rs` |
-| Create, invite, join, admit, sync, broadcast, recall wrapper | `crates/sovra-runtime/src/groups.rs` |
-| One worker per group, which group is on screen, routing requests by group | `Host` and `Router` in that file |
-| Share from a chat message | `crates/sovra-ui/src/chat_share.rs`, `share_from_chat` in `crates/sovra-core/src/group/session.rs` |
-| Device key and reach | `crates/sovra-app/src/main.rs` (`device_key`, `GROUP_DEVICE_KEY`, `group_services`) |
-| Groups tab (layout) | `crates/sovra-ui/src/groups_view.rs` |
+| iroh endpoint, Ed25519, SQLite WAL + blob store | `crates/sovra-mesh/src/lib.rs`, `crates/sovra-mesh/src/sqlite_store.rs`, `crates/sovra-mesh/src/store.rs` |
+| Create, invite, join, admit, sync, broadcast, recall wrapper, multi-group registry | `crates/sovra-runtime/src/groups.rs`, `crates/sovra-runtime/src/groups/{audit_fleet,blobs,files,remote,training}.rs` |
+| Live collaborative project sync bridge | `crates/sovra-runtime/src/projects_sync.rs`, `crates/sovra-core/src/group/files_and_projects.rs` |
+| Remote control Groups API (native iOS & Android) | `crates/sovra-core/src/remote_control/groups.rs`, `crates/sovra-runtime/src/groups/remote.rs` |
+| Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`) |
+| Unified `GroupShareSheet` | `crates/sovra-ui/src/group_share_sheet.rs` |
 | Groups tab wording, pages and Getting started | `crates/sovra-core/src/group/guide.rs` |
 | Spaces, lane keys, shared artifacts, templates, federated recall, work jobs | `crates/sovra-core/src/group/{space,lane_keys,shared_artifact,template,federated,work}.rs` |
 | Sealing, nearby (mDNS) discovery | `crates/sovra-mesh/src/cipher.rs`, `crates/sovra-mesh/src/lib.rs` |

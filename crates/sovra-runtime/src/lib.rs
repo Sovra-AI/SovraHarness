@@ -34,6 +34,7 @@ pub use presence::{
 mod private_storage;
 mod project_prep;
 mod projects;
+mod projects_sync;
 mod records;
 mod remote_control;
 mod remote_reference;
@@ -1078,6 +1079,7 @@ async fn serve(
         remote_control::RemoteData {
             meetings: Some(projects.meetings()),
             groups: Some(groups.summary.clone()),
+            groups_runtime: Some(groups.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),
             memory: memory.clone(),
@@ -1233,12 +1235,165 @@ async fn serve(
             Command::Storage(command) => storage.send(command),
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
-            Command::Group(command) => {
-                if let Err(reply) = groups.send(command) {
-                    let _ = events.send(Event::Group(reply)).await;
+            Command::Group(command) => match command {
+                sovra_core::group::GroupCommand::ShareProjectLive {
+                    project_id,
+                    name,
+                    about,
+                    space,
+                    request_id,
+                } => {
+                    let project = projects.project(&project_id).await;
+                    let ops = match project {
+                        Some(mut project) => {
+                            if !name.trim().is_empty() {
+                                project.name = name;
+                            }
+                            if !about.is_empty() {
+                                project.about = about;
+                            }
+                            projects_sync::project_sync_ops_from_local(
+                                &project,
+                                &project_id,
+                                &[],
+                                &[],
+                            )
+                        }
+                        None => vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                            project_uid: project_id,
+                            name,
+                            about,
+                        }],
+                    };
+                    if let Err(problem) = groups
+                        .publish_live_project(None, space, ops, request_id)
+                        .await
+                        && let Some(request_id) = request_id
+                    {
+                        let _ = events
+                            .send(Event::Group(Box::new(
+                                sovra_core::group::GroupEvent::ShareFailed {
+                                    request_id,
+                                    group: None,
+                                    problem,
+                                },
+                            )))
+                            .await;
+                    }
+                }
+                sovra_core::group::GroupCommand::JoinLiveProject { group, project_uid } => {
+                    match groups.live_project(group, &project_uid).await {
+                        Some((live, _)) => {
+                            if let Err(message) = projects.join_live(group, &live).await {
+                                let _ = events
+                                    .send(Event::Group(Box::new(
+                                        sovra_core::group::GroupEvent::Problem(
+                                            sovra_core::group::GroupProblem::Other(message),
+                                        ),
+                                    )))
+                                    .await;
+                            }
+                        }
+                        None => {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::Problem(
+                                        sovra_core::group::GroupProblem::Other(
+                                            "That live project isn't synced yet.".into(),
+                                        ),
+                                    ),
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                sovra_core::group::GroupCommand::In { group, command }
+                    if matches!(
+                        *command,
+                        sovra_core::group::GroupCommand::ShareProjectLive { .. }
+                    ) =>
+                {
+                    if let sovra_core::group::GroupCommand::ShareProjectLive {
+                        project_id,
+                        name,
+                        about,
+                        space,
+                        request_id,
+                    } = *command
+                    {
+                        let project = projects.project(&project_id).await;
+                        let ops = match project {
+                            Some(mut project) => {
+                                if !name.trim().is_empty() {
+                                    project.name = name;
+                                }
+                                if !about.is_empty() {
+                                    project.about = about;
+                                }
+                                projects_sync::project_sync_ops_from_local(
+                                    &project,
+                                    &project_id,
+                                    &[],
+                                    &[],
+                                )
+                            }
+                            None => {
+                                vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                                    project_uid: project_id,
+                                    name,
+                                    about,
+                                }]
+                            }
+                        };
+                        if let Err(problem) = groups
+                            .publish_live_project(Some(group), space, ops, request_id)
+                            .await
+                            && let Some(request_id) = request_id
+                        {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::ShareFailed {
+                                        request_id,
+                                        group: Some(group),
+                                        problem,
+                                    },
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                other => {
+                    if let Err(reply) = groups.send(other) {
+                        let _ = events.send(Event::Group(reply)).await;
+                    }
+                }
+            },
+            Command::Projects(command) => {
+                let live_before = match &command {
+                    sovra_core::projects::ProjectCommand::Board { id, .. }
+                    | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
+                    | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
+                        projects.project(id).await.and_then(|p| {
+                            let shared = p.joined.as_ref()?.shared.strip_prefix("live:")?;
+                            let uid = shared.split(':').next()?.to_owned();
+                            Some((p, uid))
+                        })
+                    }
+                    _ => None,
+                };
+                projects.handle(command, &artifact_library).await;
+                if let Some((before, uid)) = live_before
+                    && let Some(after) = projects.project(&before.id).await
+                    && let Some((group_id, space)) = groups.find_live_project_space(&uid).await
+                {
+                    let deltas = projects_sync::diff_local_project(&before, &after, &uid);
+                    if !deltas.is_empty() {
+                        let _ = groups
+                            .publish_live_project(Some(group_id), space, deltas, None)
+                            .await;
+                    }
                 }
             }
-            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {
@@ -2141,7 +2296,15 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         let recovery = quiet_deadline::recovery(&events, &session_id);
         let waiting = || asking() || recovery.waiting();
         let harness = match harness.map(|base| base.with_turn_retries(&recovery)).transpose() {
-            Ok(harness) => harness.map(equip),
+            Ok(harness) => harness.map(|base| {
+                // Borrowed group AI turns must never receive owner tools (terminal,
+                // files, connectors, schedules, screens) or personal memory.
+                if base.is_borrowed_group_llm() {
+                    base
+                } else {
+                    equip(base)
+                }
+            }),
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
                 return;
@@ -2244,7 +2407,21 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         }
-        let adk = if web_search_enabled {
+        let borrowed_group_llm = base.is_borrowed_group_llm();
+        let adk = if borrowed_group_llm {
+            match base.without_web_search() {
+                Ok(adk) => adk,
+                Err(error) => {
+                    let _ = events
+                        .send(Event::AgentError {
+                            session_id,
+                            message: error.to_string(),
+                        })
+                        .await;
+                    return;
+                }
+            }
+        } else if web_search_enabled {
             match base.with_web_search(search) {
                 Ok(adk) => adk,
                 Err(error) => {
@@ -2271,7 +2448,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let adk = match if documents_only && let Some(scope)=project.clone(){
+        let adk = match if borrowed_group_llm {
+            // Privacy boundary: borrowed group turns send text-only conversation
+            // turns to the peer computer — never personal memories, about_you,
+            // indexed files, messaging channels, skills, or remote tools.
+            adk.with_local_time(&user_zone(), now())
+        } else if documents_only && let Some(scope)=project.clone(){
             adk.with_linked_documents(scope,indexed_files)
         }else{
         adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_chat_project(project,&prompt)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))

@@ -19,6 +19,8 @@
 //! implemented by the mesh adapter, which owns the device key.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,28 @@ pub trait GroupCipher: Send + Sync {
     fn decrypt(&self, key: &[u8; 32], aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>>;
     /// 32 bytes from the operating system's secure random source.
     fn random_key(&self) -> Option<[u8; 32]>;
+    /// Computes this side's `CPace` ephemeral public share for `code_digits` bound to
+    /// `context` using ephemeral scalar `secret`. Returns `None` on test ciphers that
+    /// do not implement `CPace` (falling back to legacy short-code pairing).
+    fn cpace_public_share(
+        &self,
+        _code_digits: &str,
+        _context: &[u8],
+        _secret: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        None
+    }
+    /// Completes a `CPace` key exchange using `peer_share`, returning the 32-byte shared
+    /// secret or `None` if unsupported or invalid.
+    fn cpace_finish(
+        &self,
+        _code_digits: &str,
+        _context: &[u8],
+        _secret: &[u8; 32],
+        _peer_share: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        None
+    }
 }
 
 /// The associated data a sealed operation is bound to, so ciphertext cannot be moved
@@ -165,15 +189,56 @@ pub fn contributor_key(
 }
 
 /// Bytes carried as lowercase hex in JSON: half the size of a number array, and the
-/// same on every computer so hashes and signatures agree.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Bytes(pub Vec<u8>);
+/// same on every computer so hashes and signatures agree. Reference-counted so
+/// cloning sealed operations or chunks never copies the payload buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bytes(pub Arc<[u8]>);
+
+impl Default for Bytes {
+    fn default() -> Self {
+        Self(Arc::from([]))
+    }
+}
+
+impl Bytes {
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Deref for Bytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(value: Vec<u8>) -> Self {
+        Self(Arc::from(value))
+    }
+}
+
+impl From<&[u8]> for Bytes {
+    fn from(value: &[u8]) -> Self {
+        Self(Arc::from(value))
+    }
+}
 
 impl Serialize for Bytes {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut text = Vec::with_capacity(self.0.len() * 2);
-        for byte in &self.0 {
+        for byte in self.0.iter() {
             text.push(HEX[usize::from(byte >> 4)]);
             text.push(HEX[usize::from(byte & 0x0f)]);
         }
@@ -196,7 +261,7 @@ impl<'de> Deserialize<'de> for Bytes {
             .chunks(2)
             .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
             .collect::<Option<Vec<u8>>>()
-            .map(Bytes)
+            .map(Self::from)
             .ok_or_else(|| serde::de::Error::custom("not lowercase hex"))
     }
 }
