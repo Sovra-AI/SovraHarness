@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value as Json, json};
 
 use super::Wrong;
+use super::guide::is_an_examples;
 use super::places::{Folder, Told};
 use super::words::{length, name_of, pieces};
 use crate::workflows::{
@@ -532,6 +533,32 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The text the step has for `input` in the workflow as it is.
+    fn text_now(&self, step: &StepId, action: &ActionSpec, input: &str) -> Option<&'a str> {
+        match self.was.or_else(|| self.now.find(step))? {
+            Step::Do(now) if now.action == action.name => match now.inputs.get(input)? {
+                Input::Value(Value::Text(text)) => Some(text),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether `given` is what an example has for `input`, and nobody asked for it.
+    fn is_only_the_examples(
+        &self,
+        step: &StepId,
+        action: &ActionSpec,
+        input: &str,
+        given: &Json,
+    ) -> bool {
+        given.as_str().is_some_and(|given| {
+            is_an_examples(&action.name, input, given)
+                && self.told.never_said(given)
+                && self.text_now(step, action, input) != Some(given)
+        })
+    }
+
     /// The folder that is meant by what a step was given for `input`, which names none.
     fn folder(
         &mut self,
@@ -540,14 +567,7 @@ impl<'a> Reader<'a> {
         input: &str,
         given: Option<&Json>,
     ) -> Option<Input> {
-        let now = self.was.or_else(|| self.now.find(step));
-        let now = match now {
-            Some(Step::Do(now)) if now.action == action.name => match now.inputs.get(input) {
-                Some(Input::Value(Value::Text(place))) => Some(place.as_str()),
-                _ => None,
-            },
-            _ => None,
-        };
+        let now = self.text_now(step, action, input);
         let given = given.and_then(Json::as_str);
         // "{ask}": the folder was to be the answer to a question.
         let inside = given.and_then(|text| text.trim().strip_prefix('{')?.strip_suffix('}'));
@@ -1085,6 +1105,9 @@ impl<'a> Reader<'a> {
                     .as_str()
                     .is_some_and(|text| words.contains(&text.trim()))
             {
+                continue;
+            }
+            if self.is_only_the_examples(&id, spec, input, value) {
                 continue;
             }
             match self.give(wanted, value) {

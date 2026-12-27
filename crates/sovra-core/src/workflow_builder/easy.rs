@@ -48,6 +48,7 @@ pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
 pub use write::EasyWorkflow;
 
 use places::Told;
+pub(super) use places::without_examples;
 use read::{KINDS, Known, Reader, listed, opened};
 use write::easy_steps;
 
@@ -836,7 +837,7 @@ impl Work<'_> {
         if self.edits.is_empty() {
             return Err(Refused::plain("This call changes nothing.").with_fix(
                 "Send \"steps\" to add steps, or \"edits\" to change what is there, like \
-                 [{\"change\":\"list\",\"ending\":\".pdf\"}].",
+                 [{\"change\":\"tell\",\"text\":\"…\"}]. Change only what the person asked for.",
             ));
         }
         Ok(self.edits)

@@ -6,6 +6,7 @@
 //! ends in that name, and a folder nobody gave is left blank for them. Nothing is worked
 //! out, and nothing is looked up on the computer.
 
+use super::read::NOBODYS_HOME;
 use crate::workflows::{TextRule, in_quotes};
 
 /// The longest name of a folder that is said back in a question.
@@ -38,6 +39,12 @@ impl Told {
     /// `words` is what the person wrote and what is on their plan, and `used` is all that
     /// is in the call and in the workflow, as JSON.
     pub(super) fn new(words: Option<&str>, used: &str) -> Self {
+        // The folder of an example says nothing of theirs, not even its name.
+        let words = words.map(|words| {
+            let theirs = words.lines().map(|line| named(line, |_| ""));
+            theirs.collect::<Vec<_>>().join("\n")
+        });
+        let words = words.as_deref();
         let places = words.map(places_in).unwrap_or_default();
         let is_used = |place: &String| used.contains(&place.replace('\\', "\\\\"));
         Self {
@@ -45,6 +52,12 @@ impl Told {
             one_is_left: places.iter().any(|place| !is_used(place)),
             places,
         }
+    }
+
+    /// Whether the person wrote nothing of `ending`, a kind of file like ".pdf".
+    pub(super) fn never_said(&self, ending: &str) -> bool {
+        let words = self.words.as_deref();
+        words.is_some_and(|words| !words.contains(ending.trim_start_matches('.')))
     }
 
     /// The folder for a step that was given `given`, which is no location of a folder, or
@@ -76,6 +89,30 @@ impl Told {
             (None, _) => Folder::Blank(format!("Which folder is {}?", in_quotes(name))),
         }
     }
+}
+
+/// `line` with the name alone of every folder out of an example, and whether it held one.
+pub(in crate::workflow_builder) fn without_examples(line: &str) -> (String, bool) {
+    let told = named(line, last_part);
+    let held = told != line;
+    (told, held)
+}
+
+/// `line` with `name` of each folder in it that is out of an example, in its place.
+fn named(line: &str, name: impl Fn(&str) -> &str) -> String {
+    let mut told = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(NOBODYS_HOME) {
+        let (before, place) = rest.split_at(at);
+        let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '”' | '’' | ',' | ')');
+        let (place, after) = place.split_at(place.find(ends).unwrap_or(place.len()));
+        let whole = place.trim_end_matches(['.', ':', ';', '!', '?']);
+        told.push_str(before);
+        told.push_str(name(whole.strip_prefix(NOBODYS_HOME).unwrap_or_default()));
+        told.push_str(&place[whole.len()..]);
+        rest = after;
+    }
+    told + rest
 }
 
 /// "Invoices" of "/home/sam/Invoices/".
@@ -150,6 +187,27 @@ mod tests {
             None,
         ] {
             assert_eq!(told.folder(given, None), blank(WHICH), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn the_folder_of_an_example_is_nobodys_even_when_it_stands_on_the_plan() {
+        let told = told(
+            "Count the files in my Invoices folder\nInvoices folder is /home/somebody/letters",
+            "",
+        );
+        for given in [Some("/home/somebody/letters"), Some("letters"), None] {
+            assert_eq!(told.folder(given, None), blank(WHICH), "{given:?}");
+        }
+        for (line, now) in [
+            (
+                "Copy \"/home/somebody/letters\" into /home/somebody/backup.",
+                Some("Copy \"letters\" into backup."),
+            ),
+            ("Count the files in /home/sam/letters", None),
+        ] {
+            let (told, held) = without_examples(line);
+            assert_eq!((told.as_str(), held), (now.unwrap_or(line), now.is_some()));
         }
     }
 

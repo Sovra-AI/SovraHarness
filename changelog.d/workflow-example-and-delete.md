@@ -29,4 +29,9 @@
   is built with that one thing left for you to choose: *Which folder is "Invoices"?*
   Before, an AI on your own computer could try for many minutes and end with a question
   in the workflow in place of its steps.
+- **Every line of the plan is built more often.** An AI on your own computer could make
+  the step that counts, say that you will be told the number, and stop. Sovra now asks it
+  once more for the steps that are missing.
+- **A plan holds what you said, and nothing out of an example.** A job for one time was
+  sometimes planned for every day at 8:00, and a folder nobody has could be on the card.
 - **The AI no longer offers to turn a workflow on.** Only you can do that.

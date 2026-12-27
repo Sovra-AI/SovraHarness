@@ -2718,6 +2718,17 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   by this. A second reply that holds no words for a person is replaced with a sentence. So
   is one in words after a first that was a part of a call for a change: nothing was
   changed, whatever it says. Only a reply that is nothing but a question is kept.
+- **Asked for the rest** (`AskedAgain::ask_for_the_rest`). When a build may fall short of
+  its plan, the answer to the call says so (`look_again`). A reply in words after that is
+  asked once more for the missing steps, and stays the reply unless a call comes. The
+  30B model made the step that counts and wrote "it will let you know how many there
+  are", which no step did.
+- **What came out of an example goes** (`Plan::without_examples`). The examples hold
+  "Every day at 8:00, start by itself" and a folder in `/home/somebody`. A small AI put
+  both on plans they had no place on. An assumption with that folder is dropped, and a
+  line keeps the folder's name alone. The start is dropped when nothing the person wrote
+  could mean it. In a step, the ending of the examples (".pdf") is left out when the
+  person wrote nothing of it, unless the step had it already.
 - **A step that comes alone** (`Wanted::a_step_alone`). Asked to put a question before the
   notification, a small AI wrote the question and nothing around it. Told only that this is
   no call, it said that the change is made. Sovra now asks for every step in order, with

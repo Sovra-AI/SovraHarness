@@ -1137,6 +1137,50 @@ fn a_folder_the_person_gave_is_used_by_its_name_and_never_left_blank() {
     assert!(edits_asked(&asked(&without), &on).is_err());
 }
 
+/// Regression: told to look again at "count the files", an AI added ".pdf" out of the
+/// guide, and only the PDF files were counted.
+#[test]
+fn an_ending_out_of_the_guide_is_left_out_unless_the_person_said_it() {
+    let list = json!([{ "do": "files.list", "id": "list", "folder": "/home/sam/Paid",
+                        "ending": ".pdf" }]);
+    let ending = |told: &str, call: &Json| match steps_for(told, call).as_slice() {
+        [Step::Do(list)] => list.inputs.get("ending").cloned(),
+        other => panic!("{other:#?}"),
+    };
+    assert_eq!(ending("Count the files in /home/sam/Paid", &list), None);
+    for told in [
+        "Count the PDFs in /home/sam/Paid",
+        "Count what is in /home/sam/Paid\nInvoices are PDF files",
+    ] {
+        assert_eq!(ending(told, &list), Some(text(".pdf")), "{told}");
+    }
+    // Only what the guide shows is doubted.
+    let mut other = list.clone();
+    other[0]["ending"] = json!(".docx");
+    assert_eq!(
+        ending("Count the Word files in /home/sam/Paid", &other),
+        Some(text(".docx"))
+    );
+    // One the step has stays, whoever put it there.
+    let there = changed(&empty(), &json!({ "steps": list }));
+    let on = On {
+        workflow: &there,
+        catalogue: &builtin_actions(),
+        now: Timestamp(1),
+        zone: &LocalZone::utc(),
+        steps_are_all: false,
+        told: Some("Look in /home/sam/Work as well"),
+    };
+    let call = json!({ "edits": [{ "change": "list", "folder": "/home/sam/Work" }] });
+    let edits = edits_asked(&asked(&call), &on).unwrap();
+    let now = apply_edits(&there, &edits, &builtin_actions()).unwrap();
+    let Step::Do(list) = &now.definition.steps[0] else {
+        panic!("{now:#?}");
+    };
+    assert_eq!(list.inputs["ending"], text(".pdf"));
+    assert_eq!(list.inputs["folder"], text("/home/sam/Work"));
+}
+
 /// "Use the files in Paid instead": the folder is another one, and a slip loses none.
 #[test]
 fn a_step_that_has_a_folder_gets_another_only_when_the_person_names_one() {

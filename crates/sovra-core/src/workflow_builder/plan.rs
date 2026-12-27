@@ -25,6 +25,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::easy::without_examples;
 use super::{
     EasyGuide, EasyWorkflow, MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINE_CHARS,
     MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, PlanAsk, QUOTED_NOTICE,
@@ -116,6 +117,54 @@ impl Plan {
         }
         Ok(Self { lines, assumptions })
     }
+
+    /// The plan without what came out of an example Sovra shows an AI, and not from the
+    /// person, who wrote `told`. A small AI writes what it sees written: a folder nobody
+    /// has as an assumption, and "Every day at 8:00" for something to be done once.
+    ///
+    /// Only what is an example's word for word goes, so nothing the person said does.
+    #[must_use]
+    pub fn without_examples(mut self, told: Option<&str>) -> Self {
+        for line in &mut self.lines {
+            *line = without_examples(line).0;
+        }
+        self.assumptions.retain(|line| !without_examples(line).1);
+        let is_the_start = |line: &String| line.trim_end_matches('.') == EXAMPLE_START;
+        if self.lines.len() > MIN_PLAN_LINES
+            && self.lines.iter().any(is_the_start)
+            && told.is_some_and(|told| !may_say_when(told))
+        {
+            self.lines.retain(|line| !is_the_start(line));
+            self.assumptions
+                .retain(|line| line.trim_end_matches('.') != EXAMPLE_TIME);
+        }
+        self
+    }
+}
+
+/// The start in the example of [`PLAN_IT`], and what is assumed there.
+const EXAMPLE_START: &str = "Every day at 8:00, start by itself";
+const EXAMPLE_TIME: &str = "Morning is 8:00";
+
+/// Whether there is anything in `told` that could stand for "every day at 8:00".
+fn may_say_when(told: &str) -> bool {
+    const HINTS: [&str; 13] = [
+        "day",
+        "daily",
+        "morning",
+        "every",
+        "each",
+        "8",
+        "eight",
+        "automatic",
+        "regular",
+        "routine",
+        "schedule",
+        "itself",
+        "when",
+    ];
+    let told = told.to_lowercase();
+    HINTS.iter().any(|hint| told.contains(hint))
 }
 
 /// On one line: a plan is shown as a list, so a line break inside an entry

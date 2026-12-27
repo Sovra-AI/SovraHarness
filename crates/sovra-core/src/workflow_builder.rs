@@ -176,6 +176,8 @@ pub enum BuilderAnswer {
     /// helper waits for the person.
     PlanNoted {
         plan: PlanId,
+        /// The plan as it goes on the card.
+        noted: Plan,
     },
     Created {
         view: Box<WorkflowView>,

@@ -159,8 +159,14 @@ impl WorkflowBuilder for FakeBuilder {
                 let id = PlanId::new(format!("plan-{}", noted.len()));
                 noted.push(id.clone());
                 let count = noted.len() as u64;
-                self.planning.lock().unwrap().noted(id.clone(), plan, count);
-                BuilderAnswer::PlanNoted { plan: id }
+                self.planning
+                    .lock()
+                    .unwrap()
+                    .noted(id.clone(), plan.clone(), count);
+                BuilderAnswer::PlanNoted {
+                    plan: id,
+                    noted: plan,
+                }
             }
             BuilderRequest::Create { .. } => {
                 let mut planning = self.planning.lock().unwrap();

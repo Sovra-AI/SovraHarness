@@ -198,11 +198,11 @@ impl Shared {
         let mut told = Vec::new();
         {
             let mut plans = self.plans();
-            let replaced =
-                plans
-                    .entry(session.to_owned())
-                    .or_default()
-                    .noted(id.clone(), plan, self.next());
+            let replaced = plans.entry(session.to_owned()).or_default().noted(
+                id.clone(),
+                plan.clone(),
+                self.next(),
+            );
             if let Some((older, standing)) = replaced {
                 told.push((session.to_owned(), older, standing));
             }
@@ -229,7 +229,10 @@ impl Shared {
         }
         self.tell(session, id.clone(), PlanStanding::Waiting, None)
             .await;
-        BuilderAnswer::PlanNoted { plan: id }
+        BuilderAnswer::PlanNoted {
+            plan: id,
+            noted: plan,
+        }
     }
 
     /// What the desk answered, in the words of the list of actions it decides
@@ -1228,7 +1231,10 @@ impl WorkflowBuilder for ChatPort {
                     BuilderAnswer::Actions(Box::new(easy_guide(&actions, &pickable, find)))
                 }
             }
-            BuilderRequest::Plan(plan) => self.shared.note(&self.session, plan).await,
+            BuilderRequest::Plan(plan) => {
+                let plan = plan.without_examples(self.told().as_deref());
+                self.shared.note(&self.session, plan).await
+            }
             BuilderRequest::Create { name, description } => self.create(name, description).await,
             BuilderRequest::Change { workflow, asked } => self.change(workflow, &asked).await,
         }

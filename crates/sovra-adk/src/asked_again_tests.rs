@@ -236,6 +236,45 @@ fn a_call_that_was_made_ends_the_asking_and_a_refused_one_does_not() {
     assert!(json!(asked[1].last()).to_string().contains("was refused"));
 }
 
+/// Regression: "count the files and tell me" became one step that counts, and the words
+/// "it will let you know how many there are".
+#[test]
+fn a_build_that_falls_short_of_its_plan_is_asked_for_the_rest_once() {
+    const SAID: &str = "It will let you know how many files there are.";
+    let short = || {
+        let mut contents = person();
+        contents.push(Content::new("model").with_text("…"));
+        let told = json!({ "result": "applied", (LOOK_AGAIN): true });
+        contents.push(answer(EDIT, told));
+        contents
+    };
+    // It adds the step that is missing.
+    let turn = Turn::new(TO_FILL, vec![says(SAID), call(EDIT)]);
+    assert_eq!(turn.next(short()), "call workflow_edit");
+    {
+        let asked = turn.model.asked.lock().unwrap();
+        let [.., said, more] = asked[1].as_slice() else {
+            panic!("{asked:#?}");
+        };
+        assert!(json!(said).to_string().contains(SAID));
+        assert!(json!(more).to_string().contains("no step"), "{more:?}");
+    }
+    // It adds it by itself, and is not asked.
+    let turn = Turn::new(TO_FILL, vec![call(EDIT)]);
+    assert_eq!(turn.next(short()), "call workflow_edit");
+    assert_eq!(turn.times_asked(), 1);
+    // Every line is done, or the question was in vain: the first reply is the reply.
+    for second in [
+        says("Step 1 does all of it."),
+        Reply::NotRead,
+        Reply::Fails(adk_core::AdkError::model("gone")),
+    ] {
+        let turn = Turn::new(TO_FILL, vec![says(SAID), second]);
+        assert_eq!(turn.next(short()), SAID);
+        assert_eq!(turn.times_asked(), 2);
+    }
+}
+
 #[test]
 fn a_turn_is_asked_once_more_and_not_again() {
     let mut refused = person();

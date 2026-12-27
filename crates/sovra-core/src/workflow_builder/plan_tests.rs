@@ -1359,6 +1359,47 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     }
 }
 
+/// Regression, both seen live with qwen3-coder:30b: "Invoices folder is
+/// /home/somebody/letters" was an assumption, and a file to be copied once was copied
+/// every day at 8:00.
+#[test]
+fn what_came_out_of_the_example_does_not_stay_on_the_plan() {
+    let plan = |lines: &[&str], assumptions: &[&str]| {
+        let owned = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|&line| line.to_owned())
+                .collect::<Vec<_>>()
+        };
+        Plan::checked(&owned(lines), &owned(assumptions)).unwrap()
+    };
+    assert!(PLAN_IT.contains(EXAMPLE_START) && PLAN_IT.contains(EXAMPLE_TIME));
+    let once = plan(
+        &[EXAMPLE_START, "Copy report.pdf", "Save a note"],
+        &[EXAMPLE_TIME, "The note is short"],
+    );
+    let told = "Copy report.pdf into /home/sam/backup, and then save a note.";
+    assert_eq!(
+        once.clone().without_examples(Some(told)),
+        plan(&["Copy report.pdf", "Save a note"], &["The note is short"])
+    );
+    // They said when, or nobody knows what they said, or nothing would be left of it.
+    for told in [Some("Copy report.pdf every morning"), None] {
+        assert_eq!(once.clone().without_examples(told), once, "{told:?}");
+    }
+    let short = plan(&[EXAMPLE_START, "Copy report.pdf"], &[]);
+    assert_eq!(short.clone().without_examples(Some(told)), short);
+
+    let folder = plan(
+        &["Count the files in /home/somebody/letters", "Tell you"],
+        &["Invoices folder is /home/somebody/letters", "PDF files"],
+    );
+    assert_eq!(
+        folder.without_examples(Some("Count my invoices")),
+        plan(&["Count the files in letters", "Tell you"], &["PDF files"])
+    );
+}
+
 /// "Every day at 8:00", which nobody had asked for, was the first line of a plan.
 #[test]
 fn a_time_nobody_named_is_an_assumption_and_no_line() {
