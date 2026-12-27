@@ -169,11 +169,6 @@ enum Press {
     Button(ElementId),
     /// What a button elsewhere calls.
     Calls(OnShell),
-    /// Words written in a box on another page, sent with Enter or with its button.
-    Box {
-        field: &'static str,
-        button: &'static str,
-    },
 }
 
 /// A place that puts the keyboard into the message box, and what must be open for it.
@@ -329,17 +324,14 @@ fn places() -> Vec<Place> {
             Press::Button(("workflow-plan-again", 0usize).into()),
         ),
         place(
-            "a message from the page of a project whose chat has one that was not sent",
+            "the button that leads from a project's tools to its chat",
             |shell, window, cx| {
                 shell.start_project_chat(PROJECT, window, cx);
                 shell.fill_composer_draft(WORDS, window, cx);
                 shell.state.projects.open = Some(PROJECT.into());
                 shell.select_tab(NavTab::Projects, cx);
             },
-            Press::Box {
-                field: "project-chat-input",
-                button: "project-chat-send",
-            },
+            Press::Button("project-tools".into()),
         ),
     ]
 }
@@ -453,12 +445,6 @@ fn write_and_put_away(bench: &Bench, form: &Form, cx: &mut TestAppContext) {
     bench.sent();
 }
 
-/// Writes in a box on another page.
-fn write(bench: &Bench, field: &'static str, cx: &mut TestAppContext) {
-    bench.update(cx, |window, cx| window.click(field, cx));
-    bench.update(cx, |window, cx| window.input("What is due?", cx));
-}
-
 /// Goes to a button with Tab and presses it with Enter.
 fn press_by_key(bench: &Bench, button: &ElementId, name: &str, cx: &mut TestAppContext) {
     let mut there = false;
@@ -493,10 +479,6 @@ fn a_second_enter_sends_nothing_from_any_place_that_goes_to_the_message_box(
                 bench.act(cx, |shell, window, cx| shell.focus_shell(window, cx));
                 bench.enter(cx);
                 bench.act(cx, calls);
-            }
-            Press::Box { field, .. } => {
-                write(&bench, field, cx);
-                bench.enter(cx);
             }
         }
         bench.sent();
@@ -629,10 +611,6 @@ fn a_click_goes_straight_into_the_message_box_from_every_place(cx: &mut TestAppC
                 shell.keyboard.mouse_pressed();
                 calls(shell, window, cx);
             }),
-            Press::Box { field, button } => {
-                write(&bench, field, cx);
-                bench.update(cx, |window, cx| window.click(button, cx));
-            }
         }
         assert_eq!(bench.place(cx), (true, false), "{name}");
         bench.update(cx, |window, _| window.remove_window());
