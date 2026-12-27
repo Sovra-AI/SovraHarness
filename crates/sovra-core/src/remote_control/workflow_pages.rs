@@ -115,19 +115,9 @@ fn as_sentence(say: &str) -> String {
 /// Whether `serde_json` keeps them as they were written is decided by what
 /// else is built into the program, so the same answer can read in two ways.
 pub(super) fn with_keys_in_order(value: &Value) -> Value {
-    match value {
-        Value::Object(fields) => {
-            let fields: BTreeMap<&String, &Value> = fields.iter().collect();
-            Value::Object(
-                fields
-                    .into_iter()
-                    .map(|(name, value)| (name.clone(), with_keys_in_order(value)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.iter().map(with_keys_in_order).collect()),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
-    }
+    let mut value = value.clone();
+    value.sort_all_objects();
+    value
 }
 
 /// The answer with its `view`, or only that nothing changed when the phone
@@ -355,7 +345,12 @@ impl RunsBeside {
             .latest
             .get(workflow)
             .is_some_and(|latest| latest.needs_you);
-        self.questions_of(workflow).len().max(usize::from(waits))
+        let open = self
+            .questions
+            .iter()
+            .filter(|question| question.workflow == *workflow)
+            .count();
+        open.max(usize::from(waits))
     }
 }
 
@@ -366,17 +361,25 @@ impl RunsBeside {
 /// Every workflow as a row, the ones that need the person first.
 pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
     let overview = runs.overview();
-    let open = |row: &WorkflowRow| overview.map_or(0, |overview| overview.count_of(&row.id));
-    let mut ordered: Vec<&WorkflowRow> = rows.iter().collect();
-    ordered.sort_by(|a, b| {
-        (open(b) > 0)
-            .cmp(&(open(a) > 0))
+    // Counted once for each row, and not again for every two that are compared.
+    let mut ordered: Vec<(&WorkflowRow, usize)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row,
+                overview.map_or(0, |overview| overview.count_of(&row.id)),
+            )
+        })
+        .collect();
+    ordered.sort_by(|(a, open_a), (b, open_b)| {
+        (*open_b > 0)
+            .cmp(&(*open_a > 0))
             .then_with(|| b.updated_at.cmp(&a.updated_at))
             .then_with(|| a.id.cmp(&b.id))
     });
     let listed: Vec<Value> = ordered
         .into_iter()
-        .map(|row| {
+        .map(|(row, open)| {
             let latest = overview.and_then(|overview| overview.latest.get(&row.id));
             let mut listed = json!({
                 "id": row.id,
@@ -388,7 +391,7 @@ pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
                 })),
                 "changes_not_in_use": row.changes_not_in_use,
                 "suggestions": usize::from(row.proposal_waiting),
-                "questions": open(row),
+                "questions": open,
                 "running": latest.map_or(0, |latest| latest.going),
                 "last_run": latest.map(|latest| json!({
                     "run": latest.last.run,

@@ -41,6 +41,8 @@ pub(crate) struct DiskStore {
     broken: AtomicBool,
     /// The kind of each record that could not be written, in their order.
     refused: std::sync::Mutex<Vec<String>>,
+    /// How many files were written, and how many bytes that was.
+    written: std::sync::Mutex<(usize, usize)>,
 }
 
 impl DiskStore {
@@ -51,7 +53,13 @@ impl DiskStore {
             dir: dir.to_owned(),
             broken: AtomicBool::new(false),
             refused: std::sync::Mutex::default(),
+            written: std::sync::Mutex::default(),
         })
+    }
+
+    /// How many files were written so far, and how many bytes that was.
+    pub(crate) fn written(&self) -> (usize, usize) {
+        *self.written.lock().expect("no test died holding it")
     }
 
     /// Every write fails from now on, or works again.
@@ -80,7 +88,10 @@ impl DiskStore {
         Ok(())
     }
 
-    fn write(path: &Path, text: &str) -> Result<(), MemoryError> {
+    fn write(&self, path: &Path, text: &str) -> Result<(), MemoryError> {
+        let mut written = self.written.lock().expect("no test died holding it");
+        *written = (written.0 + 1, written.1 + text.len());
+        drop(written);
         let partial = path.with_extension("partial");
         std::fs::write(&partial, text)
             .and_then(|()| std::fs::rename(&partial, path))
@@ -181,7 +192,7 @@ impl MemoryStore for DiskStore {
 
     async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {
         self.check()?;
-        Self::write(
+        self.write(
             &Self::artifact_path(&self.dir, &artifact.id),
             &serde_json::to_string(artifact).expect("the test's own files are in order"),
         )
@@ -226,7 +237,7 @@ impl MemoryStore for DiskStore {
                 "This record changed. Reopen it before trying again.".into(),
             ));
         }
-        Self::write(
+        self.write(
             &path,
             &serde_json::json!({ "revision": row.revision, "json": row.record_json }).to_string(),
         )

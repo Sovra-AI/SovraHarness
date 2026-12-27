@@ -962,11 +962,11 @@ impl Definition {
     /// spacing, defaults left out, and nothing that only the editor uses. Two
     /// files that mean the same workflow give the same text.
     pub fn canonical_json(&self) -> String {
-        let meaning = Self {
-            editor: EditorOnly::default(),
-            ..self.clone()
-        };
-        canonical_json(&meaning)
+        let mut written = as_written(self);
+        if let Some(parts) = written.as_object_mut() {
+            parts.remove("editor");
+        }
+        in_one_order(written)
     }
 
     /// The workflow's identity: the BLAKE3 hash of [`Self::canonical_json`].
@@ -976,10 +976,7 @@ impl Definition {
 
     /// The step called `id`, wherever it sits in the tree.
     pub fn find(&self, id: &StepId) -> Option<&Step> {
-        self.outline().into_iter().find_map(|row| {
-            let step = row.step;
-            (step.id() == id).then_some(step)
-        })
+        each_step(&self.steps, 0, &mut |step| step.id() == id)
     }
 
     /// Every step in reading order with its number ("2", "2.1") and where it sits.
@@ -1014,10 +1011,30 @@ impl Definition {
 
     /// Whether any step uses a result of the step called `id`.
     pub fn uses_result_of(&self, id: &StepId) -> bool {
-        self.outline()
-            .into_iter()
-            .any(|row| references_of(row.step).iter().any(|used| &used.step == id))
+        each_step(&self.steps, 0, &mut |step| {
+            references_of(step).iter().any(|used| &used.step == id)
+        })
+        .is_some()
     }
+}
+
+/// The first step, in reading order, that `wanted` says yes to. It looks as
+/// deep as [`Definition::outline`] does and writes no numbers down.
+fn each_step<'a>(
+    steps: &'a [Step],
+    depth: usize,
+    wanted: &mut impl FnMut(&Step) -> bool,
+) -> Option<&'a Step> {
+    steps.iter().find_map(|step| {
+        if wanted(step) {
+            return Some(step);
+        }
+        match step {
+            Step::If(inner) if depth < MAX_READ_DEPTH => each_step(&inner.then, depth + 1, wanted)
+                .or_else(|| each_step(&inner.otherwise, depth + 1, wanted)),
+            Step::If(_) | Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_) => None,
+        }
+    })
 }
 
 /// Which part of its parent a step sits in.
@@ -1169,46 +1186,20 @@ fn template_references<'a>(template: &'a Template, found: &mut Vec<&'a Reference
 /// every hash in this module, so a hash never depends on the order a file or a
 /// struct happens to list its names in.
 pub(super) fn canonical_json(value: &impl Serialize) -> String {
-    let value = serde_json::to_value(value)
-        .expect("workflow types hold only text names and exact numbers, which always serialise");
-    let mut text = String::new();
-    write_canonical(&value, &mut text);
-    text
+    in_one_order(as_written(value))
 }
 
-fn write_canonical(value: &serde_json::Value, text: &mut String) {
-    match value {
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_) => text.push_str(&value.to_string()),
-        serde_json::Value::Array(items) => {
-            text.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    text.push(',');
-                }
-                write_canonical(item, text);
-            }
-            text.push(']');
-        }
-        serde_json::Value::Object(fields) => {
-            let mut names: Vec<&String> = fields.keys().collect();
-            names.sort();
-            text.push('{');
-            for (index, name) in names.into_iter().enumerate() {
-                if index > 0 {
-                    text.push(',');
-                }
-                text.push_str(&serde_json::Value::String(name.clone()).to_string());
-                text.push(':');
-                if let Some(field) = fields.get(name) {
-                    write_canonical(field, text);
-                }
-            }
-            text.push('}');
-        }
-    }
+fn as_written(value: &impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value)
+        .expect("workflow types hold only text names and exact numbers, which always serialise")
+}
+
+/// `written` as text, every name in the order of the alphabet. `serde_json`
+/// does both by itself, and it is built to be fast in the build a developer
+/// runs too.
+fn in_one_order(mut written: serde_json::Value) -> String {
+    written.sort_all_objects();
+    written.to_string()
 }
 
 /// A parse failure in words a person can act on.
@@ -1263,6 +1254,67 @@ mod tests {
             // The canonical form is itself a readable workflow.
             let canonical = Definition::from_json(&definition.canonical_json()).unwrap();
             assert_eq!(canonical, definition);
+        }
+    }
+
+    /// The canonical form as the first Sovra with workflows wrote it. Every
+    /// hash that is kept was made of it, so what is written now must be the
+    /// same to the last byte.
+    fn first_written(value: &serde_json::Value, text: &mut String) {
+        match value {
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::String(_) => text.push_str(&value.to_string()),
+            serde_json::Value::Array(items) => {
+                text.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        text.push(',');
+                    }
+                    first_written(item, text);
+                }
+                text.push(']');
+            }
+            serde_json::Value::Object(fields) => {
+                let mut names: Vec<&String> = fields.keys().collect();
+                names.sort();
+                text.push('{');
+                for (index, name) in names.into_iter().enumerate() {
+                    if index > 0 {
+                        text.push(',');
+                    }
+                    text.push_str(&serde_json::Value::String(name.clone()).to_string());
+                    text.push(':');
+                    first_written(&fields[name], text);
+                }
+                text.push('}');
+            }
+        }
+    }
+
+    #[test]
+    fn the_canonical_form_is_the_same_to_the_byte_as_when_the_first_hashes_were_kept() {
+        let odd: serde_json::Value = serde_json::from_str(
+            r#"{"z":[1,-2,3.5,1e300,0.1,18446744073709551615,-9223372036854775808],
+                "a":{"\u00e9":null,"e":true,"\"":[],"\n":{},"B":"b","b":"B","":"\u0000\u001f\u007f"},
+                "\u6f22":"\u2028 / \\ \ud83d\ude00","aa":[{"y":1,"x":[{"d":1,"c":2}]}]}"#,
+        )
+        .unwrap();
+        let mut before = String::new();
+        first_written(&odd, &mut before);
+        assert_eq!(canonical_json(&odd), before);
+
+        for definition in [invoices(), morning()] {
+            let mut before = String::new();
+            first_written(&serde_json::to_value(&definition).unwrap(), &mut before);
+            assert_eq!(definition.canonical_json(), before);
+            // What the editor keeps for itself is not in it.
+            let mut moved = definition.clone();
+            let id = moved.steps[0].id().clone();
+            moved.editor.places.insert(id, Place { x: 40, y: -7 });
+            assert_ne!(moved, definition);
+            assert_eq!(moved.canonical_json(), before);
         }
     }
 

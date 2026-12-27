@@ -66,6 +66,21 @@ impl LocalWorkflowFiles {
             {
                 continue;
             }
+            // A name that comes after all the ones that are kept is only
+            // counted. What it is, the folder says beside the name, so the
+            // disk is not asked about each file of a folder of thousands. A
+            // disk whose folders do not say it is asked, as for the others.
+            let beyond = first.len() >= MAX_FILES_LISTED
+                && first.last_key_value().is_some_and(|(last, _)| name > *last);
+            if beyond && let Ok(kind) = entry.file_type() {
+                if kind.is_file() {
+                    count += 1;
+                    continue;
+                }
+                if kind.is_dir() || kind.is_symlink() {
+                    continue;
+                }
+            }
             // Asked of the entry itself: a link is seen as a link and never
             // followed. An entry that went away meanwhile is not a file.
             let Ok(found) = entry.metadata() else {

@@ -2138,8 +2138,10 @@ A workflow that was ever turned on has a shortcut, `/<name>`, and stands on
 Skills while it is on. The rules are in `crates/sovra-core/src/skills/workflows.rs`.
 
 - **The desk gives the names** (`workflow_desk/shortcuts.rs`), because it is the
-  only writer of the record they are kept in. It names again after every message
-  and whenever the skills' names change. `name_workflows` decides all of it from
+  only writer of the record they are kept in. It looks at the names again when
+  something they are made of may have changed: a workflow was turned on or off, a
+  version put into use, a workflow deleted, or the skills' names are others. A
+  message that only reads looks at none of them. `name_workflows` decides all of it from
   the titles of the versions in use, the names kept, and the names and aliases of
   every skill, the switched-off ones included.
 - **A skill wins.** The skills tell the desk their names through a channel, and

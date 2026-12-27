@@ -430,22 +430,19 @@ impl<'a> Checker<'a> {
     fn new(definition: &'a Definition, catalogue: &'a ActionCatalogue) -> Self {
         let mut branches = BTreeMap::new();
         branches_into(&definition.steps, &mut Vec::new(), &mut branches);
+        // The first step keeps a name that is used twice.
+        let mut everywhere = BTreeMap::new();
+        let mut steps = BTreeMap::new();
+        for row in definition.outline().into_iter().rev() {
+            everywhere.insert(row.step.id(), row.number);
+            steps.insert(row.step.id(), row.step);
+        }
         Self {
             definition,
             catalogue,
             findings: Vec::new(),
-            everywhere: definition
-                .outline()
-                .into_iter()
-                .map(|row| (row.step.id(), row.number))
-                .rev()
-                .collect(),
-            steps: definition
-                .outline()
-                .into_iter()
-                .map(|row| (row.step.id(), row.step))
-                .rev()
-                .collect(),
+            everywhere,
+            steps,
             branches,
             seen: BTreeSet::new(),
             a_wait_is_too_long: false,
@@ -1976,21 +1973,25 @@ fn mid_word(text: &str, at: usize) -> bool {
 /// start is enough. In another mix of capitals it must also hold a digit, so
 /// that an ordinary long word is not taken for one.
 fn holds_a_key(text: &str, lowered: &str) -> bool {
-    const STARTS: [&str; 10] = [
-        "sk-",
-        "ghp_",
-        "gho_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "AKIA",
-        "AIza",
-        "eyJ",
-        "glpat-",
+    /// Each as the service writes it, and in small letters.
+    const STARTS: [(&str, &str); 10] = [
+        ("sk-", "sk-"),
+        ("ghp_", "ghp_"),
+        ("gho_", "gho_"),
+        ("github_pat_", "github_pat_"),
+        ("xoxb-", "xoxb-"),
+        ("xoxp-", "xoxp-"),
+        ("AKIA", "akia"),
+        ("AIza", "aiza"),
+        ("eyJ", "eyj"),
+        ("glpat-", "glpat-"),
     ];
-    STARTS.iter().any(|start| {
-        let small = start.to_ascii_lowercase();
-        lowered.match_indices(&small).any(|(at, _)| {
+    // Most of what a workflow holds is a name or a word, too short for a key.
+    if text.len() < KEY_CHARS {
+        return false;
+    }
+    STARTS.iter().any(|(start, small)| {
+        lowered.match_indices(small).any(|(at, _)| {
             let found = token(text.get(at..).unwrap_or(""));
             !mid_word(lowered, at)
                 && found.len() >= KEY_CHARS

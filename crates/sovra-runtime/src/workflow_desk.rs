@@ -40,7 +40,8 @@ use sovra_core::workflow_desk::{
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
-    WorkflowError, WorkflowId, apply_edits, apply_reverse, builtin_actions, check, widenings,
+    WorkflowError, WorkflowId, apply_edits, apply_reverse, check, shared_builtin_actions,
+    widenings,
 };
 use sovra_core::{Event, MemoryStore, Timestamp};
 use tokio::sync::{Notify, oneshot};
@@ -233,16 +234,16 @@ impl Folders {
 pub(crate) struct DeskCatalogue(Arc<Mutex<Arc<ActionCatalogue>>>);
 
 impl DeskCatalogue {
-    fn new(catalogue: &ActionCatalogue) -> Self {
-        Self(Arc::new(Mutex::new(Arc::new(catalogue.clone()))))
+    fn new(catalogue: Arc<ActionCatalogue>) -> Self {
+        Self(Arc::new(Mutex::new(catalogue)))
     }
 
     fn now(&self) -> Arc<ActionCatalogue> {
         Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn put(&self, catalogue: &ActionCatalogue) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(catalogue.clone());
+    fn put(&self, catalogue: Arc<ActionCatalogue>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = catalogue;
     }
 }
 
@@ -316,8 +317,8 @@ impl WorkflowDesk {
             at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
         };
         let titles = WorkflowTitles::default();
-        let actions = builtin_actions();
-        let catalogue = DeskCatalogue::new(&actions);
+        let actions = shared_builtin_actions();
+        let catalogue = DeskCatalogue::new(Arc::clone(&actions));
         let deleted = Arc::new(Notify::new());
         let turned = Arc::new(TurnedOnOrOff::default());
         let worker = Worker {
@@ -337,6 +338,7 @@ impl WorkflowDesk {
             can_try,
             shortcuts,
             read: BTreeMap::new(),
+            names_in_doubt: true,
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -841,7 +843,7 @@ struct Worker {
     /// The actions a workflow may use. A way back made under one list of
     /// actions is not trusted under another, so a change of list forgets
     /// every way back (see [`Self::follow_catalogue`]).
-    catalogue: ActionCatalogue,
+    catalogue: Arc<ActionCatalogue>,
     /// `None` until the saved workflows have been read.
     entries: Option<BTreeMap<WorkflowId, Entry>>,
     /// Who inside Sovra is waiting to hear how the command being handled
@@ -870,6 +872,9 @@ struct Worker {
     shortcuts: ShortcutLink,
     /// What each version in use says of itself, for its shortcut.
     read: BTreeMap<WorkflowId, shortcuts::Read>,
+    /// Something a shortcut is made of may have changed since the skills were
+    /// last told. Most messages only read, or change what no shortcut shows.
+    names_in_doubt: bool,
 }
 
 impl Worker {
@@ -881,6 +886,7 @@ impl Worker {
                     Err(_) => return,
                 },
                 () = self.shortcuts.others_taken() => {
+                    self.names_in_doubt = true;
                     self.follow_catalogue();
                     self.name_shortcuts().await;
                     continue;
@@ -1076,13 +1082,16 @@ impl Worker {
     /// Takes up the list of actions as it is now. When it is not the list the
     /// ways back were made under, they are forgotten.
     fn follow_catalogue(&mut self) {
-        let now = builtin_actions();
-        if now == self.catalogue {
+        let now = shared_builtin_actions();
+        // The very same list, as it is at nearly every message, needs no
+        // reading to know that it is the same.
+        if Arc::ptr_eq(&now, &self.catalogue) || now == self.catalogue {
             return;
         }
         self.catalogue = now;
-        self.shown_catalogue.put(&self.catalogue);
+        self.shown_catalogue.put(Arc::clone(&self.catalogue));
         self.read.clear();
+        self.names_in_doubt = true;
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
             entry.history.clear();
         }
@@ -1308,10 +1317,12 @@ impl Worker {
         })?;
         let entry = self.entry(id)?;
         let turned = entry.record.on != record.on || entry.record.in_use != record.in_use;
+        let named = entry.record.shortcuts != record.shortcuts;
         entry.record = record;
         if turned {
             self.turned.note(id);
         }
+        self.names_in_doubt |= turned || named;
         Ok(())
     }
 
@@ -2051,6 +2062,7 @@ impl Worker {
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
+        self.names_in_doubt = true;
         self.titles.forget(id);
         self.deleted.notify_one();
         self.turned.note(id);
@@ -2150,7 +2162,7 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
 mod tests {
     use sovra_core::workflows::{
         ActionName, DoStep, Input, SequenceRef, SetTime, Slot, StartTime, Step, Value, WaitFor,
-        WaitStep, When,
+        WaitStep, When, builtin_actions,
     };
 
     use super::*;
@@ -2912,13 +2924,13 @@ mod tests {
             artifacts,
             records: Records::Session(BTreeMap::new()),
             events: events.clone(),
-            catalogue: ActionCatalogue::default(),
+            catalogue: Arc::default(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
             deleted: Arc::default(),
             turned: Arc::default(),
             titles: WorkflowTitles::default(),
-            shown_catalogue: DeskCatalogue::new(&ActionCatalogue::default()),
+            shown_catalogue: DeskCatalogue::new(Arc::default()),
             quiet: false,
             folders: Folders {
                 files: None,
@@ -2929,6 +2941,7 @@ mod tests {
             can_try: true,
             shortcuts: ShortcutLink::pair().1,
             read: BTreeMap::new(),
+            names_in_doubt: true,
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {
@@ -2950,7 +2963,7 @@ mod tests {
         assert_eq!(*shown.now(), ActionCatalogue::default());
         worker.follow_catalogue();
         assert!(!can_undo(&mut worker), "made under another list of actions");
-        assert_eq!(worker.catalogue, builtin_actions());
+        assert_eq!(*worker.catalogue, builtin_actions());
         assert_eq!(
             *shown.now(),
             builtin_actions(),
@@ -2964,5 +2977,132 @@ mod tests {
         }
         worker.follow_catalogue();
         assert!(can_undo(&mut worker));
+    }
+
+    /// Looking at the names reads every workflow there is, so what only reads
+    /// one must not set it off: a phone alone asks every second or two.
+    #[tokio::test]
+    async fn only_what_a_shortcut_is_made_of_has_the_names_looked_at_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (events, _kept) = async_channel::unbounded();
+        let artifacts = ArtifactRuntime::new(None, events.clone(), folder.path().into(), None);
+        let (skills, link) = ShortcutLink::pair();
+        let mut worker = Worker {
+            artifacts,
+            records: Records::Session(BTreeMap::new()),
+            events: events.clone(),
+            catalogue: shared_builtin_actions(),
+            asked: Mutex::new(None),
+            turned_off: async_channel::unbounded().0,
+            deleted: Arc::default(),
+            turned: Arc::default(),
+            titles: WorkflowTitles::default(),
+            shown_catalogue: DeskCatalogue::new(shared_builtin_actions()),
+            quiet: false,
+            folders: Folders {
+                files: None,
+                events,
+                handle: tokio::runtime::Handle::current(),
+                at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
+            },
+            can_try: true,
+            shortcuts: link,
+            read: BTreeMap::new(),
+            names_in_doubt: true,
+            entries: None,
+        };
+        let shown = |skills: &crate::skills::Shortcuts| -> Vec<String> {
+            let shown = skills.workflows.borrow();
+            shown.iter().map(|workflow| workflow.name.clone()).collect()
+        };
+
+        // Until the skills were read nothing is named, and that stays to be done.
+        worker.name_shortcuts().await;
+        assert!(worker.names_in_doubt);
+        skills.taken.send_replace(Some(BTreeSet::new()));
+        worker.name_shortcuts().await;
+        assert!(!worker.names_in_doubt);
+
+        worker
+            .act(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Say hello".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+            .unwrap_or_else(|_| panic!("made"));
+        let id = worker.rows()[0].id.clone();
+        worker
+            .act(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits: vec![say("hello")],
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await
+            .unwrap_or_else(|_| panic!("changed"));
+        worker.name_shortcuts().await;
+        for read in [DeskCommand::List, DeskCommand::Open { id: id.clone() }] {
+            worker.follow_catalogue();
+            worker
+                .act(read)
+                .await
+                .unwrap_or_else(|_| panic!("it is read"));
+            assert!(!worker.names_in_doubt);
+        }
+        assert_eq!(shown(&skills), [""; 0]);
+
+        // Turned on, it gets its name, and settles again.
+        let (_, working) = worker
+            .working(&id)
+            .await
+            .unwrap_or_else(|_| panic!("there"));
+        let hash = working.hash();
+        worker
+            .tried(&id, Tried::new(hash, Timestamp(7), true, None))
+            .await
+            .unwrap_or_else(|_| panic!("the try is noted"));
+        assert!(!worker.names_in_doubt);
+        worker
+            .act(DeskCommand::TurnOn {
+                id: id.clone(),
+                seen: hash,
+                by: PersonAt::ThisComputer,
+            })
+            .await
+            .unwrap_or_else(|_| panic!("turned on"));
+        assert!(worker.names_in_doubt);
+        worker.name_shortcuts().await;
+        assert_eq!(shown(&skills), ["say-hello"]);
+        worker.name_shortcuts().await;
+        assert!(!worker.names_in_doubt);
+
+        // A skill that takes the name is heard of without a message.
+        skills
+            .taken
+            .send_replace(Some(BTreeSet::from(["say-hello".to_owned()])));
+        worker.name_shortcuts().await;
+        assert_eq!(shown(&skills), ["say-hello-2"]);
+        worker.name_shortcuts().await;
+
+        for changes in [
+            DeskCommand::TurnOff {
+                id: id.clone(),
+                by: PersonAt::ThisComputer,
+            },
+            DeskCommand::Delete {
+                id: id.clone(),
+                by: PersonAt::ThisComputer,
+            },
+        ] {
+            assert!(!worker.names_in_doubt);
+            worker
+                .act(changes)
+                .await
+                .unwrap_or_else(|_| panic!("it is done"));
+            assert!(worker.names_in_doubt);
+            worker.name_shortcuts().await;
+        }
     }
 }

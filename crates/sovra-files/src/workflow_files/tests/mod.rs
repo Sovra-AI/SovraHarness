@@ -17,6 +17,7 @@ mod original;
 mod own;
 mod reads;
 mod sequences;
+mod timings;
 mod trial;
 mod two_computers;
 mod unfinished;
