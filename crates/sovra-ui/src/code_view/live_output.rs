@@ -3,9 +3,9 @@
 //! running*).
 //!
 //! The runtime owns the program and says how it goes; this only keeps what a person
-//! chose to look at. [`CodeView::live_pane`] is the pane, [`CodeView::run_controls`]
-//! the button that starts or shows it, and [`CodeView::live_note`] its line in the
-//! conversation.
+//! chose to look at. The pane opens by itself where it takes nothing away from them.
+//! [`CodeView::live_pane`] is the pane, [`CodeView::run_controls`] the button that starts
+//! or shows it, and [`CodeView::live_note`] its line in the conversation.
 
 mod page;
 
@@ -16,16 +16,17 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, button::ButtonVariants as _, h_flex,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div,
 };
 use sovra_core::code::live_output::{
-    Failure, LiveCommand, LiveOutput, LivePhase, LiveRun, RunPlan, StartedBy, Stopped,
+    Failure, LiveCommand, LiveOutput, LivePhase, LiveRun, PageAddress, RunPlan, StartedBy, Stopped,
 };
 use sovra_core::code::run::RunKind;
-use sovra_core::code::{CodeCommand, CodeSessionSummary};
+use sovra_core::code::{CodeCommand, CodeSessionSummary, CodeState};
 
 use super::{CodeView, Front, Page, Strip};
 use crate::design::{self, PageWidth, SovraStyled as _, Surface, TextRole};
@@ -52,6 +53,9 @@ pub(super) struct LivePanes {
     looks: u64,
     /// `/see-it-running` asked for the pane before a session was there.
     wanted: bool,
+    /// What was last asked for here came from a paired phone, so nobody may be sitting
+    /// at this window.
+    by_phone: bool,
 }
 
 impl Default for LivePanes {
@@ -64,6 +68,7 @@ impl Default for LivePanes {
             drawn: None,
             looks: 0,
             wanted: false,
+            by_phone: false,
         }
     }
 }
@@ -79,6 +84,26 @@ struct Pane {
     looked: u64,
     /// Run was pressed and nothing is heard yet: the start known then, 0 for none.
     pressed: Option<u64>,
+    /// The person closed or hid the pane: it stays so until they ask for it.
+    dismissed: bool,
+    /// It came up by itself, so it goes before it would cover the conversation.
+    unasked: bool,
+    /// The start whose page could open by itself when it was last heard of.
+    answering: Option<u64>,
+    /// The address the person pressed a button for, when somebody else named it.
+    agreed: Option<PageAddress>,
+}
+
+impl Pane {
+    /// Whether the page of `run` may be opened. An address with more than its server
+    /// came from text nobody approved, and opening it can do something: only the
+    /// person's press opens that one.
+    fn may_open(&self, run: &LiveRun) -> bool {
+        run.opens_by_itself()
+            || run
+                .address()
+                .is_some_and(|address| self.agreed.as_ref() == Some(address))
+    }
 }
 
 impl LivePanes {
@@ -129,22 +154,78 @@ impl CodeView {
             .unwrap_or_default()
     }
 
+    /// Something was asked for on this page; `said` when it was a message. Work a phone
+    /// asked for never opens a page here by itself.
+    pub(super) fn live_asked(&mut self, said: bool, cx: &App) {
+        let phone = is_remote_input(cx);
+        self.live.by_phone = phone || (self.live.by_phone && !said);
+    }
+
+    /// The same, from a phone that does not go through this window.
+    pub(super) fn live_asked_by_phone(&mut self) {
+        self.live.by_phone = true;
+    }
+
+    /// Whether the pane of `session_id` can come up beside the conversation without
+    /// closing or covering anything the person opened.
+    fn live_has_room(&self, session_id: &str, state: &CodeState) -> bool {
+        let board = state
+            .sessions
+            .iter()
+            .any(|session| session.id == session_id && session.device.is_some());
+        let in_front = !board
+            && self.page == Page::Session
+            && self.front == Front::Chat
+            && state.active.as_deref() == Some(session_id)
+            && state.is_here(session_id);
+        let file = state
+            .files
+            .get(session_id)
+            .is_some_and(|files| files.active.is_some());
+        // The terminal stays where it is, under both.
+        let strip = self.panels.strip == Strip::None;
+        let columns =
+            usize::from(self.rail_open == Some(true)) + usize::from(self.files_open == Some(true));
+        let fits = match self.width_class {
+            design::WidthClass::Compact | design::WidthClass::Medium => false,
+            design::WidthClass::Expanded => columns == 0,
+            design::WidthClass::Large => columns <= 1,
+            design::WidthClass::ExtraLarge => true,
+        };
+        in_front && !file && strip && fits
+    }
+
     /// The runtime said how a session's page is doing.
     pub(super) fn live_changed(
         &mut self,
         session_id: &str,
         live: &LiveOutput,
+        state: &CodeState,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.live.panes.get_mut(session_id) else {
-            return;
-        };
+        let room =
+            self.live_has_room(session_id, state) && !self.live.by_phone && !is_remote_input(cx);
+        let pane = self.live.panes.entry(session_id.to_owned()).or_default();
+        let answers = live.run.as_ref().filter(|run| run.opens_by_itself());
+        if let Some(run) = answers
+            && pane.answering != Some(run.number)
+            && room
+            && !pane.dismissed
+            && !pane.shown
+        {
+            // Beside the conversation, and the keyboard stays where it is.
+            pane.shown = true;
+            pane.unasked = true;
+            cx.notify();
+        }
+        pane.answering = answers.map(|run| run.number);
         let number = live.run.as_ref().map_or(0, |run| run.number);
         if live.busy() || pane.pressed.is_some_and(|before| before != number) {
             pane.pressed = None;
         }
         let stays = match (&live.run, &pane.page) {
             (Some(run), Some((of, page))) if run.number == *of => match &run.phase {
+                LivePhase::Running { .. } if !pane.may_open(run) => false,
                 LivePhase::Running { address } => {
                     // Back after its server started again, perhaps elsewhere.
                     page.update(cx, |page, cx| page.runs_at(address, cx));
@@ -158,6 +239,10 @@ impl CodeView {
             },
             _ => false,
         };
+        if live.page().is_none() {
+            // A press opens its address once, not again whenever the server is back.
+            pane.agreed = None;
+        }
         if !stays {
             close(pane, cx);
         }
@@ -220,11 +305,10 @@ impl CodeView {
 
     /// Opens the pane of a session. What there is no room for beside it closes.
     fn show_live(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        self.live
-            .panes
-            .entry(session_id.to_owned())
-            .or_default()
-            .shown = true;
+        let pane = self.live.panes.entry(session_id.to_owned()).or_default();
+        pane.shown = true;
+        pane.dismissed = false;
+        pane.unasked = false;
         if self.width_class < design::WidthClass::ExtraLarge {
             self.front = Front::Chat;
             self.rail_open = None;
@@ -279,6 +363,12 @@ impl CodeView {
             }
         } else if strip {
             self.hide_live(&session.id, cx);
+        } else if let Some(pane) = self.live.panes.get_mut(&session.id)
+            && pane.unasked
+        {
+            // The window became smaller; the line with the button takes its place.
+            pane.shown = false;
+            pane.full = false;
         }
     }
 
@@ -286,8 +376,25 @@ impl CodeView {
         if let Some(pane) = self.live.panes.get_mut(session_id) {
             pane.shown = false;
             pane.full = false;
+            pane.dismissed = true;
         }
         cx.notify();
+    }
+
+    /// The person pressed a button that names `address`.
+    fn open_named(
+        &mut self,
+        session_id: &str,
+        address: Option<PageAddress>,
+        cx: &mut Context<Self>,
+    ) {
+        if decline_phone_action("See your project running on the computer.", cx) {
+            return;
+        }
+        self.show_live(session_id, cx);
+        if let Some(pane) = self.live.panes.get_mut(session_id) {
+            pane.agreed = address;
+        }
     }
 
     /// Esc: the conversation comes back when the pane covers it.
@@ -342,7 +449,7 @@ impl CodeView {
         let board = session.device.is_some();
         let live = self.live_of(&session.id, cx);
         if !board && (live.busy() || live.page().is_some()) {
-            return Some(self.see_button(session, compact, cx));
+            return Some(self.see_button(session, live.run.as_ref(), compact, cx));
         }
         let kind = kind?;
         let id = session.id.clone();
@@ -401,12 +508,15 @@ impl CodeView {
     fn see_button(
         &self,
         session: &CodeSessionSummary,
+        run: Option<&LiveRun>,
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = session.id.clone();
         let shown = self.live_in_front(&id);
-        let label = if compact { "" } else { "See it running" };
+        let (name, whole) = run.map_or_else(|| (SEE.to_owned(), None), see_name);
+        let address = run.and_then(LiveRun::address).cloned();
+        let label = if compact { "" } else { SEE };
         let button = if shown {
             design::button("code-live-open", label, cx).ghost()
         } else {
@@ -414,26 +524,27 @@ impl CodeView {
         };
         button
             .icon(IconName::MonitorPlay)
-            .accessibility_label("See it running")
-            .tooltip(if shown {
-                "Hide the page. The project keeps running."
-            } else {
-                "Your project is running. See its page here."
+            .accessibility_label(name)
+            .tooltip(match whole {
+                _ if shown => "Hide the page. The project keeps running.".to_owned(),
+                Some(whole) => format!("Your project is running. Opens {whole} here."),
+                None => "Your project is running. See its page here.".to_owned(),
             })
             .selected(shown)
             .toggled(shown)
             .on_click(cx.listener(move |view, _, _, cx| {
                 if shown {
                     view.hide_live(&id, cx);
-                } else if !decline_phone_action("See your project running on the computer.", cx) {
-                    view.show_live(&id, cx);
+                } else {
+                    view.open_named(&id, address.clone(), cx);
                 }
             }))
             .into_any_element()
     }
 
     /// A line under the conversation while there is something to see and the pane is
-    /// closed. It never opens the pane by itself: somebody may be reading.
+    /// closed: it would cover what somebody reads, or they closed it, or its address
+    /// is one to look at first.
     pub(super) fn live_note(
         &self,
         session: &CodeSessionSummary,
@@ -444,14 +555,16 @@ impl CodeView {
         }
         let live = self.live_of(&session.id, cx);
         let run = live.run?;
-        let (words, label) = match &run.phase {
+        let (words, label, (name, whole)) = match &run.phase {
             LivePhase::Running { address } => (
                 format!("Your project is running at {}.", address.shown()),
-                "See it running",
+                SEE,
+                see_name(&run),
             ),
             LivePhase::Failed(failure) => (
                 format!("Your project didn't start. {}", failure.reason),
                 "See what happened",
+                ("See what happened".to_owned(), None),
             ),
             LivePhase::Starting { .. } | LivePhase::Stopped { .. } => return None,
         };
@@ -462,6 +575,11 @@ impl CodeView {
         } else {
             design::button("code-live-see", label, cx)
         };
+        let button = match whole {
+            Some(whole) => button.tooltip(format!("Opens {whole} here.")),
+            None => button,
+        };
+        let address = run.address().cloned();
         Some(
             h_flex()
                 .id("code-live-note")
@@ -483,13 +601,9 @@ impl CodeView {
                         .sovra_text(TextRole::Body, cx)
                         .child(words),
                 )
-                .child(button.accessibility_label(label).on_click(cx.listener(
-                    move |view, _, _, cx| {
-                        if !decline_phone_action("See your project running on the computer.", cx) {
-                            view.show_live(&id, cx);
-                        }
-                    },
-                )))
+                .child(button.accessibility_label(name).on_click(
+                    cx.listener(move |view, _, _, cx| view.open_named(&id, address.clone(), cx)),
+                ))
                 .into_any_element(),
         )
     }
@@ -530,10 +644,14 @@ impl CodeView {
         else {
             return;
         };
-        if pane.page.as_ref().is_some_and(|(of, _)| *of == run.number) {
+        let may_open = pane.may_open(run);
+        if may_open && pane.page.as_ref().is_some_and(|(of, _)| *of == run.number) {
             return;
         }
         close(pane, cx);
+        if !may_open {
+            return;
+        }
         let (address, width) = (address.clone(), pane.width);
         let page = cx.new(|cx| LivePage::new(address, width, cx));
         // The bar above it says how loading goes. Ends with the page.
@@ -556,6 +674,7 @@ impl CodeView {
             else {
                 break;
             };
+            oldest.agreed = None;
             close(oldest, cx);
         }
     }
@@ -580,8 +699,7 @@ impl CodeView {
                 LivePhase::Starting { last_line, slow } => {
                     Self::starting(last_line, *slow, live, cx)
                 }
-                // The page is made with the next frame.
-                LivePhase::Running { .. } => Self::starting("", false, live, cx),
+                LivePhase::Running { address } => Self::named(session, address, cx),
                 LivePhase::Stopped { why } => Self::stopped(session, *why, run, live, cx),
                 LivePhase::Failed(failure) => Self::failed(session, failure, live, cx),
             },
@@ -984,6 +1102,42 @@ impl CodeView {
         Self::ready(session, "live-stopped", words, run.console, live, cx)
     }
 
+    /// Somebody else named this address, and it is more than a server's first page.
+    fn named(
+        session: &CodeSessionSummary,
+        address: &PageAddress,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let words = "Something is running at this address. Open it if you know what it is.";
+        let whole = address.shown_whole();
+        let (id, address) = (session.id.clone(), address.clone());
+        let content = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(
+                design::announced(div().id("live-named").test_support())
+                    .role(Role::Status)
+                    .aria_label(words)
+                    .w_full()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(words),
+            )
+            .child(printed("live-named-address", vec![whole.clone()], cx))
+            .child(
+                h_flex().min_w_0().flex_wrap().child(
+                    design::primary_button("live-named-open", "Open this page", cx)
+                        .accessibility_label(format!("Open this page: {whole}"))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.open_named(&id, Some(address.clone()), cx);
+                        })),
+                ),
+            );
+        Self::live_message(content, cx)
+    }
+
     fn not_started(
         session: &CodeSessionSummary,
         live: &LiveOutput,
@@ -1196,6 +1350,21 @@ impl CodeView {
     }
 }
 
+const SEE: &str = "See it running";
+
+/// The name of the button that opens the page of `run`, and the whole address when the
+/// person's press is what allows it.
+fn see_name(run: &LiveRun) -> (String, Option<String>) {
+    let whole = run
+        .address()
+        .filter(|_| !run.opens_by_itself())
+        .map(PageAddress::shown_whole);
+    let name = whole
+        .as_ref()
+        .map_or_else(|| SEE.to_owned(), |whole| format!("{SEE}: {whole}"));
+    (name, whole)
+}
+
 /// Where the page is, or what is starting, with one word on how it goes.
 fn heading(
     live: &LiveOutput,
@@ -1209,7 +1378,8 @@ fn heading(
     }
     let status = match live.run.as_ref().map(|run| &run.phase) {
         _ if waiting => "Starting…",
-        Some(LivePhase::Starting { .. } | LivePhase::Running { .. }) => "Starting…",
+        Some(LivePhase::Running { address }) => return (address.shown(), ""),
+        Some(LivePhase::Starting { .. }) => "Starting…",
         Some(LivePhase::Stopped { .. }) => "Stopped",
         Some(LivePhase::Failed(_)) => "Didn't start",
         None => "",
@@ -1271,4 +1441,77 @@ fn what_starts(plan: &RunPlan, cx: &App) -> impl IntoElement + use<> {
                 .text_color(t.text_secondary)
                 .child(words),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Shell;
+    use crate::remote_control_view::set_remote_input;
+    use gpui_kit::component::Root;
+    use gpui_kit::{TestAppContext, px, size};
+    use sovra_runtime::Client;
+
+    fn answering() -> LiveOutput {
+        LiveOutput {
+            plan: None,
+            run: Some(LiveRun {
+                number: 1,
+                started_by: StartedBy::Someone,
+                command: None,
+                console: None,
+                phase: LivePhase::Running {
+                    address: PageAddress::parse("http://localhost:5173/").expect("an address"),
+                },
+            }),
+        }
+    }
+
+    /// Work a phone asked for, or allowed, opens nothing on the computer. The next
+    /// message typed at the computer makes it the computer's again.
+    #[gpui_kit::test]
+    fn a_phone_never_opens_the_pane(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut held = None;
+        cx.open_window(size(px(1600.), px(900.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            held = Some(shell.read(cx).code_view.clone());
+            Root::new(shell, window, cx)
+        });
+        let code = held.expect("the window holds Code");
+        let state = CodeState {
+            active: Some("t".into()),
+            ..CodeState::default()
+        };
+        for (phone, last_typed_here, opens) in [
+            (None, false, true),
+            (Some(true), false, false),
+            (Some(false), false, false),
+            (Some(true), true, true),
+        ] {
+            code.update(cx, |view, cx| {
+                view.live = LivePanes::default();
+                view.page = Page::Session;
+                view.width_class = design::WidthClass::Large;
+                match phone {
+                    Some(true) => {
+                        set_remote_input(true, cx);
+                        view.live_asked(false, cx);
+                        set_remote_input(false, cx);
+                    }
+                    // Its own list of sessions goes past this window.
+                    Some(false) => view.live_asked_by_phone(),
+                    None => {}
+                }
+                // What the page asks for on its own is nobody's.
+                view.live_asked(false, cx);
+                if last_typed_here {
+                    view.live_asked(true, cx);
+                }
+                view.live_changed("t", &answering(), &state, cx);
+                assert_eq!(view.live.shown("t"), opens, "{phone:?} {last_typed_here}");
+            });
+        }
+    }
 }

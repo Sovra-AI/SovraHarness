@@ -1450,6 +1450,7 @@ impl AgentBoard {
             | CodeEvent::AgentChanged { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::LiveOutput { .. }
+            | CodeEvent::AskedByPhone
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Reviewed { .. }
             | CodeEvent::Attached { .. }

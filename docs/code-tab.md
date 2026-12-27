@@ -1010,11 +1010,20 @@ asked, because no helper is involved. Point at **Run** to read the exact command
 the pane and the terminal show it too. It runs with your own access to this computer, like
 a command you type yourself, so run only projects you trust.
 
-A page opens too when a helper starts the project, whichever helper you use, or when you
-start it in a session's terminal. It never jumps in front of what you are reading: **See
-it running** appears under the conversation and at the top right. Sovra finds the address
-in what the terminal or the helper says, checks that it answers, and shows only pages on
-this computer.
+The page also comes up when a helper starts the project, whichever helper you use, or when
+you start it in a session's terminal. Sovra finds the address in what the terminal or the
+helper says, checks that the server answers, and shows only pages on this computer.
+
+It comes up by itself only where it fits beside the conversation and nothing you opened,
+such as a file, **More** or **Files**, would have to make room. The keyboard stays where you
+are typing. Otherwise **See it running** appears under the conversation and at the top
+right, and one press opens it. That is also so:
+
+- after you closed or hid the page, until you press **See it running** or **Run**;
+- for work a paired phone asked for;
+- when a helper or a terminal names more than a server's first page, such as
+  `localhost:9000/admin?all=1`. Opening an address can do something, so the button names
+  all of it and you decide.
 
 In the pane:
 

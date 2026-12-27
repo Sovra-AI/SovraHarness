@@ -1648,7 +1648,10 @@ impl CodeView {
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
-            CodeEvent::LiveOutput { session_id, live } => self.live_changed(session_id, live, cx),
+            CodeEvent::AskedByPhone => self.live_asked_by_phone(),
+            CodeEvent::LiveOutput { session_id, live } => {
+                self.live_changed(session_id, live, state, cx);
+            }
             CodeEvent::AgentsTold { message, reached } => self.agents_told(message, reached, cx),
             // Summarising and carrying on after a background command are work too.
             CodeEvent::TurnStarted { session_id, .. }
@@ -1691,6 +1694,7 @@ impl CodeView {
         if self.pending.is_some() {
             return;
         }
+        self.live_asked(false, cx);
         self.notice = None;
         self.retry = Some(command.clone());
         self.retry_asked = asked;
@@ -1753,6 +1757,7 @@ impl CodeView {
     }
 
     fn dispatch(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
+        self.live_asked(false, cx);
         if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
             self.notice = Some(error.to_string());
         }
@@ -1814,6 +1819,7 @@ impl CodeView {
         if prompt.trim().is_empty() {
             return;
         }
+        self.live_asked(true, cx);
         if let Some(arguments) = helper_slash_input(&prompt) {
             // Typed here it is a choice, never a request for the helper. In a pane
             // of the Agents page it is for that pane's agent, not the open one.

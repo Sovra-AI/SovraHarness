@@ -732,28 +732,6 @@
       }
     },
     {
-      "target": "07d2df8d9057d22d",
-      "visible": true,
-      "bounds": {
-        "x": 409.0,
-        "y": 507.5,
-        "width": 718.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "238301e210847315",
-      "label": "Search...",
-      "role": "TextInput",
-      "visible": true,
-      "bounds": {
-        "x": 429.0,
-        "y": 507.5,
-        "width": 698.0,
-        "height": 32.0
-      }
-    },
-    {
       "target": "2835269911d5d8dd",
       "label": "Connections",
       "role": "Button",
@@ -775,6 +753,28 @@
         "y": 511.0,
         "width": 734.0,
         "height": 18.0
+      }
+    },
+    {
+      "target": "07d2df8d9057d22d",
+      "visible": true,
+      "bounds": {
+        "x": 409.0,
+        "y": 512.0,
+        "width": 718.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "238301e210847315",
+      "label": "Search...",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 429.0,
+        "y": 512.0,
+        "width": 698.0,
+        "height": 32.0
       }
     },
     {
@@ -848,7 +848,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 548.5,
+        "y": 553.0,
         "width": 85.0,
         "height": 21.0
       }
@@ -915,7 +915,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 577.5,
+        "y": 582.0,
         "width": 93.0,
         "height": 21.0
       }
@@ -974,20 +974,8 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 606.5,
+        "y": 611.0,
         "width": 118.0,
-        "height": 21.0
-      }
-    },
-    {
-      "target": "65141b4c3c27666e",
-      "label": "Think",
-      "role": "ListBoxOption",
-      "visible": true,
-      "bounds": {
-        "x": 412.0,
-        "y": 635.5,
-        "width": 42.0,
         "height": 21.0
       }
     },
@@ -1009,6 +997,18 @@
         "y": 639.0,
         "width": 239.0,
         "height": 130.0
+      }
+    },
+    {
+      "target": "65141b4c3c27666e",
+      "label": "Think",
+      "role": "ListBoxOption",
+      "visible": true,
+      "bounds": {
+        "x": 412.0,
+        "y": 640.0,
+        "width": 42.0,
+        "height": 21.0
       }
     },
     {
@@ -1058,7 +1058,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 664.5,
+        "y": 669.0,
         "width": 85.0,
         "height": 21.0
       }
@@ -1106,7 +1106,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 693.5,
+        "y": 698.0,
         "width": 101.0,
         "height": 21.0
       }
@@ -1513,5 +1513,5 @@
   ],
   "code_session": null,
   "revision": "b53a9609022dca41",
-  "view": "1e3c2dfe23e73708"
+  "view": "b7393fee7bef5d6f"
 }
