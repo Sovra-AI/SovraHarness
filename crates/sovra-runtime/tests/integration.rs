@@ -26,6 +26,7 @@ mod mcp;
 mod microsoft;
 mod models;
 mod plugins;
+mod project_knowledge;
 mod raspberry_pi;
 mod schedules;
 mod signup;

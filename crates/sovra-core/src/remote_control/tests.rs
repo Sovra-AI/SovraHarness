@@ -318,3 +318,52 @@ fn a_closed_window_is_flagged_and_other_refusals_read_as_before() {
         RemoteResponse::Error { detail: None, .. }
     ));
 }
+
+#[test]
+fn relay_health_defaults_match_online_status() {
+    #[derive(Debug)]
+    struct StubEndpoint(Option<bool>);
+
+    #[async_trait::async_trait]
+    impl RemoteEndpoint for StubEndpoint {
+        fn address(&self) -> crate::group::PeerAddress {
+            crate::group::PeerAddress {
+                device: DeviceId([0; 32]),
+                relay: None,
+                addrs: Vec::new(),
+            }
+        }
+        fn online(&self) -> Option<bool> {
+            self.0
+        }
+        async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, crate::group::TransportError> {
+            Err(crate::group::TransportError::Closed)
+        }
+        async fn connect(
+            &self,
+            _: &crate::group::PeerAddress,
+        ) -> Result<std::sync::Arc<dyn RemoteConnection>, crate::group::TransportError> {
+            Err(crate::group::TransportError::Closed)
+        }
+        async fn close(&self) {}
+    }
+
+    assert_eq!(StubEndpoint(None).relay_health(), None);
+    assert_eq!(
+        StubEndpoint(Some(false)).relay_health(),
+        Some(RelayHealth {
+            total: 1,
+            connected: 0,
+            primary_connected: false,
+        })
+    );
+    assert_eq!(
+        StubEndpoint(Some(true)).relay_health(),
+        Some(RelayHealth {
+            total: 1,
+            connected: 1,
+            primary_connected: true,
+        })
+    );
+    assert_eq!(StubEndpoint(Some(true)).network_fingerprint(), None);
+}

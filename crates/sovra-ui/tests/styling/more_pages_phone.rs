@@ -285,8 +285,8 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         }
         if tab == "Artifacts" {
             assert!(
-                found(&view, "Button", "Saved work").is_some_and(|el| el["checked"] == true),
-                "Saved work tab should expose checked state"
+                found(&view, "Button", "Library").is_some_and(|el| el["checked"] == true),
+                "Library tab should expose checked state"
             );
             let records = desk.press(cx, "Button", "Records");
             assert!(

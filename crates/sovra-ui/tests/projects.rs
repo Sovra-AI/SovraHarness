@@ -3,7 +3,10 @@
 mod board;
 mod chat;
 mod coding;
+mod library;
 mod meetings;
+mod reader;
+mod source_review;
 
 use std::path::PathBuf;
 
@@ -529,6 +532,11 @@ fn the_page_fits_every_window_and_text_size(cx: &mut TestAppContext) {
             window.render_frame(cx);
             window.click(("project-card", 0usize), cx);
             window.render_frame(cx);
+            if window.try_find("project-inspector").is_none() {
+                window.click("project-tools", cx);
+                window.render_frame(cx);
+            }
+            window.render_frame(cx);
             window.click("project-more", cx);
             window.render_frame(cx);
             for id in ["project-new-chat", "project-add", "project-delete"] {
@@ -905,6 +913,11 @@ fn project_sharing_keeps_its_group_controls_in_the_project_column(cx: &mut TestA
             window.render_frame(cx);
             window.click(("project-card", 0usize), cx);
             window.render_frame(cx);
+            if window.try_find("project-inspector").is_none() {
+                window.click("project-tools", cx);
+                window.render_frame(cx);
+            }
+            window.render_frame(cx);
             window.click("project-share", cx);
             window.render_frame(cx);
             let area = window.find("projects-page").bounds();
@@ -1019,7 +1032,7 @@ fn tab_reaches_a_project_opened_from_its_chat(cx: &mut TestAppContext) {
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.click(cx, "project-new-chat");
-    page.click(cx, "chat-project-open");
+    page.click(cx, "chat-project-using");
     assert!(page.shows(cx, "project-title"));
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -1079,7 +1092,7 @@ fn a_screen_reader_is_told_which_page_the_keyboard_landed_on(cx: &mut TestAppCon
     page.click(cx, ("project-card", 0usize));
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let landed = window.find("projects-page");
+        let landed = window.find("project-workspace");
         assert_eq!(landed.focused(), Some(true), "the page holds the keyboard");
         assert_eq!(landed.label(), Some("The project Kitchen refit"));
     })
@@ -1443,14 +1456,14 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
             message: "Refresh unavailable".into(),
         },
     );
-    assert!(page.shows(cx, "chat-project-notice"));
-    page.click(cx, "chat-project-notice-close");
+    assert!(page.shows(cx, "projects-notice"));
+    page.click(cx, "projects-notice-close");
     let before = page
         .shell
         .read_with(cx, |shell, _| shell.workspace().session_id.clone());
-    page.click(cx, "chat-project-board");
+    page.click(cx, "project-board");
     assert!(page.shows(cx, "project-board-panel"));
-    page.click(cx, "project-back-to-chat");
+    page.click(cx, "project-tools");
     assert!(page.shows(cx, "chat-project-strip"));
     assert_eq!(
         page.shell

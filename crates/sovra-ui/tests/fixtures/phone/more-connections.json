@@ -38,9 +38,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 12.0,
+        "x": 80.0,
         "y": 7.5,
-        "width": 1069.0,
+        "width": 1001.0,
         "height": 18.0
       }
     },
@@ -1611,5 +1611,5 @@
   ],
   "code_session": null,
   "revision": "bd0d74087b61b873",
-  "view": "5f5830819355b581"
+  "view": "518153f0422d111e"
 }

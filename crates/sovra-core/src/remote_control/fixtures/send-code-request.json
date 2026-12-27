@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "operation": {
+    "op": "control",
+    "generation": "0000000000000000000000000000000000000000000000000000000000000001",
+    "session": "0000000000000000000000000000000000000000000000000000000000000002",
+    "sequence": 1,
+    "revision": "0123456789abcdef",
+    "request": {
+      "action": "send_code",
+      "session": "code-1",
+      "text": "Run the test suite"
+    }
+  }
+}

@@ -264,6 +264,8 @@ mod tests {
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/attach-photo-request.json"),
+            include_str!("fixtures/send-chat-request.json"),
+            include_str!("fixtures/send-code-request.json"),
             include_str!("fixtures/data-request.json"),
             include_str!("fixtures/attachment-request.json"),
             include_str!("fixtures/notifications-request.json"),
@@ -279,6 +281,11 @@ mod tests {
             include_str!("fixtures/folders-request.json"),
             include_str!("fixtures/save-meeting-request.json"),
             include_str!("fixtures/groups-request.json"),
+            include_str!("fixtures/library-request.json"),
+            include_str!("fixtures/library-item-request.json"),
+            include_str!("fixtures/library-link-request.json"),
+            include_str!("fixtures/project-chats-request.json"),
+            include_str!("fixtures/open-project-chat-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

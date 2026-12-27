@@ -549,7 +549,7 @@ impl ModelsView {
         let mut next = v_flex()
             .w_full()
             .p(spacing)
-            .gap(t.space.small)
+            .gap(if narrow { t.space.snug } else { t.space.small })
             .sovra_surface(Surface::Subtle, cx);
         if !self.state.loaded {
             next = next.child(
@@ -1159,7 +1159,8 @@ impl ModelsView {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .p(t.space.large)
+            // Keep the first setup action in view below the chat AI heading.
+            .p(if narrow { t.space.small } else { t.space.large })
             .overflow_y_scroll()
             .track_scroll(&self.home_scroll)
             .child(content)

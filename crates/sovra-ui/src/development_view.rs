@@ -299,6 +299,11 @@ pub(crate) fn execute(
         UiRequest::AttachPhoto { .. } => {
             return Err("Photos require a paired phone and an open chat.".into());
         }
+        UiRequest::OpenProjectChat { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. } => {
+            return Err("Direct chat and code actions require a paired phone.".into());
+        }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
             let bounds = observed_bounds(&element, &window.elements(), viewport);
@@ -434,9 +439,12 @@ pub(crate) fn execute_with_workspace(
             }
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
-            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} | UiRequest::Drag { .. } => {
-                false
-            }
+            UiRequest::AttachPhoto { .. }
+            | UiRequest::OpenProjectChat { .. }
+            | UiRequest::SendChat { .. }
+            | UiRequest::SendCode { .. }
+            | UiRequest::Screenshot {}
+            | UiRequest::Drag { .. } => false,
         };
         if browser_target {
             if !view.read(cx).development_ready() {

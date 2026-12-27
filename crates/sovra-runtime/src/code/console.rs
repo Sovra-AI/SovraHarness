@@ -242,16 +242,25 @@ impl Console {
                 pixel_height: 0,
             })
             .map_err(|error| failed(&error))?;
-        let (mut command, after) = match program {
-            Some(program) => {
-                let mut command = CommandBuilder::new(&program.command);
-                command.args(program.args);
-                for (key, value) in &program.variables {
-                    command.env(key, value);
-                }
-                (command, Some(program.after))
+        let (mut command, after) = if let Some(program) = program {
+            let mut command = CommandBuilder::new(&program.command);
+            command.args(program.args);
+            for (key, value) in &program.variables {
+                command.env(key, value);
             }
-            None => (CommandBuilder::new_default_prog(), None),
+            (command, Some(program.after))
+        } else {
+            // Keep unit tests deterministic rather than loading the host's
+            // personal shell startup files (e.g. ~/.zshrc).
+            #[cfg(all(test, unix))]
+            let command = {
+                let mut command = CommandBuilder::new("/bin/sh");
+                command.env("PS1", "");
+                command
+            };
+            #[cfg(not(all(test, unix)))]
+            let command = CommandBuilder::new_default_prog();
+            (command, None)
         };
         command.cwd(folder);
         command.env("TERM", "xterm-256color");

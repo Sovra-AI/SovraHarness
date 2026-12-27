@@ -332,12 +332,19 @@ impl Render for TeamView {
                 .find(|(_, member)| member.id == *id)
                 .map(|(index, member)| (index, member.clone()))
         });
+        let project = self.shell.upgrade().is_some_and(|shell| {
+            shell.read(cx).workspace().active_tab == sovra_core::NavTab::Projects
+        });
         let mut page = v_flex()
             .w_full()
+            .min_w_0()
             .max_w(t.layout.page_width)
             .mx_auto()
             .gap(t.space.large)
             .child(self.header(cx));
+        if project && self.editing.is_none() {
+            page = page.child(self.add_section(&members, cx));
+        }
         if let Some(member) = &self.editing {
             page = page.child(self.form(member, cx));
         } else if let Some((index, member)) = &opened {
@@ -380,6 +387,9 @@ impl Render for TeamView {
         );
         page = page.children(self.removed_section(cx));
         page = page.child(how_it_works(cx));
+        if project {
+            return page.into_any_element();
+        }
         page = page.child(self.add_section(&members, cx));
         v_flex()
             .id("sovra-team-view")
@@ -392,6 +402,7 @@ impl Render for TeamView {
             .overflow_y_scroll()
             .p(t.space.large)
             .child(page)
+            .into_any_element()
     }
 }
 
@@ -1234,6 +1245,9 @@ pub(crate) fn composer_team_button(
         shell.chat.composer_options_open = false;
         if shell.state.room.is_team_chat() {
             shell.state.set_room(TeamRoom::ordinary());
+        } else if shell.workspace().chat_project().is_some() {
+            shell.project_agents(cx);
+            return;
         } else {
             shell.state.open_distinct_room(TeamRoom::all_helpers());
             shell.select_tab(sovra_core::NavTab::Chat, cx);

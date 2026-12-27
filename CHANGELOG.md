@@ -13,6 +13,28 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.67.0] — 2026-12-27
+
+- **Continue a project from a paired phone.** Open project chats, look up documents and meeting notes, and link saved work with confirmation. Recording details are visible on the phone while playback stays on your computer.
+
+- **One library for project work.** Find recordings, documents, notes, meetings and saved work together in Artifacts. Filter by project, play local recordings and link a saved document to another project without copying it.
+
+- **Work inside a project.** Use the full chat box and slash suggestions, choose helpers, and open the board, meetings, files or saved views beside your conversation. Each project has its own chat history.
+- **Read project notes and scanned text in Sovra.** Review a pasted folder path before adding it. Long messages fit inside chat, and desktop meeting notes create cards only when you choose to.
+- **Find projects in Knowledge.** Follow connections between projects, their sources, chats, meetings and tasks, or search for a phrase and open its project.
+
+## [0.66.0] — 2026-12-25
+
+- **Choose a model in a small window.** The first suggested model’s button stays fully visible at the minimum window size.
+
+- **Review attachments before sending from a phone.** A text-only message
+  leaves files waiting in Chat or Code untouched. A message addressed to a
+  different conversation leaves the page on your computer open.
+
+- **Keep unsent drafts on your computer.** A message from your phone leaves a different draft in Chat or Code intact and tells you how to continue.
+
+- **Faster, more reliable phone connections.** Added single-round-trip `send_chat` and `send_code` phone actions (up to 32 KiB, still revision-checked and routed through the normal Chat and Code submit paths), larger 256 KiB QUIC receive windows, resilient per-relay binding and accepting so one failed relay no longer drops phone access, proactive interface-change and two-stage relay recovery (including wake-from-sleep follow-up probes and `stale_session` replies during internal restarts), 15 s startup bind allowance with fresh-port fallback after a failed preserved bind, 32 connection slots, a 10 s pre-Hello idle timeout, and immediate cleanup of duplicate connections from the same paired phone.
+
 ## [0.65.0] — 2026-12-24
 
 - **My AIs is now part of Models.** **Models** opens on **Your chat AI**: the
@@ -5997,7 +6019,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...HEAD
+[0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
+[0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0
 [0.64.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...v0.64.0
 [0.63.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...v0.63.0

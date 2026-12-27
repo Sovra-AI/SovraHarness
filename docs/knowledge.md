@@ -1,7 +1,7 @@
 # Reviewing what Sovra knows
 
 Open **Knowledge** and use **Search your knowledge** to find information across
-files, saved personal details, and saved work. Folder search combines matching
+files, projects, saved personal details and saved work. Folder search combines matching
 words with meaning search. By default that uses the helper built into Sovra, on
 this computer, so no service setup is needed. Word matches still work while
 meaning search is preparing, and if you turn it off on a folder under **Files**.
@@ -14,9 +14,17 @@ contacts. **Guide** explains how Sovra remembers. Expand the sections you need
 together. **Overview** folds them and returns to search. You can reopen the
 last search results there.
 
-This page shows everything you have, including what was said in your
-[projects](projects.md). Chats see less: a project's files and what was said in it are
-used only in that project's chats.
+To find a decision in a [project](projects.md), try a phrase from the meeting
+notes or a task on the board. Search includes up to six matching project
+descriptions, meetings and active cards. **Read source wording** shows the
+record, and **Open project** takes you back to that project. Files and notes
+are searchable after scanning. A folder connected separately in **Knowledge**
+stays available under that separate permission.
+
+This is your own view. Looking across projects here keeps their chat permissions
+in place. Opening the map or reading a project result does not copy the project
+into personal memory, training data or a group. If sources change, search again
+to see the latest wording.
 
 ## What has happened
 
@@ -128,8 +136,14 @@ leaves matching words only, and it stays off until you choose again.
 ## Open the knowledge map
 
 Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Each connected folder shows how many files the last scan found, with counts for its file kinds and life areas. Finding totals sit on their own points. Beside **Knowledge map**, a line reads how many **points drawn** and **connections drawn** are in the current view. In a narrow window that line is inside **Filters**. The graph fills the workspace. Open **Search and filters** (**Filters** in a
-narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People** and **Group knowledge** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
+narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People**, **Group knowledge** and **Projects** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
 the regular workspace. In a narrow window the visible label is **Back**; its name is still **Back to Knowledge**.
+
+**Projects** starts on. Select a project to see its chats, enabled notes and
+files, linked folders, linked artifacts, meetings and active tasks. Follow the links from a meeting
+to the cards it created or from a conversation to its saved work and personal
+details. **Open project** returns to the workspace. When you put a project away,
+its points disappear from this collection. Restore it to bring them back.
 
 Select a point and choose **Draw connected records** to add its next page to the
 same drawing. **Draw more across collections** adds a page from each enabled collection
@@ -138,7 +152,7 @@ and folder. **Stop adding pages** halts that while it is still running.
 **Find on map** steps through drawn points matching your words. Pressing Enter in that box adds matching sources instead, the same as **Add search results**. Select a saved relationship to follow its subject, object and
 cited passage. A **mentions topic** link means two records use the same label.
 **Add search results** can bring matching excerpts and equivalent readings from
-files, saved details and artifacts onto the map. Each source keeps its own identity.
+files, projects, saved details and artifacts onto the map. Each source keeps its own identity.
 
 Scroll up over the graph to zoom in at the pointer, or scroll down to zoom out.
 **Ctrl+wheel** changes the size of the whole interface. In the memory graph,
