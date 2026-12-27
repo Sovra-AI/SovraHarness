@@ -1042,14 +1042,21 @@ impl WorkflowPane {
     /// Asks something of a connected app, as the Connections page does. The answer comes
     /// to the whole window, and here with [`Self::set_apps`].
     pub(super) fn ask_app(&mut self, command: McpCommand, cx: &mut Context<Self>) {
-        // What was last said about connecting is about something else.
-        self.shell
-            .update(cx, |shell, cx| {
-                shell
-                    .models
-                    .update(cx, |models, _| models.services.notice = None);
-            })
-            .ok();
+        // What was last said about connecting is about something else. The shell tells
+        // this pane so in turn, once the pane's own update is over.
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            shell
+                .update(cx, |shell, cx| {
+                    let said = shell
+                        .models
+                        .update(cx, |models, _| models.services.notice.take());
+                    if said.is_some() {
+                        shell.workflow_apps_follow(cx);
+                    }
+                })
+                .ok();
+        });
         let sent = cx
             .global::<RuntimeClient>()
             .0

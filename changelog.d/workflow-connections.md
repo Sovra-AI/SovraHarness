@@ -4,4 +4,5 @@
   itself. A change, or anything one app would be told about another, waits for your
   yes with exactly what would go out. Under **Connections**, each app shows which
   workflows use it and what they may do there, and Sovra tells you before you pause or
-  remove one that a workflow needs. See [Workflows](docs/workflows.md).
+  remove one that a workflow needs. The list of your apps there now moves along when
+  you go through it with the Tab key. See [Workflows](docs/workflows.md).

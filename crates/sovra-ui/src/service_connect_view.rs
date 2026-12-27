@@ -203,6 +203,7 @@ impl ModelsView {
                         view.services_screen.mode = AddMode::Paste;
                         cx.notify();
                     }))
+                    .map(design::in_sight)
                     .into_any_element()
             } else if state.services.is_empty() {
                 div().into_any_element()
@@ -216,6 +217,7 @@ impl ModelsView {
                         view.services_screen.form_problem = None;
                         cx.notify();
                     }))
+                    .map(design::in_sight)
                     .into_any_element()
             });
         let (title, description) = if mode == AddMode::RaspberryPi {
@@ -341,7 +343,8 @@ impl ModelsView {
                         view.services_screen.mode = AddMode::Closed;
                         send(cx, McpCommand::AddSample);
                         cx.notify();
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
     }
 
@@ -365,6 +368,7 @@ impl ModelsView {
                         view.services_screen.form_problem = None;
                         cx.notify();
                     }))
+                    .map(design::in_sight)
             }),
         );
         let body = match mode {
@@ -437,7 +441,8 @@ impl ModelsView {
                         .disabled(address_empty)
                         .on_click(
                             cx.listener(|view, _, window, cx| view.connect_service(window, cx)),
-                        ),
+                        )
+                        .map(design::in_sight),
                 ),
             )
     }
@@ -491,7 +496,8 @@ impl ModelsView {
                 h_flex().flex_wrap().child(
                     design::primary_button("mcp-add-program", "Add server", cx)
                         .disabled(command_empty)
-                        .on_click(cx.listener(|view, _, window, cx| view.add_program(window, cx))),
+                        .on_click(cx.listener(|view, _, window, cx| view.add_program(window, cx)))
+                        .map(design::in_sight),
                 ),
             )
     }
@@ -515,7 +521,8 @@ impl ModelsView {
             .child(
                 h_flex().flex_wrap().child(
                     design::primary_button("mcp-import", "Add server", cx)
-                        .on_click(cx.listener(|view, _, window, cx| view.import_services(window, cx))),
+                        .on_click(cx.listener(|view, _, window, cx| view.import_services(window, cx)))
+                        .map(design::in_sight),
                 ),
             )
     }
@@ -595,18 +602,24 @@ impl ModelsView {
                     .child(label),
             )
             .child(
-                Switch::new(sid("mcp-enabled", &id))
-                    .accessibility_label(format!("Use tools from {}", service.name))
-                    .checked(service.enabled)
-                    .small()
-                    .tooltip(if service.enabled {
-                        "Pause this service"
-                    } else {
-                        "Turn this service back on"
-                    })
-                    .on_click(cx.listener(move |view, checked: &bool, _, cx| {
-                        view.switch_service(&enabled_id, *checked, cx);
-                    })),
+                div()
+                    .id(sid("mcp-enabled-place", &id))
+                    .flex_shrink_0()
+                    .child(
+                        Switch::new(sid("mcp-enabled", &id))
+                            .accessibility_label(format!("Use tools from {}", service.name))
+                            .checked(service.enabled)
+                            .small()
+                            .tooltip(if service.enabled {
+                                "Pause this service"
+                            } else {
+                                "Turn this service back on"
+                            })
+                            .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                                view.switch_service(&enabled_id, *checked, cx);
+                            })),
+                    )
+                    .map(design::group_in_sight),
             );
 
         let reviewing = service.enabled && service.phase == McpPhase::NeedsApproval;
@@ -686,7 +699,8 @@ impl ModelsView {
                                     id: sign_in.clone(),
                                 },
                             );
-                        })),
+                        }))
+                        .map(design::in_sight),
                 ),
             );
         }
@@ -703,7 +717,8 @@ impl ModelsView {
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.claim_client_details(Some(claim_id.clone()), window, cx);
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 ),
             );
         } else if service.enabled && service.phase == McpPhase::NeedsClientDetails {
@@ -729,7 +744,8 @@ impl ModelsView {
                             .small()
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.continue_sign_in(&continue_id, window, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
                 );
         }
@@ -756,7 +772,8 @@ impl ModelsView {
                                         setup,
                                     });
                                 }
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(sid("pi-details", &id), "Details", cx)
@@ -767,7 +784,8 @@ impl ModelsView {
                                     view.services_screen.pi.details.insert(details_id.clone());
                                 }
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             );
             if !screen.pi.details.contains(&id) {
@@ -813,7 +831,8 @@ impl ModelsView {
                                 );
                                 view.services_screen.renaming = None;
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(sid("mcp-rename-cancel", &id), "Cancel", cx)
@@ -822,7 +841,8 @@ impl ModelsView {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.services_screen.renaming = None;
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             );
         }
@@ -921,7 +941,8 @@ impl ModelsView {
                         .accessibility_label(format!("Run {}: {}", service.name, service.address))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             send(cx, McpCommand::Approve { id: run_id.clone() });
-                        })),
+                        }))
+                        .map(design::in_sight),
                 ),
             )
             .child(caption(
@@ -960,7 +981,8 @@ impl ModelsView {
                         expanded.insert(toggle_id.clone());
                     }
                     cx.notify();
-                })),
+                }))
+                .map(design::in_sight),
             ),
         );
         if !open {
@@ -977,25 +999,37 @@ impl ModelsView {
                     .gap(t.space.small)
                     .pl(t.space.small)
                     .child(
-                        Switch::new(SharedString::from(format!(
-                            "mcp-tool-switch-{id}-{}",
-                            tool.name
-                        )))
-                        .accessibility_label(format!("Allow {} from {}", tool.name, service.name))
-                        .checked(service.tool_is_on(&tool.name))
-                        .small()
-                        .on_click(cx.listener(
-                            move |_, checked: &bool, _, cx| {
-                                send(
-                                    cx,
-                                    McpCommand::SetToolEnabled {
-                                        id: tool_id.clone(),
-                                        tool: name.clone(),
-                                        enabled: *checked,
+                        div()
+                            .id(SharedString::from(format!(
+                                "mcp-tool-place-{id}-{}",
+                                tool.name
+                            )))
+                            .flex_shrink_0()
+                            .child(
+                                Switch::new(SharedString::from(format!(
+                                    "mcp-tool-switch-{id}-{}",
+                                    tool.name
+                                )))
+                                .accessibility_label(format!(
+                                    "Allow {} from {}",
+                                    tool.name, service.name
+                                ))
+                                .checked(service.tool_is_on(&tool.name))
+                                .small()
+                                .on_click(cx.listener(
+                                    move |_, checked: &bool, _, cx| {
+                                        send(
+                                            cx,
+                                            McpCommand::SetToolEnabled {
+                                                id: tool_id.clone(),
+                                                tool: name.clone(),
+                                                enabled: *checked,
+                                            },
+                                        );
                                     },
-                                );
-                            },
-                        )),
+                                )),
+                            )
+                            .map(design::group_in_sight),
                     )
                     .child(
                         v_flex()
@@ -1067,7 +1101,8 @@ impl ModelsView {
                             );
                             view.services_screen.confirm_remove = None;
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 )
                 .child(
                     design::button(sid("mcp-remove-keep", &id), "Keep it", cx)
@@ -1076,7 +1111,8 @@ impl ModelsView {
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.services_screen.confirm_remove = None;
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 );
         }
         let mut row = h_flex().w_full().flex_wrap().gap(t.space.hair);
@@ -1106,7 +1142,8 @@ impl ModelsView {
                             id: retry_id.clone(),
                         },
                     );
-                })),
+                }))
+                .map(design::in_sight),
             );
         }
         let rename_id = id.clone();
@@ -1121,7 +1158,8 @@ impl ModelsView {
                         input.set_value(current.clone(), window, cx);
                     });
                     cx.notify();
-                })),
+                }))
+                .map(design::in_sight),
         );
         let remove_id = id.clone();
         row.child(
@@ -1131,7 +1169,8 @@ impl ModelsView {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.services_screen.confirm_remove = Some(remove_id.clone());
                     cx.notify();
-                })),
+                }))
+                .map(design::in_sight),
         )
     }
 

@@ -26,6 +26,8 @@
 //!   and the Connections page.
 //! - `apps`: everything a workflow can use, Sovra's own and what the connected apps
 //!   can do, as one list for the whole window.
+//! - `used_by`: which workflows use a connected app, and what is said before it is
+//!   paused or removed.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 

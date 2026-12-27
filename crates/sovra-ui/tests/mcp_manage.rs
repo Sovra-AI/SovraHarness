@@ -28,10 +28,17 @@ fn reveal(window: &mut Window, id: &'static str, cx: &mut App) -> bool {
         if item.visible() && (inside || (taller && overlaps)) {
             return true;
         }
-        let delta = if bounds.top() < pane.top() { 24. } else { -24. };
+        // As far as it is away, and no more than what is on screen at once: with many
+        // services the page is long, and a frame for each line of it takes minutes.
+        let away = if bounds.top() < pane.top() || taller {
+            pane.top() - bounds.top()
+        } else {
+            pane.bottom() - bounds.bottom()
+        };
+        let most = pane.size.height;
         window.scroll(
             "connections-scroll",
-            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ScrollDelta::Pixels(point(px(0.), away.max(-most).min(most))),
             cx,
         );
     }

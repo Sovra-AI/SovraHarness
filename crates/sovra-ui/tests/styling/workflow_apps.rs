@@ -18,16 +18,17 @@ use sovra_core::mcp::{
     ConnectFailure, KNOWN_APPS, McpCommand, McpEvent, McpPhase, McpService, McpState,
     WorkflowAccess, parse_tool_list, service_id_for,
 };
-use sovra_core::workflow_desk::{DeskCommand, DeskEvent, saved_text};
+use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, DeskRefusal, Proposer, saved_text};
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, AppExchange, DoStep, Edit, Input, Step, StepState, Value,
-    WouldInput, WouldKind, WouldView, builtin_actions, connected_name, with_connected,
+    ANSWER, ActionCatalogue, ActionName, AppExchange, DoStep, Edit, Input, Reference, Step,
+    StepState, Value, WouldInput, WouldKind, WouldView, apply_edits, builtin_actions,
+    connected_name, with_connected,
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, reveal, settle,
-    show_flow, step, tab_reaches, there, wheel, wheel_in_sight,
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, out_of_sight, reveal,
+    settle, show_flow, step, tab_reaches, there, wheel, wheel_in_sight,
 };
 use super::workflow_editing::{open_from_list, show_steps, type_into};
 use super::workflow_running::{hear, look_at, opened, watch};
@@ -408,7 +409,7 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
         phase: McpPhase::NeedsSignIn,
         ..notion()
     };
-    now_is(&desk, cx, waiting.clone());
+    now_is(&desk, cx, waiting);
     let _ = said(&desk);
     tap(&desk, cx, "workflow-step-joining-stop");
     assert_eq!(
@@ -429,6 +430,13 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
     assert_eq!(
         says(&desk, cx, "workflow-step-joining-state"),
         "Sovra keeps 40 at most."
+    );
+    // Asked again, what was said the last time is not taken for the answer.
+    tap(&desk, cx, "workflow-step-joining-stop");
+    tap(&desk, cx, "workflow-step-connect-notion");
+    assert_eq!(
+        says(&desk, cx, "workflow-step-joining-state"),
+        "Asking Notion…"
     );
 }
 
@@ -1106,32 +1114,138 @@ fn a_try_says_that_it_really_looks_only_where_it_does(cx: &mut TestAppContext) {
 // What the checker found, put right with one press
 // ---------------------------------------------------------------------------
 
-#[gpui_kit::test]
-fn a_finding_about_an_app_is_put_right_from_what_there_is_to_fix(cx: &mut TestAppContext) {
-    let model = searches(&[letting(true, true)]);
-    let mut closed = searches(&[letting(true, true)]);
-    closed.catalogue = everything(&[letting(false, false)]);
-    let desk = desk(cx, WIDE, ThemeMode::Dark);
-    tell_apps(&desk, cx, loaded(vec![letting(false, false)]));
-    desk.open(cx, &closed);
-    show_steps(&desk, cx);
-    open_from_list(&desk, cx, "find");
-    let _ = said(&desk);
-    let fix = desk.with(cx, |window, _| {
+/// The first thing on screen that is called something with `words` in it.
+fn called(desk: &Desk, cx: &mut TestAppContext, words: &str) -> String {
+    let found = desk.with(cx, |window, _| {
         window
             .elements()
             .into_iter()
             .filter_map(|one| Some((one.path().last()?.to_string(), one.label()?.to_owned())))
-            .find(|(_, label)| label.contains("Let workflows look things up in Notion"))
+            .find(|(id, label)| label.contains(words) && window.find(id.clone()).role().is_some())
             .map(|(id, _)| id)
     });
-    let fix = fix.expect("the finding has the button that allows it");
+    found.unwrap_or_else(|| panic!("nothing says {words:?}"))
+}
+
+#[gpui_kit::test]
+fn a_step_that_is_not_allowed_is_allowed_from_what_there_is_to_fix(cx: &mut TestAppContext) {
+    let mut model = searches(&[letting(true, true)]);
+    let closed = vec![letting(false, false)];
+    model.catalogue = everything(&closed);
+    let desk = editing(cx, WIDE, ThemeMode::Dark, closed, &model, "find");
+    let fix = called(&desk, cx, "Let workflows look things up in Notion");
     tap(&desk, cx, fix);
     assert!(matches!(
         asked_of_apps(&desk).as_slice(),
         [McpCommand::LetWorkflows { .. }]
     ));
-    drop(model);
+}
+
+/// An app Sovra does not know, which can be looked things up in.
+fn letters() -> McpService {
+    let mut service = McpService {
+        id: "svc-letters".into(),
+        name: "Letters".into(),
+        address: "https://letters.example.org/mcp".into(),
+        tools: parse_tool_list(&serde_json::json!({ "tools": [ {
+            "name": "find",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "required": ["text"],
+                "properties": { "text": { "type": "string" } } } } ] })),
+        ..notion()
+    };
+    service.let_workflows(true, false);
+    service
+}
+
+/// Looks for `text` in Letters.
+fn in_letters(name: &str, text: Input) -> Step {
+    Step::Do(DoStep {
+        id: step(name),
+        action: connected_name("svc-letters", "find"),
+        connection: None,
+        inputs: [("text".to_owned(), text)].into(),
+    })
+}
+
+/// What was read in Notion would go to Letters. A person who picks it is refused with the
+/// way on, and a workflow that came so has it beside the finding, in the step and under
+/// **What this can do**.
+#[gpui_kit::test]
+fn what_one_app_said_goes_to_another_only_after_a_question(cx: &mut TestAppContext) {
+    let services = vec![letting(true, true), letters()];
+    let answer = Input::From(Reference::new("find", [ANSWER]));
+    let asked_before = |edits: &[Edit]| {
+        edits.iter().any(
+            |edit| matches!(edit, Edit::AddStep { at, step: Step::AskMeFirst(_) } if at.index == 1),
+        )
+    };
+
+    // Picked by the person: the change is refused, and one press makes it with the
+    // question in front.
+    let mut model = searches(&services);
+    let written = in_letters("tell", Input::Value(Value::text("invoices")));
+    let _ = model.edit(&[add(1, written)]);
+    let desk = editing(cx, WIDE, ThemeMode::Light, services.clone(), &model, "tell");
+    tap(&desk, cx, "workflow-step-how-text-earlier");
+    let source = format!("workflow-step-source-find-{ANSWER}");
+    tap(&desk, cx, source);
+    let edits = edits_sent(&desk);
+    let refusal = apply_edits(&model.definition, &edits, &model.catalogue).unwrap_err();
+    desk.tell(
+        cx,
+        DeskEvent::Refused {
+            id: Some(model.id()),
+            request_id: None,
+            refusal: DeskRefusal::from_core(Asked::Edit, Proposer::Person, refusal),
+        },
+    );
+    tap(&desk, cx, "workflow-step-add-question");
+    let edits = edits_sent(&desk);
+    assert!(asked_before(&edits) && edits.len() == 2, "{edits:?}");
+    desk.tell(cx, model.edit(&edits));
+    assert_eq!(model.definition.steps.len(), 3);
+
+    // A workflow that came without the question.
+    for from_the_card in [false, true] {
+        let mut model = searches(&services);
+        let steps = &mut model.definition.steps;
+        steps.push(in_letters("tell", answer.clone()));
+        let desk = editing(cx, WIDE, ThemeMode::Dark, services.clone(), &model, "tell");
+        if from_the_card {
+            tap(&desk, cx, "workflow-step-close");
+            tap(&desk, cx, "workflow-can-do");
+        }
+        let fix = called(&desk, cx, "Add the question");
+        tap(&desk, cx, fix);
+        let edits = edits_sent(&desk);
+        assert!(asked_before(&edits), "{edits:?}");
+        desk.tell(cx, model.edit(&edits));
+        assert_eq!(model.view().report.errors().count(), 0);
+    }
+}
+
+#[gpui_kit::test]
+fn what_this_can_do_names_the_app_and_where_an_unknown_one_really_is(cx: &mut TestAppContext) {
+    let services = vec![letting(true, true), letters()];
+    let mut model = searches(&services);
+    let written = in_letters("tell", Input::Value(Value::text("invoices")));
+    let _ = model.edit(&[add(1, written)]);
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    tell_apps(&desk, cx, loaded(services));
+    desk.open(cx, &model);
+    tap(&desk, cx, "workflow-can-do");
+    let card = desk.with(cx, |window, _| {
+        window
+            .within("workflow-card")
+            .elements()
+            .iter()
+            .filter_map(|one| one.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    assert!(card.contains("Notion"), "{card}");
+    assert!(card.contains("Letters, at letters.example.org"), "{card}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1257,6 +1371,33 @@ fn the_card_of_an_app_asks_what_workflows_may_do(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_card_of_an_app_is_answered_with_the_keyboard_alone(cx: &mut TestAppContext) {
+    let desk = connections(cx, (640., 420., 200), ThemeMode::Light, vec![notion()]);
+    let look: &'static str =
+        Box::leak(format!("mcp-workflows-{}-look", notion_id()).into_boxed_str());
+    let change: &'static str =
+        Box::leak(format!("mcp-workflows-{}-change", notion_id()).into_boxed_str());
+    desk.with(cx, |window, cx| {
+        assert_eq!(tab_reaches(window, &[look, change], cx), [look, change]);
+        // Where the keyboard is, is where the person looks.
+        let (one, page) = (window.find(change), window.find(PAGE).bounds());
+        assert!(one.visible(), "{:?} in {page:?}", one.bounds());
+        window.press("space", cx);
+        // And so it is all over the list of services and what each of them asks.
+        for key in ["tab", "shift-tab"] {
+            let (_, hidden) = out_of_sight(window, PAGE, key, 60, cx);
+            let ours: Vec<&String> = hidden.iter().filter(|one| one.contains("mcp-")).collect();
+            assert!(ours.is_empty(), "{ours:#?}");
+        }
+    });
+    let asked = asked_of_apps(&desk);
+    let [McpCommand::LetWorkflows { access, .. }] = asked.as_slice() else {
+        panic!("the answer was sent: {asked:?}");
+    };
+    assert!(!access.look && access.change);
+}
+
+#[gpui_kit::test]
 fn an_app_a_workflow_uses_is_not_paused_or_removed_without_a_word(cx: &mut TestAppContext) {
     for (size, mode) in SIZES
         .into_iter()
@@ -1291,7 +1432,11 @@ fn an_app_a_workflow_uses_is_not_paused_or_removed_without_a_word(cx: &mut TestA
             id: id.clone(),
             enabled: false,
         };
-        assert_eq!(asked_of_apps(&desk), [pause.clone()], "{where_}");
+        assert_eq!(
+            asked_of_apps(&desk),
+            std::slice::from_ref(&pause),
+            "{where_}"
+        );
 
         desk.tell(cx, model.turned_on());
         assert_eq!(
