@@ -22,11 +22,11 @@ use crate::workflows::support::CrashPoint;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = 24 * HOUR;
+pub(super) const DAY: i64 = 24 * HOUR;
 
 /// The computer's clock moved on by hand, and a time zone that can change.
 #[derive(Clone)]
-struct Hands {
+pub(super) struct Hands {
     on_by: Arc<AtomicI64>,
     zone: Arc<Mutex<LocalZone>>,
 }
@@ -64,7 +64,7 @@ impl Hands {
     }
 
     /// Sets the clock to `to`, as sleeping until then would.
-    fn set(&self, to: Timestamp) {
+    pub(super) fn set(&self, to: Timestamp) {
         self.on_by.fetch_add(to.0 - self.now().0, Ordering::SeqCst);
     }
 
@@ -81,7 +81,7 @@ impl Hands {
 }
 
 /// A computer whose workflows outlive a restart, and the hands of its clock.
-fn computer() -> (Computer, Hands) {
+pub(super) fn computer() -> (Computer, Hands) {
     let hands = Hands::new();
     let computer = Computer {
         clock: Some(hands.clock()),
@@ -96,13 +96,18 @@ fn computer() -> (Computer, Hands) {
 }
 
 /// Every day at 8:00.
-const AT_8: StartTime = StartTime::Daily { hour: 8, minute: 0 };
+pub(super) const AT_8: StartTime = StartTime::Daily { hour: 8, minute: 0 };
 
 impl Screen {
     /// A workflow with these steps that is on and starts at `start`. A day
     /// passes in a moment here, so a run that is just ending is waited for
     /// and does not have the next one skipped.
-    fn timed(&mut self, title: &str, start: StartTime, steps: Vec<Step>) -> Box<WorkflowView> {
+    pub(super) fn timed(
+        &mut self,
+        title: &str,
+        start: StartTime,
+        steps: Vec<Step>,
+    ) -> Box<WorkflowView> {
         let limits = Limits {
             overlap: Overlap::Queue,
             ..Limits::starter()
@@ -134,7 +139,7 @@ impl Screen {
     }
 
     /// The next time `id` starts, once it is after `after`.
-    fn next_after(&mut self, id: &WorkflowId, after: Timestamp) -> Timestamp {
+    pub(super) fn next_after(&mut self, id: &WorkflowId, after: Timestamp) -> Timestamp {
         self.row(id, |row| match row.next {
             NextStart::At(at) if at > after => Some(at),
             NextStart::At(_) | NextStart::Due(_) | NextStart::Over | NextStart::Passed => None,
@@ -142,7 +147,7 @@ impl Screen {
     }
 
     /// The first time `id` starts.
-    fn first(&mut self, id: &WorkflowId) -> Timestamp {
+    pub(super) fn first(&mut self, id: &WorkflowId) -> Timestamp {
         self.next_after(id, Timestamp(0))
     }
 
@@ -185,7 +190,7 @@ fn ran(computer: &Computer, id: &WorkflowId) -> Vec<Timestamp> {
     ran
 }
 
-fn wait_for_runs(computer: &Computer, id: &WorkflowId, due: &[Timestamp]) {
+pub(super) fn wait_for_runs(computer: &Computer, id: &WorkflowId, due: &[Timestamp]) {
     wait_for("the runs of its times", || {
         ran(computer, id).len() >= due.len()
     });

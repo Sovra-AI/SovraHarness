@@ -23,7 +23,7 @@ use sovra_core::workflows::{
 use tokio::sync::broadcast;
 
 use super::copies::TrialCopies;
-use super::gate::refused_before_the_gate;
+use super::gate::{never_made, refused_now};
 use super::signals::{AnswerAsk, Mailbox, Pending, Said, StopAsk};
 use super::timers::TimerBell;
 use super::{DriverError, DriverPorts, Notice, RunChange, SetAsideWhy};
@@ -635,15 +635,17 @@ impl Carrier {
         }
     }
 
-    /// Why this call is not made, when it is not.
-    ///
-    /// A call of a trial run is held to a look that stays on this computer
-    /// by what Sovra knows of the action today, whatever the trial recorded
-    /// when it started. Then comes what every call is held to while there is
-    /// no gate.
-    fn refusal(&self, call: &ActionCall) -> Option<String> {
-        call.refused_in_a_trial(&self.shared.ports.catalogue)
-            .or_else(|| refused_before_the_gate(call, &self.shared.offered).map(str::to_owned))
+    /// Why the call of the step that was just planned is not made, when it is
+    /// not. The list of actions is read here, for this one call.
+    fn refusal(&self, call: &ActionCall, planned: &StepPlanned) -> Option<String> {
+        refused_now(
+            call,
+            self.definition.as_ref().map(|version| version.definition()),
+            &planned.step,
+            planned.approved_by.is_some(),
+            &self.shared.offered,
+            &self.shared.ports.catalogue.now(),
+        )
     }
 
     /// One try of a step: written down, then asked about, then carried out,
@@ -660,7 +662,7 @@ impl Carrier {
                 .await;
         }
         let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
-        if let Some(reason) = self.refusal(&call) {
+        if let Some(reason) = self.refusal(&call, &planned) {
             tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, trial = call.trial, "workflow step refused before any runner was called");
             return self
                 .write(RunEvent::refused_by_gate(&planned, reason))
@@ -677,7 +679,12 @@ impl Carrier {
                 let nap = until(self.shared.now(), planned.deadline).min(longest);
                 tokio::select! {
                     outcome = &mut action => break Some(outcome),
-                    () = self.mail.arrived() => self.take_mail().await?,
+                    () = self.mail.arrived() => {
+                        self.take_mail().await?;
+                        if self.state.stopped().is_some() {
+                            runner.give_up(&call);
+                        }
+                    }
                     () = tokio::time::sleep(nap) => {}
                 }
                 if self.shared.now() >= planned.deadline {
@@ -701,15 +708,17 @@ impl Carrier {
     /// is "cannot tell", never "did not happen": the action was called.
     fn checked(&self, action: &ActionName, outcome: ActionOutcome) -> ActionOutcome {
         match outcome {
-            ActionOutcome::Happened { result } => match self.shared.ports.catalogue.get(action) {
-                Some(spec) => ActionOutcome::happened(spec, result),
-                None if result.check_size().is_ok() => ActionOutcome::Happened { result },
-                None => ActionOutcome::CannotTell {
-                    reason: "This step was carried out, and what it gave back is too large \
+            ActionOutcome::Happened { result } => {
+                match self.shared.ports.catalogue.now().get(action) {
+                    Some(spec) => ActionOutcome::happened(spec, result),
+                    None if result.check_size().is_ok() => ActionOutcome::Happened { result },
+                    None => ActionOutcome::CannotTell {
+                        reason: "This step was carried out, and what it gave back is too large \
                                  for Sovra to keep."
-                        .to_owned(),
-                },
-            },
+                            .to_owned(),
+                    },
+                }
+            }
             ActionOutcome::DidNotHappen { .. } | ActionOutcome::CannotTell { .. } => outcome,
         }
     }
@@ -748,7 +757,7 @@ impl Carrier {
             return Ok(false);
         }
         let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
-        if let Some(reason) = self.refusal(&call) {
+        if let Some(reason) = never_made(&call, &self.shared.offered) {
             // The driver refuses this call before any runner hears of it, so
             // a try that was cut off at that point certainly did not happen.
             return self

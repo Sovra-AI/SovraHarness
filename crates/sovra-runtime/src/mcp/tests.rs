@@ -225,8 +225,8 @@ async fn pausing_stops_a_program_and_resuming_starts_it_again() {
     });
     let paused = fixture.service_where(&id, |s| !s.enabled).await;
     assert_eq!(paused.label(), "Paused");
-    assert_eq!(paused.tools.len(), 0);
-    assert_eq!(fixture.runtime.offers().len(), 0);
+    assert_eq!(paused.tools.len(), 2, "what it offered last is still known");
+    assert_eq!(fixture.runtime.offers().len(), 0, "and offered to nobody");
     assert_eq!(
         fixture.call(&id, "echo").await,
         ConnectFailure::ToolUnavailable.text()
@@ -611,29 +611,14 @@ async fn the_old_keychain_list_moves_to_the_file() {
         )
         .await;
     let board = Arc::new(ToolBoard::default());
-    let actor = Actor {
-        handle: tokio::runtime::Handle::current(),
-        inbox: inbox.downgrade(),
-        events: events_tx,
-        http: http_client(),
+    let mut actor = Actor::new(
+        tokio::runtime::Handle::current(),
+        inbox.downgrade(),
+        events_tx,
         vault,
-        catalogue_path: Some(dir.join("services.json")),
-        sample_program: None,
-        environment: None,
-        services: Vec::new(),
-        local_reports: Vec::new(),
         board,
-        next_rpc: 1,
-        listeners: HashMap::new(),
-        connects: HashMap::new(),
-        retries: HashMap::new(),
-        home: None,
-        programs: HashMap::new(),
-        next_generation: 1,
-        pi_searches: tokio::task::JoinSet::new(),
-        pi_pairing: None,
-        pi_pairing_generation: 0,
-    };
+    );
+    actor.catalogue_path = Some(dir.join("services.json"));
     #[expect(clippy::disallowed_methods, reason = "test owns the actor task")]
     let task = tokio::spawn(actor.run(rx));
     inbox
@@ -709,34 +694,19 @@ impl Drop for LocalProbeDrop {
 async fn a_pending_local_probe_does_not_block_pausing_and_is_cancelled() {
     let (inbox, rx) = async_channel::unbounded();
     let (events_tx, events) = async_channel::unbounded();
-    let mut actor = Actor {
-        handle: tokio::runtime::Handle::current(),
-        inbox: inbox.downgrade(),
-        events: events_tx,
-        http: http_client(),
-        vault: Vault::new(None),
-        catalogue_path: None,
-        sample_program: None,
-        environment: None,
-        services: vec![Live::new(McpService {
-            id: "local-probe".into(),
-            name: "Local database".into(),
-            address: "http://127.0.0.1:54321/mcp".into(),
-            ..McpService::default()
-        })],
-        local_reports: Vec::new(),
-        board: Arc::new(ToolBoard::default()),
-        next_rpc: 1,
-        listeners: HashMap::new(),
-        connects: HashMap::new(),
-        retries: HashMap::new(),
-        home: None,
-        programs: HashMap::new(),
-        next_generation: 1,
-        pi_searches: tokio::task::JoinSet::new(),
-        pi_pairing: None,
-        pi_pairing_generation: 0,
-    };
+    let mut actor = Actor::new(
+        tokio::runtime::Handle::current(),
+        inbox.downgrade(),
+        events_tx,
+        Vault::new(None),
+        Arc::new(ToolBoard::default()),
+    );
+    actor.services = vec![Live::new(McpService {
+        id: "local-probe".into(),
+        name: "Local database".into(),
+        address: "http://127.0.0.1:54321/mcp".into(),
+        ..McpService::default()
+    })];
     let (started_tx, started) = tokio::sync::oneshot::channel();
     let (dropped_tx, dropped) = tokio::sync::oneshot::channel();
     actor.queue_local_check(

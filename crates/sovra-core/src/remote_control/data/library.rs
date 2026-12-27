@@ -148,11 +148,17 @@ impl Page<'_> {
 }
 
 /// What a phone reads of saved work. A workflow is kept as data nobody reads, so a phone
-/// gets its steps in words, as **Artifacts** shows them.
-pub fn saved_text(item: &Artifact, offset: usize, zone: &LocalZone) -> Result<Value, String> {
+/// gets its steps in words, as **Artifacts** shows them. `actions` is what a step may use
+/// now, connected apps included.
+pub fn saved_text(
+    item: &Artifact,
+    offset: usize,
+    actions: &crate::workflows::ActionCatalogue,
+    zone: &LocalZone,
+) -> Result<Value, String> {
     use crate::artifacts::ArtifactKind;
     match item.kind {
-        ArtifactKind::Workflow => text(&workflow_words(&item.content, zone), offset),
+        ArtifactKind::Workflow => text(&workflow_words(&item.content, actions, zone), offset),
         ArtifactKind::Table => text(&item.export_text(), offset),
         ArtifactKind::Screen => text(&crate::screens::summary_of(&item.content), offset),
         ArtifactKind::Picture if super::preview_png(item).is_some() => {
@@ -163,13 +169,17 @@ pub fn saved_text(item: &Artifact, offset: usize, zone: &LocalZone) -> Result<Va
 }
 
 /// One line for each step. The text as it was saved when Sovra cannot read it.
-fn workflow_words(content: &str, zone: &LocalZone) -> String {
-    use crate::workflows::{Definition, builtin_actions, sentences};
+fn workflow_words(
+    content: &str,
+    actions: &crate::workflows::ActionCatalogue,
+    zone: &LocalZone,
+) -> String {
+    use crate::workflows::{Definition, sentences};
     let Ok(definition) = Definition::from_json(content) else {
         return content.to_owned();
     };
     let mut words = String::new();
-    for line in sentences(&definition, &builtin_actions(), zone) {
+    for line in sentences(&definition, actions, zone) {
         words.push_str(&line.to_string());
         words.push('\n');
     }
@@ -218,7 +228,10 @@ mod tests {
 
     #[test]
     fn a_phone_reads_a_saved_workflow_as_its_steps() {
-        use crate::workflows::{Definition, Step, StepId, WaitFor, WaitStep, WorkflowId};
+        use crate::workflows::{
+            Definition, DoStep, Step, StepId, WaitFor, WaitStep, WorkflowId, builtin_actions,
+            connected_name, with_connected,
+        };
         let saved = |content: String| {
             Artifact::from_draft(
                 "w1".into(),
@@ -237,15 +250,34 @@ mod tests {
             id: StepId::from("pause"),
             wait: WaitFor::Duration { ms: 300_000 },
         }));
+        // A step that uses a connected app reads as that app's, and not as a name in code.
+        let app = crate::mcp::McpService {
+            id: "svc-1".into(),
+            name: "Pages".into(),
+            address: "https://pages.example/mcp".into(),
+            tools: crate::mcp::parse_tool_list(&json!({"tools":[
+                {"name":"find","title":"Find pages","description":"Finds pages"}
+            ]})),
+            ..crate::mcp::McpService::default()
+        };
+        definition.steps.push(Step::Do(DoStep {
+            id: StepId::from("look"),
+            action: connected_name(&app.id, "find"),
+            connection: None,
+            inputs: std::collections::BTreeMap::new(),
+        }));
+        let actions = with_connected(builtin_actions(), &[app]);
         let zone = LocalZone::utc();
         let content = crate::workflow_desk::saved_text(&definition).unwrap();
-        let read = saved_text(&saved(content), 0, &zone).unwrap();
+        let read = saved_text(&saved(content), 0, &actions, &zone).unwrap();
         let words = read["text"].as_str().unwrap();
         assert!(words.contains("1. "), "{words}");
+        assert!(words.contains("in Pages: Find pages"), "{words}");
+        assert!(!words.contains("svc-1"), "{words}");
         assert!(!words.contains('{'), "{words}");
         assert!(words.ends_with("change it."), "{words}");
         // One that Sovra cannot read is shown as it was saved.
-        let read = saved_text(&saved("not a workflow".into()), 0, &zone).unwrap();
+        let read = saved_text(&saved("not a workflow".into()), 0, &actions, &zone).unwrap();
         assert_eq!(read["text"], "not a workflow");
     }
 

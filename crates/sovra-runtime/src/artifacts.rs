@@ -65,6 +65,8 @@ struct Inner {
     build_dirs: std::sync::Mutex<Vec<PathBuf>>,
     /// Set once the app is up, so a save can be cited in the pattern history.
     mining: std::sync::Mutex<Option<Arc<crate::plugins::code::CodeTools>>>,
+    /// What a step of a saved workflow may use now, to read it out by.
+    actions: std::sync::OnceLock<crate::workflows::LiveActions>,
 }
 
 impl ArtifactRuntime {
@@ -87,6 +89,7 @@ impl ArtifactRuntime {
                 tasks: std::sync::Mutex::new(Vec::new()),
                 build_dirs: std::sync::Mutex::new(Vec::new()),
                 mining: std::sync::Mutex::new(None),
+                actions: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -98,6 +101,11 @@ impl ArtifactRuntime {
             .mining
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tools);
+    }
+
+    /// Lets a saved workflow be read out with the connected apps it uses.
+    pub(crate) fn attach_actions(&self, actions: crate::workflows::LiveActions) {
+        let _ = self.inner.actions.set(actions);
     }
 
     fn note_saved(&self, run_id: &str, title: &str, outcome: sovra_core::mining::Outcome) {
@@ -865,6 +873,10 @@ impl ArtifactRuntime {
             .ok_or(crate::projects::phone::STALE)?;
         drop(held);
         let zone = crate::user_zone();
+        let actions = self.inner.actions.get().map_or_else(
+            sovra_core::workflows::shared_builtin_actions,
+            crate::workflows::LiveActions::now,
+        );
         if matches!(
             item.kind,
             ArtifactKind::Table
@@ -873,12 +885,14 @@ impl ArtifactRuntime {
                 | ArtifactKind::Workflow
         ) {
             tokio::task::spawn_blocking(move || {
-                sovra_core::remote_control::data::library::saved_text(&item, offset, &zone)
+                sovra_core::remote_control::data::library::saved_text(
+                    &item, offset, &actions, &zone,
+                )
             })
             .await
             .map_err(|_| COULD_NOT_OPEN.to_owned())?
         } else {
-            sovra_core::remote_control::data::library::saved_text(&item, offset, &zone)
+            sovra_core::remote_control::data::library::saved_text(&item, offset, &actions, &zone)
         }
     }
 

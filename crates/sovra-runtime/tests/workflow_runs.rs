@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sovra_core::group::ContentHash;
+use sovra_core::mcp::{McpEvent, McpState};
 use sovra_core::notifications::{Notification, NotificationEvent, NotificationKind};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskState, HelperRequest, NextStep, PersonAt, Proposer, TRY_IT_FIRST,
@@ -35,9 +36,12 @@ use sovra_runtime::{
     WorkflowStoreTaker, workflow_store_handoff,
 };
 
+use crate::connected_apps::Kept;
+use crate::stand_in_app::somebody_signs_in;
 use crate::workflow_desk::{DiskStore, Events, pause, recv, stop, wait_ready};
 use crate::workflows::support::{Disk, Life, Store};
 
+mod connected;
 mod history;
 mod set_times;
 
@@ -179,6 +183,8 @@ struct Computer {
     /// Where workflows themselves are kept, when they are to outlive a
     /// runtime too.
     saved: Option<(tempfile::TempDir, Arc<DiskStore>)>,
+    /// Where its connected apps are kept, when it has any.
+    apps: Option<Kept>,
 }
 
 impl Computer {
@@ -189,6 +195,7 @@ impl Computer {
             settings: settings(),
             clock: None,
             saved: None,
+            apps: None,
         }
     }
 
@@ -264,7 +271,10 @@ impl Computer {
                     settings: self.settings,
                     clock: self.clock.clone(),
                 }),
-                ..RuntimeServices::default()
+                ..self
+                    .apps
+                    .as_ref()
+                    .map_or_else(Default::default, Kept::services)
             },
         )
         .expect("the runtime starts");
@@ -280,6 +290,7 @@ struct Screen {
     runs: RunsState,
     desk: DeskState,
     bell: Vec<Notification>,
+    apps: McpState,
     told: Vec<WorkflowEvent>,
     read: usize,
 }
@@ -294,6 +305,7 @@ impl Screen {
             runs: RunsState::default(),
             desk: DeskState::default(),
             bell: Vec::new(),
+            apps: McpState::default(),
             told: Vec::new(),
             read: 0,
         }
@@ -310,6 +322,12 @@ impl Screen {
             Event::WorkflowDesk(event) => self.desk.apply(event),
             Event::Notifications(NotificationEvent::Inbox(inbox)) => {
                 self.bell = inbox.items().to_vec();
+            }
+            Event::Mcp(event) => {
+                if let McpEvent::OpenSignIn { url, .. } = event {
+                    somebody_signs_in(url);
+                }
+                self.apps.apply(event);
             }
             _ => {}
         }
@@ -353,8 +371,11 @@ impl Screen {
             .send(Command::WorkflowDesk(command))
             .expect("the runtime takes desk commands");
         loop {
-            if let Event::WorkflowDesk(event) = self.take_one() {
-                return event;
+            match self.take_one() {
+                // News about an app, and no answer to anything.
+                Event::WorkflowDesk(DeskEvent::CheckedAgain { .. }) => {}
+                Event::WorkflowDesk(event) => return event,
+                _ => {}
             }
         }
     }

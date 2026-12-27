@@ -859,6 +859,7 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    artifact_library.attach_actions(mcp.workflow_actions());
     // The desk names each workflow it turns off; whatever runs workflows
     // listens, and the desk knows nothing more of it.
     let (workflow_turned_off, workflows_turned_off) = async_channel::unbounded();
@@ -877,6 +878,7 @@ async fn serve(
         workflow_files,
         // With nothing that runs workflows, none can be tried either.
         workflow_services.is_some(),
+        mcp.workflow_actions(),
         workflow_desk::DeskTells {
             events: events.clone(),
             turned_off: workflow_turned_off,
@@ -1028,6 +1030,9 @@ async fn serve(
     {
         return;
     }
+    // Workflows start by themselves, so the apps they use are connected before
+    // anybody opens a window.
+    mcp.begin();
     let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
@@ -1065,9 +1070,16 @@ async fn serve(
                     )
                 }
             };
+            // A step that uses a connected app goes the way a chat's call does.
+            let clock = services
+                .clock
+                .clone()
+                .unwrap_or_else(|| workflows::WorkflowClock::system(local_zone));
+            let apps =
+                workflow_actions::ConnectedRunner::new(mcp.caller(), mcp.workflow_actions(), clock);
             workflow_runs::BringUp {
                 store: services.store,
-                runner,
+                runner: Arc::new(workflow_actions::Runners::new(apps).with(&runner)),
                 settings: services.settings,
                 clock: services.clock,
                 records: memory.clone(),
@@ -1075,6 +1087,7 @@ async fn serve(
         }),
         workflow_desk.reader(),
         workflows_turned_off,
+        mcp.workflow_actions(),
         events.clone(),
         &handle,
     );

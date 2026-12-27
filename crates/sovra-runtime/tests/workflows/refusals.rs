@@ -8,8 +8,8 @@ use super::support::{
     CrashPoint, Life, Rig, act, ask, ended, kinds, question, read, say, tell, text, workflow,
 };
 
-const LEAVES: &str =
-    "Sovra cannot do things that leave this computer from a workflow in this version.";
+const LEAVES: &str = "Only an app that is connected under Connections can be reached from a workflow, and this step \
+     reaches something else.";
 
 #[tokio::test]
 async fn a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called() {

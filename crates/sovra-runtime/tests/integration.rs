@@ -13,9 +13,17 @@
     reason = "integration tests fail loudly by design; the helper kept this allowance as its own binary"
 )]
 mod http;
+#[path = "../../../tests/support/stand_in_app.rs"]
+#[allow(
+    dead_code,
+    clippy::unwrap_used,
+    reason = "shared with the example that serves it, and integration tests fail loudly by design"
+)]
+mod stand_in_app;
 
 mod catalogue_refresh;
 mod coding_route;
+mod connected_apps;
 mod contact_sync;
 mod file_index;
 mod github;

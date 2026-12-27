@@ -10,6 +10,8 @@
 //!   earliest moment any run must be looked at again;
 //! - taking over the runs an earlier Sovra left unfinished;
 //! - stopping one run, every run of one workflow, or everything;
+//! - asking the gate right before each call, with the list of actions as it is
+//!   then ([`gate`], [`live`]);
 //! - letting go of runs that are over ([`history`]): the oldest of a workflow
 //!   that has more than are kept, and all of one that was deleted.
 //!
@@ -24,6 +26,7 @@ mod copies;
 mod driver;
 mod gate;
 mod history;
+mod live;
 mod read_back;
 mod run;
 mod signals;
@@ -36,14 +39,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash,
-    EVERYTHING_WAS_STOPPED, MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE,
-    TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+    ActedFrom, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash, EVERYTHING_WAS_STOPPED,
+    MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 use tokio::sync::Notify;
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
+pub(crate) use live::ActionsKeeper;
+pub use live::LiveActions;
 
 /// Where a driver finds the exact version of a workflow a run keeps to.
 ///
@@ -285,7 +290,9 @@ impl Default for DriverSettings {
 pub struct DriverPorts {
     pub store: Arc<dyn WorkflowStore>,
     pub runner: Arc<dyn ActionRunner>,
-    pub catalogue: Arc<ActionCatalogue>,
+    /// What a workflow may use, read at the moment it matters: a run that
+    /// started an hour ago is held to what is so now.
+    pub catalogue: LiveActions,
     pub definitions: Arc<dyn DefinitionSource>,
     pub clock: WorkflowClock,
     pub settings: DriverSettings,
