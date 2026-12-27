@@ -2623,11 +2623,18 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   too long to send is read first. Steps that come back under new names, in a list that is
   no shorter, are taken for the steps they are copies of. Such a list begins as the
   workflow does. Where it was asked for as all of the steps and holds each one there is,
-  a new step may also stand in front. A list that changes something and leaves a step out is refused once in a reply, with
-  the step named (`ChatPort::is_forgotten`), because a small AI forgets a step as easily
-  as it takes one out. The same list a second time takes it out, a list that does nothing
-  else takes it out at once, and the answer says what is gone
-  (`quoted.taken_out`), so that the person is told.
+  a new step may also stand in front. A list that leaves a step out, or turns one into a step that does something else, is
+  refused once in a reply (`ChatPort::is_forgotten`), because a small AI forgets a step
+  as easily as it takes one out, and puts a chat message where a notification was only
+  to go. The refusal (`Refused::for_gone`) names the step, quotes the person's own
+  message, and holds the calls that would be right for the AI to copy: first the one that
+  makes the call's other changes and leaves every step, then the one that takes only that
+  step out. The same list a second time is made, and a list that does nothing else takes
+  the step out at once. The answer says what is gone (`quoted.taken_out`), so that the
+  person is told.
+- **What was undone is said** (`NamedWorkflow::undone`). While there is something to redo,
+  the helper reads that the person took the last change back. The chat above still reads
+  as if they wanted it, and a small AI made the change again with their next wish.
 - **Nothing is there twice unless the person was asked** (`workflow_builder/unasked.rs`,
   `steps_twice`). A change of the helper's that adds a step with the same action, words
   and settings as one that is there and stays is refused, and the helper is sent to ask.

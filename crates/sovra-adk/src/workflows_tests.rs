@@ -1603,6 +1603,7 @@ async fn a_plan_and_the_workflow_made_from_it_take_one_request_each() {
                 id: view.id.clone(),
                 title: view.definition.title.clone(),
                 on: view.on,
+                undone: false,
                 is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
             }),
             ..TurnFacts::default()
@@ -1631,6 +1632,7 @@ async fn a_message_about_the_open_workflow_has_that_workflow_and_what_changes_it
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()
@@ -1684,6 +1686,7 @@ async fn an_ordinary_turn_is_told_of_the_workflow_that_is_open() {
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()
@@ -1711,6 +1714,7 @@ async fn a_change_of_the_workflow_leaves_everything_before_the_message_as_it_was
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         });
         TurnFacts {

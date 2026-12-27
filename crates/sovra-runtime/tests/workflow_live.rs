@@ -36,10 +36,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sovra_core::Event;
 use sovra_core::workflow_builder::{AssumptionAnswer, PlanFace, PlanStanding};
-use sovra_core::workflow_desk::DeskEvent;
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer};
 use sovra_core::workflows::{
-    AskKind, Comparison, Definition, DoStep, Input, Part, Reference, StartDay, StartTime, Step,
-    Template, Value as Data, WaitFor, When,
+    AskKind, Comparison, Definition, DoStep, Edit, Input, Part, Reference, SequenceRef, Slot,
+    StartDay, StartTime, Step, Template, Value as Data, WaitFor, When,
 };
 
 use crate::workflow_chat_tools::Chat;
@@ -1141,14 +1141,22 @@ async fn a_whole_building_is_timed() {
 }
 
 /// Whether a step that the person wants gone goes, and the others stay. The chat has
-/// spoken of the steps before, which is when a small AI puts one back.
+/// spoken of the steps before, which is when a small AI puts one back. And what the
+/// person has undone is not done again with their next wish.
 #[tokio::test]
 #[ignore = "asks a real AI on this computer, which takes minutes and answers differently each time"]
 async fn a_step_the_person_wants_gone_goes() {
-    const WISHES: [&str; 3] = [
-        "Take the notification out.",
-        "I do not want the question any more.",
-        "Remove the last step.",
+    // What the person writes, the steps that are there then, and whether they undo it.
+    const WISHES: [(&str, &[&str], bool); 5] = [
+        ("Take the notification out.", &["list", "sure"], true),
+        (
+            "Start it every Monday at ten.",
+            &["list", "sure", "tell"],
+            false,
+        ),
+        ("Take the notification out.", &["list", "sure"], false),
+        ("I do not want the question any more.", &["list"], false),
+        ("Remove the last step.", &[], false),
     ];
     let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen2.5-coder:7b".to_owned());
     let rounds: u128 = set("SOVRA_LIVE_ROUNDS")
@@ -1166,12 +1174,13 @@ async fn a_step_the_person_wants_gone_goes() {
     for round in 0..rounds {
         let mut window = Window::new(700 + round);
         let id = chat.persons(&steps.to_string()).await;
+        let start = chat.open(&id).await.definition.steps;
         window.state.workflow_beside = Some((window.session(), id.clone()));
         window
             .watched(&chat, "Is it on, and what does it do?", &mut |_| {})
             .await
             .unwrap();
-        for (at, wish) in WISHES.iter().enumerate() {
+        for (wish, wanted, undoes) in WISHES {
             let before = relay.so_far().await.len();
             let _ = window.watched(&chat, wish, &mut |_| {}).await;
             let asked = relay.so_far().await.split_off(before);
@@ -1182,11 +1191,6 @@ async fn a_step_the_person_wants_gone_goes() {
                 .iter()
                 .map(|step| step.id().as_str())
                 .collect();
-            let wanted: &[&str] = match at {
-                0 => &["list", "sure"],
-                1 => &["list"],
-                _ => &[],
-            };
             let right = left == wanted;
             went += u32::from(right);
             line(&format!(
@@ -1198,9 +1202,40 @@ async fn a_step_the_person_wants_gone_goes() {
                     line(&format!("  AI: {}", one.answered));
                 }
                 line(&format!("  Sovra: {:?}", answers_in(&asked)));
+                // The person puts it right by hand, so that the next wish is judged alone.
+                let out = now
+                    .definition
+                    .steps
+                    .iter()
+                    .rev()
+                    .map(|step| Edit::RemoveStep {
+                        step: step.id().clone(),
+                    });
+                let right = start
+                    .iter()
+                    .filter(|step| wanted.contains(&step.id().as_str()));
+                let edits = out.chain(right.enumerate().map(|(at, step)| Edit::AddStep {
+                    at: Slot::new(SequenceRef::Top, at),
+                    step: step.clone(),
+                }));
+                let by_hand = DeskCommand::ApplyEdits {
+                    id: id.clone(),
+                    edits: edits.collect(),
+                    by: Proposer::Person,
+                    from: PersonAt::ThisComputer,
+                };
+                let put_right = chat.desk(by_hand).await;
+                assert!(
+                    matches!(put_right, DeskEvent::Changed { .. }),
+                    "{put_right:?}"
+                );
+            }
+            if undoes {
+                let back = chat.desk(DeskCommand::Undo { id: id.clone() }).await;
+                assert!(matches!(back, DeskEvent::Changed { .. }), "{back:?}");
             }
         }
     }
-    line(&format!("\n{went} of {} as asked", 3 * rounds));
+    line(&format!("\n{went} of {} as asked", 5 * rounds));
     chat.stop().await;
 }

@@ -1,22 +1,25 @@
 //! What a change of the helper's does that nobody asked for: a step that is there
-//! twice, and a step that is gone.
+//! twice, and a step that is gone or does another thing.
 //!
 //! A small AI that is to change one thing can write the whole workflow once more, or
-//! write it again and forget the last step. Nobody asked for two of the same
-//! notification or for none, and nobody reads twelve steps to find that out. So Sovra
-//! compares. For a step twice the helper has to ask the person first. A step it left
-//! out while it changed something else it has to leave out a second time. A person who changes a step by hand is asked
+//! write it again and forget the last step, or make a line in the chat out of the
+//! notification it is to take out. Nobody asked for two of the same notification or for
+//! none, and nobody reads twelve steps to find that out. So Sovra compares. For a step
+//! twice the helper has to ask the person first. What it left out or made into another
+//! thing it has to send a second time. A person who changes a step by hand is asked
 //! nothing.
 
 use std::collections::BTreeMap;
 
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use super::Refused;
 use crate::workflows::{Definition, Sentence, Step, StepId, in_quotes};
 
 /// How much of the person's message is said back to the helper.
 const MAX_SAID_CHARS: usize = 300;
+/// How many of the steps that would go are named with the call that takes only them out.
+const MAX_WAYS_OUT: usize = 3;
 
 /// One step that would be there twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,15 +62,40 @@ pub fn steps_twice(before: &Definition, after: &Definition) -> Vec<Twice> {
     twice
 }
 
-/// The steps of `before` that are not in `after`, in their order.
-pub fn steps_gone(before: &Definition, after: &Definition) -> Vec<StepId> {
+/// One step that would not be there any more as what it is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Gone {
+    pub step: StepId,
+    /// What a step of this name would do instead, when there is one.
+    pub now: Option<String>,
+}
+
+/// The steps of `before` that are not in `after`, or do another thing there, in their
+/// order.
+pub fn steps_gone(before: &Definition, after: &Definition) -> Vec<Gone> {
     before
         .outline()
         .into_iter()
-        .map(|row| row.step.id())
-        .filter(|id| after.find(id).is_none())
-        .cloned()
+        .filter_map(|row| {
+            let id = row.step.id();
+            let now = after.find(id).map(what_it_does);
+            (now != Some(what_it_does(row.step))).then(|| Gone {
+                step: id.clone(),
+                now: now.map(str::to_owned),
+            })
+        })
         .collect()
+}
+
+/// The one thing that makes a step another one when it changes.
+fn what_it_does(step: &Step) -> &str {
+    match step {
+        Step::Do(step) => step.action.as_str(),
+        Step::AskMeFirst(_) => "ask",
+        Step::If(_) => "if",
+        Step::Wait(_) => "wait",
+        Step::Stop(_) => "stop",
+    }
 }
 
 fn does_something(step: &Step) -> bool {
@@ -140,32 +168,60 @@ impl Refused {
         refused
     }
 
-    /// Every step was to be written again, and `gone` are not among them. `lines` is
-    /// the workflow as it is, and `said` is the message this answers: a small AI that is
-    /// only asked whether the person wanted it puts back what they wanted gone.
-    pub fn for_gone(gone: &[StepId], lines: &[Sentence], said: &str) -> Self {
-        let reasons = gone.iter().map(|step| {
-            format!(
-                "\"steps\" leaves out the step {}, so it would be gone: {}",
-                in_quotes(step.as_str()),
-                line_of(step, lines)
-            )
+    /// Every step was to be written again, and `gone` are not among them as what they
+    /// are. `lines` is the workflow as it is and `after` as it would be, `said` is the
+    /// message this answers, and `rest` is what the call changes besides the steps.
+    ///
+    /// The person's own words settle it, and the calls that would be right are there to
+    /// be copied: a small AI told only to write every step once more makes the next slip
+    /// in doing so.
+    pub fn for_gone(
+        gone: &[Gone],
+        lines: &[Sentence],
+        after: &[Sentence],
+        said: &str,
+        rest: Option<&Json>,
+    ) -> Self {
+        let reasons = gone.iter().map(|gone| {
+            let (name, is) = (in_quotes(gone.step.as_str()), line_of(&gone.step, lines));
+            if gone.now.is_some() {
+                let would = line_of(&gone.step, after);
+                format!(
+                    "\"steps\" makes the step {name} another one. It is: {is} It would be: {would}"
+                )
+            } else {
+                format!("\"steps\" leaves out the step {name}, so it would be gone: {is}")
+            }
         });
         let said: String = said.trim().chars().take(MAX_SAID_CHARS).collect();
+        // A small AI copies the first call it is shown. A call that changes something
+        // else as well was most likely sent for that, and lost a step on the way.
+        let mut ways: Vec<String> = rest
+            .iter()
+            .map(|rest| format!("To leave every step as it is: {rest}."))
+            .collect();
+        ways.extend(gone.iter().take(MAX_WAYS_OUT).map(|gone| {
+            let step = gone.step.as_str();
+            format!(
+                "To take {} out and change nothing else: {}.",
+                in_quotes(step),
+                json!({ "edits": [{ "remove": step }] })
+            )
+        }));
         let asks = if said.is_empty() {
-            "Did the person ask for that?".to_owned()
+            "Send what the person asked for and nothing else.".to_owned()
         } else {
             format!(
-                "The person wrote: {} Do they ask for that?",
+                "The person wrote: {} Send what does exactly that and nothing else.",
                 in_quotes(&said)
             )
         };
         let mut refused = Self::plain("Nothing was changed.").with_fix(format!(
-            "{asks} If so, send the same call again, and it is made. If not, send every step \
-             once more, with that one in its place and with its \"id\"."
+            "{asks} {} Only if they ask for all that this call does, send it again as it was.",
+            ways.join(" ")
         ));
         refused.reasons.splice(0..0, reasons);
-        refused.steps = gone.to_vec();
+        refused.steps = gone.iter().map(|gone| gone.step.clone()).collect();
         refused
     }
 }
@@ -347,7 +403,11 @@ mod tests {
         });
         let was = workflow(&[list("list", "/home/sam/In"), inside]);
         let only = workflow(&[list("list", "/home/sam/Other")]);
-        assert_eq!(steps_gone(&was, &only), [StepId::from("if"), "say".into()]);
+        let gone = |step: &str| Gone {
+            step: step.into(),
+            now: None,
+        };
+        assert_eq!(steps_gone(&was, &only), [gone("if"), gone("say")]);
         assert_eq!(steps_gone(&only, &was), []);
         assert_eq!(steps_gone(&was, &was), []);
 
@@ -356,7 +416,7 @@ mod tests {
             &crate::workflows::builtin_actions(),
             &crate::time_zone::LocalZone::utc(),
         );
-        let refused = Refused::for_gone(&["list".into()], &lines, " Take the list out. ");
+        let refused = Refused::for_gone(&[gone("list")], &lines, &[], " Take the list out. ", None);
         assert_eq!(
             refused.reasons,
             [
@@ -365,18 +425,74 @@ mod tests {
                 "Nothing was changed."
             ]
         );
-        let fix = refused.fix.unwrap();
-        assert!(
-            fix.starts_with("The person wrote: \"Take the list out.\" Do they ask for that?"),
-            "{fix}"
+        assert_eq!(
+            refused.fix.unwrap(),
+            "The person wrote: \"Take the list out.\" Send what does exactly that and nothing \
+             else. To take \"list\" out and change nothing else: \
+             {\"edits\":[{\"remove\":\"list\"}]}. Only if they ask for all that this call does, \
+             send it again as it was."
         );
-        assert!(fix.contains("send the same call again"));
         assert_eq!(refused.steps, [StepId::from("list")]);
         // Nothing they said is made up when there is nothing to say back.
-        let silent = Refused::for_gone(&["list".into()], &lines, "").fix.unwrap();
+        let monday = json!({ "when": "every Monday at 10:00" });
+        let silent = Refused::for_gone(&[gone("list")], &lines, &[], "", Some(&monday))
+            .fix
+            .unwrap();
         assert!(
-            silent.starts_with("Did the person ask for that?"),
+            silent.starts_with("Send what the person asked for and nothing else."),
             "{silent}"
+        );
+        // The step was most likely lost on the way to the other change, so that comes first.
+        let keeps = silent
+            .find("To leave every step as it is: {\"when\":\"every Monday at 10:00\"}.")
+            .unwrap();
+        let takes_out = silent.find("To take \"list\" out").unwrap();
+        assert!(keeps < takes_out, "{silent}");
+    }
+
+    #[test]
+    fn a_step_that_would_do_another_thing_is_named_with_both() {
+        let was = workflow(&[list("list", "/home/sam/In"), tell("tell", "list")]);
+        // The same step with other words is still that step.
+        let mut worded = was.clone();
+        let Step::Do(step) = &mut worded.steps[1] else {
+            panic!("a Do step")
+        };
+        step.inputs.clear();
+        assert_eq!(steps_gone(&was, &worded), []);
+
+        let mut turned = was.clone();
+        turned.steps[1] = list("tell", "/home/sam/Other");
+        let gone = steps_gone(&was, &turned);
+        assert_eq!(
+            gone,
+            [Gone {
+                step: "tell".into(),
+                now: Some("files.list".into())
+            }]
+        );
+        let lines = |of: &Definition| {
+            crate::workflows::sentences(
+                of,
+                &crate::workflows::builtin_actions(),
+                &crate::time_zone::LocalZone::utc(),
+            )
+        };
+        let refused = Refused::for_gone(&gone, &lines(&was), &lines(&turned), "Take it out.", None);
+        assert!(
+            refused.reasons[0]
+                .starts_with("\"steps\" makes the step \"tell\" another one. It is: 2. Do: "),
+            "{refused:?}"
+        );
+        assert!(
+            refused.reasons[0].ends_with("It would be: 2. Do: list the files in \"Other\"."),
+            "{refused:?}"
+        );
+        assert!(
+            refused
+                .fix
+                .unwrap()
+                .contains("{\"edits\":[{\"remove\":\"tell\"}]}")
         );
     }
 }

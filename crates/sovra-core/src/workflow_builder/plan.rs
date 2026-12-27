@@ -1189,6 +1189,9 @@ pub struct NamedWorkflow {
     pub title: String,
     /// Whether it is on. One that is told with a time is else taken to be on.
     pub on: bool,
+    /// Whether the last thing that happened to it is that a change was undone. The chat
+    /// still reads as if that change were wanted.
+    pub undone: bool,
     /// The workflow as it is when the turn begins, when the helper is to know
     /// it without asking.
     pub is: Option<EasyWorkflow>,
@@ -1408,7 +1411,8 @@ impl TurnFacts {
                 .is_some_and(EasyWorkflow::is_written_again);
             standing.push(Self::how_to_change(is.is_some(), short));
             standing.extend(self.guide.as_ref().map(|guide| guide.words(!short)));
-            now.push(format!("{ABOUT_THIS}\n{}", named(workflow, is)));
+            let undone = if workflow.undone { UNDONE } else { "" };
+            now.push(format!("{ABOUT_THIS}\n{}{undone}", named(workflow, is)));
             return Told::of(&standing, &now);
         }
         match &self.plan {
@@ -1503,6 +1507,8 @@ impl TurnFacts {
              {how}\n\
              - For what starts it, \"when\".\n\
              - For its name, \"name\".\n\
+             What their earlier messages asked for is dealt with: the workflow is now as they \
+             want it, except for what this message asks. \
              Do not do the task yourself, do not plan, and do not ask whether to go on. When the \
              answer says that the change is made, tell the person in one or two short sentences \
              what the workflow does now. When they only ask something about the workflow, answer \
@@ -1514,6 +1520,8 @@ impl TurnFacts {
 }
 
 const ABOUT_THIS: &str = "The workflow the person's message is about, as it is now:";
+const UNDONE: &str = "\nThe person has pressed Undo since: the last change was taken back, and it \
+     stays taken back. Do not make it again unless this message asks for it.";
 const GO_ON: &str = "The person asks you to go on building the workflow below. You made it from \
      the plan below, which they approved with Build it, and it is not finished. \
      Read it with workflow_read, then add what is missing with workflow_edit, in \

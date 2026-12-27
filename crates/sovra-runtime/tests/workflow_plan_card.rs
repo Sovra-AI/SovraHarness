@@ -1069,6 +1069,36 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
     assert_eq!(steps, ["list", "paid", "say"]);
 
+    // A step that is made into another thing is asked about too, and answering that by
+    // leaving it out is something new to ask, not the same call again.
+    let turned = json!([
+        { "id": "list" },
+        { "id": "paid" },
+        { "do": "notify.show", "id": "say", "title": "Paid", "text": "{paid.count}" },
+    ]);
+    let without = json!([{ "id": "list" }, { "id": "paid" }]);
+    window
+        .says(
+            &chat,
+            "I do not want the last one any more.",
+            vec![
+                change(json!({ "steps": turned })),
+                change(json!({ "steps": without })),
+                Says::Words("Done."),
+            ],
+        )
+        .await;
+    let requests = chat.requests();
+    let told = read_by_the_model(&requests[requests.len() - 2]);
+    assert!(
+        told.contains("another one. It is: ")
+            && told.contains("To take \\\"say\\\" out and change nothing else"),
+        "{told}"
+    );
+    assert_eq!(chat.open(&id).await.definition.steps.len(), 2);
+    let back = chat.desk(DeskCommand::Undo { id: id.clone() }).await;
+    assert!(matches!(back, DeskEvent::Changed { .. }), "{back:?}");
+
     // No step at all is asked about the same way, and then it is made.
     window
         .says(
@@ -1088,20 +1118,16 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         "{told}"
     );
     assert_eq!(chat.open(&id).await.definition.steps, Vec::new());
+    // The person takes that back, and the helper is told: this chat still reads as if
+    // it were wanted.
+    let back = chat.desk(DeskCommand::Undo { id: id.clone() }).await;
+    assert!(matches!(back, DeskEvent::Changed { .. }), "{back:?}");
+    let before = chat.requests().len();
     window
-        .says(
-            &chat,
-            "Put them back.",
-            vec![
-                change(json!({ "steps": [
-                    { "do": "files.list", "id": "list", "folder": folder("Invoices") },
-                    { "do": "files.list", "id": "paid", "folder": folder("Paid") },
-                    { "do": "chat.say", "id": "say", "text": "{paid.count}" },
-                ] })),
-                Says::Words("Done."),
-            ],
-        )
+        .says(&chat, "Is it on?", vec![Says::Words("No.")])
         .await;
+    let told = read_by_the_model(&chat.requests()[before]);
+    assert!(told.contains("The person has pressed Undo since"), "{told}");
     assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
 
     // With the mark off, "this workflow" is nobody's guess: nothing is changed.

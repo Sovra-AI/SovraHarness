@@ -47,9 +47,10 @@ use serde_json::Value as Json;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
     ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
-    MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
-    PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
-    easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone, steps_twice,
+    Gone, MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact,
+    PlanId, PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan,
+    easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone,
+    steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
@@ -502,9 +503,9 @@ struct Turn {
     /// Whether the helper was asked in this turn to compare the plan with what it
     /// made. Once is enough.
     compared: AtomicBool,
-    /// The steps the helper was told it left out when it wrote them all again. When it
-    /// leaves them out once more it means to.
-    left_out: Mutex<BTreeSet<StepId>>,
+    /// The steps the helper was told it left out, or made into another thing, when it
+    /// wrote them all again. When it does the same once more it means to.
+    left_out: Mutex<BTreeSet<Gone>>,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -745,6 +746,7 @@ impl WorkflowTurn {
                 is: Some(easy(&view)),
                 title: view.definition.title.clone(),
                 on: view.on,
+                undone: view.can_redo,
                 id: view.id,
             })
         };
@@ -974,7 +976,9 @@ impl ChatPort {
                 || edits
                     .iter()
                     .any(|edit| !matches!(edit, Edit::RemoveStep { .. })));
-        if is_a_list && let Some(refused) = self.is_forgotten(&view, &edits, &catalogue, &zone) {
+        if is_a_list
+            && let Some(refused) = self.is_forgotten(&view, asked, &edits, &catalogue, &zone)
+        {
             return BuilderAnswer::Refused(refused);
         }
         let workflow = view.id.clone();
@@ -1039,12 +1043,13 @@ impl ChatPort {
         }
     }
 
-    /// Why a list of all steps that leaves some out, and is there for something else, is
-    /// not taken the first time in a reply. A small AI forgets a step as easily as it takes one out, and then says that
-    /// it is still there.
+    /// Why a list of all steps that leaves some out or makes them into other ones, and is
+    /// there for something else, is not taken the first time in a reply. A small AI
+    /// forgets a step as easily as it takes one out, and then says that it is still there.
     fn is_forgotten(
         &self,
         view: &WorkflowView,
+        asked: &ChangeAsked,
         edits: &[Edit],
         catalogue: &ActionCatalogue,
         zone: &LocalZone,
@@ -1061,10 +1066,23 @@ impl ChatPort {
             return None;
         }
         told.extend(gone.iter().cloned());
+        // What is really different besides the steps, in the helper's own words.
+        let starts = |edit: &Edit| matches!(edit, Edit::SetWhen { .. });
+        let names = |edit: &Edit| matches!(edit, Edit::Rename { .. });
+        let mut rest = serde_json::Map::new();
+        if edits.iter().any(starts) {
+            rest.insert("when".to_owned(), asked.when.clone());
+        }
+        if edits.iter().any(names) {
+            rest.insert("name".to_owned(), asked.name.clone());
+        }
+        let rest = (!rest.is_empty()).then_some(Json::Object(rest));
         Some(Refused::for_gone(
             &gone,
             &sentences(working, catalogue, zone),
+            &sentences(&applied.definition, catalogue, zone),
             &self.turn.said,
+            rest.as_ref(),
         ))
     }
 
