@@ -160,6 +160,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::CodeAgents => "Open Sessions",
         SkillAction::CodeGit => "Open Git",
         SkillAction::CodeTerminal => "Open terminal",
+        SkillAction::CodeLive => "See it running",
         SkillAction::CodeCarryOn => "Carry on",
         SkillAction::CodeNewAgent => "New session",
         SkillAction::CodeTellAgents => "Message several sessions",

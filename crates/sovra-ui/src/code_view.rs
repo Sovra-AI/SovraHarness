@@ -13,6 +13,7 @@ mod git_map;
 mod goal;
 mod helpers;
 mod inbox;
+mod live_output;
 mod names;
 mod new_agent;
 mod panes;
@@ -467,6 +468,8 @@ pub(crate) struct CodeView {
     page: Page,
     git_map: git_map::View,
     terminal_page: console::TerminalPage,
+    /// The page of a project that runs, beside its conversation.
+    live: live_output::LivePanes,
     terminals: terminal_agents::View,
     overview: session_list::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
@@ -990,6 +993,7 @@ impl CodeView {
             reading: None,
             places: HashMap::new(),
             terminal_page: console::TerminalPage::default(),
+            live: live_output::LivePanes::default(),
             console_focus: cx.focus_handle(),
             console_cols: 0,
             picks: BTreeMap::new(),
@@ -1053,8 +1057,9 @@ impl CodeView {
 
     /// The folder picker belongs to the window that goes. Its answer may never come,
     /// and the page must not wait for it in the next one.
-    pub(crate) fn window_closing(&mut self) {
+    pub(crate) fn window_closing(&mut self, cx: &mut App) {
         self.picking = false;
+        self.live.close_all(cx);
     }
 
     /// Whether the Files rail docks beside the main pane. Editors dock their file tree
@@ -1428,6 +1433,7 @@ impl CodeView {
             }
             CodeEvent::Error(_) => {
                 self.opening = None;
+                self.live_refused();
                 self.several.failed();
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
@@ -1566,7 +1572,8 @@ impl CodeView {
                     self.front = Front::Chat;
                 }
             }
-            CodeEvent::Archived { .. } => {
+            CodeEvent::Archived { session_id } => {
+                self.forget_live(session_id, cx);
                 if let Some(id) = state.active.as_ref().filter(|id| state.is_here(id)) {
                     self.resume_quietly(id.clone(), cx);
                 }
@@ -1641,6 +1648,7 @@ impl CodeView {
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
+            CodeEvent::LiveOutput { session_id, live } => self.live_changed(session_id, live, cx),
             CodeEvent::AgentsTold { message, reached } => self.agents_told(message, reached, cx),
             // Summarising and carrying on after a background command are work too.
             CodeEvent::TurnStarted { session_id, .. }
@@ -3226,6 +3234,7 @@ impl CodeView {
                         }),
                 )
             }))
+            .children(self.live_note(&session, cx))
             .children(self.unfinished_note("open", &session.id, cx))
             .children(self.copy_note(&session.id, cx));
         // Share the room left above the composer. Taking half of the whole pane
@@ -5102,29 +5111,7 @@ impl CodeView {
                 .and_then(|files| files.folders.get(""))
                 .and_then(|listing| sovra_core::code::run::run_kind(&listing.items))
         });
-        if let Some(kind) = run {
-            let id = session.id.clone();
-            let button = if session.device.is_some() {
-                design::button("code-run", if compact { "" } else { kind.label }, cx)
-            } else {
-                design::primary_button("code-run", if compact { "" } else { kind.label }, cx)
-            };
-            bar = bar.child(
-                button
-                    .icon(IconName::Play)
-                    .accessibility_label(format!("{} this project", kind.label))
-                    .tooltip("The helper builds and starts the project and tells you how to see it")
-                    .disabled(running || self.pending.is_some())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::Run {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        }
+        bar = bar.children(self.run_controls(&session, run, compact, running, cx));
         if let Some(device) = session.device.as_ref() {
             let id = session.id.clone();
             bar = bar.child(
@@ -5157,9 +5144,13 @@ impl CodeView {
             let beside = session.map_or(0, |session| {
                 let file = self.front == Front::Pins || self.has_open_file(&session.id, cx);
                 let settings = self.panels.strip == Strip::More && !file;
-                usize::from(self.files_shown()) + usize::from(file) + usize::from(settings)
+                usize::from(self.files_shown())
+                    + usize::from(file)
+                    + usize::from(settings)
+                    + usize::from(self.live.shown(&session.id))
             });
             self.rail_fits()
+                && !self.live_fills(cx)
                 // Choosing where a project lives is one question at a time.
                 && self.page != Page::Start
                 // One project is no choice: its session gets the room instead.
@@ -5170,7 +5161,7 @@ impl CodeView {
                     // list: every agent is on the page itself.
                     design::WidthClass::Expanded => beside == 0 && self.page != Page::Agents,
                     design::WidthClass::Large => beside <= 1,
-                    design::WidthClass::ExtraLarge => true,
+                    design::WidthClass::ExtraLarge => beside <= 2,
                 }
         })
     }
@@ -5220,6 +5211,7 @@ impl Render for CodeView {
         self.note_seen(&snapshot, window, cx);
         self.keep_keyboard(window, cx);
         self.open_wanted_terminal(window, cx);
+        self.settle_live(cx);
         let docked = self.width_class.fits_detail_pane();
         // A one-line toolbar leaves short windows room for the sessions list.
         let compact = self.width_class == design::WidthClass::Compact;
@@ -5270,11 +5262,14 @@ impl Render for CodeView {
                 // Esc closes what is open first; only with nothing to close does
                 // it step back to the Agents page.
                 let docked = view.terminal_docked(cx);
-                let closing = view.panels.rename.is_some()
-                    || docked
+                let panel = view.panels.rename.is_some()
                     || view.panels.modes == ModeList::Open
                     || view.panels.models == ModeList::Open
-                    || view.panels.strip != Strip::None
+                    || view.panels.strip != Strip::None;
+                let live = !panel && view.leave_live(cx);
+                let closing = live
+                    || panel
+                    || docked
                     || (!view.rail_fits() && view.rail_open == Some(true))
                     || (!view.files_dock()
                         && (view.files_open == Some(true) || view.front != Front::Chat));
@@ -5282,13 +5277,9 @@ impl Render for CodeView {
                     view.rail_open = None;
                 }
                 // What was opened last goes first: a name being typed, then the
-                // panel, and the terminal at the bottom only when nothing else is.
-                let only_terminal = docked
-                    && view.panels.rename.is_none()
-                    && view.panels.modes == ModeList::Closed
-                    && view.panels.models == ModeList::Closed
-                    && view.panels.strip == Strip::None;
-                if only_terminal {
+                // panel, then a running page that covers the conversation, and the
+                // terminal at the bottom only when nothing else is.
+                if docked && !panel && !live {
                     view.hide_terminal(cx);
                 }
                 view.panels.rename = None;
@@ -5481,6 +5472,12 @@ impl Render for CodeView {
             // In a narrow page the list covers the session, terminal and all.
             .filter(|_| side || !rail_open)
             .cloned();
+        let live = self.live_pane(session.as_ref(), cx);
+        // With the page beside the conversation, a file and the settings have a column
+        // of their own only on the widest pages.
+        let roomy =
+            docked && (live.is_none() || self.width_class == design::WidthClass::ExtraLarge);
+        let fills = live.is_some() && self.live_fills(cx);
         // The panes from left to right: the one in the middle, and the ones beside
         // it that an edge sizes.
         let mut row: Vec<(Option<Pane>, AnyElement)> = Vec::new();
@@ -5492,26 +5489,28 @@ impl Render for CodeView {
                 row.push((Some(Pane::Files), self.files_pane(session, false, cx)));
             }
             let editor = session.as_ref().and_then(|session| match self.front {
-                Front::Pins => self.pins_pane(session, docked, cx),
-                Front::File => self.editor_pane(session, docked, window, cx),
+                _ if fills => None,
+                Front::Pins => self.pins_pane(session, roomy, cx),
+                Front::File => self.editor_pane(session, roomy, window, cx),
                 // The conversation has the page to itself until a file is open.
-                Front::Chat if docked && self.has_open_file(&session.id, cx) => {
-                    self.editor_pane(session, docked, window, cx)
+                Front::Chat if roomy && self.has_open_file(&session.id, cx) => {
+                    self.editor_pane(session, roomy, window, cx)
                 }
                 Front::Chat => None,
             });
             match editor {
                 // Cursor's shape: the file in the middle, the conversation at the right.
-                Some(editor) if docked => {
+                Some(editor) if roomy => {
                     let chat = self.project(&snapshot, false, window, cx);
                     row.push((None, editor));
                     row.push((Some(Pane::Chat), chat));
                 }
                 Some(editor) => row.push((None, editor)),
+                None if fills => {}
                 None => {
                     let settings = session
                         .as_ref()
-                        .filter(|_| docked && self.panels.strip == Strip::More)
+                        .filter(|_| roomy && self.panels.strip == Strip::More)
                         .map(|session| self.more_strip(session, &snapshot, cx));
                     let chat = self.project(&snapshot, settings.is_some(), window, cx);
                     row.push((None, chat));
@@ -5530,6 +5529,9 @@ impl Render for CodeView {
                     }));
                 }
             }
+            // Beside the conversation with an edge to drag, or alone when it was given
+            // the whole page.
+            row.extend(live.map(|live| ((!fills).then_some(Pane::Live), live)));
         } else {
             let pane = if rail_open {
                 self.sessions(&snapshot, cx)
@@ -5541,6 +5543,8 @@ impl Render for CodeView {
                 Front::Chat => None,
             }) {
                 editor
+            } else if let Some(live) = live {
+                live
             } else {
                 self.project(&snapshot, false, window, cx)
             };

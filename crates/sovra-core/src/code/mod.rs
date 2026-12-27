@@ -33,6 +33,7 @@ mod headless;
 pub mod held;
 pub mod inbox;
 pub mod integration;
+pub mod live_output;
 pub mod mention;
 mod mode;
 mod model_shown;
@@ -871,6 +872,10 @@ pub enum CodeCommand {
     Run {
         session_id: String,
     },
+    /// Starts or stops a web project by itself and shows its page beside the
+    /// conversation. Answers with [`CodeEvent::LiveOutput`], or an error when
+    /// nothing was started.
+    Live(live_output::LiveCommand),
     /// Saves an explicit editor edit without overwriting a newer file on disk.
     SaveFile {
         session_id: String,
@@ -1080,6 +1085,12 @@ pub enum CodeEvent {
         session_id: String,
         console: u32,
         screen: Option<console::ConsoleScreen>,
+    },
+    /// What Run would start by itself, and how the session's page is doing. Always
+    /// the whole of it.
+    LiveOutput {
+        session_id: String,
+        live: live_output::LiveOutput,
     },
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
     /// person to add under Connections.
@@ -1380,6 +1391,8 @@ pub struct CodeState {
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
     /// Open terminals by session, project or sign-in key, then by number.
     pub consoles: BTreeMap<String, BTreeMap<u32, console::ConsoleScreen>>,
+    /// What Run starts by itself and the page it opened, per session.
+    pub live: BTreeMap<String, live_output::LiveOutput>,
     /// Services each session's project suggests.
     pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
     /// Each session's last review: what it was compared with, the files, and how
@@ -1713,6 +1726,18 @@ impl CodeState {
                     }
                 }
             },
+            CodeEvent::LiveOutput { session_id, live } => {
+                let pressed = |live: &live_output::LiveOutput| {
+                    let run = live.run.as_ref()?;
+                    (run.started_by == live_output::StartedBy::Sovra).then_some(run.number)
+                };
+                let before = self.live.insert(session_id.clone(), live.clone());
+                // A start that went through answers the one that was refused.
+                let started = pressed(live);
+                if started.is_some() && started != before.as_ref().and_then(pressed) {
+                    self.error = None;
+                }
+            }
             CodeEvent::SuggestedServices {
                 session_id,
                 services,
@@ -1823,6 +1848,7 @@ impl CodeState {
                 self.slash_commands.remove(session_id);
                 self.questions.remove(session_id);
                 self.files.remove(session_id);
+                self.live.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open_here().or_else(|| self.first_open());
                 }

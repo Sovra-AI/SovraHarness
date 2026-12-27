@@ -68,7 +68,9 @@ helper and gives a group no access to the folder.
    picture (**Source** shows the text behind it); a Markdown file reads as a page the same way. A Raspberry Pi or Pico project also has
    **Board pins** at the top of Files: a map of the pins with a word on what each one does.
 4. **Run or Deploy.** **Run** (or **Build & run**, **Make**, **Open**, depending on what
-   the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
+   the folder holds) starts the project. An app or website opens
+   [beside the conversation](#see-your-project-running); for anything else the helper
+   starts it and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
 While the helper works, the status under the conversation says what it is doing in
@@ -988,6 +990,57 @@ and [working directory guidance](https://code.visualstudio.com/docs/terminal/bas
 It leaves [the line being edited](https://xtermjs.org/docs/api/terminal/interfaces/iterminaloptions/#reflowcursorline)
 to the shell.
 Reliable live folder detection would require [shell integration](https://code.visualstudio.com/docs/terminal/shell-integration#_current-working-directory-detection).
+
+### See your project running
+
+Press **Run** in an app or website project and its page opens beside the
+conversation, so you see each change as the helper makes it. Type
+`/see-it-running`, or use **See your app or website while it runs** in Skills, to
+open the same pane without starting anything.
+
+| Your project has | What Run does |
+| --- | --- |
+| A `package.json` with a `dev`, `start` or `serve` script | Runs that script in a terminal of this session, with npm, pnpm, Yarn or Bun, whichever the project's lock file names. When its parts are missing it installs them first |
+| An `index.html` and no such script | Shows that page. Sovra opens the project's files itself, only on this computer |
+| Something else, such as Rust, Python, Go or a Makefile | Asks the helper to start it |
+| A board | Asks the helper, as before. **Deploy** puts it on the board |
+
+**Pressing Run is your go-ahead for the command.** The helper's approval cards are not
+asked, because no helper is involved. Point at **Run** to read the exact command first;
+the pane and the terminal show it too. It runs with your own access to this computer, like
+a command you type yourself, so run only projects you trust.
+
+A page opens too when a helper starts the project, whichever helper you use, or when you
+start it in a session's terminal. It never jumps in front of what you are reading: **See
+it running** appears under the conversation and at the top right. Sovra finds the address
+in what the terminal or the helper says, checks that it answers, and shows only pages on
+this computer.
+
+In the pane:
+
+- **Reload** loads the page again and says when it is done. **Open in browser** opens the
+  same page in your own browser.
+- **Phone** and **Tablet** show the page as wide as it is on one. Press again for the full
+  width.
+- **Full size** gives the page all the room, and **Show the chat** (or Esc) brings the
+  conversation back. In a narrow window the page takes the conversation's place from the
+  start.
+- **Stop** ends what Sovra started. A page a helper started has no Stop here; ask the
+  helper. **Close** only closes the pane; the project keeps running.
+
+If the project does not start, the pane says why in plain words and shows the last lines it
+printed. **Ask the helper to fix it** puts those lines in the message box; read them and
+press **Send**. **Show the terminal** opens everything it printed.
+
+Each session has a project and a page of its own. Stopping, archiving the session, removing
+its copy and quitting Sovra all end what Sovra started there, with every program it
+started in turn.
+
+A link to a website elsewhere does not open by itself. Sovra asks under the bar at the top,
+and **Open in my browser** opens it. The page cannot use your camera, microphone or
+clipboard, download files, or reach Sovra, and it forgets sign-ins when it closes. For
+those, and to move through the page with the keyboard on Linux, use **Open in browser**.
+A page with a certificate your computer does not know opens only in your own browser.
 
 ### Review changes
 

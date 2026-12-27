@@ -1449,6 +1449,7 @@ impl AgentBoard {
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::AgentChanged { .. }
             | CodeEvent::Console { .. }
+            | CodeEvent::LiveOutput { .. }
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Reviewed { .. }
             | CodeEvent::Attached { .. }

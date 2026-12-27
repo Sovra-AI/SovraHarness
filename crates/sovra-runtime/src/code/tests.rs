@@ -68,6 +68,8 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::EnginesFound { .. }
             | CodeEvent::EngineInstall { .. }
+            // What Run would start; `live_output/tests.rs` reads it.
+            | CodeEvent::LiveOutput { .. }
     )
 }
 
@@ -136,7 +138,7 @@ async fn stop(client: crate::Client) {
         .unwrap();
 }
 
-async fn open(client: &crate::Client, project: &Path) -> CodeSessionSummary {
+pub(super) async fn open(client: &crate::Client, project: &Path) -> CodeSessionSummary {
     send(
         client,
         CodeCommand::Open {

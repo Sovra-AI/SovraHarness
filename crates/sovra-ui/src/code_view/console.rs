@@ -215,7 +215,7 @@ impl CodeView {
     }
 
     /// Shows this one of the agent's terminals, starting its shell if it isn't running.
-    fn open_console_number(
+    pub(super) fn open_console_number(
         &mut self,
         session_id: &str,
         console: u32,

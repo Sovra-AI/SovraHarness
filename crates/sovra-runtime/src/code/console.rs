@@ -25,6 +25,7 @@ use sovra_core::code::console::{
 };
 
 use super::Events;
+use super::live_output::Listener;
 use super::turn::lock;
 
 /// Most characters of a window title kept: a program may send any length.
@@ -249,13 +250,15 @@ fn scroll(parser: &Mutex<Parser>, lines: i32) {
 }
 
 /// One program to run in a terminal instead of the person's shell: a helper's own
-/// sign-in, which asks its questions and ends.
+/// sign-in, which asks its questions and ends, or what Run starts for a web project.
 pub(super) struct Program {
     pub(super) command: std::ffi::OsString,
     pub(super) args: Vec<std::ffi::OsString>,
     /// The person's login-shell settings, so the program finds what it would find
     /// in their own terminal.
     pub(super) variables: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    /// What stands above its output, as the person would have typed it.
+    pub(super) heading: Option<String>,
     /// Called once when the program ends by itself, with whether it said it worked.
     /// Not called when the terminal is closed first.
     pub(super) after: Box<dyn FnOnce(bool) + Send>,
@@ -263,12 +266,18 @@ pub(super) struct Program {
 
 impl Console {
     /// Starts the person's shell in `folder` and begins sending its screen.
+    /// `listener` reads everything it prints.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a distinct part of one terminal: its place, its size and who hears from it"
+    )]
     pub(super) async fn open(
         folder: PathBuf,
         cols: u16,
         rows: u16,
         session_id: String,
         console: u32,
+        listener: Option<Listener>,
         events: Events,
         spawner: &tokio::runtime::Handle,
     ) -> Result<Self, String> {
@@ -278,7 +287,7 @@ impl Console {
         spawner
             .spawn_blocking(move || {
                 Self::start(
-                    &folder, cols, rows, session_id, console, events, &runtime, None,
+                    &folder, cols, rows, session_id, console, listener, events, &runtime, None,
                 )
             })
             .await
@@ -286,12 +295,18 @@ impl Console {
     }
 
     /// Runs `program` in `folder` instead of a shell; otherwise as [`Self::open`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a distinct part of one terminal: its place, its size and who hears from it"
+    )]
     pub(super) fn run(
         program: Program,
         folder: &Path,
         cols: u16,
         rows: u16,
         session_id: String,
+        console: u32,
+        listener: Option<Listener>,
         events: Events,
         spawner: &tokio::runtime::Handle,
     ) -> Result<Self, String> {
@@ -300,7 +315,8 @@ impl Console {
             cols,
             rows,
             session_id,
-            sovra_core::code::console::FIRST,
+            console,
+            listener,
             events,
             spawner,
             Some(program),
@@ -317,6 +333,7 @@ impl Console {
         rows: u16,
         session_id: String,
         console: u32,
+        listener: Option<Listener>,
         events: Events,
         spawner: &tokio::runtime::Handle,
         program: Option<Program>,
@@ -339,7 +356,9 @@ impl Console {
             .map_err(|error| failed(&error))?;
         let mut writer = pair.master.take_writer().map_err(|error| failed(&error))?;
         let mut info = ScreenInfo::default();
+        let mut heading = None;
         let (mut command, after) = if let Some(program) = program {
+            heading = program.heading;
             let mut command = CommandBuilder::new(&program.command);
             command.args(program.args);
             for (key, value) in &program.variables {
@@ -393,6 +412,10 @@ impl Console {
             HISTORY_LINES,
             info,
         )));
+        if let Some(heading) = heading {
+            let plain: String = heading.chars().filter(|c| !c.is_control()).collect();
+            lock(&parser).process(format!("$ {plain}\r\n").as_bytes());
+        }
         let child = Arc::new(Mutex::new(child));
         let (input, keys) = async_channel::bounded::<Vec<u8>>(INPUT_SLOTS);
         let writing = spawner.spawn_blocking(move || {
@@ -435,8 +458,14 @@ impl Console {
                         screen: Some(screen),
                     }))
                 };
+                let show = |bytes: &[u8]| {
+                    lock(&parser).process(bytes);
+                    if let Some(listener) = &listener {
+                        listener.hear(bytes);
+                    }
+                };
                 while let Ok(first) = printed.recv().await {
-                    lock(&parser).process(&first);
+                    show(&first);
                     // Whatever else arrives within a frame goes into the same picture.
                     let frame = tokio::time::sleep(FRAME);
                     tokio::pin!(frame);
@@ -444,7 +473,7 @@ impl Console {
                         tokio::select! {
                             () = &mut frame => break,
                             more = printed.recv() => match more {
-                                Ok(more) => lock(&parser).process(&more),
+                                Ok(more) => show(&more),
                                 Err(_) => break,
                             },
                         }
@@ -478,7 +507,7 @@ impl Console {
                         format!("It ended with code {}.", status.exit_code())
                     }
                     (Some(_), Some(_)) => "It has finished.".to_owned(),
-                    (None, Some(_)) => "Couldn’t confirm the sign-in result.".to_owned(),
+                    (None, Some(_)) => "Couldn’t confirm how it ended.".to_owned(),
                 });
                 let _ = send(picture(&parser)).await;
                 if let Some(after) = after {
@@ -613,12 +642,15 @@ mod tests {
                         .into(),
                 ],
                 variables: Vec::new(),
+                heading: None,
                 after: Box::new(|_| {}),
             },
             folder.path(),
             80,
             10,
             "test".into(),
+            sovra_core::code::console::FIRST,
+            None,
             Events::from(sender),
             &tokio::runtime::Handle::current(),
         )
@@ -685,6 +717,7 @@ mod tests {
                     .map(std::ffi::OsString::from)
                     .collect(),
                     variables: vec![("SOVRA_TEST_LOGIN".into(), "1".into())],
+                    heading: None,
                     after: Box::new(move |worked| {
                         let _ = ended.try_send(worked);
                     }),
@@ -693,6 +726,8 @@ mod tests {
                 80,
                 10,
                 "sign-in:grok".into(),
+                sovra_core::code::console::FIRST,
+                None,
                 Events::from(sender.clone()),
                 &tokio::runtime::Handle::current(),
             )

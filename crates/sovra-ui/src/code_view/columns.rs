@@ -337,6 +337,7 @@ impl CodeView {
                 Pane::Projects => "code-edge-projects",
                 Pane::Files => "code-edge-files",
                 Pane::Chat => "code-edge-chat",
+                Pane::Live => "code-edge-live",
                 Pane::Terminal => "code-edge-terminal",
             })
             .test_support()

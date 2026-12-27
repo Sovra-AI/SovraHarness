@@ -24,18 +24,28 @@ pub enum Pane {
     Files,
     /// The conversation beside an open file, or More beside the conversation.
     Chat,
+    /// The project's own page while it runs, at the right.
+    Live,
     /// The session's terminal, at the bottom.
     Terminal,
 }
 
 impl Pane {
-    pub const ALL: [Self; 4] = [Self::Projects, Self::Files, Self::Chat, Self::Terminal];
+    pub const ALL: [Self; 5] = [
+        Self::Projects,
+        Self::Files,
+        Self::Chat,
+        Self::Live,
+        Self::Terminal,
+    ];
 
     /// Its size until somebody drags it, and after a double click on its edge.
     pub const fn usual(self) -> u16 {
         match self {
             Self::Projects | Self::Files => 256,
             Self::Chat => 416,
+            // Before the room is known; then half of it, see `PaneSizes::in_room`.
+            Self::Live => 640,
             Self::Terminal => 288,
         }
     }
@@ -43,7 +53,8 @@ impl Pane {
     pub const fn least(self) -> u16 {
         match self {
             Self::Projects | Self::Files => 176,
-            Self::Chat => 288,
+            // The page is one a phone could show.
+            Self::Chat | Self::Live => 288,
             // Its buttons and the five lines a terminal has at least.
             Self::Terminal => 160,
         }
@@ -53,7 +64,7 @@ impl Pane {
     pub const fn most(self) -> u16 {
         match self {
             Self::Projects | Self::Files => 640,
-            Self::Chat | Self::Terminal => 1_600,
+            Self::Chat | Self::Live | Self::Terminal => 1_600,
         }
     }
 
@@ -63,6 +74,7 @@ impl Pane {
             Self::Projects => "Projects list",
             Self::Files => "Files",
             Self::Chat => "Side pane",
+            Self::Live => "Running project",
             Self::Terminal => "Terminal",
         }
     }
@@ -78,6 +90,8 @@ pub struct PaneSizes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    live: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     terminal: Option<u16>,
 }
 
@@ -87,6 +101,7 @@ impl PaneSizes {
             Pane::Projects => &mut self.projects,
             Pane::Files => &mut self.files,
             Pane::Chat => &mut self.chat,
+            Pane::Live => &mut self.live,
             Pane::Terminal => &mut self.terminal,
         }
     }
@@ -96,6 +111,17 @@ impl PaneSizes {
         self.slot(pane)
             .unwrap_or(pane.usual())
             .clamp(pane.least(), pane.most())
+    }
+
+    /// The size wanted where the panes share `room`. A page that runs is looked at as
+    /// much as the conversation, so it has half until its edge is moved.
+    fn in_room(self, pane: Pane, room: Option<u16>) -> u16 {
+        match (pane, room) {
+            (Pane::Live, Some(room)) if self.live.is_none() => {
+                (room / 2).clamp(pane.least(), pane.most())
+            }
+            _ => self.wanted(pane),
+        }
     }
 
     /// `None` goes back to the usual size.
@@ -108,7 +134,10 @@ impl PaneSizes {
 /// keep `main`. They give way together, the ones with the most to spare the most,
 /// and never below their least size. `None`: the room is not measured yet.
 pub fn fit(sizes: PaneSizes, panes: &[Pane], room: Option<u16>, main: u16) -> Vec<u16> {
-    let wanted: Vec<u16> = panes.iter().map(|pane| sizes.wanted(*pane)).collect();
+    let wanted: Vec<u16> = panes
+        .iter()
+        .map(|pane| sizes.in_room(*pane, room))
+        .collect();
     let Some(room) = room else {
         return wanted;
     };

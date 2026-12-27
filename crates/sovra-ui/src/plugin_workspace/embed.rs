@@ -1,4 +1,6 @@
-//! Puts the plugin's page inside Sovra's window, at an exact device-pixel place.
+//! Puts a web page inside Sovra's window, at an exact device-pixel place. What the
+//! page may do is its owner's: a plugin's page and a running project's have policies
+//! of their own, and share nothing but this.
 //!
 //! macOS and Windows use Wry's own child views. On Linux Wry only accepts an Xlib
 //! window handle while GPUI gives an XCB one, so the page could not open at all.
@@ -11,7 +13,7 @@ use gpui_kit::Window;
 
 use super::Placement;
 
-pub(super) struct Page {
+pub(crate) struct Page {
     // Dropped before the window that contains it.
     view: wry::WebView,
     #[cfg(target_os = "linux")]
@@ -26,9 +28,22 @@ impl Deref for Page {
     }
 }
 
+/// Lets GTK handle what is waiting for its pages. Call it every frame while a page is
+/// open. Bounded, so an untrusted page cannot monopolize GPUI's event loop by
+/// scheduling more GTK callbacks.
+#[cfg(target_os = "linux")]
+pub(crate) fn pump() {
+    for _ in 0..8 {
+        if !gtk::events_pending() {
+            break;
+        }
+        gtk::main_iteration_do(false);
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 impl Page {
-    pub(super) fn open(
+    pub(crate) fn open(
         builder: wry::WebViewBuilder<'_>,
         window: &Window,
         place: Placement,
@@ -40,13 +55,13 @@ impl Page {
         Ok(Self { view })
     }
 
-    pub(super) fn place(&self, place: Placement, _scale: f32) -> Result<(), String> {
+    pub(crate) fn place(&self, place: Placement, _scale: f32) -> Result<(), String> {
         self.view
             .set_bounds(place.rect())
             .map_err(|error| error.to_string())
     }
 
-    pub(super) fn show(&self, visible: bool) -> Result<(), String> {
+    pub(crate) fn show(&self, visible: bool) -> Result<(), String> {
         self.view
             .set_visible(visible)
             .map_err(|error| error.to_string())
@@ -55,7 +70,7 @@ impl Page {
 
 #[cfg(target_os = "linux")]
 impl Page {
-    pub(super) fn open(
+    pub(crate) fn open(
         builder: wry::WebViewBuilder<'_>,
         window: &Window,
         place: Placement,
@@ -68,7 +83,7 @@ impl Page {
         Ok(Self { view, frame })
     }
 
-    pub(super) fn place(&self, place: Placement, scale: f32) -> Result<(), String> {
+    pub(crate) fn place(&self, place: Placement, scale: f32) -> Result<(), String> {
         self.frame.place(place);
         // WebKitGTK draws one CSS pixel per GTK pixel and knows no fractional
         // scale, so the page is zoomed by whatever GTK does not cover.
@@ -86,7 +101,7 @@ impl Page {
         ));
     }
 
-    pub(super) fn show(&self, visible: bool) -> Result<(), String> {
+    pub(crate) fn show(&self, visible: bool) -> Result<(), String> {
         self.view
             .set_visible(visible)
             .map_err(|error| error.to_string())?;

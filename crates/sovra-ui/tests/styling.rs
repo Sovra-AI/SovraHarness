@@ -18,6 +18,8 @@ mod code_agents;
 mod code_console;
 #[path = "styling/code_git.rs"]
 mod code_git;
+#[path = "styling/code_live_output.rs"]
+mod code_live_output;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
 #[path = "styling/code_phone.rs"]
