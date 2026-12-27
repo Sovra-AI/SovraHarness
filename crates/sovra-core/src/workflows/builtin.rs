@@ -32,6 +32,7 @@
 //!   that call is final.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 use super::definition::{Shape, Value};
 use super::effects::{
@@ -696,6 +697,13 @@ pub fn builtin_actions() -> ActionCatalogue {
         .partition(|action| action.pick().is_some());
     ActionCatalogue::new(offered.into_iter().map(BuiltinAction::spec))
         .with_undo_only(only_undo.into_iter().map(BuiltinAction::spec))
+}
+
+/// [`builtin_actions`], made once and shared. The list is the same for as long
+/// as Sovra runs, and whoever keeps workflows asks for it at every message.
+pub fn shared_builtin_actions() -> Arc<ActionCatalogue> {
+    static ACTIONS: LazyLock<Arc<ActionCatalogue>> = LazyLock::new(|| Arc::new(builtin_actions()));
+    Arc::clone(&ACTIONS)
 }
 
 /// The actions a person may pick for a step, in the order a picker shows

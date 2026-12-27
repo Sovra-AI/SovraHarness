@@ -109,7 +109,7 @@ pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gap
 pub use address::{SequenceRef, Slot};
 pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
-    builtin_actions, pickable_actions,
+    builtin_actions, pickable_actions, shared_builtin_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
 pub use dates::date_findings;

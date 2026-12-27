@@ -60,8 +60,14 @@ pub(super) struct Read {
 
 impl Worker {
     /// Gives every workflow that was ever turned on its name, and tells the skills when
-    /// anything they show has changed.
+    /// anything they show has changed. It looks at all of them, so it does so only when
+    /// something may have changed.
     pub(super) async fn name_shortcuts(&mut self) {
+        let others = self.shortcuts.taken.has_changed().unwrap_or(false);
+        if !self.names_in_doubt && !others {
+            return;
+        }
+        self.names_in_doubt = true;
         let Some(taken) = self.shortcuts.taken.borrow_and_update().clone() else {
             return;
         };
@@ -69,15 +75,20 @@ impl Worker {
         if self.load().await.is_err() {
             return;
         }
-        self.read_versions_in_use().await;
-        for (id, shortcuts) in self.changed_names(&taken) {
+        let all_read = self.read_versions_in_use().await;
+        let changed = self.changed_names(&taken);
+        let settled = changed.is_empty();
+        for (id, shortcuts) in changed {
             self.keep_name(&id, shortcuts).await;
         }
+        // One that could not be read is tried again at the next message.
+        self.names_in_doubt = !(all_read && settled);
         let mut now = self.shown_workflows();
+        let here: BTreeSet<WorkflowId> = now.iter().map(|workflow| workflow.id.clone()).collect();
         self.shortcuts.shown.send_if_modified(|shown| {
             let gone = shown
                 .iter()
-                .filter(|before| now.iter().all(|workflow| workflow.id != before.id))
+                .filter(|before| !here.contains(&before.id))
                 .map(|before| WorkflowSkill {
                     standing: Standing::Deleted,
                     ..before.clone()
@@ -94,8 +105,9 @@ impl Worker {
         });
     }
 
-    /// Reads the versions in use that were not read yet.
-    async fn read_versions_in_use(&mut self) {
+    /// Reads the versions in use that were not read yet. `false` when one of them could
+    /// not be.
+    async fn read_versions_in_use(&mut self) -> bool {
         let unread: Vec<(WorkflowId, InUse)> = self
             .entries
             .iter()
@@ -104,15 +116,21 @@ impl Worker {
             .filter(|(id, in_use)| self.read.get(*id).is_none_or(|read| read.of != **in_use))
             .map(|(id, in_use)| (id.clone(), in_use.clone()))
             .collect();
+        let mut all_read = true;
         for (id, of) in unread {
             let Ok(artifact) = self.saved(&id).await else {
+                all_read = false;
                 continue;
             };
             let Ok(entry) = self.entry(&id) else {
+                all_read = false;
                 continue;
             };
             let read = match version_in_use(&id, &entry.record, &artifact.versions) {
-                Ok(None) => continue,
+                Ok(None) => {
+                    all_read = false;
+                    continue;
+                }
                 Ok(Some(version)) => {
                     let all = sentences(&version.definition, &self.catalogue, &crate::user_zone());
                     let (does, more) = WorkflowSkill::sentences(&all);
@@ -139,6 +157,7 @@ impl Worker {
             };
             self.read.insert(id, read);
         }
+        all_read
     }
 
     fn changed_names(&self, taken: &BTreeSet<String>) -> Vec<(WorkflowId, Shortcuts)> {
