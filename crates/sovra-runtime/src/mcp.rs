@@ -9,19 +9,25 @@
 //! Design: `docs/connected-services.md`.
 
 mod builtin;
+mod calls;
 mod database;
 mod endpoints;
+mod offered;
 mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;
 mod programs;
 pub(crate) use programs::resolve_program;
 mod raspberry_pi;
+mod renewal;
 mod sample;
 pub use raspberry_pi::{PiPrograms, run_raspberry_pi_mcp_server};
 
 pub use database::run_local_database_mcp_server;
 pub use sample::{SAMPLE_SERVER_FLAG, run_sample_mcp_server};
+
+pub(crate) use calls::{AppCall, AppEnd, Away};
+use renewal::CanRenew;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,26 +38,30 @@ use async_channel::{Receiver, Sender};
 use serde_json::{Value, json};
 use sovra_core::auth::{callback_page, constant_time_str_eq};
 use sovra_core::mcp::{
-    ACCEPT_HEADER, AuthorizationServer, ConnectFailure, DraftSetup, ImportProblem,
+    ACCEPT_HEADER, AuthorizationServer, ConnectFailure, DraftSetup, Grant, ImportProblem,
     InitializeOutcome, MAX_SERVICES, METHOD_HEADER, McpCommand, McpEvent, McpPhase, McpService,
     McpState, McpTransport, NAME_HEADER, PROTOCOL_HEADER, PROTOCOL_LEGACY, PROTOCOL_MODERN,
-    RegistrationChoice, RegistrationOffer, RemoteCall, RemoteOutput, RemoteToolCaller, SecretKind,
-    SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer, accept_secret,
-    approval_fingerprint_with_values, authorization_issuer_ok, authorization_server_metadata_url,
-    check_service_address, choose_registration, dynamic_registration_document, env_name_allowed,
-    expand_home, first_reply_left_out, header_allowed, header_field_value, initialize_request,
-    initialized_notification, interpret_initialize, json_from_body, json_from_sse_for,
-    mirrored_name, name_for_program, parse_authorization_server, parse_protected_resource,
-    parse_server_settings_on, parse_sign_in_callback, parse_tool_list_bounded, parse_tool_text,
-    parse_tool_widget, program_display, program_id_for, protected_resource_well_known_urls,
-    request_origin, resource_metadata_parameter, rpc_result, s256_challenge, secret_storage_id,
-    service_id_for, token_may_be_sent, tools_call_request, tools_list_request,
+    RegistrationChoice, RegistrationOffer, RemoteCall, RemoteOutput, RemoteToolCaller, Renewal,
+    SecretKind, SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer, WorkflowAccess,
+    accept_secret, approval_fingerprint_with_values, authorization_issuer_ok,
+    authorization_server_metadata_url, check_service_address, choose_registration,
+    dynamic_registration_document, env_name_allowed, expand_home, first_reply_left_out,
+    header_allowed, header_field_value, initialize_request, initialized_notification,
+    interpret_initialize, json_from_body, json_from_sse_for, mirrored_name, name_for_program,
+    parse_authorization_server, parse_protected_resource, parse_server_settings_on,
+    parse_sign_in_callback, parse_tool_list_bounded, parse_tool_text, parse_tool_widget,
+    program_display, program_id_for, protected_resource_well_known_urls, request_origin,
+    resource_metadata_parameter, rpc_result, s256_challenge, secret_storage_id, service_id_for,
+    token_may_be_sent, tools_list_request,
 };
 use sovra_core::models::ModelSecret;
+use sovra_core::workflows::{builtin_actions, with_connected};
 use sovra_core::{AgUiWidget, Event};
 use sovra_providers::{ModelRepository, SignInProof};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
+
+use crate::workflows::{ActionsKeeper, LiveActions};
 
 const CATALOGUE_ID: &str = "mcp-catalogue";
 const BODY_LIMIT: usize = 1024 * 1024;
@@ -72,6 +82,31 @@ const LOOPBACK_LIMIT: usize = 8 * 1024;
 const CATALOGUE_VERSION: u32 = 1;
 
 type CallReply = tokio::sync::oneshot::Sender<Result<RemoteOutput, String>>;
+type RequestReply = tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>;
+
+/// What came of reading the saved list when Sovra started.
+struct Begun {
+    /// To tell the person at the first screen that asks for the list.
+    problem: Option<String>,
+}
+
+/// Something that needs a service and waits until its connection or its sign-in has
+/// been put right.
+enum Waiting {
+    Call {
+        request: RemoteCall,
+        reply: Option<CallReply>,
+        /// It was turned away once already and is made a last time.
+        retried: bool,
+    },
+    Request {
+        request: sovra_core::mcp::RemoteRequest,
+        reply: RequestReply,
+        retried: bool,
+    },
+    /// A workflow asked to be told when the service can be used.
+    Ready(calls::ReadyReply),
+}
 
 enum Input {
     PiTrust {
@@ -83,6 +118,8 @@ enum Input {
         result: Result<(), String>,
     },
     Command(McpCommand),
+    /// Sovra started (see [`McpRuntime::begin`]).
+    Begin,
     Invoke {
         request: RemoteCall,
         reply: CallReply,
@@ -90,8 +127,15 @@ enum Input {
     /// A resource or prompt request from a session.
     Request {
         request: sovra_core::mcp::RemoteRequest,
-        reply: tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>,
+        reply: RequestReply,
     },
+    /// A workflow is about to use a service.
+    Ready {
+        service: String,
+        reply: calls::ReadyReply,
+    },
+    /// A workflow is about to make a call, and has just read what the service offers.
+    MayCall(Box<calls::MayCall>),
     /// News from a program task.
     Program(programs::ProgramUpdate),
     /// A sign-in page came back (or timed out) for one service.
@@ -107,10 +151,17 @@ enum Input {
         id: String,
         /// The legacy session the call used, when it had one.
         session: Option<String>,
+        /// Which access the call used (see `renewal::AccessNote`).
+        access: u64,
         kind: CallFailure,
         /// The call itself, still unanswered, to make once more when the
         /// connection has been repaired.
-        again: Option<Box<(RemoteCall, Option<CallReply>)>>,
+        again: Option<Box<Waiting>>,
+    },
+    /// The service took access that had only just been renewed.
+    AccessTaken {
+        id: String,
+        access: u64,
     },
     /// One request of a connection came back from its task.
     Connected {
@@ -147,9 +198,9 @@ enum Step {
     SignInFound(Result<Option<AuthorizationServer>, ConnectFailure>),
     /// Sovra introduced itself to the sign-in service.
     Registered(Result<Registration, ConnectFailure>),
-    /// The sign-in page's code was traded for a token.
+    /// The sign-in page's code was traded for access, and maybe the means to renew it.
     Exchanged {
-        token: Option<String>,
+        signed_in: Option<(Grant, Option<Renewal>)>,
         issuer: String,
         resource: String,
     },
@@ -166,7 +217,9 @@ enum Step {
 struct Registration {
     /// Already listening for the sign-in page to come back.
     listener: TcpListener,
-    redirect: String,
+    port: u16,
+    /// Sovra asked to be let renew access.
+    renews: bool,
     reply: Reply,
 }
 
@@ -186,7 +239,7 @@ impl Wire {
         bearer: Option<&str>,
         body: &Value,
     ) -> Result<Reply, ConnectFailure> {
-        post_mcp(
+        let response = mcp_request(
             &self.http,
             &self.address,
             protocol,
@@ -197,13 +250,17 @@ impl Wire {
             &self.headers,
             REQUEST_TIMEOUT,
         )
+        .ok_or(ConnectFailure::Unreachable)?
+        .send()
         .await
+        .map_err(|_| ConnectFailure::Unreachable)?;
+        reply_from(response).await
     }
 }
 
 /// Why a web tool call says the connection itself needs repair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CallFailure {
+pub(crate) enum CallFailure {
     /// The saved sign-in or secret was refused.
     SignInExpired,
     /// The service forgot the session (it restarted).
@@ -213,7 +270,7 @@ enum CallFailure {
 /// Everything needed to finish a sign-in once the browser comes back.
 struct PendingSignIn {
     server: AuthorizationServer,
-    material: ClientMaterial,
+    client: SavedClient,
     redirect: String,
     resource: String,
     proof: SignInProof,
@@ -341,6 +398,7 @@ pub(crate) struct McpRuntime {
     task: tokio::task::JoinHandle<()>,
     board: Arc<ToolBoard>,
     caller: Arc<ServiceCaller>,
+    actions: LiveActions,
 }
 
 impl McpRuntime {
@@ -357,36 +415,37 @@ impl McpRuntime {
         let caller = Arc::new(ServiceCaller {
             inbox: inbox.clone(),
         });
-        let actor = Actor {
-            handle: handle.clone(),
-            inbox: inbox.downgrade(),
+        let mut actor = Actor::new(
+            handle.clone(),
+            inbox.downgrade(),
             events,
-            http: http_client(),
-            vault: Vault::new(repository),
-            catalogue_path,
-            sample_program,
-            environment,
-            services: Vec::new(),
-            local_reports: Vec::new(),
-            board: Arc::clone(&board),
-            next_rpc: 1,
-            listeners: HashMap::new(),
-            connects: HashMap::new(),
-            retries: HashMap::new(),
-            home: None,
-            programs: HashMap::new(),
-            next_generation: 1,
-            pi_searches: tokio::task::JoinSet::new(),
-            pi_pairing: None,
-            pi_pairing_generation: 0,
-        };
+            Vault::new(repository),
+            Arc::clone(&board),
+        );
+        actor.catalogue_path = catalogue_path;
+        actor.sample_program = sample_program;
+        actor.environment = environment;
+        let actions = actor.actions.list();
         let task = handle.spawn(actor.run(rx));
         Self {
             inbox,
             task,
             board,
             caller,
+            actions,
         }
+    }
+
+    /// Reads the saved list and connects what is on, for the workflows that start by
+    /// themselves: they do not wait for somebody to open a window. A screen that asks for
+    /// the list afterwards ([`McpCommand::Load`]) is given what was read here.
+    pub(crate) fn begin(&self) {
+        let _ = self.inbox.try_send(Input::Begin);
+    }
+
+    /// What workflows may use, connected apps included, as it is at any moment.
+    pub(crate) fn workflow_actions(&self) -> LiveActions {
+        self.actions.clone()
     }
 
     pub(crate) fn handle(&self, command: McpCommand) {
@@ -481,13 +540,23 @@ struct Actor {
     /// Fresh host checks. Not written into the saved service list.
     local_reports: Vec<sovra_core::plugins::LocalServiceReport>,
     board: Arc<ToolBoard>,
+    /// Where workflows read what they may use.
+    actions: ActionsKeeper,
+    /// The services as they were when `actions` was last made.
+    in_actions: Option<Vec<McpService>>,
+    /// The list was read when Sovra started, and no screen has asked for it yet.
+    begun: Option<Begun>,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
     listeners: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
     /// The request each connecting service has on the wire (see [`Step`]).
     connects: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
-    /// Tool calls waiting for a service whose connection is being repaired.
-    retries: HashMap<String, Vec<(RemoteCall, Option<CallReply>)>>,
+    /// What waits for a service whose connection or sign-in is being put right.
+    waiting: HashMap<String, Vec<Waiting>>,
+    /// Sign-ins being renewed (see [`renewal`]). They are finished, never cancelled.
+    renewals: tokio::task::JoinSet<renewal::Renewed>,
+    /// The one renewal each service may have under way.
+    renewing: HashMap<String, renewal::Renewing>,
     home: Option<PathBuf>,
     /// Running programs by service id. Dropping one stops it.
     programs: HashMap<String, programs::ProgramHandle>,
@@ -525,6 +594,8 @@ struct Live {
     /// The person asked for this connection just now. Only then may a sign-in
     /// page be opened; a start-up reconnect shows the Sign in button instead.
     interactive: bool,
+    /// What is known about the saved access.
+    access: renewal::AccessNote,
 }
 
 impl Live {
@@ -540,6 +611,7 @@ impl Live {
             approved: None,
             headers: Vec::new(),
             interactive: false,
+            access: renewal::AccessNote::default(),
         }
     }
 }
@@ -560,6 +632,33 @@ struct CatalogueEntry {
     header_names: Vec<String>,
     #[serde(default)]
     approved: Option<String>,
+    /// What the person lets workflows do here.
+    #[serde(default)]
+    workflows: WorkflowAccess,
+}
+
+impl CatalogueEntry {
+    /// Whether this entry is still about the address or the program it was made for. An
+    /// id is made from those, so an entry changed by hand gives itself away.
+    fn is_about_the_same(&self) -> bool {
+        let made_for = match &self.transport {
+            McpTransport::Web => service_id_for(&self.address),
+            McpTransport::Program { command, args, .. } => program_id_for(command, args),
+        };
+        self.id == made_for
+    }
+}
+
+/// Whether nothing about a service changed that a workflow goes by. How its connection is
+/// doing is no part of that: a call waits for it.
+fn is_the_same_to_workflows(before: &McpService, now: &McpService) -> bool {
+    before.id == now.id
+        && before.name == now.name
+        && before.address == now.address
+        && before.enabled == now.enabled
+        && before.workflows == now.workflows
+        && before.disabled_tools == now.disabled_tools
+        && before.tools == now.tools
 }
 
 const fn enabled_by_default() -> bool {
@@ -572,16 +671,43 @@ struct CatalogueFile {
     services: Vec<CatalogueEntry>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+/// How one sign-in service knows this copy of Sovra.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SavedClient {
     client_id: String,
     #[serde(default)]
     client_secret: Option<String>,
+    /// The port of this computer that was named as the way back from the sign-in page.
+    /// It is used again when it is free: some services accept no other.
+    #[serde(default)]
+    port: Option<u16>,
+    /// Sovra asked to be let renew access when it introduced itself.
+    #[serde(default)]
+    renews: bool,
+    /// The person typed these details.
+    #[serde(default)]
+    by_person: bool,
 }
 
-struct ClientMaterial {
-    client_id: String,
-    client_secret: Option<String>,
+impl SavedClient {
+    const fn named(client_id: String) -> Self {
+        Self {
+            client_id,
+            client_secret: None,
+            port: None,
+            renews: false,
+            by_person: false,
+        }
+    }
+
+    /// Known to the service, but not as something that may renew access. An older Sovra
+    /// introduced itself like that.
+    const fn should_ask_to_renew(&self, server: &AuthorizationServer) -> bool {
+        server.offers_renewal
+            && server.registration_endpoint.is_some()
+            && !self.renews
+            && !self.by_person
+    }
 }
 
 struct Reply {
@@ -656,43 +782,58 @@ impl Vault {
 }
 
 impl Actor {
+    fn new(
+        handle: tokio::runtime::Handle,
+        inbox: async_channel::WeakSender<Input>,
+        events: Sender<Event>,
+        vault: Vault,
+        board: Arc<ToolBoard>,
+    ) -> Self {
+        Self {
+            handle,
+            inbox,
+            events,
+            http: http_client(),
+            vault,
+            catalogue_path: None,
+            sample_program: None,
+            environment: None,
+            services: Vec::new(),
+            local_reports: Vec::new(),
+            board,
+            actions: ActionsKeeper::new(),
+            in_actions: None,
+            begun: None,
+            next_rpc: 1,
+            listeners: HashMap::new(),
+            connects: HashMap::new(),
+            waiting: HashMap::new(),
+            renewals: tokio::task::JoinSet::new(),
+            renewing: HashMap::new(),
+            home: None,
+            programs: HashMap::new(),
+            next_generation: 1,
+            pi_searches: tokio::task::JoinSet::new(),
+            pi_pairing: None,
+            pi_pairing_generation: 0,
+        }
+    }
+
     async fn run(mut self, rx: Receiver<Input>) {
-        while let Ok(input) = rx.recv().await {
-            match input {
-                Input::PiTrust {
-                    request_id,
-                    question,
-                } => self.pi_trust_question(request_id, question).await,
-                Input::PiPaired { request_id, result } => self.pi_paired(request_id, result).await,
-                Input::Command(command) => self.command(command).await,
-                Input::Invoke { request, reply } => {
-                    self.perform_call(request, Some(reply), false).await;
+        loop {
+            tokio::select! {
+                input = rx.recv() => {
+                    let Ok(input) = input else {
+                        break;
+                    };
+                    self.input(input).await;
                 }
-                Input::Request { request, reply } => self.perform_request(request, reply).await,
-                Input::Program(update) => self.program_update(update).await,
-                Input::SignedIn {
-                    id,
-                    generation,
-                    pending,
-                    outcome,
-                } => {
-                    self.complete_sign_in(id, generation, *pending, outcome)
-                        .await;
+                Some(done) = self.renewals.join_next_with_id(), if !self.renewals.is_empty() => {
+                    match done {
+                        Ok((task, renewed)) => self.renewed(task, renewed).await,
+                        Err(error) => self.renewal_was_lost(error.id()).await,
+                    }
                 }
-                Input::CallFailed {
-                    id,
-                    session,
-                    kind,
-                    again,
-                } => {
-                    self.call_failed(&id, session, kind, again).await;
-                }
-                Input::Connected {
-                    id,
-                    generation,
-                    step,
-                } => self.connected(id, generation, *step).await,
-                Input::Home(home) => self.home = home,
             }
         }
         for (_, (_, listener)) in self.listeners.drain() {
@@ -703,6 +844,65 @@ impl Actor {
         }
         // Dropping the handles stops every program and its children.
         self.programs.clear();
+        self.finish_renewals().await;
+    }
+
+    async fn input(&mut self, input: Input) {
+        match input {
+            Input::PiTrust {
+                request_id,
+                question,
+            } => self.pi_trust_question(request_id, question).await,
+            Input::PiPaired { request_id, result } => self.pi_paired(request_id, result).await,
+            Input::Command(command) => self.command(command).await,
+            Input::Begin => {
+                // A screen that was quicker has had it read already.
+                if self.in_actions.is_none() {
+                    let problem = self.read_saved().await;
+                    self.begun = Some(Begun { problem });
+                }
+            }
+            Input::Invoke { request, reply } => {
+                self.perform_call(request, Some(reply), false).await;
+            }
+            Input::Request { request, reply } => {
+                self.perform_request(request, reply, false).await;
+            }
+            Input::Ready { service, reply } => self.wanted(&service, reply).await,
+            Input::MayCall(asked) => self.may_call(*asked).await,
+            Input::Program(update) => self.program_update(update).await,
+            Input::SignedIn {
+                id,
+                generation,
+                pending,
+                outcome,
+            } => {
+                self.complete_sign_in(id, generation, *pending, outcome)
+                    .await;
+            }
+            Input::CallFailed {
+                id,
+                session,
+                access,
+                kind,
+                again,
+            } => {
+                self.call_failed(&id, session, access, kind, again).await;
+            }
+            Input::AccessTaken { id, access } => {
+                if let Some(live) = self.live_mut(&id)
+                    && live.access.version == access
+                {
+                    live.access.untried = false;
+                }
+            }
+            Input::Connected {
+                id,
+                generation,
+                step,
+            } => self.connected(id, generation, *step).await,
+            Input::Home(home) => self.home = home,
+        }
     }
 
     /// Queues a command behind whatever is already waiting.
@@ -810,10 +1010,30 @@ impl Actor {
         );
     }
 
+    /// Tells a screen what is saved. Reads it first, unless that was done when Sovra
+    /// started and no screen has asked since.
     async fn load(&mut self) {
+        let problem = match self.begun.take() {
+            Some(begun) => begun.problem,
+            None => self.read_saved().await,
+        };
+        self.emit(McpEvent::Loaded(self.view_state())).await;
+        if let Some(problem) = problem {
+            self.emit(McpEvent::Notice(problem)).await;
+        }
+    }
+
+    /// Reads the saved services and has each connected. Gives back what to tell the
+    /// person when the list could not be used, and tells nobody anything itself.
+    async fn read_saved(&mut self) -> Option<String> {
         let (entries, problem) = self.read_catalogue().await;
+        let mut offered = self.read_offered().await;
         self.services = Vec::with_capacity(entries.len());
         for entry in entries {
+            // What the person let workflows do is about this address and no other.
+            let the_same = entry.is_about_the_same();
+            let tools = offered.remove(&entry.id).filter(|_| the_same);
+            let workflows = the_same.then_some(entry.workflows);
             let mut live = Live::new(McpService {
                 id: entry.id,
                 name: entry.name,
@@ -824,7 +1044,8 @@ impl Actor {
                 enabled: entry.enabled,
                 disabled_tools: entry.disabled_tools,
                 header_names: entry.header_names,
-                ..McpService::default()
+                tools: tools.unwrap_or_default(),
+                workflows: workflows.unwrap_or_default(),
             });
             live.issuer = entry.issuer;
             live.approved = entry.approved;
@@ -834,15 +1055,12 @@ impl Actor {
             self.services.push(live);
         }
         self.sync_board();
-        self.emit(McpEvent::Loaded(self.view_state())).await;
-        if let Some(problem) = problem {
-            self.emit(McpEvent::Notice(problem)).await;
-        }
         // One queued reconnect per service: a slow one never holds up the others,
         // and tool calls and screen commands interleave between them.
         for id in self.enabled_ids() {
             self.queue(McpCommand::Reconnect { id });
         }
+        problem
     }
 
     fn enabled_ids(&self) -> Vec<String> {
@@ -1013,6 +1231,12 @@ impl Actor {
             .collect();
         self.store_settings(&id, &headers).await;
         let named_by_person = !name.trim().is_empty();
+        // The same address again: what the person switched off and what they let
+        // workflows do was said about this address, and pasting it says nothing else.
+        let before = self
+            .live(&id)
+            .map(|live| live.service.clone())
+            .unwrap_or_default();
         let mut live = Live::new(McpService {
             id: id.clone(),
             name: if named_by_person {
@@ -1025,6 +1249,9 @@ impl Actor {
             message: McpPhase::Saved.label().to_owned(),
             enabled,
             header_names: headers.iter().map(|(name, _)| name.clone()).collect(),
+            tools: before.tools,
+            disabled_tools: before.disabled_tools,
+            workflows: before.workflows,
             ..McpService::default()
         });
         live.named_by_person = named_by_person;
@@ -1388,7 +1615,6 @@ impl Actor {
         }
         live.service.phase = McpPhase::Saved;
         sovra_core::mcp::PAUSED_LABEL.clone_into(&mut live.service.message);
-        live.service.tools.clear();
         live.session = None;
         self.programs.remove(id);
         if let Some((_, listener)) = self.listeners.remove(id) {
@@ -1397,7 +1623,7 @@ impl Actor {
         self.cancel_connect(id);
         tracing::info!(service_id = %id, "service paused");
         self.publish(id).await;
-        self.flush_retries(id).await;
+        self.go_on(id).await;
     }
 
     async fn set_tool_enabled(&mut self, id: &str, tool: String, enabled: bool) {
@@ -1456,7 +1682,25 @@ impl Actor {
             .await;
         let bearer = self.saved_bearer(id).await;
         let authorized = bearer.is_some();
+        if !self.renewing.contains_key(id) && self.note_access(id).await && !authorized {
+            // The means to renew were saved and the access was not.
+            self.renew(id).await;
+        }
+        if self.connect_once_renewed(id).await {
+            return;
+        }
         self.establish(id, bearer, authorized, false);
+    }
+
+    /// Whether the connection has to wait for a renewal, which then goes on with it.
+    async fn connect_once_renewed(&mut self, id: &str) -> bool {
+        if !self.waits_for_renewal(id).await {
+            return false;
+        }
+        if let Some(renewing) = self.renewing.get_mut(id) {
+            renewing.connect = true;
+        }
+        true
     }
 
     /// The person pressed Start for a host they already added. Starting an
@@ -1637,17 +1881,12 @@ impl Actor {
         } else {
             checked.host.clone()
         };
-        // Reconnecting through the form keeps the person's tool switches and the
-        // headers that came with pasted settings.
-        let (disabled_tools, header_names, headers) = self
+        // Reconnecting through the form keeps the person's tool switches, what they let
+        // workflows do and the headers that came with pasted settings. Another address
+        // is another service, so none of it goes along.
+        let (before, headers) = self
             .live(&id)
-            .map(|live| {
-                (
-                    live.service.disabled_tools.clone(),
-                    live.service.header_names.clone(),
-                    live.headers.clone(),
-                )
-            })
+            .map(|live| (live.service.clone(), live.headers.clone()))
             .unwrap_or_default();
         self.services.retain(|live| live.service.id != id);
         let mut live = Live::new(McpService {
@@ -1656,8 +1895,10 @@ impl Actor {
             address: checked.url.clone(),
             phase: McpPhase::Connecting,
             message: McpPhase::Connecting.label().to_owned(),
-            disabled_tools,
-            header_names,
+            tools: before.tools,
+            disabled_tools: before.disabled_tools,
+            header_names: before.header_names,
+            workflows: before.workflows,
             ..McpService::default()
         });
         live.named_by_person = named_by_person;
@@ -1765,10 +2006,10 @@ impl Actor {
             }
             Step::Registered(Ok(registration)) => self.registered(&id, registration).await,
             Step::Exchanged {
-                token,
+                signed_in,
                 issuer,
                 resource,
-            } => self.exchanged(&id, token, issuer, resource).await,
+            } => self.exchanged(&id, signed_in, issuer, resource).await,
             Step::Listed {
                 protocol,
                 session,
@@ -1840,13 +2081,7 @@ impl Actor {
         };
         if reply.status == 401 {
             if authorized {
-                if self.live(id).is_some_and(|live| live.uses_static) {
-                    self.fail(id, ConnectFailure::NeedsSecret).await;
-                } else {
-                    // A saved sign-in expired: offer the Sign in button.
-                    self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
-                        .await;
-                }
+                self.access_refused(id).await;
             } else {
                 self.authenticate(id, reply.www_authenticate);
             }
@@ -1879,6 +2114,28 @@ impl Actor {
             }
             InitializeOutcome::FallBack | InitializeOutcome::Retry | InitializeOutcome::Failed => {
                 self.fail(id, ConnectFailure::Unreachable).await;
+            }
+        }
+    }
+
+    /// The service refused the saved access while Sovra was connecting. It is renewed
+    /// once; when that cannot be done, the person is asked.
+    async fn access_refused(&mut self, id: &str) {
+        if self.live(id).is_some_and(|live| live.uses_static) {
+            self.fail(id, ConnectFailure::NeedsSecret).await;
+            return;
+        }
+        match self.renew(id).await {
+            CanRenew::UnderWay => {
+                if let Some(renewing) = self.renewing.get_mut(id) {
+                    renewing.connect = true;
+                }
+            }
+            // The sign-in may still be good, so the person is not sent to sign in.
+            CanRenew::NotNow => self.fail(id, ConnectFailure::Unreachable).await,
+            CanRenew::No => {
+                self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
+                    .await;
             }
         }
     }
@@ -1918,7 +2175,10 @@ impl Actor {
         let saved = self
             .read_secret(&server.issuer, "", SecretKind::Client)
             .await
-            .and_then(|raw| serde_json::from_str::<SavedClient>(&raw).ok());
+            .and_then(|raw| serde_json::from_str::<SavedClient>(&raw).ok())
+            // Known without the right to renew: Sovra introduces itself once more, or
+            // the person would have to sign in every hour.
+            .filter(|client| !client.should_ask_to_renew(&server));
         let metadata = self
             .read_secret(&server.issuer, "", SecretKind::Metadata)
             .await;
@@ -1945,33 +2205,20 @@ impl Actor {
                 .await;
             }
             RegistrationChoice::Saved { client_id } => {
-                let secret = saved.and_then(|client| client.client_secret);
-                self.begin_sign_in(
-                    id,
-                    ClientMaterial {
-                        client_id,
-                        client_secret: secret,
-                    },
-                )
-                .await;
+                let client = saved.unwrap_or_else(|| SavedClient::named(client_id));
+                self.begin_sign_in(id, client).await;
             }
             RegistrationChoice::ClientMetadata { url } => {
-                self.begin_sign_in(
-                    id,
-                    ClientMaterial {
-                        client_id: url,
-                        client_secret: None,
-                    },
-                )
-                .await;
+                self.begin_sign_in(id, SavedClient::named(url)).await;
             }
             RegistrationChoice::Dynamic { endpoint } => {
-                self.register_dynamically(id, endpoint).await;
+                self.register_dynamically(id, endpoint, server.offers_renewal)
+                    .await;
             }
         }
     }
 
-    async fn register_dynamically(&mut self, id: &str, endpoint: String) {
+    async fn register_dynamically(&mut self, id: &str, endpoint: String, renews: bool) {
         let Some(service) = self.address_of(id) else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
@@ -1980,17 +2227,26 @@ impl Actor {
         }
         let http = self.http.clone();
         self.connect_step(id, async move {
-            Step::Registered(register(&http, &service, &endpoint).await)
+            Step::Registered(register(&http, &service, &endpoint, renews).await)
         });
     }
 
     async fn registered(&mut self, id: &str, registration: Registration) {
         let Registration {
             listener,
-            redirect,
+            port,
+            renews,
             reply,
         } = registration;
-        let Some(material) = registered_client(reply.status, &reply.body) else {
+        let issuer = self.issuer_of(id).unwrap_or_default();
+        let Some(client) = registered_client(reply.status, &reply.body, port, renews) else {
+            // Refused, but this service still knows Sovra from before.
+            let known = self.read_secret(&issuer, "", SecretKind::Client).await;
+            if let Some(known) = known.and_then(|raw| serde_json::from_str(&raw).ok()) {
+                drop(listener);
+                self.begin_sign_in(id, known).await;
+                return;
+            }
             self.mark(
                 id,
                 McpPhase::NeedsClientDetails,
@@ -1999,31 +2255,27 @@ impl Actor {
             .await;
             return;
         };
-        if let Some(issuer) = self.issuer_of(id) {
-            self.store_client(&issuer, &material).await;
+        if !issuer.is_empty() {
+            self.store_client(&issuer, &client).await;
         }
-        self.finish_sign_in(id, listener, redirect, material).await;
+        self.finish_sign_in(id, listener, port, client).await;
     }
 
-    async fn begin_sign_in(&mut self, id: &str, material: ClientMaterial) {
-        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+    async fn begin_sign_in(&mut self, id: &str, client: SavedClient) {
+        let Ok((listener, port)) = sign_in_door(client.port).await else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
-        let port = match listener.local_addr() {
-            Ok(address) => address.port(),
-            Err(_) => return self.fail(id, ConnectFailure::SignIn).await,
-        };
-        let redirect = format!("http://127.0.0.1:{port}/callback");
-        self.finish_sign_in(id, listener, redirect, material).await;
+        self.finish_sign_in(id, listener, port, client).await;
     }
 
     async fn finish_sign_in(
         &mut self,
         id: &str,
         listener: TcpListener,
-        redirect: String,
-        material: ClientMaterial,
+        port: u16,
+        client: SavedClient,
     ) {
+        let redirect = way_back(port);
         let Some(server) = self.auth_of(id) else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
@@ -2051,7 +2303,7 @@ impl Actor {
         {
             let mut pairs = authorize.query_pairs_mut();
             pairs.append_pair("response_type", "code");
-            pairs.append_pair("client_id", &material.client_id);
+            pairs.append_pair("client_id", &client.client_id);
             pairs.append_pair("redirect_uri", &redirect);
             pairs.append_pair("code_challenge", &challenge);
             pairs.append_pair("code_challenge_method", "S256");
@@ -2072,7 +2324,7 @@ impl Actor {
         let expected_state = proof.state().to_owned();
         let pending = Box::new(PendingSignIn {
             server,
-            material,
+            client,
             redirect,
             resource,
             proof,
@@ -2145,9 +2397,9 @@ impl Actor {
         let resource = pending.resource.clone();
         let http = self.http.clone();
         self.connect_step(&id, async move {
-            let token = exchange_code(&http, &pending, &callback).await;
+            let signed_in = exchange_code(&http, &pending, &callback).await;
             Step::Exchanged {
-                token,
+                signed_in,
                 issuer,
                 resource,
             }
@@ -2157,25 +2409,28 @@ impl Actor {
     async fn exchanged(
         &mut self,
         id: &str,
-        token: Option<String>,
+        signed_in: Option<(Grant, Option<Renewal>)>,
         issuer: String,
         resource: String,
     ) {
-        let Some(token) = token else {
+        let Some((grant, renewal)) = signed_in else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
+        // A renewal of the sign-in before this one has nothing to say any more.
+        self.renewing.remove(id);
         if !self
-            .store_secret(&issuer, &resource, SecretKind::Access, &token)
+            .keep_grant(&issuer, &resource, &grant, renewal.as_ref())
             .await
         {
             self.emit(McpEvent::Notice(SIGN_IN_NOT_SAVED_TEXT.to_owned()))
                 .await;
         }
+        self.access_changed(id, renewal.as_ref(), true);
         if let Some(live) = self.live_mut(id) {
             live.issuer.clone_from(&issuer);
             live.uses_static = false;
         }
-        self.establish(id, Some(token), true, false);
+        self.establish(id, Some(grant.access), true, false);
     }
 
     /// Tells the service the greeting is done and asks for its tools.
@@ -2232,7 +2487,7 @@ impl Actor {
             Err(failure) => return self.fail(id, failure).await,
         };
         if listed.status == 401 {
-            return self.fail(id, ConnectFailure::SignIn).await;
+            return self.access_refused(id).await;
         }
         let parsed = reply_json(&listed.body, request_id);
         let Some(result) = parsed.as_ref().and_then(rpc_result) else {
@@ -2252,6 +2507,9 @@ impl Actor {
         server_name: Option<String>,
         tools: Vec<sovra_core::mcp::McpToolInfo>,
     ) {
+        let offers_the_same = self
+            .live(id)
+            .is_some_and(|live| live.service.tools == tools);
         let Some(service) = self.connected_service(id, protocol, session, server_name, tools)
         else {
             return;
@@ -2259,17 +2517,60 @@ impl Actor {
         let tool_count = service.tools.len();
         self.sync_board();
         self.save_catalogue().await;
+        if !offers_the_same {
+            self.save_offered().await;
+        }
         tracing::info!(service_id = %id, tools = tool_count, "service connected");
         self.emit(McpEvent::Upsert(service)).await;
         // Calls that found the old session gone are made again on the new one.
-        self.flush_retries(id).await;
+        self.go_on(id).await;
     }
 
-    /// Makes the tool calls that waited for this service's repair, once each:
-    /// on the new connection if there is one, else answered as unavailable.
-    async fn flush_retries(&mut self, id: &str) {
-        for (request, reply) in self.retries.remove(id).unwrap_or_default() {
-            self.perform_call(request, reply, true).await;
+    /// Keeps something until this service has been put right. Too many at once are
+    /// answered as if it could not be.
+    fn wait(&mut self, id: &str, what: Waiting) {
+        let waiting = self.waiting.entry(id.to_owned()).or_default();
+        waiting.retain(|earlier| !earlier.is_over());
+        if waiting.len() < MAX_PARKED_CALLS {
+            waiting.push(what);
+            return;
+        }
+        match what {
+            Waiting::Call { reply, .. } => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(TOOL_FAILED_TEXT.to_owned()));
+                }
+            }
+            Waiting::Request { reply, .. } => {
+                let _ = reply.send(Err(TOOL_FAILED_TEXT.to_owned()));
+            }
+            Waiting::Ready(reply) => {
+                let _ = reply.send(Err(Away::Unreachable));
+            }
+        }
+    }
+
+    /// Goes on with whatever waited for this service, once each: on the connection
+    /// there is now, or answered that there is none.
+    async fn go_on(&mut self, id: &str) {
+        for waiting in self.waiting.remove(id).unwrap_or_default() {
+            self.go_on_with(id, waiting).await;
+        }
+    }
+
+    async fn go_on_with(&mut self, id: &str, waiting: Waiting) {
+        match waiting {
+            Waiting::Call {
+                request,
+                reply,
+                retried,
+            } => self.perform_call(request, reply, retried).await,
+            Waiting::Request {
+                request,
+                reply,
+                retried,
+            } => self.perform_request(request, reply, retried).await,
+            Waiting::Ready(reply) => self.ready(id, reply).await,
         }
     }
 
@@ -2296,6 +2597,7 @@ impl Actor {
         live.service.tools = tools;
         live.service.first_workflow_access();
         live.service.phase = McpPhase::Connected;
+        live.access.untried = false;
         "Connected.".clone_into(&mut live.service.message);
         Some(live.service.clone())
     }
@@ -2320,17 +2622,18 @@ impl Actor {
             self.fail(&id, ConnectFailure::NeedsClientDetails).await;
             return;
         };
-        let material = ClientMaterial {
-            client_id,
+        let client = SavedClient {
             client_secret: client_secret
                 .as_deref()
                 .map(str::trim)
                 .filter(|secret| !secret.is_empty())
                 .map(str::to_owned),
+            by_person: true,
+            ..SavedClient::named(client_id)
         };
-        self.store_client(&issuer, &material).await;
+        self.store_client(&issuer, &client).await;
         self.set_interactive(&id, true);
-        self.begin_sign_in(&id, material).await;
+        self.begin_sign_in(&id, client).await;
     }
 
     async fn sign_in(&mut self, id: String) {
@@ -2360,113 +2663,119 @@ impl Actor {
             listener.abort();
         }
         self.cancel_connect(&id);
-        self.flush_retries(&id).await;
-        let access = secret_storage_id(&live.issuer, &live.service.address, SecretKind::Access);
+        // What a renewal under way brings is not kept: nothing may use it.
+        self.renewing.remove(&id);
+        self.go_on(&id).await;
+        self.forget_grant(&live.issuer, &live.service.address).await;
         let static_secret = secret_storage_id("", &live.service.address, SecretKind::Static);
         let settings = secret_storage_id("", &id, SecretKind::Settings);
-        self.vault.delete(&access).await;
         self.vault.delete(&static_secret).await;
         self.vault.delete(&settings).await;
         self.sync_board();
         self.save_catalogue().await;
+        self.save_offered().await;
         tracing::info!(service_id = %id, "service removed");
         self.emit(McpEvent::Removed { id }).await;
     }
 
-    /// Starts one tool call and returns at once; the answer arrives from a task of
-    /// its own, so a slow service never holds up the others.
-    /// `retried` is a call being made again after its connection was repaired:
-    /// it is never repaired or repeated a second time.
     /// Asks a connected service for its resources or prompts. The same checks as a
     /// tool call decide whether the session may reach it; a service run as a program
     /// on this computer offers tools only.
     async fn perform_request(
         &mut self,
         request: sovra_core::mcp::RemoteRequest,
-        reply: tokio::sync::oneshot::Sender<Result<sovra_core::mcp::ServiceReply, String>>,
+        reply: RequestReply,
+        retried: bool,
     ) {
+        let id = request.service_id.clone();
         let allowed = (request.session_id.is_empty()
-            || self
-                .board
-                .pi_allowed(&request.session_id, &request.service_id))
-            && self.live(&request.service_id).is_some_and(|live| {
+            || self.board.pi_allowed(&request.session_id, &id))
+            && self.live(&id).is_some_and(|live| {
                 live.service.enabled && live.service.phase == McpPhase::Connected
             });
-        let Some(snap) = self.snapshot(&request.service_id).filter(|_| allowed) else {
-            let _ = reply.send(Err(
+        let Some(snap) = self.snapshot(&id).filter(|_| allowed) else {
+            let text = if self.asks_for_sign_in(&id) {
+                ConnectFailure::SignIn.text()
+            } else {
                 "That service isn't connected for this session. Check it under Connections."
-                    .to_owned(),
-            ));
+            };
+            let _ = reply.send(Err(text.to_owned()));
             return;
         };
-        if self.programs.contains_key(&request.service_id) {
+        if self.programs.contains_key(&id) {
             let _ = reply.send(Err(format!(
                 "{} runs on this computer and offers tools only.",
                 snap.name
             )));
             return;
         }
-        let bearer = if snap.uses_static {
-            self.read_secret("", &snap.address, SecretKind::Static)
-                .await
-        } else if snap.issuer.is_empty() {
-            None
-        } else {
-            self.read_secret(&snap.issuer, &snap.address, SecretKind::Access)
-                .await
+        if self.waits_for_renewal(&id).await {
+            self.wait(
+                &id,
+                Waiting::Request {
+                    request,
+                    reply,
+                    retried,
+                },
+            );
+            return;
+        }
+        let Some(line) = self.web_line(&id).await else {
+            let _ = reply.send(Err(TOOL_FAILED_TEXT.to_owned()));
+            return;
         };
-        let headers = self.headers_for(&snap.address);
-        let request_id = self.rpc_id();
-        let body = sovra_core::mcp::service_request(request_id, &snap.protocol, &request.request);
-        let http = self.http.clone();
+        let request_id = line.request_ids[1];
+        let body = sovra_core::mcp::service_request(request_id, &line.protocol, &request.request);
+        let inbox = self.inbox.clone();
         drop(self.handle.spawn(async move {
-            let session = (snap.protocol == PROTOCOL_LEGACY)
-                .then_some(snap.session.as_deref())
-                .flatten();
-            let answered = post_mcp(
-                &http,
-                &snap.address,
-                &snap.protocol,
-                session,
-                bearer.as_deref(),
-                &snap.address,
-                &body,
-                &headers,
-                CALL_TIMEOUT,
-            )
-            .await;
-            let outcome = match answered {
-                Ok(answer) if (200..300).contains(&answer.status) => {
-                    match reply_json(&answer.body, request_id) {
-                        Some(value) => match rpc_result(&value) {
-                            Some(result) => Ok(sovra_core::mcp::ServiceReply::from_result(
-                                &request.request,
-                                result,
-                            )),
-                            None => Err(sovra_core::mcp::rpc_error_text(&value)
-                                .unwrap_or_else(|| TOOL_FAILED_TEXT.to_owned())),
-                        },
-                        None => Err(TOOL_FAILED_TEXT.to_owned()),
-                    }
+            let heard = line.ask(&body, request_id, CALL_TIMEOUT).await;
+            let again = Waiting::Request {
+                request: request.clone(),
+                reply,
+                retried: true,
+            };
+            let Some(Waiting::Request { reply, .. }) =
+                hand_back(&inbox, &line, &heard, again, retried).await
+            else {
+                return;
+            };
+            let outcome = match heard {
+                calls::Heard::Answer {
+                    status: 200..300,
+                    reply: Some(value),
+                } => match rpc_result(&value) {
+                    Some(result) => Ok(sovra_core::mcp::ServiceReply::from_result(
+                        &request.request,
+                        result,
+                    )),
+                    None => Err(sovra_core::mcp::rpc_error_text(&value)
+                        .unwrap_or_else(|| TOOL_FAILED_TEXT.to_owned())),
+                },
+                calls::Heard::Answer { status: 401, .. } => {
+                    Err(ConnectFailure::SignIn.text().to_owned())
                 }
-                Ok(answer) if answer.status == 401 => Err(ConnectFailure::SignIn.text().to_owned()),
-                _ => Err(TOOL_FAILED_TEXT.to_owned()),
+                calls::Heard::Answer { .. }
+                | calls::Heard::NothingSent
+                | calls::Heard::NoAnswer => Err(TOOL_FAILED_TEXT.to_owned()),
             };
             let _ = reply.send(outcome);
         }));
     }
 
+    /// Starts one tool call and returns at once; the answer arrives from a task of
+    /// its own, so a slow service never holds up the others.
+    /// `retried` is a call being made again after its connection was repaired:
+    /// it is never repaired or repeated a second time.
     async fn perform_call(&mut self, request: RemoteCall, reply: Option<CallReply>, retried: bool) {
+        let id = request.service_id.clone();
         let allowed = (request.session_id.is_empty()
-            || self
-                .board
-                .pi_allowed(&request.session_id, &request.service_id))
-            && self.live(&request.service_id).is_some_and(|live| {
+            || self.board.pi_allowed(&request.session_id, &id))
+            && self.live(&id).is_some_and(|live| {
                 live.service.enabled
                     && live.service.phase == McpPhase::Connected
                     && live.service.tool_is_on(&request.tool)
             });
-        let Some(snap) = self.snapshot(&request.service_id).filter(|_| allowed) else {
+        let Some(snap) = self.snapshot(&id).filter(|_| allowed) else {
             let outcome = self.refuse(&request).await;
             if let Some(reply) = reply {
                 let _ = reply.send(outcome);
@@ -2481,116 +2790,93 @@ impl Actor {
         let events = self.events.clone();
         let session_id = Some(request.session_id.clone()).filter(|id| !id.is_empty());
         let tool = request.tool.clone();
-        if let Some(program) = self.programs.get(&request.service_id) {
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            program.call(request.tool, arguments, answer);
+        if let Some(program) = self.programs.get(&id) {
+            let line = program.line();
             drop(self.handle.spawn(async move {
                 let mut reply = reply;
-                let answer = tokio::select! {
+                let heard = tokio::select! {
                     () = async { if let Some(reply) = &mut reply { reply.closed().await; } else { std::future::pending::<()>().await; } } => return,
-                    answer = answered => answer,
-                }.unwrap_or_else(|_| programs::ToolAnswer {
-                    text: TOOL_FAILED_TEXT.to_owned(),
-                    widget: None,
-                });
-                finish_call(
-                    &events,
-                    snap,
-                    tool,
-                    answer.text,
-                    answer.widget,
-                    session_id,
-                    reply,
-                )
-                .await;
+                    heard = line.call(&tool, arguments, CALL_TIMEOUT) => heard,
+                };
+                let (text, widget) = match heard {
+                    programs::Heard::Reply(answer) => chat_answer(Some(&answer)),
+                    programs::Heard::NothingSent => (TOOL_FAILED_TEXT.to_owned(), None),
+                    programs::Heard::NoAnswer => {
+                        ("The service took too long to answer.".to_owned(), None)
+                    }
+                };
+                finish_call(&events, snap, tool, text, widget, session_id, reply).await;
             }));
             return;
         }
-        let bearer = if snap.uses_static {
-            self.read_secret("", &snap.address, SecretKind::Static)
-                .await
-        } else if snap.issuer.is_empty() {
-            None
-        } else {
-            self.read_secret(&snap.issuer, &snap.address, SecretKind::Access)
-                .await
+        if self.waits_for_renewal(&id).await {
+            self.wait(
+                &id,
+                Waiting::Call {
+                    request,
+                    reply,
+                    retried,
+                },
+            );
+            return;
+        }
+        let Some(line) = self.web_line(&id).await else {
+            return;
         };
-        let headers = self.headers_for(&snap.address);
-        let request_id = self.rpc_id();
-        let body = tools_call_request(request_id, &snap.protocol, &request.tool, &arguments);
-        let http = self.http.clone();
         let inbox = self.inbox.clone();
-        let again = request.clone();
         drop(self.handle.spawn(async move {
-            let mut reply = reply;
-            let session = (snap.protocol == PROTOCOL_LEGACY)
-                .then_some(snap.session.as_deref())
-                .flatten();
-            let answered = post_mcp(
-                &http,
-                &snap.address,
-                &snap.protocol,
-                session,
-                bearer.as_deref(),
-                &snap.address,
-                &body,
-                &headers,
-                CALL_TIMEOUT,
-            )
-            .await;
-            // A refused sign-in or a forgotten session is the connection's
-            // problem, not this call's: tell the actor so the card stops saying
-            // Connected and the connection is repaired.
-            let failure = match &answered {
-                Ok(reply) if reply.status == 401 => Some(CallFailure::SignInExpired),
-                Ok(reply) if reply.status == 404 && session.is_some() => {
-                    Some(CallFailure::SessionLost)
-                }
-                _ => None,
+            let heard = line.call(&tool, &arguments, CALL_TIMEOUT).await;
+            let again = Waiting::Call {
+                request,
+                reply,
+                retried: true,
             };
-            if let (Some(kind), Some(inbox)) = (failure, inbox.upgrade()) {
-                // A forgotten session is repaired without the person: the call
-                // goes back unanswered, to be made once more on the new one.
-                let again = (kind == CallFailure::SessionLost && !retried)
-                    .then(|| Box::new((again, reply.take())));
-                let handed_back = again.is_some();
-                let sent = inbox
-                    .send(Input::CallFailed {
-                        id: snap.id.clone(),
-                        session: snap.session.clone(),
-                        kind,
-                        again,
-                    })
-                    .await;
-                if handed_back {
-                    if let Err(async_channel::SendError(Input::CallFailed {
-                        again: Some(again),
-                        ..
-                    })) = sent
-                    {
-                        // Sovra is closing: answer the call as it stands.
-                        reply = again.1;
-                    } else {
-                        return;
-                    }
-                }
-            }
-            let (reply_text, widget) = match answered {
-                Ok(reply) if (200..300).contains(&reply.status) => {
-                    reply_json(&reply.body, request_id)
-                        .as_ref()
-                        .and_then(rpc_result)
-                        .map(|result| (parse_tool_text(result), parse_tool_widget(result)))
-                        .filter(|(text, _)| !text.is_empty())
-                        .unwrap_or_else(|| (TOOL_FAILED_TEXT.to_owned(), None))
-                }
-                Ok(reply) if reply.status == 401 => {
+            let Some(Waiting::Call { reply, .. }) =
+                hand_back(&inbox, &line, &heard, again, retried).await
+            else {
+                return;
+            };
+            let (text, widget) = match heard {
+                calls::Heard::Answer {
+                    status: 200..300,
+                    reply,
+                } => chat_answer(reply.as_ref()),
+                calls::Heard::Answer { status: 401, .. } => {
                     (ConnectFailure::SignIn.text().to_owned(), None)
                 }
-                _ => (TOOL_FAILED_TEXT.to_owned(), None),
+                calls::Heard::Answer { .. }
+                | calls::Heard::NothingSent
+                | calls::Heard::NoAnswer => (TOOL_FAILED_TEXT.to_owned(), None),
             };
-            finish_call(&events, snap, tool, reply_text, widget, session_id, reply).await;
+            finish_call(&events, snap, tool, text, widget, session_id, reply).await;
         }));
+    }
+
+    /// Everything a call to a web address needs, copied out.
+    async fn web_line(&mut self, id: &str) -> Option<calls::WebLine> {
+        let request_ids = [self.rpc_id(), self.rpc_id()];
+        let live = self.live(id)?;
+        let address = live.service.address.clone();
+        let bearer = if live.uses_static {
+            self.read_secret("", &address, SecretKind::Static).await
+        } else if live.issuer.is_empty() {
+            None
+        } else {
+            self.read_secret(&live.issuer, &address, SecretKind::Access)
+                .await
+        };
+        Some(calls::WebLine {
+            http: self.http.clone(),
+            id: id.to_owned(),
+            protocol: live.protocol.clone(),
+            session: live.session.clone(),
+            bearer,
+            headers: self.headers_for(&address),
+            access: live.access.version,
+            access_untried: live.access.untried,
+            request_ids,
+            address,
+        })
     }
 
     /// A tool call reported that the connection itself is no longer good.
@@ -2598,8 +2884,9 @@ impl Actor {
         &mut self,
         id: &str,
         session: Option<String>,
+        access: u64,
         kind: CallFailure,
-        again: Option<Box<(RemoteCall, Option<CallReply>)>>,
+        again: Option<Box<Waiting>>,
     ) {
         // Only a service that still looks connected is touched: a pause, a
         // removal or a repair already under way wins.
@@ -2608,16 +2895,25 @@ impl Actor {
             .is_some_and(|live| live.service.enabled && live.service.phase == McpPhase::Connected);
         let uses_static = self.live(id).is_some_and(|live| live.uses_static);
         let same_session = self.live(id).is_some_and(|live| live.session == session);
+        let same_access = self
+            .live(id)
+            .is_some_and(|live| live.access.version == access);
         match kind {
             CallFailure::SignInExpired if !connected => {}
             CallFailure::SignInExpired if uses_static => {
                 self.fail(id, ConnectFailure::NeedsSecret).await;
             }
-            CallFailure::SignInExpired => {
-                tracing::info!(service_id = %id, "saved sign-in was refused during a tool call");
-                self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
-                    .await;
-            }
+            // Another call found that out first and there is newer access already.
+            CallFailure::SignInExpired if !same_access => {}
+            CallFailure::SignInExpired => match self.renew(id).await {
+                CanRenew::UnderWay => {}
+                CanRenew::NotNow => self.fail(id, ConnectFailure::Unreachable).await,
+                CanRenew::No => {
+                    tracing::info!(service_id = %id, "saved sign-in was refused during a tool call");
+                    self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
+                        .await;
+                }
+            },
             CallFailure::SessionLost => {
                 // A newer session means another call already had this repaired.
                 if connected && same_session {
@@ -2629,18 +2925,18 @@ impl Actor {
         let Some(again) = again else {
             return;
         };
-        let (request, reply) = *again;
-        let parked = self.retries.get(id).map_or(0, Vec::len);
-        if self.connects.contains_key(id) && parked < MAX_PARKED_CALLS {
+        if self.connects.contains_key(id) || self.renewing.contains_key(id) {
             // Being repaired right now: the call waits for how that ends.
-            self.retries
-                .entry(id.to_owned())
-                .or_default()
-                .push((request, reply));
+            self.wait(id, *again);
         } else {
             // Already repaired (go again now), or not coming back (say so).
-            self.perform_call(request, reply, true).await;
+            self.go_on_with(id, *again).await;
         }
+    }
+
+    fn asks_for_sign_in(&self, id: &str) -> bool {
+        self.live(id)
+            .is_some_and(|live| live.service.enabled && live.service.phase == McpPhase::NeedsSignIn)
     }
 
     fn headers_for(&self, address: &str) -> Vec<(String, String)> {
@@ -2655,7 +2951,13 @@ impl Actor {
         let name = self
             .live(&request.service_id)
             .map_or_else(|| "Service".to_owned(), |live| live.service.name.clone());
-        let text = ConnectFailure::ToolUnavailable.text().to_owned();
+        let text = if self.asks_for_sign_in(&request.service_id) {
+            ConnectFailure::SignIn
+        } else {
+            ConnectFailure::ToolUnavailable
+        }
+        .text()
+        .to_owned();
         self.emit(McpEvent::ToolResult {
             service_id: request.service_id.clone(),
             service_name: name.clone(),
@@ -2704,11 +3006,6 @@ impl Actor {
         self.live(id).map(|live| Snap {
             id: live.service.id.clone(),
             name: live.service.name.clone(),
-            address: live.service.address.clone(),
-            protocol: live.protocol.clone(),
-            session: live.session.clone(),
-            issuer: live.issuer.clone(),
-            uses_static: live.uses_static,
         })
     }
 
@@ -2739,13 +3036,11 @@ impl Actor {
         saved
     }
 
-    async fn store_client(&mut self, issuer: &str, material: &ClientMaterial) {
-        let saved = json!({
-            "client_id": material.client_id,
-            "client_secret": material.client_secret,
-        });
-        self.store_secret(issuer, "", SecretKind::Client, &saved.to_string())
-            .await;
+    async fn store_client(&mut self, issuer: &str, client: &SavedClient) {
+        if let Ok(saved) = serde_json::to_string(client) {
+            self.store_secret(issuer, "", SecretKind::Client, &saved)
+                .await;
+        }
     }
 
     async fn mark(&mut self, id: &str, phase: McpPhase, message: &str) {
@@ -2754,9 +3049,6 @@ impl Actor {
         };
         live.service.phase = phase;
         message.clone_into(&mut live.service.message);
-        if phase != McpPhase::Connected {
-            live.service.tools.clear();
-        }
         self.sync_board();
         self.save_catalogue().await;
         let service = self.live(id).expect("service still exists").service.clone();
@@ -2764,7 +3056,7 @@ impl Actor {
         // The repair some tool calls were waiting for has ended without a
         // connection: they are answered now.
         if phase != McpPhase::Connecting {
-            self.flush_retries(id).await;
+            self.go_on(id).await;
         }
     }
 
@@ -2780,7 +3072,8 @@ impl Actor {
         }
     }
 
-    fn sync_board(&self) {
+    fn sync_board(&mut self) {
+        self.sync_actions();
         *self
             .board
             .pi_services
@@ -2812,6 +3105,33 @@ impl Actor {
         self.board.replace(offers);
     }
 
+    /// Makes the list of what workflows may use again, when something in it changed.
+    fn sync_actions(&mut self) {
+        let mut services = self
+            .services
+            .iter()
+            .map(|live| &live.service)
+            // A small computer Sovra set up belongs to the chat that paired it.
+            .filter(|service| sovra_core::raspberry_pi::service_setup(service).is_none());
+        if let Some(made_from) = &self.in_actions
+            && made_from.len() == services.clone().count()
+            && made_from
+                .iter()
+                .zip(services.clone())
+                .all(|(before, now)| is_the_same_to_workflows(before, now))
+        {
+            return;
+        }
+        let services: Vec<McpService> = services.by_ref().cloned().collect();
+        let names = services
+            .iter()
+            .map(|service| (service.id.clone(), service.name.clone()))
+            .collect();
+        self.actions
+            .put(with_connected(builtin_actions(), &services), names);
+        self.in_actions = Some(services);
+    }
+
     fn view_state(&self) -> McpState {
         McpState {
             services: self
@@ -2838,6 +3158,7 @@ impl Actor {
                 disabled_tools: live.service.disabled_tools.clone(),
                 header_names: live.service.header_names.clone(),
                 approved: live.approved.clone(),
+                workflows: live.service.workflows.clone(),
             })
             .collect();
         if self.catalogue_path.is_some() {
@@ -2883,11 +3204,75 @@ impl Actor {
 struct Snap {
     id: String,
     name: String,
-    address: String,
-    protocol: String,
-    session: Option<String>,
-    issuer: String,
-    uses_static: bool,
+}
+
+impl Waiting {
+    /// Nobody waits for the answer any more.
+    fn is_over(&self) -> bool {
+        match self {
+            Self::Call { reply, .. } => reply
+                .as_ref()
+                .is_some_and(tokio::sync::oneshot::Sender::is_closed),
+            Self::Request { reply, .. } => reply.is_closed(),
+            Self::Ready(reply) => reply.is_closed(),
+        }
+    }
+}
+
+/// Tells the actor when what came back means that the connection itself has to be put
+/// right, and hands `again` over with it, to be made once more after that. Gives it back
+/// when it is to be answered as it stands: it was made twice already (`retried`), all is
+/// well, or Sovra is closing.
+async fn hand_back(
+    inbox: &async_channel::WeakSender<Input>,
+    line: &calls::WebLine,
+    heard: &calls::Heard,
+    again: Waiting,
+    retried: bool,
+) -> Option<Waiting> {
+    let Some(inbox) = inbox.upgrade() else {
+        return Some(again);
+    };
+    let Some(kind) = line.trouble(heard) else {
+        if line.access_untried && matches!(heard, calls::Heard::Answer { .. }) {
+            let _ = inbox
+                .send(Input::AccessTaken {
+                    id: line.id.clone(),
+                    access: line.access,
+                })
+                .await;
+        }
+        return Some(again);
+    };
+    let (again, kept) = if retried {
+        (None, Some(again))
+    } else {
+        (Some(Box::new(again)), None)
+    };
+    let sent = inbox
+        .send(Input::CallFailed {
+            id: line.id.clone(),
+            session: line.session.clone(),
+            access: line.access,
+            kind,
+            again,
+        })
+        .await;
+    match sent {
+        Err(async_channel::SendError(Input::CallFailed {
+            again: Some(again), ..
+        })) => Some(*again),
+        Ok(()) | Err(_) => kept,
+    }
+}
+
+/// What a chat is told: what the service returned, or a plain sentence.
+fn chat_answer(reply: Option<&Value>) -> (String, Option<AgUiWidget>) {
+    reply
+        .and_then(rpc_result)
+        .map(|result| (parse_tool_text(result), parse_tool_widget(result)))
+        .filter(|(text, _)| !text.is_empty())
+        .unwrap_or_else(|| (TOOL_FAILED_TEXT.to_owned(), None))
 }
 
 const UNREADABLE_LIST_TEXT: &str = "Sovra couldn't read your saved list of MCP servers, so it started with an empty one. The old list is kept beside it, in a file whose name ends in “unreadable”.";
@@ -2985,11 +3370,13 @@ async fn finish_call(
     }
 }
 
+/// One request to a service, ready to be sent. `None` when the address or the body
+/// cannot be used.
 #[expect(
     clippy::too_many_arguments,
     reason = "one MCP request: transport fields, credentials and the body"
 )]
-async fn post_mcp(
+fn mcp_request(
     http: &reqwest::Client,
     url: &str,
     protocol: &str,
@@ -2999,11 +3386,9 @@ async fn post_mcp(
     body: &Value,
     headers: &[(String, String)],
     timeout: Duration,
-) -> Result<Reply, ConnectFailure> {
-    let Some(origin) = request_origin(url) else {
-        return Err(ConnectFailure::Unreachable);
-    };
-    let payload = serde_json::to_string(body).map_err(|_| ConnectFailure::Unreachable)?;
+) -> Option<reqwest::RequestBuilder> {
+    let origin = request_origin(url)?;
+    let payload = serde_json::to_string(body).ok()?;
     let mut request = http
         .post(url)
         .timeout(timeout)
@@ -3042,11 +3427,7 @@ async fn post_mcp(
         header.push_str(token);
         request = request.header("Authorization", header);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|_| ConnectFailure::Unreachable)?;
-    reply_from(response).await
+    Some(request)
 }
 
 /// Where a service that answered "sign in first" says to do it: its own
@@ -3060,6 +3441,13 @@ async fn find_sign_in(
     www_authenticate: &str,
 ) -> Result<Option<AuthorizationServer>, ConnectFailure> {
     let discovered = discover(http, address, www_authenticate).await?;
+    if discovered
+        .as_ref()
+        .is_some_and(|resource| !resource.is_about(address))
+    {
+        tracing::warn!(%service_id, "a service's sign-in details are about another address");
+        return Err(ConnectFailure::SignInMismatch);
+    }
     let Some(issuer) = discovered
         .as_ref()
         .and_then(|resource| resource.authorization_servers.first())
@@ -3082,6 +3470,14 @@ async fn find_sign_in(
         tracing::warn!(%service_id, "refused a service's sign-in details");
         return Err(ConnectFailure::SignIn);
     };
+    if !server.is_the_one_at(&issuer) {
+        tracing::warn!(%service_id, "a sign-in service says it is another one");
+        return Err(ConnectFailure::SignInMismatch);
+    }
+    if !server.checks_who_began {
+        tracing::warn!(%service_id, "a sign-in service does not check who began the sign-in");
+        return Err(ConnectFailure::UnsafeSignIn);
+    }
     Ok(Some(server))
 }
 
@@ -3129,16 +3525,10 @@ async fn register(
     http: &reqwest::Client,
     service: &str,
     endpoint: &str,
+    renews: bool,
 ) -> Result<Registration, ConnectFailure> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|_| ConnectFailure::SignIn)?;
-    let port = listener
-        .local_addr()
-        .map_err(|_| ConnectFailure::SignIn)?
-        .port();
-    let redirect = format!("http://127.0.0.1:{port}/callback");
-    let document = dynamic_registration_document(&redirect);
+    let (listener, port) = sign_in_door(None).await?;
+    let document = dynamic_registration_document(&way_back(port), renews);
     let payload = serde_json::to_string(&document).map_err(|_| ConnectFailure::Unreachable)?;
     let fetch = sign_in_client(http, service, endpoint).await?;
     let response = fetch
@@ -3153,27 +3543,53 @@ async fn register(
     let reply = reply_from(response).await?;
     Ok(Registration {
         listener,
-        redirect,
+        port,
+        renews,
         reply,
     })
 }
 
-/// Trades the code the sign-in page came back with for a token.
+/// Opens the door on this computer that the sign-in page comes back to: at `port` when
+/// that is still free, and at any other otherwise.
+async fn sign_in_door(port: Option<u16>) -> Result<(TcpListener, u16), ConnectFailure> {
+    let mut listener = None;
+    if let Some(port) = port {
+        listener = TcpListener::bind(("127.0.0.1", port)).await.ok();
+    }
+    let listener = match listener {
+        Some(listener) => listener,
+        None => TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|_| ConnectFailure::SignIn)?,
+    };
+    let port = listener
+        .local_addr()
+        .map_err(|_| ConnectFailure::SignIn)?
+        .port();
+    Ok((listener, port))
+}
+
+fn way_back(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/callback")
+}
+
+/// Trades the code the sign-in page came back with for access, and for what renews it
+/// when the service gives that.
 async fn exchange_code(
     http: &reqwest::Client,
     pending: &PendingSignIn,
     callback: &SignInCallback,
-) -> Option<String> {
-    let (server, material) = (&pending.server, &pending.material);
+) -> Option<(Grant, Option<Renewal>)> {
+    let (server, client) = (&pending.server, &pending.client);
     let mut pairs = vec![
         ("grant_type", "authorization_code"),
         ("code", callback.code.as_str()),
         ("redirect_uri", pending.redirect.as_str()),
-        ("client_id", material.client_id.as_str()),
+        ("client_id", client.client_id.as_str()),
         ("code_verifier", pending.proof.verifier()),
         ("resource", pending.resource.as_str()),
     ];
-    if let Some(secret) = material.client_secret.as_deref() {
+    if let Some(secret) = client.client_secret.as_deref() {
         pairs.push(("client_secret", secret));
     }
     let body = form_body(&pairs);
@@ -3201,11 +3617,15 @@ async fn exchange_code(
     if !authorization_issuer_ok(&server.issuer, returned) {
         return None;
     }
-    value
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|token| !token.is_empty())
-        .map(str::to_owned)
+    let grant = Grant::read(&value)?;
+    let renewal = Renewal::after_sign_in(
+        &grant,
+        &server.token_endpoint,
+        &client.client_id,
+        client.client_secret.as_deref(),
+        renewal::now_secs(),
+    );
+    Some((grant, renewal))
 }
 
 async fn resolve_sign_in_host(name: &str) -> Option<Vec<std::net::IpAddr>> {
@@ -3264,7 +3684,7 @@ async fn get_reply(
     reply_from(response).await
 }
 
-fn registered_client(status: u16, body: &str) -> Option<ClientMaterial> {
+fn registered_client(status: u16, body: &str, port: u16, renews: bool) -> Option<SavedClient> {
     if !(200..300).contains(&status) {
         return None;
     }
@@ -3279,9 +3699,12 @@ fn registered_client(status: u16, body: &str) -> Option<ClientMaterial> {
         .map(str::trim)
         .filter(|secret| !secret.is_empty())
         .map(str::to_owned);
-    Some(ClientMaterial {
+    Some(SavedClient {
         client_id: client_id.to_owned(),
         client_secret,
+        port: Some(port),
+        renews,
+        by_person: false,
     })
 }
 

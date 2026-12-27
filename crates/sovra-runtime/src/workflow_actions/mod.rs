@@ -1,5 +1,10 @@
-//! Carries out the thirteen built-in workflow actions behind the core
-//! [`ActionRunner`] port.
+//! Carries out what a workflow does, behind the core [`ActionRunner`] port.
+//!
+//! [`Runners`] is what the driver is given. It hands each step to the runner that
+//! carries it out: a step that uses a connected app to [`connected`], and every
+//! action of Sovra's own to the runner that names it. This file is the runner of
+//! the thirteen built-in ones. **Another kind of action is a file of its own beside
+//! this one, with its runner, and one more [`Runners::with`] in `crate::run`.**
 //!
 //! A workflow step that says "move this file into that folder" is, through
 //! this module, a file that is moved, and nothing else. Each action goes to
@@ -22,9 +27,11 @@
 //! an `Arc<dyn ActionRunner>` (`crate::workflow_runs`).
 
 mod ask_ai;
+mod connected;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,7 +47,7 @@ use sovra_core::workflow_files::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, AiAnswers, BuiltinAction,
-    Covered, FilesSeen, RepeatKey, RunId, Value, WorkflowId, in_quotes,
+    Covered, FilesSeen, RepeatKey, RunId, Value, WorkflowId, connected_tool, in_quotes,
 };
 
 pub(crate) use ask_ai::{ChosenForChats, QuestionsToAi};
@@ -49,6 +56,8 @@ use crate::artifacts::{ArtifactRuntime, NotKept};
 use crate::chat_history::{ChatLines, NotSaid, Said};
 use crate::notifications::NotificationPoster;
 
+pub(crate) use connected::ConnectedRunner;
+
 const NO_TIME_LEFT: &str = "The time this step was given had run out before it started.";
 const CANNOT_ASK: &str = "This action has no way to ask whether it already happened.";
 /// What a call of a trial run is told when it would do anything but read.
@@ -56,6 +65,83 @@ const ONLY_TRIED: &str = "This was only being tried, so Sovra did not change any
 /// What a trial run is told when it asks whether a call already happened.
 const ONLY_TRIED_NOTHING_TO_FIND: &str =
     "This was only being tried, so Sovra changed nothing and has nothing to look for.";
+
+/// Every runner there is, as the one the driver is given.
+pub(crate) struct Runners {
+    apps: ConnectedRunner,
+    own: BTreeMap<ActionName, Arc<dyn ActionRunner>>,
+}
+
+impl Runners {
+    pub(crate) const fn new(apps: ConnectedRunner) -> Self {
+        Self {
+            apps,
+            own: BTreeMap::new(),
+        }
+    }
+
+    /// Has `runner` carry out every action it names.
+    #[must_use]
+    pub(crate) fn with(mut self, runner: &Arc<dyn ActionRunner>) -> Self {
+        for action in runner.actions() {
+            self.own.insert(action, Arc::clone(runner));
+        }
+        self
+    }
+
+    /// The runner of `action`, or `None` when nothing carries it out.
+    fn of(&self, action: &ActionName) -> Option<&dyn ActionRunner> {
+        if connected_tool(action).is_some() {
+            return Some(&self.apps);
+        }
+        self.own.get(action).map(AsRef::as_ref)
+    }
+}
+
+/// Nothing of Sovra's carries out `action`.
+fn nobody_does(action: &ActionName) -> ActionOutcome {
+    did_not_happen(format!(
+        "Sovra has nothing that does {}.",
+        in_quotes(action.as_str())
+    ))
+}
+
+#[async_trait]
+impl ActionRunner for Runners {
+    fn actions(&self) -> Vec<ActionName> {
+        self.own.keys().cloned().collect()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        match self.of(&call.action) {
+            Some(runner) => runner.carry_out(call).await,
+            None => nobody_does(&call.action),
+        }
+    }
+
+    async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        match self.of(&call.action) {
+            Some(runner) => runner.already_happened(call).await,
+            None => nobody_does(&call.action),
+        }
+    }
+
+    fn give_up(&self, call: &ActionCall) {
+        if let Some(runner) = self.of(&call.action) {
+            runner.give_up(call);
+        }
+    }
+
+    async fn clear_away(&self, call: &ActionCall) {
+        if let Some(runner) = self.of(&call.action) {
+            runner.clear_away(call).await;
+        }
+    }
+
+    async fn look_at(&self, covers: &Covered, deadline: Timestamp) -> Option<FilesSeen> {
+        self.of(&covers.action)?.look_at(covers, deadline).await
+    }
+}
 
 /// Whether an action only looks: it reads on this computer, or asks the AI, which has
 /// nothing to act with. The only kind a trial run may have carried out.
@@ -216,10 +302,7 @@ impl BuiltinActionRunner {
 
     async fn carry_out_checked(&self, call: &ActionCall) -> ActionOutcome {
         let Some(action) = BuiltinAction::named(&call.action) else {
-            return did_not_happen(format!(
-                "Sovra has nothing that does {}.",
-                in_quotes(call.action.as_str())
-            ));
+            return nobody_does(&call.action);
         };
         // A trial run changes nothing. The journal and the driver already
         // keep a trial to reads; this holds the same line by what the runner

@@ -415,8 +415,30 @@ in an ordinary folder. A folder that holds a copy of a home folder deep inside i
 allowed, because a step reaches only what is directly in its folder. The copy itself is
 refused.
 
-**No step sends anything over the network in this version.** A step that would is
-refused before it is carried out. What a workflow holds can still leave in other ways:
+**A step can use an app you connected, and only as far as you allowed.** For each app under
+**Connections** you say whether workflows may look things up there, change things there,
+both or neither. No other step reaches the network. Right before each call Sovra checks
+again, by rules in its own code and not by asking an AI:
+
+- The app is connected and not paused, the tool is on, you allow workflows to use it, and
+  it still says about itself what it said when you allowed it. Sovra reads that from the
+  app once more each time. A tool that changed waits until you have looked at it.
+- A step that changes something runs only after your yes, with exactly what you were shown.
+- So does a step that hands an app what an earlier step read, a look-up included.
+- What an app answers is kept as text. Nothing in it can add a step, choose what the next
+  one does or stand for your yes.
+- When the app asks something back while it works, Sovra says no for you.
+
+A look-up whose words are written in the workflow needs no yes, also in a try and also when
+it starts by itself. The app then learns what is looked up, and when. **An app says itself
+which of its tools only look.** Sovra takes any other tool as one that changes things, and
+cannot notice an app that says so falsely. Allow only apps you trust. A connected program on
+this computer runs with your own rights, whatever its tools say.
+
+When Sovra sent a change and heard nothing back, it says that it cannot tell, asks you, and
+does not send it again by itself.
+
+What a workflow holds can also leave in other ways:
 
 - When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
   its name, its steps and the full location of its folders.

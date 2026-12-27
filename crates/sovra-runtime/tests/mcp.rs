@@ -644,6 +644,7 @@ fn dispatch_signed_in(world: &mut World, request: &Incoming) -> Vec<u8> {
             "authorization_endpoint": format!("{}/authorize", world.origin),
             "token_endpoint": format!("{}/token", world.origin),
             "registration_endpoint": format!("{}/register", world.origin),
+            "code_challenge_methods_supported": ["S256"],
             "client_id_metadata_document_supported": false
         })),
         "/register" => {

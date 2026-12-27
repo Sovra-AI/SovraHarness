@@ -364,7 +364,20 @@ A sign-in host name is resolved before use. Every address is classified, and a
 private, link-local, or loopback answer is refused unless it is the address
 already typed. The fetch connects only to those checked addresses, so a later
 lookup cannot move it. Local MCP programs are a separate limit, below.
+Before a sign-in page opens, the service's own description must be about the address the
+person typed, the sign-in service must be the one that was asked for, and it must support
+PKCE with `S256`. The secret that renews access is kept in the credential store with the
+access. It is sent only to the address the sign-in was made with, for the same resource,
+one renewal at a time, and the new one is saved before the new access is used. A sign-in
+that is over removes both. Tests with a stand-in service that ends a sign-in when a spent
+secret comes back: `a_person_signs_in_once_and_the_access_is_renewed_from_then_on`,
+`access_that_is_refused_is_renewed_once_for_everybody_who_waits`,
+`a_sign_in_that_is_over_asks_for_the_person_and_goes_round_in_no_circle`,
+`a_renewal_that_cannot_be_saved_is_not_used`. They also look for every secret the service
+gave out in the events and in the saved list. No real service was used.
 Evidence: [MCP endpoint policy](../crates/sovra-runtime/src/mcp/endpoints.rs),
+[renewal rules](../crates/sovra-core/src/mcp/renewal.rs),
+[renewals](../crates/sovra-runtime/src/mcp/renewal.rs),
 [MCP client](../crates/sovra-runtime/src/mcp.rs).
 Local MCP programs launch as child processes with kill-on-drop; that lifecycle
 control is not a WebAssembly or operating-system sandbox. Their publisher and
@@ -585,7 +598,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
-| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. A step may use an app under **Connections** as far as the person allowed that for workflows, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -977,20 +990,37 @@ Turning one on waits for a trial of exactly that version that worked. A person's
 starts a run, and so does the time that is set in a workflow that is on, with nobody
 there.
 
-**What a step can do.** Eleven actions exist and none leaves this computer: show a
+**What a step can do.** Eleven actions are Sovra's own and none leaves this computer: show a
 notice, write a line in the workflow's chat, save a note and remove it, list files, read
 text, copy a file and remove the copy, move a file and move it back, and make a folder.
-Three of these only put another back and cannot be steps.
+Three of these only put another back and cannot be steps. Beside them a step can use a
+tool of an app the person connected, when they allowed workflows to look things up or to
+change things there. This part was written and tested on 27 December 2026.
 
 **Enforced in code:**
 
-- **Nothing leaves.** Every action says it stays on this computer
-  ([`builtin.rs`](../crates/sovra-core/src/workflows/builtin.rs)), and the driver refuses a
-  call that would leave, or one it does not know, before any runner is asked
-  ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)). Tests:
+- **Nothing leaves but through a connected app.** Every action of Sovra's own says it stays
+  on this computer ([`builtin.rs`](../crates/sovra-core/src/workflows/builtin.rs)), and the
+  driver refuses any other call that would leave, or one it does not know, before any runner
+  is asked ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)). Tests:
   `nothing_leaves_this_computer_or_needs_a_connection`,
-  `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`. This is a
-  refusal of everything, not a judgment of what may go where.
+  `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`.
+- **A call to an app is decided at the call.** A pure function
+  ([`decide`](../crates/sovra-core/src/workflows/gate.rs)) gets the call, the workflow, whether
+  a person said yes to exactly this call, and what may be used at that moment. It refuses a
+  paused or removed app, a choice that was taken back, a tool that changed, a change nobody
+  said yes to, and a look-up that would hand over what an earlier step read. The runner then
+  reads what the app offers once more and refuses a tool that changed since
+  ([`calls.rs`](../crates/sovra-runtime/src/mcp/calls.rs)). Tests, with a stand-in app:
+  `what_a_person_takes_back_between_the_question_and_the_yes_is_not_done`,
+  `a_tool_that_became_another_one_is_refused_when_it_is_called_and_when_it_is_checked`,
+  `a_try_looks_and_changes_nothing_and_a_run_does_both`.
+- **An answer is text.** Nothing an app answers is read as a step, an action or a yes. Test:
+  `orders_in_an_answer_are_text_and_change_no_later_step`. A question the app asks back is
+  declined.
+- **A change is not sent twice by Sovra itself.** When it was sent and nobody heard back, the
+  person decides. Tests: `a_change_whose_answer_is_lost_is_asked_about_and_never_made_again`,
+  `stop_ends_the_wait_and_says_what_is_true`.
 - **What Sovra removes by itself is only its own unfinished file.** A file step that was cut
   off can leave part of a file in the person's folder. Its name is new for each start and
   noted on the disk before the first byte. Sovra removes that one name in that one
@@ -1485,13 +1515,18 @@ online or shared folder is treated as an ordinary folder.
   of this same computer. Both have to be set up on purpose, the first by someone with
   administrator rights, so they are accepted.
 
+- **An app says itself which of its tools only look.** Sovra takes every other tool as one that
+  changes things, and never makes a tool looser than it says. An app that marks a tool falsely
+  has it called without a question, once the person allowed look-ups there. The words of a
+  look-up that stand in the workflow go to the app without a question too, also in a try.
+- **A yes is to what is sent, and not to what the app does with it.** Sovra cannot see that.
+
 **Accepted and written down.** Putting the whole database back to an older copy, a power
 cut in the middle of a write, and a folder shared from another computer are listed in
 [Workflow internals](workflow-internals.md) as not detected or not judged.
 
-**Not built.** Connected services, web requests, model steps, code steps and devices in a
-workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; and deleting the history of one run. The card says "There is a way
+**Not built.** Web requests, model steps, code steps and devices in a workflow; marks that follow
+text from outside, beyond the rule above; putting a step back; and deleting the history of one run. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
 
@@ -1499,6 +1534,7 @@ Evidence: [desk](../crates/sovra-runtime/src/workflow_desk.rs),
 [driver](../crates/sovra-runtime/src/workflows/driver.rs),
 [run service](../crates/sovra-runtime/src/workflow_runs.rs),
 [action runner](../crates/sovra-runtime/src/workflow_actions/mod.rs),
+[runner for connected apps](../crates/sovra-runtime/src/workflow_actions/connected.rs),
 [helper tools](../crates/sovra-adk/src/workflows.rs),
 [pane](../crates/sovra-ui/src/workflow_panel/pane.rs),
 [question card](../crates/sovra-ui/src/workflow_panel/questions.rs).

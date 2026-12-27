@@ -1,6 +1,7 @@
-//! What the driver refuses by itself while there is no gate: a call that
-//! leaves this computer, and an action no runner offers. The step is written
-//! down, then refused, and no runner ever hears of it.
+//! What the gate refuses whatever anyone allows: a call that leaves this
+//! computer for anywhere but a connected app, and an action no runner offers.
+//! The step is written down, then refused, and no runner ever hears of it.
+//! What it refuses of a connected app is in `workflow_runs/connected.rs`.
 
 use sovra_core::workflows::{Answer, Outcome, RunEvent, StepId};
 
@@ -8,8 +9,8 @@ use super::support::{
     CrashPoint, Life, Rig, act, ask, ended, kinds, question, read, say, tell, text, workflow,
 };
 
-const LEAVES: &str =
-    "Sovra cannot do things that leave this computer from a workflow in this version.";
+const LEAVES: &str = "Only an app that is connected under Connections can be reached from a workflow, and this step \
+     reaches something else.";
 
 #[tokio::test]
 async fn a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called() {

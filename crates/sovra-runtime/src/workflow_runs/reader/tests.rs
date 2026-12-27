@@ -435,6 +435,7 @@ impl Sovra {
             artifacts,
             None,
             true,
+            crate::workflows::LiveActions::fixed(builtin_actions()),
             crate::workflow_desk::DeskTells {
                 events: desk_says,
                 turned_off,
@@ -454,7 +455,14 @@ impl Sovra {
             clock: None,
             records: None,
         });
-        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender, &handle);
+        let runs = WorkflowRuns::start(
+            services,
+            desk.reader(),
+            told_off,
+            crate::workflows::LiveActions::fixed(builtin_actions()),
+            sender,
+            &handle,
+        );
         Self {
             desk,
             runs,

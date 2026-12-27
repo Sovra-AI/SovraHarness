@@ -630,7 +630,8 @@ a later piece.
   `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
   puts a failed run back, and in which order, is still to come.
 - Standing permission, and what a stopped run may do next.
-- The gate that allows, asks about or refuses each call, and the labels on data.
+- Labels on data that say where a text came from. The gate goes by the steps: what
+  an earlier step gave back needs a yes before it is handed to an app.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
 
@@ -805,7 +806,13 @@ lists the actions. What carries them out is described under
   runner)` lists every action in the catalogue that has no runner, the ones
   that only put another back included, and every action a runner offers that
   the catalogue does not describe. The catalogue lists its own names
-  (`ActionCatalogue::names`). Sovra is to check this when it starts.
+  (`ActionCatalogue::names`). Sovra checks this for its own actions when it
+  starts. What a connected app offers is not in it: the list of actions is
+  asked about each of those at the call.
+- **A runner can be told to give up.** `give_up` says that the run of a call was
+  stopped while `carry_out` still works on it. A runner that only waits for
+  somebody else answers at once with what is true then. The built-in ones are
+  over soon and do nothing here.
 - **Reasons are sentences a person reads** beside the step. No error codes and
   no names from the code. One of any length is cut to 2,000 bytes when it is
   written down.
@@ -816,8 +823,9 @@ None needs a connection, and no program is run. One thing is deleted for good: t
 copy a step made, when that step is put back, and only while it is still exactly that
 copy. Every action stays on this computer but the two questions to the AI, which go to
 the AI the person chose for their chats (`BuiltinAction::asks_the_ai`), here or
-elsewhere. What a step does in a connected app is not a built-in action
-(`connected_action`).
+elsewhere. What a step does in one of the
+[connected apps](#a-step-that-uses-a-connected-app) is not a built-in action
+(`connected_action`), and passes the gate.
 
 | Action | Takes | Gives back | Class | Way back |
 | --- | --- | --- | --- | --- |
@@ -1485,8 +1493,9 @@ Sovra starts.
 **It is a service with a Rust API.** Commands and events reach it through
 [the service that runs workflows](#running-a-workflow-from-the-app), which
 starts it and owns it. It is given a runner and has none of its own: in the
-app that is
-[the runner of the built-in actions](#carrying-the-built-in-actions-out).
+app that is `Runners` (`workflow_actions/mod.rs`), which hands each step to
+[the runner of the built-in actions](#carrying-the-built-in-actions-out) or to
+[the one for connected apps](#a-step-that-uses-a-connected-app).
 
 | File | Holds |
 | --- | --- |
@@ -1495,7 +1504,8 @@ app that is
 | `run.rs` | The task that carries one run: ask `next`, write the entry, act, write how it ended |
 | `timers.rs` | The one timer of the whole driver |
 | `history.rs` | The one task that lets go of runs that are over |
-| `gate.rs` | What the driver refuses by itself until the gate exists |
+| `gate.rs` | What is asked right before every call: the core's `decide`, with the list of actions as it is then |
+| `live.rs` | `LiveActions`, the list of actions as it is at any moment |
 | `control.rs` | Where "stop everything" is remembered |
 | `copies.rs` | The copies of workflows that trial runs are run on |
 | `signals.rs` | How a stop, an answer or a nudge reaches a run's task |
@@ -1513,8 +1523,15 @@ flowchart LR
 ### What it is given
 
 Everything arrives when it starts, in `DriverPorts`: the store, the runner,
-the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
+the list of actions, a `DefinitionSource`, a clock and a few waiting times.
 
+- **`LiveActions`** is the list of actions as it is now: Sovra's own, and what
+  the connected apps offer. Whoever decides or shows something asks for it at
+  that moment (`now()`), which costs one count. The part of Sovra that keeps the
+  connections makes the list again only when a service's tools, name, address,
+  on or off, or what workflows may do there changed, and never because a
+  connection came or went. A driver starts once the connected apps were read,
+  or after ten seconds without them.
 - **`DefinitionSource`** hands back one exact version of a workflow, by its
   name and hash. A run keeps to the version it started with, so the driver
   asks for that one. `MemoryDefinitions` keeps versions in memory for tests;
@@ -1689,9 +1706,8 @@ by the same task and the same loop as a real run. What differs:
   writes the entry and asks nothing of a gate or a runner.
 - **A read is held to what Sovra knows today.** For a step the trial really
   does, the driver builds the call, then asks
-  `ActionCall::refused_in_a_trial` with its own catalogue, before the rule
-  that stands in for the gate. A reason means the step is written as not
-  allowed and no runner is called. So a trial started when an action was
+  `ActionCall::refused_in_a_trial` with the list as it is now, before the gate.
+  A reason means the step is written as not allowed and no runner is called. So a trial started when an action was
   recorded as a read is still kept from it once Sovra knows better.
 - **Only such a read reaches the runner**, marked `trial: true`.
 - **No undo is started**, as for any run.
@@ -1732,17 +1748,58 @@ Before there was such an ending, the driver wrote a step that could not be
 done, with no step named. A journal that holds that still reads, and says the
 same sentence under the same word.
 
-### What is refused before a gate exists
+### The gate
 
-There is no gate yet. Until there is, one function,
-`gate::refused_before_the_gate`, refuses two things:
+Right before each call the driver asks `gate::refused_now`. It brings together
+what the run wrote down, whether the person said yes to exactly this call, and
+the list of actions **as it is at that moment**, and asks the core's
+[`decide`](../crates/sovra-core/src/workflows/gate.rs). A call that leaves this
+computer goes out only when all of this holds:
 
-- a call whose facts say it leaves this computer, a look-up included;
-- an action the runner does not list.
+- it is a tool of a connected app that workflows may use now: the app is not
+  paused or gone, the tool is on and says what it said when it was allowed;
+- it does no more than the run took it for when it started;
+- a person said yes to it when it changes something, or when it hands over what
+  an earlier step gave back.
 
-The step is written first and then `RefusedByGate`, with a sentence a person
-can read. No runner is called and none is asked. The run ends as "a step was
-not allowed". The gate replaces that one function.
+Anything else that would leave is refused, and so is an action no runner offers.
+The step is written first and then `RefusedByGate`, with a sentence a person can
+read. No runner is called. The run ends as "a step was not allowed".
+
+**A try nobody heard the end of is not refused by today's list.** The app may
+have been allowed when the call went out, so saying "it was not done" now would
+be a guess. Only `gate::never_made` counts there: what this version of Sovra
+never does, whatever the list says. Everything else is asked of the person.
+
+### A step that uses a connected app
+
+`ConnectedRunner` (`workflow_actions/connected.rs`) carries out every action called
+`connected.<service>.<tool>`. What the app is called with is made from the step's
+values by `arguments_from`, and its answer is kept by `connected_result`: text, and
+never a reason for anything.
+
+1. **It waits for the app**, for three quarters of the step's time and no longer than
+   45 seconds. Sovra may have started a moment ago, or the network with it.
+2. **It reads what the app offers once more.** An app may change a tool without a word.
+   The part that keeps the connections takes the new list and decides on it, together
+   with what the person allows, whether the call may be made. A changed tool is refused
+   here even when nothing knew of the change a second before.
+3. **It makes the call** and keeps the answer.
+
+| What came back | The step |
+| --- | --- |
+| An answer | Done, with the answer as text, at most 64 KB |
+| The app says it did not do it | Did not work, with the app's own words in quotes |
+| Nothing was sent: no connection, not signed in, paused, not allowed any more | Did not work, with what to do about it. It may be tried again |
+| The app wants to ask the person something first | Did not work. Nobody is there |
+| It was sent, and no answer came | Sovra cannot tell. A look is tried again; a change asks the person and is never made again by itself |
+
+The runner says how things stand shortly before the step's time is over. After that the
+driver stops listening and could only say that nobody knows. **Stop** ends the wait at
+once (`give_up`): "did not work" when nothing was sent, "cannot tell" when it was.
+
+A small computer that Sovra set up ([Raspberry Pi](raspberry-pi.md)) belongs to the chat
+that paired it, so what it can do is not offered to workflows.
 
 ### Waiting, and the one timer
 
@@ -2118,9 +2175,9 @@ Each workflow has an `EditHistory` in the worker's memory. **Undo** gives its
 `Reverse` to `apply_reverse`; **Redo** gives the edits to `apply_edits`
 again. Both are the person's: a redo that widens is made and says so. The
 history is for one run of Sovra. It is never saved, and it is forgotten when
-a version is brought back and when the list of actions is no longer the one
-the ways back were made under. A change that cannot be saved leaves the
-history as it was.
+a version is brought back. It is forgotten too when a connected app changed and
+a step of the workflow used one, because the ways back were made under another
+list of actions. A change that cannot be saved leaves the history as it was.
 
 ### On and off
 
@@ -2415,6 +2472,10 @@ workflows [at their time](#starting-at-a-set-time) calls `which_are_on`,
   screens told. Only a read can be quiet: a change always tells the screens.
 - **One list of actions.** `catalogue()` hands out the list the desk decides
   with, kept beside the desk and replaced when the desk takes up a new one.
+  That happens as soon as `LiveActions` changes. The desk then looks again at
+  each workflow that uses a connected app or has a suggestion waiting, and sends
+  the screens `DeskEvent::CheckedAgain` with how it stands: a workflow whose app
+  was paused says so while it is open.
   Whatever describes the actions to a model, or checks a change before
   sending it, reads it there and does not call `builtin_actions()` itself.
 - **The helper's requests are numbered apart.** A screen numbers its
@@ -3221,13 +3282,14 @@ and `next` says what to do for it. Three things differ:
 The rule is held in four places, each without the others:
 
 1. **`next` asks for nothing else.** For a trial, the only `RunStep` it gives
-   is a call whose class for this call is Reads and that does not leave this
-   computer. Everything else comes back as `Effect::WouldDo`, which is one
+   is a call whose class for this call is Reads and that stays on this computer
+   or looks something up in a connected app. Everything else comes back as `Effect::WouldDo`, which is one
    journal entry and nothing more. `next` looks at what it is about to hand
    out one last time and returns an error rather than a step that is not
    such a read.
 2. **The fold refuses the start of anything else.** In a trial a
-   `StepPlanned` that is not Reads, or that leaves this computer, is refused
+   `StepPlanned` that is not Reads, or that leaves this computer for anywhere but
+   a connected app, is refused
    with "this is a trial run: it never carries out a step that would change
    or send anything, and it puts nothing back". The class is held to what
    the run recorded about the action, as in any run, so a call cannot be
@@ -3237,12 +3299,13 @@ The rule is held in four places, each without the others:
    steps, and `for_undo` refuses every undo of a trial.
 4. **`ActionCall::refused_in_a_trial(catalogue)` asks what Sovra knows now.**
    A call of a trial carries `trial: true`. This gives a reason not to carry
-   it out unless today's catalogue also says the action reads and stays
-   here, so a trial is kept to reads even where its own record is wrong or
-   old.
+   it out unless today's list of actions also says so, so a trial is kept to
+   reads even where its own record is wrong or old.
 
-A look-up on another computer is not carried out either: it hands over what
-it asks for.
+A look-up in a connected app is real, and what it asks for goes to that app. The
+gate holds it to the same rule as in a real run: what an earlier step gave back
+goes nowhere without a yes. A look-up at any other place on another computer is not
+carried out.
 
 A test goes through every action of the built-in catalogue and of the test
 catalogue, the ones that only put another back included, and writes the
@@ -4023,8 +4086,11 @@ what carries the actions out, and the driver's waiting times.
 - **A workflow's chat is named after the workflow.** The runner asks
   `WorkflowTitles`, which the desk writes whenever it loads or reads a
   workflow, so the name is read without waiting in the desk's queue.
-- **The rest is fixed.** The driver's catalogue is `builtin_actions()`, its
-  `DefinitionSource` is the desk's `DeskDefinitions`, and its clock is this
+- **The list of actions is live.** The desk, the driver, the questions and a phone's
+  words for a saved workflow all read the one `LiveActions` that the connections keep
+  (`McpRuntime::workflow_actions`). The runtime reads the saved connections as soon as
+  it is up, because a workflow may start before anybody opens a window.
+- **The rest is fixed.** The driver's `DefinitionSource` is the desk's `DeskDefinitions`, and its clock is this
   computer's, with the day starting at midnight in the zone the desk's
   sentences use.
 

@@ -1575,6 +1575,12 @@ pub enum DeskEvent {
     Tried {
         view: Box<WorkflowView>,
     },
+    /// What a connected app offers, or lets workflows do, changed, and this
+    /// workflow was looked at again. Nobody changed the workflow itself: the
+    /// view says what holds it up now, if anything.
+    CheckedAgain {
+        view: Box<WorkflowView>,
+    },
     /// The answer to [`DeskCommand::LetTryRead`]: it may be tried now.
     TryAllowed {
         view: Box<WorkflowView>,
@@ -1709,10 +1715,12 @@ impl DeskState {
                 self.follow(view);
                 self.made(&view.id);
             }
-            // A suggestion that waits, and a try that ended, are news about
-            // the workflow, and the refusal before it, if there was one,
-            // still stands.
-            DeskEvent::ProposalWaiting { view, .. } | DeskEvent::Tried { view } => {
+            // A suggestion that waits, a try that ended and an app that
+            // changed are news about the workflow, and the refusal before it,
+            // if there was one, still stands.
+            DeskEvent::ProposalWaiting { view, .. }
+            | DeskEvent::Tried { view }
+            | DeskEvent::CheckedAgain { view } => {
                 self.put(view);
                 self.follow(view);
             }
@@ -1876,6 +1884,7 @@ impl HelperAnswer {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Tried { .. }
+            | DeskEvent::CheckedAgain { .. }
             | DeskEvent::TryAllowed { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. } => Self::Failed {

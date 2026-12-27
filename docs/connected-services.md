@@ -64,7 +64,7 @@ They are not MCP servers. See [Account connections](#account-connections).
 
 | Kind | Transport | How it signs in | Where its secrets live |
 | ---- | --------- | --------------- | ---------------------- |
-| Web address | Streamable HTTP (hand-written client in `sovra-runtime/src/mcp.rs`) | OAuth authorization code with PKCE: discovery, a saved client, a hosted client-metadata document, or dynamic registration. If none of those fit, the card asks for **Sign-in name** and an optional **Password**. Or a static secret, or saved headers. This listener is in the MCP actor, not `sovra-oauth`. | Keychain (`SecretKind::Access`, `Client`, `Metadata`, `Static`, `Settings`) |
+| Web address | Streamable HTTP (hand-written client in `sovra-runtime/src/mcp.rs`) | OAuth authorization code with PKCE: discovery, a saved client, a hosted client-metadata document, or dynamic registration. If none of those fit, the card asks for **Sign-in name** and an optional **Password**. Or a static secret, or saved headers. This listener is in the MCP actor, not `sovra-oauth`. [The sign-in renews itself](#a-sign-in-that-lasts) where the service allows it. | Keychain (`SecretKind::Access`, `Renewal`, `Client`, `Metadata`, `Static`, `Settings`) |
 | Program on this computer | stdio, via the `rmcp` client (`sovra-runtime/src/mcp/programs.rs`) | Environment variables, per the MCP spec | Keychain (`SecretKind::Settings`) |
 
 The table describes installed/release storage. Debug `SOVRA_DEV=1` uses the
@@ -147,8 +147,10 @@ automatically on later launches. Any change to those asks again.
   - First start allows two minutes (package downloads); each tool call allows two
     minutes.
 - **Web addresses**:
-  - On start-up they reconnect with the saved sign-in or secret.
-  - An expired sign-in shows **Sign in** instead of failing.
+  - On start-up they reconnect with the saved sign-in or secret. The runtime does this
+    itself (`McpRuntime::begin`), because a workflow may start before a window opens.
+  - Access that ended is renewed without the person. Only a sign-in that is over shows
+    **Sign in**.
   - Saved headers and tokens go only to the exact address they were saved for.
 - **Tools**:
   - Switched-off tools (`disabled_tools`) never reach the model, and calls to them are
@@ -158,6 +160,10 @@ automatically on later launches. Any change to those asks again.
 - **The saved list** lives at `<app data>/connected-services/services.json`, written by
   write-then-rename. Older builds kept it as one keychain entry, which can't grow on
   Windows (about 2.5 KB per credential). It is moved to the file on first load.
+- **What each service offered last** is kept beside it in `services-offered.json`
+  (`sovra-runtime/src/mcp/offered.rs`). A paused or unreachable service still shows its
+  tools, and a workflow that uses one still reads as a sentence. Nobody can call them
+  until the service answers again.
 - **The screen**:
   - a summary line ("3 working · 1 need you · 1 paused");
   - search across names, addresses and tool names once the list has more than four
@@ -166,13 +172,86 @@ automatically on later launches. Any change to those asks again.
   - tool lists folded behind "N of M tools on";
   - Remove asks once more in place.
 
+## A sign-in that lasts
+
+Many services give access for an hour or less, and with it a second secret that gets the
+next access. Notion's may be used **once**: each answer brings a new one, and a spent one
+that comes back ends the whole sign-in. Sovra handles all of them the same way.
+
+- **Asking for it.** Sovra asks to be let renew access only when the sign-in service says
+  it can (`grant_types_supported` names `refresh_token`), and says so when it introduces
+  itself. A service that knows Sovra from before that is introduced to it again, unless the
+  person typed its details.
+- **When.** Five minutes before the access ends, or a quarter of its life when that is
+  shorter, at the next use. And once after the service refuses access (a `401`), however
+  long it was to last. Access that was only just renewed and is refused again is not
+  renewed in a circle: the person is asked to sign in.
+- **One at a time.** Whoever needs the service while it is being renewed waits for the one
+  renewal (`Actor::renew`). A renewal is finished and never cancelled, also when Sovra
+  closes, because the old secret is spent the moment it is sent.
+- **Saved before it is used.** The new secret goes to the credential store first, then the
+  access. When the store does not take it, the new access is not used and the card asks for
+  a sign-in: working on would end in one later, without a reason a person could see.
+- **How it can end.** The service says the sign-in is over (`invalid_grant`): the secrets
+  are deleted and the card says **Sign in**. It does not know this Sovra any more: Sovra
+  introduces itself again at the next sign-in. It cannot be reached, or is in trouble: the
+  secret is kept, and it is asked again half a minute later or when somebody presses
+  **Try again**.
+- **What is checked.** The renewal goes only to the address the sign-in was made with, for
+  the same `resource`. Nothing about it is in an event, a log or the saved list.
+
+Before Sovra opens a sign-in page it checks what the service says about itself: the
+`resource` must be the address the person typed, the `issuer` the one that was asked for,
+and the sign-in service must support PKCE with `S256`. Otherwise the card says why and no
+page opens. The rules are in `sovra-core/src/mcp/renewal.rs` and
+`sovra-core/src/mcp.rs`, the work in `sovra-runtime/src/mcp/renewal.rs`.
+
+## What workflows may do here
+
+A person decides for each service whether workflows may look things up, change things,
+both or neither (`McpCommand::LetWorkflows`, kept in the saved list as `workflows`). What
+was allowed is remembered with a mark of each tool as it was then. A tool that says
+something else about itself later is refused until the person has seen it.
+
+- The choice survives a restart, a pause and connecting the same address again. It belongs
+  to the address or the command: another address is another service, and an entry whose
+  address was changed in the file loses its choice and its tools.
+- A workflow's call goes through `ServiceCaller::call_app`
+  (`sovra-runtime/src/mcp/calls.rs`). It waits for a service that is not connected, reads
+  what the service offers **once more**, and only then asks whether the call may be made.
+- The service may ask something back while it works. A workflow has nobody to answer, so the
+  question is declined at once and the call goes on. A chat's call does the same.
+
+How a step ends is in [Workflow internals](workflow-internals.md#a-step-that-uses-a-connected-app).
+
+## A stand-in to test with
+
+`tests/support/stand_in_app.rs` is an app like Notion on this computer: it lets Sovra
+introduce itself, checks the sign-in, gives access that ends and renewal secrets that work
+once. It has one tool that looks and one that changes something. The tests start it
+themselves. To try Sovra with it by hand:
+
+```sh
+cargo run -p sovra-runtime --example stand_in_app -- 8791 --access-lasts 60
+```
+
+Add `http://127.0.0.1:8791/mcp` under **Connections**. Pages under
+`http://127.0.0.1:8791/switch/` change how it behaves (`change-tool`, `end-access`,
+`end-sign-in`, `away`, `back`, `slow`, `go-on`, `orders`), and `/switch/seen` shows what
+it was asked. Stop it with Ctrl+C.
+
 ## Where the code is
 
 | Concern | File |
 | ------- | ---- |
 | Address rules, sign-in rules, protocol messages, state, copy | `crates/sovra-core/src/mcp.rs` |
+| What a renewal answer means, when access is renewed | `crates/sovra-core/src/mcp/renewal.rs` |
+| What the end of a call means, a service's own questions | `crates/sovra-core/src/mcp/answers.rs` |
+| What workflows may use | `crates/sovra-core/src/mcp/workflow_access.rs` |
 | Programs, pasted settings, review notes, fingerprint, search, summary | `crates/sovra-core/src/mcp/servers.rs` |
 | Actor: web client, sign-in, list file, commands | `crates/sovra-runtime/src/mcp.rs` |
+| Renewing a sign-in | `crates/sovra-runtime/src/mcp/renewal.rs` |
+| One call, for a chat and for a workflow | `crates/sovra-runtime/src/mcp/calls.rs` |
 | Program tasks | `crates/sovra-runtime/src/mcp/programs.rs` |
 | Tool exposure to the model | `crates/sovra-adk/src/remote_tools.rs` |
 | Screen | `crates/sovra-ui/src/service_connect_view.rs` |
@@ -192,8 +271,14 @@ its own card. None of them is an MCP server, and none of them is added with
 ## Limits
 
 - No approval card per tool call. The person controls which tools are on instead.
-- Tool annotations (read-only/destructive hints) are not used.
-- Resources, prompts, sampling and elicitation are not supported.
+- A tool's own mark that it only reads (`readOnlyHint`) counts for workflows and screens.
+  In a chat no use is made of it.
+- Resources, prompts, sampling and elicitation are not supported. A service that asks a
+  question during a call is told no.
+- A sign-in service that does not say it supports PKCE with `S256` cannot be used.
+- Sovra asks for no particular `scope`, so a service that renews only when asked for
+  `offline_access` asks for a sign-in each time its access ends.
+- A web service's list of tools is read as one page.
 - The legacy HTTP+SSE transport is not supported.
 - In chat, an answer longer than 32,000 characters reaches the AI in parts, because every
   answer is sent again with each later step of the message. With `read_more_of_answer`

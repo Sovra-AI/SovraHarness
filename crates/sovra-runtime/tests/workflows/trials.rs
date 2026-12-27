@@ -174,8 +174,8 @@ async fn a_trial_of_steps_that_reach_another_computer_calls_no_runner_at_all() {
     let over = driver.run(&run).await.unwrap();
     let noted: Vec<TrialNoteKind> = over.trial_notes.iter().map(|note| note.kind).collect();
     assert!(noted.contains(&TrialNoteKind::NotSent), "{noted:?}");
-    // In a real run the same workflow is refused at its first step, while
-    // nothing in this version of Sovra may leave this computer.
+    // In a real run the same workflow is refused at its first step: it leaves
+    // this computer, and not for a connected app.
     let real = rig.press(&driver, "mails", "press-1").await;
     assert!(matches!(
         ended(&driver, &real).await,

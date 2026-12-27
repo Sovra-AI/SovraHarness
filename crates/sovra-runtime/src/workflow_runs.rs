@@ -56,10 +56,10 @@ use sovra_core::workflow_runs::{
     room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
-    RunCursor, RunEvent, RunId, RunIndex, RunListing, Step, StepId, TriggerEventId, TurnWent,
-    WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore,
-    builtin_actions, runner_gaps, trial_result,
+    ActedFrom, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor, RunEvent,
+    RunId, RunIndex, RunListing, Step, StepId, TriggerEventId, TurnWent, WaitAbout, WaitId, Who,
+    WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore, runner_gaps, shared_builtin_actions,
+    trial_result,
 };
 use sovra_core::{MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
@@ -73,9 +73,9 @@ use self::set_times::{DueStart, DueWent, SavedTimes, SetTimes};
 use self::watched::{Turn, Watched};
 use crate::workflow_desk::{DeskDefinitions, DeskReader, turned_off_at};
 use crate::workflows::{
-    DriverError, DriverPorts, DriverSettings, NotRunWhy, Notice, Notices, RunChange, RunSnapshot,
-    StartOutcome, StartRequest, StartTrigger, Stopped, TrialRequest, TrialStarted, WorkflowClock,
-    WorkflowDriver,
+    DriverError, DriverPorts, DriverSettings, LiveActions, NotRunWhy, Notice, Notices, RunChange,
+    RunSnapshot, StartOutcome, StartRequest, StartTrigger, Stopped, TrialRequest, TrialStarted,
+    WorkflowClock, WorkflowDriver,
 };
 
 /// Commands that may wait their turn.
@@ -95,6 +95,9 @@ const ROWS_WAIT: Duration = Duration::from_secs(1);
 const READ_AT_ONCE: usize = 8;
 /// How long stopping waits for a command that is being carried out.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long the driver waits at the start for the connected apps to be read. It is one
+/// small file, unless the computer keeps Sovra from it.
+const APPS_WAIT: Duration = Duration::from_secs(10);
 /// How many runs are remembered as a try or a real run, so that a question
 /// can say which it belongs to without its run being read again.
 const KINDS_KEPT: usize = 512;
@@ -260,6 +263,7 @@ impl WorkflowRuns {
         services: Option<BringUp>,
         desk: DeskReader,
         turned_off: Receiver<(WorkflowId, PersonAt)>,
+        actions: LiveActions,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
@@ -274,7 +278,7 @@ impl WorkflowRuns {
             desk,
             definitions,
             events: events.clone(),
-            catalogue: Arc::new(builtin_actions()),
+            catalogue: actions,
             clock: given
                 .and_then(|services| services.clock.clone())
                 .unwrap_or_else(|| WorkflowClock::system(crate::local_zone)),
@@ -382,18 +386,19 @@ async fn bring_up(
         let _ = ready.send(Err(NO_STORE));
         return;
     };
-    let catalogue = Arc::new(builtin_actions());
-    let gaps = runner_gaps(&catalogue, runner.as_ref());
+    let gaps = runner_gaps(&shared_builtin_actions(), runner.as_ref());
     if !gaps.is_empty() {
         tracing::warn!(
             gaps = gaps.len(),
             "the actions workflows may use and the actions that can be carried out differ"
         );
     }
+    // A run that is taken up, or one that is due at once, may use a connected app.
+    parts.catalogue.read(APPS_WAIT).await;
     let ports = DriverPorts {
         store: Arc::clone(&store),
         runner,
-        catalogue,
+        catalogue: parts.catalogue.clone(),
         definitions: parts.definitions.clone(),
         clock: parts.clock.clone(),
         settings,
@@ -536,7 +541,8 @@ struct Parts {
     desk: DeskReader,
     definitions: Arc<DeskDefinitions>,
     events: Sender<Event>,
-    catalogue: Arc<ActionCatalogue>,
+    /// What a workflow may use now, connected apps included.
+    catalogue: LiveActions,
     /// The clock the driver runs by.
     clock: WorkflowClock,
     /// Held from counting the tries there are to starting one more, so two
@@ -1878,6 +1884,7 @@ async fn question_rows(
 ) -> (Vec<QuestionRow>, usize) {
     let mut titles: BTreeMap<WorkflowId, String> = BTreeMap::new();
     let mut rows = Vec::new();
+    let actions = parts.catalogue.now();
     for open in open.iter().take(MAX_QUESTIONS_SHOWN) {
         if !titles.contains_key(&open.workflow) {
             let title = parts
@@ -1892,7 +1899,7 @@ async fn question_rows(
         let run = asking.get(&open.run);
         let trial = run.is_some_and(|run| run.trial);
         let next = run.map_or_else(Vec::new, |run| run.next_after(&open.wait.wait));
-        rows.push(QuestionRow::of(open, title, trial, &parts.catalogue).then_asks(next));
+        rows.push(QuestionRow::of(open, title, trial, &actions).then_asks(next));
     }
     // The same order every time, so a list that did not change reads as the
     // same list.

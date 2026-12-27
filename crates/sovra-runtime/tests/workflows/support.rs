@@ -24,8 +24,8 @@ use sovra_core::workflows::{
 };
 use sovra_core::{LocalZone, Timestamp};
 use sovra_runtime::workflows::{
-    DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
-    TrialRequest, TrialStarted, WorkflowClock, WorkflowDriver,
+    DriverPorts, DriverSettings, LiveActions, MemoryDefinitions, StartOutcome, StartRequest,
+    StartTrigger, TrialRequest, TrialStarted, WorkflowClock, WorkflowDriver,
 };
 use tokio::sync::Notify;
 
@@ -1403,7 +1403,7 @@ impl Rig {
                 life: Arc::clone(life),
                 catalogue: catalogue.clone(),
             }),
-            catalogue: Arc::new(catalogue),
+            catalogue: LiveActions::fixed(catalogue),
             definitions,
             clock: WorkflowClock::new(
                 move || Timestamp(now.load(Ordering::SeqCst)),

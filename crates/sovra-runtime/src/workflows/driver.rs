@@ -911,7 +911,7 @@ impl Supervisor {
         } = request;
         let started = workflows::start(
             &definition,
-            &ports.catalogue,
+            &ports.catalogue.now(),
             run.clone(),
             trigger.clone(),
             input,
@@ -997,7 +997,7 @@ impl Supervisor {
         let run = mint_run_id()?;
         let started = workflows::start_trial(
             &definition,
-            &ports.catalogue,
+            &ports.catalogue.now(),
             run.clone(),
             &press,
             input,

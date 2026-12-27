@@ -40,14 +40,13 @@ use sovra_core::workflow_desk::{
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
-    WorkflowError, WorkflowId, apply_edits, apply_reverse, check, shared_builtin_actions,
-    widenings,
+    WorkflowError, WorkflowId, apply_edits, apply_reverse, check, connected_tool, widenings,
 };
 use sovra_core::{Event, MemoryStore, Timestamp};
 use tokio::sync::{Notify, oneshot};
 
 use crate::artifacts::ArtifactRuntime;
-use crate::workflows::DefinitionSource;
+use crate::workflows::{DefinitionSource, LiveActions};
 
 pub(crate) use shortcuts::ShortcutLink;
 
@@ -74,6 +73,9 @@ const FOLDER_TOO_SLOW: &str = "Sovra could not find that folder in time. It may 
 const FOLDER_NOT_LOOKED: &str = "Sovra could not look at that folder. Try again.";
 const FOLDERS_BUSY: &str = "Sovra is still looking at other folders. Try again in a moment.";
 const FOLDER_TOO_LONG: &str = "That folder's location is too long for Sovra to keep.";
+/// How long the first look at the saved workflows waits for the connected apps
+/// to be read. It is one small file, unless the computer keeps Sovra from it.
+const APPS_WAIT: Duration = Duration::from_secs(10);
 /// How many versions of workflows the definition source keeps at hand.
 const VERSIONS_AT_HAND: usize = 64;
 
@@ -295,12 +297,14 @@ impl WorkflowDesk {
     /// It is the same port the runner of the built-in actions is built with.
     /// `can_try` says whether this Sovra was started with something that runs
     /// workflows: where it was not, nothing can be tried, and a workflow that
-    /// has to be tried before it is turned on says so.
+    /// has to be tried before it is turned on says so. `live` is what a
+    /// workflow may use, as it is at any moment.
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
         can_try: bool,
+        live: LiveActions,
         tells: DeskTells,
         handle: &tokio::runtime::Handle,
     ) -> Self {
@@ -317,7 +321,7 @@ impl WorkflowDesk {
             at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
         };
         let titles = WorkflowTitles::default();
-        let actions = shared_builtin_actions();
+        let actions = live.now();
         let catalogue = DeskCatalogue::new(Arc::clone(&actions));
         let deleted = Arc::new(Notify::new());
         let turned = Arc::new(TurnedOnOrOff::default());
@@ -329,6 +333,7 @@ impl WorkflowDesk {
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
             events: events.clone(),
+            live,
             catalogue: actions,
             shown_catalogue: catalogue.clone(),
             entries: None,
@@ -774,6 +779,9 @@ struct Entry {
     /// The waiting suggestions, worked out against the workflow as it is.
     proposals: Vec<Proposal>,
     row: WorkflowRow,
+    /// A step of it used a connected app, at some time since Sovra started. What
+    /// that app offers can change under it, and under a way back.
+    uses_an_app: bool,
 }
 
 /// Why a command did nothing.
@@ -827,6 +835,26 @@ impl Stop {
     }
 }
 
+/// Whether a step of `workflow` uses a connected app.
+fn uses_an_app(workflow: &Definition) -> bool {
+    workflow
+        .actions()
+        .into_iter()
+        .any(|action| connected_tool(action).is_some())
+}
+
+/// Whether the actions that are Sovra's own are the same in both lists.
+fn own_actions_are_the_same(one: &ActionCatalogue, other: &ActionCatalogue) -> bool {
+    let own = |list: &ActionCatalogue| {
+        list.names()
+            .filter(|name| connected_tool(name).is_none())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let names = own(one);
+    names == own(other) && names.iter().all(|name| one.get(name) == other.get(name))
+}
+
 /// A change that has been saved.
 struct Committed {
     artifact: Artifact,
@@ -840,9 +868,11 @@ struct Worker {
     artifacts: ArtifactRuntime,
     records: Records,
     events: Sender<Event>,
-    /// The actions a workflow may use. A way back made under one list of
-    /// actions is not trusted under another, so a change of list forgets
-    /// every way back (see [`Self::follow_catalogue`]).
+    /// What a workflow may use, as it is at any moment.
+    live: LiveActions,
+    /// The same, as this desk last took it up. A way back made under one
+    /// list of actions is not trusted under another (see
+    /// [`Self::follow_catalogue`]).
     catalogue: Arc<ActionCatalogue>,
     /// `None` until the saved workflows have been read.
     entries: Option<BTreeMap<WorkflowId, Entry>>,
@@ -887,12 +917,17 @@ impl Worker {
                 },
                 () = self.shortcuts.others_taken() => {
                     self.names_in_doubt = true;
-                    self.follow_catalogue();
+                    self.follow_the_list().await;
+                    self.name_shortcuts().await;
+                    continue;
+                }
+                () = self.live.changed() => {
+                    self.follow_the_list().await;
                     self.name_shortcuts().await;
                     continue;
                 }
             };
-            self.follow_catalogue();
+            self.follow_the_list().await;
             match message {
                 Message::Command(command) => self.answer(command).await,
                 Message::Asked {
@@ -1079,21 +1114,57 @@ impl Worker {
             .ok_or(Stop::Gone)
     }
 
-    /// Takes up the list of actions as it is now. When it is not the list the
-    /// ways back were made under, they are forgotten.
-    fn follow_catalogue(&mut self) {
-        let now = shared_builtin_actions();
+    /// Takes up the list of actions as it is now, and looks again at every
+    /// workflow it can matter to.
+    async fn follow_the_list(&mut self) {
+        if self.follow_catalogue() {
+            self.check_again().await;
+        }
+    }
+
+    /// Takes up the list of actions as it is now, and says whether it is
+    /// another one. The ways back that were made under the old one are then
+    /// forgotten, but for workflows that never used a connected app: what
+    /// changed is not in them.
+    fn follow_catalogue(&mut self) -> bool {
+        let now = self.live.now();
         // The very same list, as it is at nearly every message, needs no
         // reading to know that it is the same.
         if Arc::ptr_eq(&now, &self.catalogue) || now == self.catalogue {
-            return;
+            return false;
         }
+        let only_apps = own_actions_are_the_same(&now, &self.catalogue);
         self.catalogue = now;
         self.shown_catalogue.put(Arc::clone(&self.catalogue));
         self.read.clear();
         self.names_in_doubt = true;
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
-            entry.history.clear();
+            if entry.uses_an_app || !only_apps {
+                entry.history.clear();
+            }
+        }
+        true
+    }
+
+    /// Looks again at the workflows that use a connected app, or that may be
+    /// about to, and tells the screens how each stands now. Workflows nobody
+    /// has asked for yet are read with the new list when somebody does.
+    async fn check_again(&mut self) {
+        let among: Vec<WorkflowId> = self
+            .entries
+            .iter()
+            .flat_map(BTreeMap::iter)
+            .filter(|(_, entry)| entry.uses_an_app || !entry.proposals.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in among {
+            let Ok((artifact, working)) = self.working(&id).await else {
+                continue;
+            };
+            self.sync_proposals(&id, &working).await;
+            if let Ok(view) = self.view(&artifact, &working) {
+                self.emit(DeskEvent::CheckedAgain { view }).await;
+            }
         }
     }
 
@@ -1181,6 +1252,10 @@ impl Worker {
         if self.entries.is_some() {
             return Ok(());
         }
+        // A suggestion that uses a connected app would be taken for one that
+        // no longer fits, and be thrown away, before that app is known.
+        self.live.read(APPS_WAIT).await;
+        self.follow_catalogue();
         let saved = self.artifacts.workflows().await.map_err(|error| {
             tracing::warn!(%error, "saved workflows could not be listed");
             Stop::failed(COULD_NOT_OPEN)
@@ -1221,6 +1296,7 @@ impl Worker {
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
+                    uses_an_app: false,
                 },
             );
             kept.push(artifact);
@@ -1300,6 +1376,7 @@ impl Worker {
             self.can_try,
         );
         entry.row = WorkflowRow::of(&seen);
+        entry.uses_an_app |= uses_an_app(working);
         self.titles.keep(&seen.id, &seen.definition.title);
         Ok(Box::new(seen))
     }
@@ -1625,6 +1702,7 @@ impl Worker {
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
+                    uses_an_app: false,
                 },
             );
         }
@@ -2162,7 +2240,7 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
 mod tests {
     use sovra_core::workflows::{
         ActionName, DoStep, Input, SequenceRef, SetTime, Slot, StartTime, Step, Value, WaitFor,
-        WaitStep, When, builtin_actions,
+        WaitStep, When, builtin_actions, shared_builtin_actions,
     };
 
     use super::*;
@@ -2187,6 +2265,7 @@ mod tests {
                 artifacts.clone(),
                 None,
                 true,
+                LiveActions::fixed(builtin_actions()),
                 DeskTells {
                     events: sender,
                     turned_off,
@@ -2890,9 +2969,9 @@ mod tests {
         (edits, applied)
     }
 
-    /// The built-in list never changes while Sovra runs, so this starts the
-    /// worker under another list, as a later Sovra with actions from plugins
-    /// would find itself after one was added.
+    /// Sovra's own actions never change while Sovra runs, so this starts the
+    /// worker under another list, as a later Sovra with more of them would find
+    /// itself.
     #[test]
     fn a_change_of_the_list_of_actions_forgets_every_way_back() {
         // Nothing here waits: the worker is only built, and it is built with
@@ -2924,6 +3003,7 @@ mod tests {
             artifacts,
             records: Records::Session(BTreeMap::new()),
             events: events.clone(),
+            live: LiveActions::fixed(shared_builtin_actions()),
             catalogue: Arc::default(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
@@ -2949,6 +3029,7 @@ mod tests {
                     record,
                     history,
                     proposals: Vec::new(),
+                    uses_an_app: false,
                 },
             )])),
         };
@@ -2977,6 +3058,35 @@ mod tests {
         }
         worker.follow_catalogue();
         assert!(can_undo(&mut worker));
+
+        // An app was connected. This workflow uses none, so its way back stands.
+        let mut app = sovra_core::mcp::McpService {
+            id: "svc-1".into(),
+            name: "Pages".into(),
+            enabled: true,
+            tools: vec![sovra_core::mcp::McpToolInfo {
+                name: "find".into(),
+                title: String::new(),
+                description: "Finds pages".into(),
+                input_schema: serde_json::Value::Null,
+                access: sovra_core::mcp::ToolAccess::Reads,
+            }],
+            ..Default::default()
+        };
+        app.let_workflows(true, false);
+        let with_app = sovra_core::workflows::with_connected(builtin_actions(), &[app]);
+        assert_ne!(with_app, builtin_actions());
+        worker.live = LiveActions::fixed(with_app);
+        assert!(worker.follow_catalogue(), "the list is another one");
+        assert!(can_undo(&mut worker));
+
+        // Once it uses one, a change of the apps takes the way back with it.
+        if let Ok(entry) = worker.entry(&id) {
+            entry.uses_an_app = true;
+        }
+        worker.live = LiveActions::fixed(builtin_actions());
+        assert!(worker.follow_catalogue());
+        assert!(!can_undo(&mut worker));
     }
 
     /// Looking at the names reads every workflow there is, so what only reads
@@ -2991,6 +3101,7 @@ mod tests {
             artifacts,
             records: Records::Session(BTreeMap::new()),
             events: events.clone(),
+            live: LiveActions::fixed(shared_builtin_actions()),
             catalogue: shared_builtin_actions(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,

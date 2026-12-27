@@ -675,9 +675,10 @@ impl WorkflowPane {
                 }
                 self.happened = Some(said);
             }
-            DeskEvent::Tried { view } if about(&view.id) => {
+            DeskEvent::Tried { view } | DeskEvent::CheckedAgain { view } if about(&view.id) => {
                 // What the workflow needs next follows from it. How the try went
-                // is said where the try is shown.
+                // is said where the try is shown, and what an app no longer
+                // allows is said beside the step.
                 self.follow(desk, News::Same, cx);
             }
             DeskEvent::TryAllowed { view } if about(&view.id) => {
@@ -792,6 +793,7 @@ impl WorkflowPane {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Tried { .. }
+            | DeskEvent::CheckedAgain { .. }
             | DeskEvent::TryAllowed { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::Failed { .. } => return Seen::Nothing,
