@@ -1191,6 +1191,37 @@ async fn a_folder_the_person_only_named_is_a_blank_for_them_in_what_is_built() {
     chat.stop().await;
 }
 
+/// Regression, seen live with qwen3-coder:30b: reminded of the lines it had not built, the
+/// helper put a folder right, and that was all. It is reminded again while nothing was
+/// added, and never a third time.
+#[tokio::test]
+async fn the_rest_of_the_plan_is_asked_for_again_when_nothing_was_added() {
+    let list = json!({ "do": "files.list", "id": "list", "folder": "/home/sam/Invoices" });
+    let changes =
+        |ending: &str| change(json!({ "edits": [{ "change": "list", "ending": ending }] }));
+    let tell = change(json!({ "steps": [{ "do": "chat.say", "text": "{list.count} files" }] }));
+    for (then, reminded) in [
+        (vec![changes(".docx"), tell], 2),
+        (vec![changes(".docx"), changes(".odt")], 2),
+    ] {
+        let chat = Chat::start().await;
+        let mut window = Window::new(1);
+        window
+            .says(&chat, WORDS, vec![plan(), Says::Words("On the card.")])
+            .await;
+        let answers = vec![AssumptionAnswer::AsItWas; window.cards()[0].assumptions.len()];
+        let mut script = vec![change(json!({ "steps": [list] }))];
+        script.extend(then);
+        script.push(Says::Words("Done."));
+        window.builds(&chat, answers, script).await;
+        window.until_the_building_ends(&chat).await;
+        let requests = chat.requests();
+        let last = requests.last().unwrap().body.to_string();
+        assert_eq!(last.matches("look_again").count(), reminded, "{last}");
+        chat.stop().await;
+    }
+}
+
 /// A project's chat answers questions about files from the project's documents, with no
 /// other tools. Words under the mark of an open workflow are no such question.
 #[tokio::test]
