@@ -10,7 +10,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
 use gpui_kit::{
-    AnyElement, App, Context, EntityId, IntoElement, RenderOnce, Transformation, Window, percentage,
+    AnyElement, App, Context, Div, EntityId, IntoElement, Pixels, RenderOnce, Styled as _,
+    Transformation, Window, percentage,
 };
 
 use super::moments;
@@ -40,6 +41,36 @@ struct Turning {
 impl RenderOnce for Turning {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         turned(self.icon, window.current_view(), cx)
+    }
+}
+
+/// `thing`, which slides `way` to the right and back once in every `pass`. It moves when
+/// the turning icons do: a page with both is built no more often than a page with one of
+/// them. Nothing moves for a person who asked for reduced motion.
+pub(crate) fn sliding(thing: Div, way: Pixels, pass: Duration) -> impl IntoElement {
+    Sliding { thing, way, pass }
+}
+
+#[derive(IntoElement)]
+struct Sliding {
+    thing: Div,
+    way: Pixels,
+    pass: Duration,
+}
+
+impl RenderOnce for Sliding {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let steps = self.pass.div_duration_f32(TURN / STEPS).round();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a pass takes a second or two, so its steps are few"
+        )]
+        let step = moments::step(window.current_view(), self.pass, steps as u32, cx);
+        #[expect(clippy::cast_precision_loss, reason = "one of a few steps")]
+        let gone = step as f32 / steps.max(1.);
+        // There and back, so it never jumps.
+        self.thing.left(self.way * (1. - (2. * gone - 1.).abs()))
     }
 }
 

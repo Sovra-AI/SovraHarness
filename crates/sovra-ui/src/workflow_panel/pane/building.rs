@@ -257,6 +257,11 @@ impl WorkflowPane {
         self.build_view(shell.read(cx).workspace(), self.ai_is_here(cx))
     }
 
+    /// Whether the pane says what the chat says, as it does over a chat it covers.
+    pub(crate) fn repeats_the_chat(&self) -> bool {
+        self.watch.is_some()
+    }
+
     /// Whether there is a building to show beside the chat `state` is of.
     pub(crate) fn shows_a_build(&self, state: &WorkspaceState) -> bool {
         self.build_view(state, false).is_some()
@@ -760,6 +765,11 @@ impl Shell {
             };
             self.workflow_pane
                 .update(cx, |pane, cx| pane.watch(shown, desk, &zone, cx));
+            // The window may be in the middle of drawing itself. What it keeps of a
+            // pane that is told of a change then is right again one frame later, so
+            // there has to be one.
+            let pane = self.workflow_pane.clone();
+            cx.defer(move |cx| pane.update(cx, |_, cx| cx.notify()));
         }
         if self.state.active_tab == NavTab::Chat {
             self.workflows.builds.shown(&session);

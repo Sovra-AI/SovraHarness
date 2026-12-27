@@ -35,7 +35,7 @@ pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
     mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key, sight_probe,
 };
-pub(crate) use spinner::redraw_with_spinners;
+pub(crate) use spinner::{redraw_with_spinners, sliding};
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,

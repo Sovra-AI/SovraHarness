@@ -35,8 +35,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div,
+    ScrollHandle, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
+    Task, TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflow_desk::{
@@ -1441,6 +1441,8 @@ impl WorkflowPane {
 
 impl Render for WorkflowPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        super::redraws::note(super::redraws::Built::Pane);
         self.settle_drawing(cx);
         self.place_keyboard(window, cx);
         self.fit_editor(cx);
@@ -1680,6 +1682,13 @@ impl Shell {
         let pane = self.workflow_pane.read(cx);
         (pane.beside() == self.state.session_id
             && (pane.shows() || pane.shows_a_build(&self.state)))
-        .then(|| self.workflow_pane.clone().into_any_element())
+        .then(|| {
+            // Not for each letter typed or word that arrives beside it.
+            crate::shell::drawn_when_told(
+                &self.workflow_pane,
+                StyleRefinement::default().size_full().min_w_0().min_h_0(),
+                self.read_aloud,
+            )
+        })
     }
 }
