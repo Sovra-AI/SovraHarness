@@ -68,7 +68,7 @@ struct SignIn {
 }
 
 struct Code {
-    code: String,
+    given: String,
     client: String,
     redirect: String,
     challenge: String,
@@ -508,7 +508,7 @@ impl Shared {
             state.sign_ins_begun.push(asked("state"));
         }
         state.codes.push(Code {
-            code: code.clone(),
+            given: code.clone(),
             client,
             redirect: redirect.clone(),
             challenge: asked("code_challenge"),
@@ -546,7 +546,7 @@ impl Shared {
         match given("grant_type").as_str() {
             "authorization_code" => {
                 let position = state.codes.iter().position(|code| {
-                    code.code == given("code")
+                    code.given == given("code")
                         && code.client == given("client_id")
                         && code.redirect == given("redirect_uri")
                         && code.challenge == s256_challenge(&given("code_verifier"))
@@ -754,7 +754,14 @@ impl Shared {
                     .write_all(format!("data: {}\n\n", reply(true, &words)).as_bytes())
                     .ok()?;
                 // It takes its time to hang up, as some apps do.
-                std::thread::sleep(Duration::from_secs(3));
+                let state = self.state();
+                let before = state.let_go;
+                let _state = self
+                    .changed
+                    .wait_timeout_while(state, Duration::from_secs(3), |state| {
+                        state.let_go == before
+                    })
+                    .unwrap_or_else(PoisonError::into_inner);
                 None
             }
         }

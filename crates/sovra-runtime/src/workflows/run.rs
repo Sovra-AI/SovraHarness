@@ -640,7 +640,7 @@ impl Carrier {
     fn refusal(&self, call: &ActionCall, planned: &StepPlanned) -> Option<String> {
         refused_now(
             call,
-            self.definition.as_ref().map(|version| version.definition()),
+            self.definition.as_ref().map(KnownVersion::definition),
             &planned.step,
             planned.approved_by.is_some(),
             &self.shared.offered,

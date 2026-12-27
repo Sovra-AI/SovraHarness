@@ -781,5 +781,5 @@ async fn reading_the_list_at_the_start_is_silent_and_a_problem_is_told_later() {
     fixture.runtime.handle(McpCommand::Load);
     let first = fixture.until(|event| Some(event.clone())).await;
     assert!(matches!(first, McpEvent::Loaded(_)), "{first:?}");
-    assert!(!fixture.notice().await.is_empty());
+    assert_ne!(fixture.notice().await, "");
 }

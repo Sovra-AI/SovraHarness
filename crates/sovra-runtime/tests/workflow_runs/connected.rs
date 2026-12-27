@@ -296,7 +296,7 @@ fn a_tool_that_became_another_one_is_refused_when_it_is_called_and_when_it_is_ch
     let DeskEvent::Opened { view } = screen.desk(DeskCommand::Open { id: on.id.clone() }) else {
         panic!("it opens");
     };
-    assert!(!view.report.findings.is_empty());
+    assert_ne!(view.report.findings.len(), 0);
 
     // Once the person allows it as it is now, it is ready again, while it is looked at.
     screen.lets(&service.id, true, true);
@@ -468,7 +468,7 @@ fn a_question_from_the_app_is_declined_and_holds_nothing_up() {
     assert!(choices(&asked).contains(&Choice::TryAgain));
     assert!(begun.elapsed() < Duration::from_secs(15));
     let answers = app.answers_from_sovra();
-    assert!(!answers.is_empty());
+    assert_ne!(answers.len(), 0);
     for answer in answers {
         assert_eq!(answer["result"]["action"], "decline");
     }
@@ -559,7 +559,7 @@ fn a_look_that_hands_on_what_was_read_needs_a_yes() {
         using("again", &service, LOOKS, vec![("query", handed_on)]),
     ];
     let made_it = screen.build("Tea", steps);
-    assert!(!made_it.turn_on_words().is_empty());
+    assert_ne!(made_it.turn_on_words().len(), 0);
     assert_eq!(
         service.standing_in_workflows(LOOKS),
         ToolStanding::Allowed(ToolKind::Looks)

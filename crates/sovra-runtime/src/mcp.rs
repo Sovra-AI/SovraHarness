@@ -1033,7 +1033,7 @@ impl Actor {
             // What the person let workflows do is about this address and no other.
             let the_same = entry.is_about_the_same();
             let tools = offered.remove(&entry.id).filter(|_| the_same);
-            let workflows = Some(entry.workflows).filter(|_| the_same);
+            let workflows = the_same.then_some(entry.workflows);
             let mut live = Live::new(McpService {
                 id: entry.id,
                 name: entry.name,
@@ -1046,7 +1046,6 @@ impl Actor {
                 header_names: entry.header_names,
                 tools: tools.unwrap_or_default(),
                 workflows: workflows.unwrap_or_default(),
-                ..McpService::default()
             });
             live.issuer = entry.issuer;
             live.approved = entry.approved;

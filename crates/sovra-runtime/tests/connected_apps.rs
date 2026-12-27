@@ -262,9 +262,7 @@ fn a_sign_in_that_is_over_asks_for_the_person_and_goes_round_in_no_circle() {
     );
     person.sees(McpPhase::NeedsSignIn);
 
-    person.send(McpCommand::SignIn {
-        id: service.id.clone(),
-    });
+    person.send(McpCommand::SignIn { id: service.id });
     let again = person.sees(McpPhase::Connected);
     assert_eq!(app.sign_in_pages(), 2);
     person.asks(&again, "tea");
@@ -297,9 +295,7 @@ fn a_sign_in_service_in_trouble_does_not_cost_the_sign_in() {
     assert_eq!(card.as_deref(), Some(ConnectFailure::Unreachable.text()));
 
     app.renewing_fails(false);
-    person.send(McpCommand::Reconnect {
-        id: service.id.clone(),
-    });
+    person.send(McpCommand::Reconnect { id: service.id });
     person.sees(McpPhase::Connected);
     assert_eq!(app.sign_in_pages(), 1, "the person did nothing for it");
     assert_eq!(app.wrong(), [] as [String; 0]);
