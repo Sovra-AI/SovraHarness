@@ -56,8 +56,18 @@ and report which base you used. Do not force an occupied branch or reuse another
 session's folder. Open the new folder as the editor workspace too; changing an
 integrated terminal's directory does not redirect the editor's file tools.
 Git's [worktree documentation](https://git-scm.com/docs/git-worktree) describes
-branch ownership and worktree lifecycle. A finished checkout is removed only
-by the rule in
+branch ownership and worktree lifecycle.
+
+### Remove the worktree once the PR is open
+
+Finished work goes to `main` or an open PR. As soon as it is there, the agent
+removes its own worktree with its `target/` build cache, its other build output
+and the local branch, then ends with `ALL CLEAN AND SAFE TO DELETE`. The steps
+and safety checks are in
+[AGENTS.md](../AGENTS.md#clean-up-after-the-pr-opens). Shared caches, such as
+the primary checkout's `target/` and `~/.cargo`, stay. To change the PR later,
+fetch its branch into a new worktree and build again. Other sessions'
+finished checkouts are removed only by the rule in
 [AGENTS.md](../AGENTS.md#clean-finished-worktrees-and-branches).
 
 ### Verify before editing
