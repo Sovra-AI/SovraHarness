@@ -93,7 +93,7 @@ impl Shell {
         if job.accept(response) {
             self.continue_preparation(cx);
         } else if matches!(job.step, Step::Ready { .. })
-            && self.state.active_tab == NavTab::Chat
+            && self.state.showing_chat()
             && self.composer_input.read(cx).value().is_empty()
             && !self.state.is_generating
             && !self.code_view.read(cx).has_agent_draft(cx)

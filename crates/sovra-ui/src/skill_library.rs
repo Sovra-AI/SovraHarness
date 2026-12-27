@@ -1374,7 +1374,7 @@ fn card(
                         shell
                             .state
                             .set_room(sovra_core::teams::TeamRoom::ordinary());
-                        shell.select_tab(sovra_core::NavTab::Chat, cx);
+                        shell.open_regular_chat(window, cx);
                         shell.fill_composer_draft(draft, window, cx);
                         return;
                     }

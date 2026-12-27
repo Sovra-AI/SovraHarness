@@ -20,11 +20,11 @@ fn drag(window: &mut gpui_kit::Window, edge: &'static str, by: f32, cx: &mut gpu
 fn saved(desk: &Desk) -> Option<PaneSizes> {
     desk.drain()
         .into_iter()
-        .filter_map(|command| match command {
+        .rev()
+        .find_map(|command| match command {
             Command::Models(ModelCommand::SetCodePanes { sizes }) => Some(sizes),
             _ => None,
         })
-        .last()
 }
 
 #[gpui_kit::test]

@@ -127,7 +127,7 @@ fn fill(
             window.render_frame(cx);
             window.render_frame(cx);
         })
-        .unwrap();
+        .expect("the window is open");
         settle(cx);
         if let Some((told, _)) = asked(commands) {
             rows = told;

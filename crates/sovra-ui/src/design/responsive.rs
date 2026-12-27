@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig};
 use gpui_kit::{
     App, Bounds, Context, IntoElement, Pixels, Size, Styled as _, WeakEntity, Window, canvas, size,
 };
+use sovra_core::code::panes::PER_REM;
 use sovra_core::models::InterfaceScale;
 
 use super::tokens;
@@ -120,6 +121,11 @@ pub fn width_probe<V: 'static>(
     })
 }
 
+/// A size in points as the page uses it, so it follows the text size.
+pub fn from_points(points: u16) -> gpui_kit::Rems {
+    gpui_kit::Rems(f32::from(points) / f32::from(PER_REM))
+}
+
 /// Measures the element it is placed in, like [`width_probe`], and stores the room
 /// it has across and down in points, a sixteenth of a rem, so the size follows the
 /// text size like everything else.
@@ -134,7 +140,7 @@ pub fn room_probe<V: 'static>(
                 clippy::cast_sign_loss,
                 reason = "a pane is never negative, and the value is clamped first"
             )]
-            let points = (length / window.rem_size() * 16.)
+            let points = (length / window.rem_size() * f32::from(PER_REM))
                 .floor()
                 .clamp(0., f32::from(u16::MAX)) as u16;
             points

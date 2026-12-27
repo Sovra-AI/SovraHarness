@@ -75,6 +75,29 @@ impl Shell {
         Some(self.skills.search(query))
     }
 
+    /// In a project, /agents opens the people answering this conversation.
+    /// Keep model settings discoverable and autocomplete their own shortcut.
+    fn skill_suggestion<'a>(
+        &self,
+        skill: &'a Skill,
+        cx: &gpui_kit::App,
+    ) -> (&'a str, &'a str, &'a str) {
+        if skill.name == "agents" && skill.builtin && self.state.chat_project().is_some() {
+            let input = self.composer_input.read(cx);
+            let draft = input.value();
+            let query = slash_query(&draft, input.cursor()).unwrap_or_default();
+            if "agents".starts_with(&query.to_ascii_lowercase()) {
+                return (
+                    "agents",
+                    "Project agents",
+                    "Choose or create helpers for this project chat.",
+                );
+            }
+            return ("my-ais", &skill.title, &skill.description);
+        }
+        (&skill.name, &skill.title, &skill.description)
+    }
+
     /// The first word can also be a helper's handle. Preserve its routing
     /// when typed directly. A selected project can use the explicit syntax.
     fn addresses_helper(&self, text: &str) -> bool {
@@ -211,7 +234,7 @@ impl Shell {
                     .selected
                     .min(matches.len().saturating_sub(1)),
             )
-            .map(|skill| skill.name.clone())
+            .map(|skill| self.skill_suggestion(skill, cx).0.to_owned())
         else {
             return false;
         };
@@ -259,8 +282,10 @@ impl Shell {
         if skill.kind == SkillKind::Procedure {
             self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
         }
-        let draft = format!("/{} {arguments}", skill.name);
-        self.select_tab(NavTab::Chat, cx);
+        let draft = format!("/{name} {arguments}");
+        if !self.state.showing_chat() {
+            self.open_regular_chat(window, cx);
+        }
         self.fill_composer_draft(&draft, window, cx);
         self.composer_input
             .read(cx)
@@ -416,6 +441,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Resolve project actions before changing the draft. Cancelling a
+        // location review must leave the original shortcut available to edit.
+        if self.state.showing_chat() && self.state.chat_project().is_some() {
+            match action {
+                SkillAction::IndexFolder => {
+                    self.project_navigation(&format!("Add folder {arguments}"), window, cx);
+                    return;
+                }
+                SkillAction::TeamChat => {
+                    self.project_team_command(arguments, window, cx);
+                    return;
+                }
+                SkillAction::Artifacts => {
+                    self.project_navigation("open saved work", window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if !matches!(
             action,
             SkillAction::AddFiles
@@ -478,7 +522,16 @@ impl Shell {
                 self.clear_composer(window, cx);
                 self.install_plugin_shortcut(arguments, cx);
             }
-            SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::NewChat => {
+                if self.state.showing_chat()
+                    && let Some(id) = self.state.chat_project().map(|p| p.id.clone())
+                {
+                    self.clear_composer(window, cx);
+                    self.start_project_chat(&id, window, cx);
+                } else {
+                    self.start_new_chat(window, cx);
+                }
+            }
             SkillAction::ProjectNote
             | SkillAction::ProjectTask
             | SkillAction::ProjectMeeting
@@ -1027,7 +1080,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     }),
             )
             .children(matches.into_iter().enumerate().map(|(index, skill)| {
-                let name = skill.name.clone();
+                let (name, title, description) = shell.skill_suggestion(skill, cx);
+                let name = name.to_owned();
                 design::button(("skill-command", index), "", cx)
                     .ghost()
                     .selected(index == selected)
@@ -1035,16 +1089,16 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .justify_start()
                     .child(crate::widgets::skill_pill::pill(
                         ("menu-skill-pill", index),
-                        &skill.title,
+                        title,
                         crate::skill_library::skill_icon(skill),
                         cx,
                     ))
-                    .child(format!("/{}", skill.name))
+                    .child(format!("/{name}"))
                     .accessibility_label(format!(
                         "/{}. {} {}",
-                        skill.name, skill.description, skill.argument_hint
+                        name, description, skill.argument_hint
                     ))
-                    .tooltip(format!("{} {}", skill.description, skill.argument_hint))
+                    .tooltip(format!("{} {}", description, skill.argument_hint))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.choose_skill(&name, window, cx);
                     }))

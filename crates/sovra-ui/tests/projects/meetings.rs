@@ -83,6 +83,12 @@ fn preview_save_reopen_and_follow_cards_across_board_changes(cx: &mut TestAppCon
     type_here(&page, cx, "Approved the samples.\nAlex will pick tiles");
     page.click(cx, "meeting-action");
     type_here(&page, cx, "Call the supplier tomorrow at 9am");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("meeting-add-cards").checked(), Some(false));
+    })
+    .unwrap();
+    page.click(cx, "meeting-add-cards");
     for i in 0..2usize {
         assert!(page.shows(cx, ("meeting-preview", i)));
     }
@@ -131,6 +137,7 @@ fn preview_save_reopen_and_follow_cards_across_board_changes(cx: &mut TestAppCon
     .expect("headless window is available");
     page.click(cx, "meeting-action");
     type_here(&page, cx, "Get a second quote");
+    page.click(cx, "meeting-add-cards");
     assert!(!page.shows(cx, ("meeting-preview", 1usize)));
     let meeting = save(&page, cx);
     assert_eq!(meeting.revision, 1);
@@ -147,8 +154,12 @@ fn a_notes_only_draft_survives_escape_switching_projects_and_a_failed_save(
 ) {
     let (page, mut book) = begin(cx);
     type_here(&page, cx, "Action: Choose taps");
-    page.click(cx, "meeting-add-cards");
-    assert!(!page.shows(cx, ("meeting-preview", 0usize)));
+    assert!(page.shows(cx, "meeting-add-cards"));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("meeting-add-cards").checked(), Some(false));
+    })
+    .unwrap();
     press(&page, cx, "escape");
     page.click(cx, "project-back");
     open_card(&page, cx, "Garden");
@@ -185,7 +196,11 @@ fn a_notes_only_draft_survives_escape_switching_projects_and_a_failed_save(
     saved(&page, cx, &mut book, retry, 0);
     assert_eq!(book.get("kitchen").unwrap().board.cards.len(), 0);
     page.click(cx, ("meeting-open", 0usize));
-    assert!(!page.shows(cx, ("meeting-preview", 0usize)));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("meeting-add-cards").checked(), Some(false));
+    })
+    .unwrap();
     page.click(cx, "meeting-add-cards");
     let meeting = save(&page, cx);
     assert!(meeting.add_actions);
@@ -197,6 +212,7 @@ fn a_notes_only_draft_survives_escape_switching_projects_and_a_failed_save(
 fn concurrent_phone_edits_can_be_kept_without_recreating_cards(cx: &mut TestAppContext) {
     let (page, mut book) = begin(cx);
     type_here(&page, cx, "Action: Choose taps");
+    page.click(cx, "meeting-add-cards");
     let mut phone = save(&page, cx);
     saved(&page, cx, &mut book, phone.clone(), 1);
     page.click(cx, ("meeting-open", 0usize));

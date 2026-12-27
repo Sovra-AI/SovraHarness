@@ -35,6 +35,17 @@ pub(super) fn request(
     revision: Option<&str>,
     request: UiRequest,
 ) -> Result<serde_json::Value, RemoteFailure> {
+    observe_request(cx, events, commands, revision, request, |_| {})
+}
+
+fn observe_request(
+    cx: &mut TestAppContext,
+    events: &async_channel::Sender<Event>,
+    commands: &async_channel::Receiver<Command>,
+    revision: Option<&str>,
+    request: UiRequest,
+    mut observe: impl FnMut(Command),
+) -> Result<serde_json::Value, RemoteFailure> {
     deliver(
         cx,
         events,
@@ -49,10 +60,9 @@ pub(super) fn request(
         },
     );
     loop {
-        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) =
-            commands.try_recv().expect("reply")
-        {
-            return result;
+        match commands.try_recv().expect("reply") {
+            Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => return result,
+            command => observe(command),
         }
     }
 }
@@ -881,6 +891,256 @@ fn phone_bare_skill_commands_open_desktop_pages_while_local_bare_commands_show_h
         assert!(window.find("chat-skill-help").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn phone_project_chats_keep_their_drafts_and_send_to_the_observed_project(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectCommand, ProjectEvent};
+    use sovra_core::{NavTab, Timestamp};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let mut book = ProjectBook::default();
+    book.create("kitchen", "Kitchen refit", Timestamp(1))
+        .unwrap();
+    book.create("garden", "Garden", Timestamp(1)).unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(book.all().to_vec())))
+        .unwrap();
+    pair(cx, &events);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Desktop draft", window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let inspect = |cx: &mut TestAppContext| {
+        request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap()
+    };
+    let open = |project: &str, chat: Option<&str>| UiRequest::OpenProjectChat {
+        project: project.into(),
+        chat: chat.map(str::to_owned),
+    };
+    let send = |chat: Option<&str>| UiRequest::SendChat {
+        chat: chat.map(str::to_owned),
+        text: "How much paint do we need?".into(),
+        expect_attachments: false,
+    };
+    let first = inspect(cx);
+    let original = first["chat_session"].as_str().unwrap();
+    assert!(first.get("chat_project").is_none());
+    assert_eq!(
+        request(cx, &events, &commands, Some("old"), open("kitchen", None))
+            .unwrap_err()
+            .code,
+        ErrorCode::StaleObservation
+    );
+    for bad in [open("missing", None), open("kitchen", Some(original))] {
+        assert_eq!(
+            request(cx, &events, &commands, first["revision"].as_str(), bad)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidRequest
+        );
+    }
+    let mut linked = None;
+    let opened = observe_request(
+        cx,
+        &events,
+        &commands,
+        first["revision"].as_str(),
+        open("kitchen", None),
+        |cmd| {
+            if let Command::Projects(ProjectCommand::AddChat { id, session_id }) = cmd {
+                assert_eq!(id, "kitchen");
+                linked = Some(session_id);
+            }
+        },
+    )
+    .unwrap();
+    let chat = opened["chat_session"].as_str().unwrap();
+    assert_ne!(chat, original);
+    assert_eq!(linked.as_deref(), Some(chat));
+    assert_eq!(opened["project"], "kitchen");
+    let view = inspect(cx);
+    assert_eq!(view["chat_session"], chat);
+    assert_eq!(view["chat_project"], "kitchen");
+    assert_eq!(view["chat_project_name"], "Kitchen refit");
+    assert_eq!(view["active_tab"], NavTab::Projects.label());
+    assert_eq!(view["photo_input"], true);
+    for bad in [open("garden", Some(chat)), send(Some(original)), send(None)] {
+        assert_eq!(
+            request(cx, &events, &commands, view["revision"].as_str(), bad)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidRequest
+        );
+    }
+    let mut sent = false;
+    let reply = observe_request(
+        cx,
+        &events,
+        &commands,
+        view["revision"].as_str(),
+        send(Some(chat)),
+        |cmd| {
+            if let Command::RunPrompt {
+                session_id,
+                prompt,
+                context,
+            } = cmd
+            {
+                assert_eq!(session_id, chat);
+                assert_eq!(prompt, "How much paint do we need?");
+                assert_eq!(context.unwrap().expected_project(), Some("kitchen"));
+                sent = true;
+            }
+        },
+    )
+    .unwrap();
+    assert!(sent);
+    assert_eq!(reply["chat_session"], chat);
+    let generating = inspect(cx);
+    assert_eq!(generating["chat_project"], "kitchen");
+    assert_eq!(generating["chat_project_name"], "Kitchen refit");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("composer-stop-btn").visible());
+        crate::nav::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Desktop draft")
+        );
+    })
+    .unwrap();
+    let regular = inspect(cx);
+    assert_eq!(regular["chat_session"], original);
+    assert!(regular.get("chat_project").is_none());
+    request(
+        cx,
+        &events,
+        &commands,
+        regular["revision"].as_str(),
+        open("kitchen", Some(chat)),
+    )
+    .unwrap();
+    let resumed = inspect(cx);
+    assert_eq!(resumed["chat_session"], chat);
+    assert_eq!(resumed["chat_project"], "kitchen");
+    assert!(
+        resumed["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["label"] == "How much paint do we need?" && e["message_id"].is_string())
+    );
+}
+
+#[gpui_kit::test]
+fn paired_phone_cannot_confirm_a_local_folder_or_start_a_project_recording(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::projects::{ProjectBook, ProjectCommand, ProjectEvent};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1600.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let project = ProjectBook::default()
+        .create("kitchen", "Kitchen refit", sovra_core::Timestamp(1))
+        .unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project])))
+        .unwrap();
+    pair(cx, &events);
+    let inspect = |cx: &mut TestAppContext| {
+        request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap()
+    };
+    let phone_press = |cx: &mut TestAppContext, view: &serde_json::Value, label: &str| {
+        let target = view["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["visible"] == true && e["label"] == label)
+            .unwrap_or_else(|| panic!("missing {label}"))["target"]
+            .as_str()
+            .unwrap();
+        let check = |command| {
+            assert!(!matches!(
+                command,
+                Command::Projects(ProjectCommand::AddPaths { .. } | ProjectCommand::Recording(_))
+            ));
+        };
+        observe_request(
+            cx,
+            &events,
+            &commands,
+            view["revision"].as_str(),
+            UiRequest::Click {
+                target: target.into(),
+            },
+            check,
+        )
+        .unwrap();
+        while let Ok(command) = commands.try_recv() {
+            check(command);
+        }
+    };
+    let path = if cfg!(windows) {
+        r"C:\Users\Ann\Reports"
+    } else {
+        "/home/Ann/Reports"
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(
+                &format!("@project Kitchen refit: add this folder {path}"),
+                window,
+                cx,
+            );
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let review = inspect(cx);
+    phone_press(cx, &review, "Add to this project");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("project-source-confirm").visible());
+        window.click("project-source-cancel", cx);
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+    let view = inspect(cx);
+    request(
+        cx,
+        &events,
+        &commands,
+        view["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(view["chat_session"].as_str().unwrap().into()),
+            text: "Record screen".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    let options = inspect(cx);
+    phone_press(cx, &options, "Start recording · Screen");
 }
 
 #[gpui_kit::test]

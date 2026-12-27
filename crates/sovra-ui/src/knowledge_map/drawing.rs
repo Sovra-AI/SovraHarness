@@ -73,15 +73,7 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
     let state = &shell.knowledge_map;
     let tokens = design::tokens(cx);
     let ink = tokens.graph;
-    let palette = [
-        ink.detail,
-        ink.version,
-        ink.subject,
-        ink.chat,
-        ink.message,
-        ink.saved_from,
-        ink.focus,
-    ];
+    let palette = layer_colours(&tokens);
     let scene = state.scene.clone();
     let visible = state.shown.clone();
     let selected = state.selected_index();
@@ -132,7 +124,7 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                 .collect();
             // Batch straight segments by style. Edges crossing the viewport remain visible.
             for active in [false, true] {
-                let mut paths: [Option<PathBuilder>; 7] = Default::default();
+                let mut paths: [Option<PathBuilder>; Layer::ALL.len()] = Default::default();
                 for e in &scene.edges {
                     if !visible[e.from]
                         || !visible[e.to]

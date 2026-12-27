@@ -18,6 +18,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
@@ -708,7 +709,10 @@ const STARTERS: [(ChromeKey, ChromeKey); 4] = [
 
 /// `SovraSRX`'s welcome: greeting, one-line subtitle and starter chips that fill the
 /// composer (they never send on their own).
-fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> gpui_kit::AnyElement {
+    if let Some(project) = state.chat_project() {
+        return crate::projects_view::chat::welcome(project, cx);
+    }
     let t = design::tokens(cx);
     let guest = design::chrome(cx, ChromeKey::ChatWelcomeGuest);
     let first_name = state
@@ -783,6 +787,7 @@ fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoE
                         }))
                 })),
         )
+        .into_any_element()
 }
 
 /// Whether a new person still has to connect an AI before Sovra can answer.
@@ -1033,6 +1038,8 @@ fn render_user_message(
         )
         .child(
             div()
+                .id(("user-bubble", index))
+                .test_support()
                 .max_w(relative(0.74))
                 .min_w_0()
                 .px(t.space.medium)
@@ -1045,21 +1052,19 @@ fn render_user_message(
                 .shadow(vec![chat.user_bubble_shadow.clone()])
                 .sovra_text(TextRole::Body, cx)
                 .text_color(chat.user_bubble_foreground)
-                .child(
-                    v_flex()
-                        .gap(t.space.small)
-                        .children(msg.attachments.iter().map(|file| {
-                            v_flex()
-                                .gap(t.space.compact)
-                                .child(crate::widgets::attachments::file_card(file, cx))
-                                .children(file.note.as_ref().map(|note| {
-                                    div()
-                                        .sovra_text(TextRole::Caption, cx)
-                                        .text_color(t.text_secondary)
-                                        .child(note.clone())
-                                }))
-                        })),
-                )
+                .child(v_flex().min_w_0().max_w_full().gap(t.space.small).children(
+                    msg.attachments.iter().map(|file| {
+                        v_flex()
+                            .gap(t.space.compact)
+                            .child(crate::widgets::attachments::file_card(file, cx))
+                            .children(file.note.as_ref().map(|note| {
+                                div()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(note.clone())
+                            }))
+                    }),
+                ))
                 .child(
                     div()
                         .id(("user-text", index))
@@ -1067,9 +1072,10 @@ fn render_user_message(
                         // Phones and screen readers read the conversation through these.
                         .role(Role::Comment)
                         .aria_label(msg.text.clone())
+                        .min_w_0()
+                        .max_w_full()
                         .flex()
                         .flex_col()
-                        .items_start()
                         .gap(t.space.compact)
                         .children(shortcut.as_ref().map(|(skill, _)| {
                             crate::widgets::skill_pill::pill(
@@ -1080,24 +1086,26 @@ fn render_user_message(
                             )
                         }))
                         .children((!body.is_empty()).then(|| {
-                            let markdown =
-                                TextView::markdown(("user-text-md", index), body.to_owned())
-                                    .selectable(true)
-                                    .scrollable(false);
-                            // The bubble's accessible name stays the stored message.
-                            // These are the words actually drawn after the pill.
-                            if shortcut.is_some() {
-                                div()
-                                    .id(("user-text-body", index))
-                                    .test_support()
-                                    .aria_label(body.to_owned())
-                                    .min_w_0()
-                                    .w_full()
-                                    .child(markdown)
-                                    .into_any_element()
-                            } else {
-                                markdown.into_any_element()
-                            }
+                            // Stretch the view to the bubble's *inner* width. A
+                            // start-aligned flex child uses its intrinsic width
+                            // for long Markdown paragraphs and paints past it.
+                            div()
+                                .id(("user-text-body", index))
+                                .test_support()
+                                .when(shortcut.is_some(), |body_view| {
+                                    body_view.aria_label(body.to_owned())
+                                })
+                                .min_w_0()
+                                .max_w_full()
+                                .overflow_hidden()
+                                .child(
+                                    TextView::markdown(("user-text-md", index), body.to_owned())
+                                        .min_w_0()
+                                        .w_full()
+                                        .style(design::markdown_style(cx))
+                                        .selectable(true)
+                                        .scrollable(false),
+                                )
                         })),
                 ),
         )
@@ -2138,6 +2146,52 @@ mod tests {
         let selected = cx.update(TextSelection::selected_text);
         assert!(selected.contains("Alphamarker"), "got: {selected:?}");
         assert!(selected.contains("Omegamarker"), "got: {selected:?}");
+    }
+
+    #[gpui_kit::test]
+    fn pasted_user_markdown_reflows_inside_its_bubble(cx: &mut TestAppContext) {
+        use sovra_core::models::InterfaceScale;
+
+        struct Sample(Entity<Shell>, ChatMessage);
+
+        impl Render for Sample {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.update(cx, |shell, cx| {
+                    column(cx).child(render_user_message(shell, &self.1, 0, cx))
+                })
+            }
+        }
+
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                let note = format!(
+                    "## 1. msg-user-3\n\n{}\n\n{}",
+                    "project notes ".repeat(60),
+                    "x".repeat(100)
+                );
+                let sample =
+                    cx.new(|_| Sample(shell, ChatMessage::user("msg-user-1", note, "Now")));
+                Root::new(sample, window, cx)
+            });
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                    Theme::change(mode, Some(window), cx);
+                    window.render_frame(cx);
+                    let bubble = window.find(("user-bubble", 0usize)).bounds();
+                    let body = window.find(("user-text-body", 0usize)).bounds();
+                    assert!(
+                        body.left() >= bubble.left() && body.right() <= bubble.right(),
+                        "{body:?} inside {bubble:?} at {width} {scale}%"
+                    );
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

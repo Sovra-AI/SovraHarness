@@ -299,8 +299,10 @@ pub(crate) fn execute(
         UiRequest::AttachPhoto { .. } => {
             return Err("Photos require a paired phone and an open chat.".into());
         }
-        UiRequest::SendChat { .. } | UiRequest::SendCode { .. } => {
-            return Err("Direct message sending requires a paired phone.".into());
+        UiRequest::OpenProjectChat { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. } => {
+            return Err("Direct chat and code actions require a paired phone.".into());
         }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
@@ -438,6 +440,7 @@ pub(crate) fn execute_with_workspace(
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
             UiRequest::AttachPhoto { .. }
+            | UiRequest::OpenProjectChat { .. }
             | UiRequest::SendChat { .. }
             | UiRequest::SendCode { .. }
             | UiRequest::Screenshot {}

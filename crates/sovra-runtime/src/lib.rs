@@ -1238,7 +1238,7 @@ async fn serve(
                     let _ = events.send(Event::Group(reply)).await;
                 }
             }
-            Command::Projects(command) => projects.handle(command).await,
+            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {

@@ -117,6 +117,8 @@ impl ProjectsView {
             format!("Board ({active})")
         };
         design::button("project-board", label, cx)
+            .small()
+            .ghost()
             .icon(IconName::LayoutGrid)
             .tooltip("Keep track of this project’s tasks")
             .selected(self.panel == Panel::Board)
@@ -454,7 +456,7 @@ impl ProjectsView {
             board = board.child(Self::card_editor(project, draft, cx));
         } else {
             let hint = project.board.cards.iter().find(|card| !card.archived).map_or_else(
-                || "Choose Add card or type “Add todo to pick tiles tomorrow at 9am” above.".to_owned(),
+                || "Choose Add card or type “Add todo to pick tiles tomorrow at 9am” in chat.".to_owned(),
                 |card| {
                     let target = if card.column == BoardColumn::Done { "To do" } else { "Done" };
                     format!("Drag a card by its title or choose where to move it. In chat, try “Move card #{} to {target}”.",card.id)
@@ -484,6 +486,7 @@ impl ProjectsView {
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
+                    .items_start()
                     .gap(t.space.medium)
                     .children(lanes),
             )

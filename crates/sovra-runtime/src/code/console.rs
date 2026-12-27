@@ -347,6 +347,15 @@ impl Console {
             }
             (command, Some(program.after))
         } else {
+            // Keep unit tests deterministic rather than loading the host's
+            // personal shell startup files (e.g. ~/.zshrc).
+            #[cfg(all(test, unix))]
+            let command = {
+                let mut command = CommandBuilder::new("/bin/sh");
+                command.env("PS1", "");
+                command
+            };
+            #[cfg(not(all(test, unix)))]
             let command = CommandBuilder::new_default_prog();
             // Report the PTY's login shell (ComSpec on Windows), which
             // can differ from the shell used for model commands.

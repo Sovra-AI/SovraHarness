@@ -4,7 +4,7 @@
 //! each pane gets in the window there is, is decided in `sovra_core::code::panes`.
 
 use super::*;
-use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rems};
+use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, Pixels};
 use sovra_core::code::panes::{self, Pane, PaneSizes};
 use sovra_core::models::ModelCommand;
 
@@ -51,10 +51,6 @@ impl Columns {
             .find(|(known, _)| *known == pane)
             .map_or_else(|| self.sizes.wanted(pane), |(_, size)| *size)
     }
-}
-
-pub(super) fn rems(points: u16) -> Rems {
-    Rems(f32::from(points) / f32::from(panes::PER_REM))
 }
 
 /// Up and down for the terminal, left and right for the others.
@@ -158,7 +154,7 @@ impl CodeView {
                 .filter(|_| index > 0);
             let width = pane
                 .and_then(|pane| sides.iter().position(|side| *side == pane))
-                .map(|at| rems(widths[at]));
+                .map(|at| design::from_points(widths[at]));
             let cell = div().relative().h_full().min_w_0().min_h_0();
             let cell = match width {
                 Some(width) => cell.w(width).flex_shrink_0(),
@@ -194,14 +190,14 @@ impl CodeView {
                 .flex_1()
                 .w_full()
                 .min_w_0()
-                .min_h(rems(panes::MAIN_HEIGHT))
+                .min_h(design::from_points(panes::MAIN_HEIGHT))
                 .child(panes)
                 .into_any_element(),
             div()
                 .relative()
                 .w_full()
                 .min_w_0()
-                .h(rems(height))
+                .h(design::from_points(height))
                 .flex_shrink_0()
                 .border_t_1()
                 .border_color(cx.theme().border)
