@@ -79,6 +79,12 @@ pub fn listing(rows: &[WorkflowRow], find: Option<&str>) -> Json {
     told
 }
 
+/// Beside the changes that wait. Without it a model takes them for something
+/// in its way, and refuses whatever else it is asked for.
+const ABOUT_WAITING: &str = "You suggested these earlier. The person accepts or declines them \
+     beside the chat about this workflow. Until then the workflow cannot be turned on, and that \
+     is all: they stop no other change. Make what the person asks for now.";
+
 /// Where a workflow stands, in a sentence the helper can pass on.
 fn standing(view: &WorkflowView) -> &'static str {
     match (view.on, view.in_use.is_some()) {
@@ -328,6 +334,7 @@ pub fn reading(view: &WorkflowView, easy: Option<&EasyWorkflow>, ask: &ReadAsk<'
     });
     if !waiting.is_empty() {
         told["quoted"]["waiting_for_person"] = json!(waiting);
+        told["about_waiting_changes"] = json!(ABOUT_WAITING);
     }
     if !more.is_empty() {
         told["more"] = json!(more);

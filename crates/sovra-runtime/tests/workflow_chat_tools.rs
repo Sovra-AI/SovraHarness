@@ -981,8 +981,15 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     assert!(
         told[3]["say"]
             .as_str()
-            .is_some_and(|say| say.contains("accept or decline"))
+            .is_some_and(|say| say.contains("as your suggestion") && say.contains("Accept"))
     );
+    // A change that waits is not taken for something in the way of others.
+    assert!(
+        told[3]["about_waiting_changes"]
+            .as_str()
+            .is_some_and(|words| words.contains("they stop no other change"))
+    );
+    assert!(read.get("about_waiting_changes").is_none());
     assert!(
         told[10]["reason"]
             .as_str()
