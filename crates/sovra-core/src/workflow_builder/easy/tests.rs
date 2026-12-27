@@ -104,6 +104,7 @@ fn read_as(workflow: &Definition, call: &Json, all: bool) -> Result<Vec<Edit>, R
             now: Timestamp(1_800_000_000_000),
             zone: &LocalZone::utc(),
             steps_are_all: all,
+            told: None,
         },
     )
 }
@@ -1021,6 +1022,153 @@ fn a_folder_is_never_guessed_or_worked_out() {
             .contains("a place is always written out in full"),
         "{worked_out:?}"
     );
+}
+
+/// The steps a call makes of nothing, for a person who wrote `told`.
+#[track_caller]
+fn steps_for(told: &str, call: &Json) -> Vec<Step> {
+    let workflow = empty();
+    let edits = edits_asked(
+        &asked(&json!({ "steps": call })),
+        &On {
+            workflow: &workflow,
+            catalogue: &builtin_actions(),
+            now: Timestamp(1_800_000_000_000),
+            zone: &LocalZone::utc(),
+            steps_are_all: false,
+            told: Some(told),
+        },
+    )
+    .unwrap_or_else(|refused| panic!("{refused:#?}"));
+    apply_edits(&workflow, &edits, &builtin_actions())
+        .expect("the desk takes it")
+        .definition
+        .steps
+}
+
+/// Regression: "count the files in my Invoices folder" sent a small AI in circles. It had
+/// not been told where the folder is, wrote the folder of an example, and never copied
+/// the blank a refusal showed it.
+#[test]
+fn a_folder_the_person_never_gave_is_left_blank_for_them() {
+    const WISH: &str = "/workflows Every Monday at nine, count the files in my Invoices folder \
+                        and show me a notification with the number.";
+    let blank = |ask: &str| Input::Blank {
+        ask: ask.to_owned(),
+    };
+    let tells = json!({ "do": "notify.show", "title": "Invoices", "text": "{list.count} files" });
+    let folder_of = |steps: &[Step]| match steps {
+        [Step::Do(list), Step::Do(tell)] => {
+            assert_eq!(list.action.as_str(), "files.list");
+            assert_eq!(tell.action.as_str(), "notify.show");
+            list.inputs["folder"].clone()
+        }
+        other => panic!("{other:#?}"),
+    };
+    for (folder, ask) in [
+        (
+            json!("/home/somebody/Invoices"),
+            "Which folder is \"Invoices\"?",
+        ),
+        (json!("Invoices"), "Which folder is \"Invoices\"?"),
+        (json!("/home/somebody/letters"), "Which folder?"),
+        (Json::Null, "Which folder?"),
+    ] {
+        let steps = steps_for(
+            WISH,
+            &json!([{ "do": "files.list", "id": "list", "folder": folder }, tells]),
+        );
+        assert_eq!(folder_of(&steps), blank(ask), "{folder}");
+    }
+    // A question that is only there to be told the folder is the blank's own words, and
+    // nobody is asked for a folder with yes and no every Monday.
+    for (ask, used) in [
+        (
+            json!({ "ask": "Which folder holds your invoices?", "id": "ask" }),
+            "{ask}",
+        ),
+        (
+            json!({ "ask": "Which folder holds your invoices?", "id": "where",
+                    "details": ["Folder"] }),
+            "{where.folder}",
+        ),
+    ] {
+        let list = json!({ "do": "files.list", "id": "list", "folder": used });
+        let steps = steps_for(WISH, &json!([ask, list, tells]));
+        assert_eq!(
+            folder_of(&steps),
+            blank("Which folder holds your invoices?")
+        );
+    }
+    // One that is used for something else stays.
+    let steps = steps_for(
+        WISH,
+        &json!([
+            { "ask": "Shall I count?", "id": "ask" },
+            { "do": "files.list", "id": "list", "folder": "{ask}" },
+            { "do": "chat.say", "text": "You said {ask}." },
+        ]),
+    );
+    assert_eq!(steps.len(), 3, "{steps:#?}");
+}
+
+#[test]
+fn a_folder_the_person_gave_is_used_by_its_name_and_never_left_blank() {
+    let told = "Count the files in /home/sam/Invoices and tell me";
+    let steps = steps_for(told, &json!([{ "do": "files.list", "folder": "Invoices" }]));
+    assert_eq!(
+        steps,
+        vec![act(
+            "list",
+            "files.list",
+            &[("folder", text("/home/sam/Invoices"))]
+        )]
+    );
+    // It says where one is, and the call has none: the helper looks again.
+    let on = On {
+        workflow: &empty(),
+        catalogue: &builtin_actions(),
+        now: Timestamp(1),
+        zone: &LocalZone::utc(),
+        steps_are_all: false,
+        told: Some(told),
+    };
+    let without = json!({ "steps": [{ "do": "files.list" }] });
+    assert!(edits_asked(&asked(&without), &on).is_err());
+}
+
+/// "Use the files in Paid instead": the folder is another one, and a slip loses none.
+#[test]
+fn a_step_that_has_a_folder_gets_another_only_when_the_person_names_one() {
+    let there = changed(
+        &empty(),
+        &json!({ "steps": [{ "do": "files.list", "id": "list", "folder": "/home/sam/Invoices" }] }),
+    );
+    let folder = |folder: &str| {
+        let on = On {
+            workflow: &there,
+            catalogue: &builtin_actions(),
+            now: Timestamp(1),
+            zone: &LocalZone::utc(),
+            steps_are_all: false,
+            told: Some("Use the files in Paid instead, and only .pdf ones of Invoices"),
+        };
+        let call = json!({ "edits": [{ "change": "list", "folder": folder, "ending": ".pdf" }] });
+        let edits = edits_asked(&asked(&call), &on)?;
+        let now = apply_edits(&there, &edits, &builtin_actions()).unwrap();
+        match &now.definition.steps[0] {
+            Step::Do(list) => Ok::<_, Refused>(list.inputs["folder"].clone()),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        folder("Paid"),
+        Ok(Input::Blank {
+            ask: "Which folder is \"Paid\"?".to_owned()
+        })
+    );
+    assert_eq!(folder("Invoices"), Ok(text("/home/sam/Invoices")));
+    assert!(folder("/home/somebody/letters").is_err());
 }
 
 /// The examples a small AI is shown hold a folder nobody has.

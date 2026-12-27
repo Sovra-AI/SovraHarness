@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value as Json, json};
 
 use super::Wrong;
+use super::places::{Folder, Told};
 use super::words::{length, name_of, pieces};
 use crate::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition, DoStep,
@@ -149,6 +150,13 @@ pub(super) struct Reader<'a> {
     pub(super) starts: Vec<Json>,
     /// Where each step stands in the call.
     pub(super) places: BTreeMap<StepId, String>,
+    /// What the person told of their folders.
+    pub(super) told: Told,
+    /// The step that is changed, when it is one that is there.
+    pub(super) was: Option<&'a Step>,
+    /// The folders that were to come out of the answer to a question: the step, its
+    /// input, and the question.
+    asked_where: Vec<(StepId, String, StepId)>,
 }
 
 /// JSON that was sent as a text.
@@ -403,6 +411,19 @@ fn folder_and_file(text: &str) -> Option<(&str, &str)> {
         .then_some((folder, file))
 }
 
+/// The words of a text that holds no earlier result.
+fn only_words(text: &Template) -> Option<String> {
+    let words: Option<String> = text
+        .0
+        .iter()
+        .map(|part| match part {
+            Part::Text(words) => Some(words.as_str()),
+            Part::From(_) => None,
+        })
+        .collect();
+    words.filter(|words| !words.trim().is_empty())
+}
+
 /// A question that asks for one input.
 fn blank_for(name: &str, spec: &InputSpec) -> Json {
     let ask = match (spec.rule, spec.label.as_str()) {
@@ -426,6 +447,9 @@ impl<'a> Reader<'a> {
             not_read: BTreeSet::new(),
             starts: Vec::new(),
             places: BTreeMap::new(),
+            told: Told::default(),
+            was: None,
+            asked_where: Vec::new(),
         }
     }
 
@@ -480,7 +504,73 @@ impl<'a> Reader<'a> {
                 read.push(step);
             }
         }
+        self.ask_on_the_blank(&mut read);
         read
+    }
+
+    /// A question that was only there to be told a folder becomes the words of the blank
+    /// the folder is. A workflow is given its folders once, by the person who has them,
+    /// and is not asked for them at every run.
+    fn ask_on_the_blank(&mut self, read: &mut Vec<Step>) {
+        for (step, input, question) in std::mem::take(&mut self.asked_where) {
+            let Some(words) = read.iter().find_map(|asks| match asks {
+                Step::AskMeFirst(asks) if asks.id == question => only_words(&asks.question),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let mut all = Definition::draft(String::new().as_str().into(), "");
+            all.steps.clone_from(read);
+            if all.uses_result_of(&question) {
+                continue;
+            }
+            if let Some(Step::Do(does)) = read.iter_mut().find(|other| *other.id() == step) {
+                does.inputs.insert(input, Input::Blank { ask: words });
+                read.retain(|other| *other.id() != question);
+                self.before.retain(|known| known.id != question);
+            }
+        }
+    }
+
+    /// The folder that is meant by what a step was given for `input`, which names none.
+    fn folder(
+        &mut self,
+        step: &StepId,
+        action: &ActionSpec,
+        input: &str,
+        given: Option<&Json>,
+    ) -> Option<Input> {
+        let now = self.was.or_else(|| self.now.find(step));
+        let now = match now {
+            Some(Step::Do(now)) if now.action == action.name => match now.inputs.get(input) {
+                Some(Input::Value(Value::Text(place))) => Some(place.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let given = given.and_then(Json::as_str);
+        // "{ask}": the folder was to be the answer to a question.
+        let inside = given.and_then(|text| text.trim().strip_prefix('{')?.strip_suffix('}'));
+        let from = inside
+            .and_then(|inside| inside.split('.').next())
+            .map(as_name);
+        let mut before = self.before.iter().rev();
+        let gives = before.find(|known| Some(&known.id) == from.as_ref());
+        // What another step gives, or a choice the author wrote, is not the same question.
+        if gives.is_some_and(|known| known.action.is_some() || known.answer() == Some("choice")) {
+            return None;
+        }
+        match self.told.folder(given, now) {
+            Folder::LookAgain => None,
+            Folder::Is(place) => Some(Input::Value(Value::text(place))),
+            Folder::Blank(ask) => {
+                if let Some(from) = from {
+                    self.asked_where
+                        .push((step.clone(), input.to_owned(), from));
+                }
+                Some(Input::Blank { ask })
+            }
+        }
     }
 
     /// Reads one step. `None` when something is wrong with it, which is then
@@ -1004,6 +1094,13 @@ impl<'a> Reader<'a> {
                 }
                 Ok(None) => {}
                 Err(reason) => {
+                    if wanted.rule == Some(TextRule::FolderLocation)
+                        && let Some(meant) = self.folder(&id, spec, input, Some(value))
+                    {
+                        inputs.insert(input.clone(), meant);
+                        as_written.insert(input.clone(), blank_for(input, wanted));
+                        continue;
+                    }
                     why.push(format!(
                         "its {} {}",
                         in_quotes(input),
@@ -1014,6 +1111,24 @@ impl<'a> Reader<'a> {
             }
         }
         self.fill_in(spec, &mut inputs, &as_written);
+        // Said nowhere in the step, a part with another name or a whole file included.
+        let nowhere = strays.is_empty()
+            && !parts
+                .values()
+                .filter_map(Json::as_str)
+                .any(|text| folder_and_file(text).is_some());
+        for (name, wanted) in &spec.inputs {
+            if nowhere
+                && wanted.required
+                && wanted.rule == Some(TextRule::FolderLocation)
+                && !inputs.contains_key(name)
+                && !as_written.contains_key(name)
+                && let Some(meant) = self.folder(&id, spec, name, None)
+            {
+                inputs.insert(name.clone(), meant);
+                as_written.insert(name.clone(), blank_for(name, wanted));
+            }
+        }
         let missing: Vec<(&String, &InputSpec)> = spec
             .inputs
             .iter()

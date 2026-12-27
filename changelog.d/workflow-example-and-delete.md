@@ -22,3 +22,11 @@
   you wanted gone. It can take out the last step too.
 - **What you undo stays undone.** The AI is told when you pressed **Undo**, so your next
   wish no longer brings the undone change back.
+- **"Every Monday, count the files in my folder" works in a project's chat.** Sovra took
+  any sentence with "in my folder" there for a question about the project's documents,
+  and said that it could not find an answer. It can now plan a workflow for it.
+- **"My Invoices folder" is enough.** When you do not say where a folder is, the workflow
+  is built with that one thing left for you to choose: *Which folder is "Invoices"?*
+  Before, an AI on your own computer could try for many minutes and end with a question
+  in the workflow in place of its steps.
+- **The AI no longer offers to turn a workflow on.** Only you can do that.

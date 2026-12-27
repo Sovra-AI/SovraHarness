@@ -1298,6 +1298,8 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     assert_eq!(facts.planning(), None);
     let words = facts.words().unwrap();
     assert!(words.contains("What their earlier messages asked for is dealt with"));
+    // Asked whether it is on, a small AI offered to turn it on, which it cannot.
+    assert!(words.contains("You cannot turn the workflow on or off, try it or run it"));
     // The chat still reads as if the change were wanted, so an Undo is said, and only then.
     assert!(!words.contains("pressed Undo"));
     let mut taken_back = facts.clone();

@@ -2549,10 +2549,18 @@ So the helper writes a workflow in a flat form that reads like the plan:
   itself. A name in braces that is no earlier result is refused with the ones there
   are, and `{{` is a plain brace. Only what the helper writes in this call is read for
   braces. A result that holds braces stays text.
-- **A place is never an earlier result**, and one that is not a full location is
-  refused with a blank to send instead. The examples a model is shown have a folder in
-  `/home/somebody`, because it writes what it sees written. That folder is refused, so
+- **A place is never an earlier result.** The examples a model is shown have a folder in
+  `/home/somebody`, because it writes what it sees written. That folder is never taken, so
   one that was copied never gets into a workflow.
+- **A folder that is not named in full is settled by what the person told**
+  (`easy/places.rs`, `On::told`): their messages in this chat and the plan they approved.
+  When they wrote one location that ends in the name the step has, it is that one. When
+  they gave none, Sovra leaves the blank itself, with the name they used in the question:
+  *Which folder is "Invoices"?* A question to the person that was only there to be told
+  the folder becomes the words of the blank. A step that has a folder keeps it, unless
+  the person named another. In every other case the call is refused, with a blank to send
+  instead. A small AI that was only refused wrote the folder of the example again and
+  again.
 - **What is certain is taken**: a number as text, `action` for `do`, inputs inside
   `inputs`, one step where a list belongs, a call inside a text or under the tool's
   name. What is not certain is refused, above all a place, or a part that nobody
@@ -2627,14 +2635,18 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   refused once in a reply (`ChatPort::is_forgotten`), because a small AI forgets a step
   as easily as it takes one out, and puts a chat message where a notification was only
   to go. The refusal (`Refused::for_gone`) names the step, quotes the person's own
-  message, and holds the calls that would be right for the AI to copy: first the one that
-  makes the call's other changes and leaves every step, then the one that takes only that
-  step out. The same list a second time is made, and a list that does nothing else takes
+  message, and holds the call that would be right for the AI to copy: the one that makes
+  the call's other changes and leaves every step, or, when it had none, the one that takes
+  only that step out. Shown both, a small AI sent them as one. The same list a second time
+  is made, and a list that does nothing else takes
   the step out at once. The answer says what is gone (`quoted.taken_out`), so that the
   person is told.
 - **What was undone is said** (`NamedWorkflow::undone`). While there is something to redo,
-  the helper reads that the person took the last change back. The chat above still reads
-  as if they wanted it, and a small AI made the change again with their next wish.
+  the helper reads that the person took the last change back, and it is not given what the
+  chat said before (`ConversationContext::without_what_was_said`). That still reads as if
+  they wanted the change, and a small AI made it again with their next wish. It has the
+  workflow as it is now, so nothing it needs is lost but what an "it" in the message
+  stands for, and then it asks.
 - **Nothing is there twice unless the person was asked** (`workflow_builder/unasked.rs`,
   `steps_twice`). A change of the helper's that adds a step with the same action, words
   and settings as one that is there and stays is refused, and the helper is sent to ask.
@@ -3037,8 +3049,10 @@ line of JSON under `quoted`. A line the workflow itself wrote into its chat
 
 The helper leaves a blank with a question for anything it does not know, and
 always for a folder the person has not named by its full location. The tool
-descriptions and the advice say so. Two things hold it:
+descriptions and the advice say so. Three things hold it:
 
+- **A folder nobody gave is left blank by Sovra**, when the helper writes in the easy
+  form, whatever the helper wrote in its place (`easy/places.rs`).
 - **A place given a value it cannot be is refused**, before the desk is
   asked. `place_faults` reads every edit that gives a place input a fixed
   value and asks the engine's own check (`InputSpec::refuses`). A folder by

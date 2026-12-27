@@ -784,9 +784,19 @@ fn list_of_lines(
             .iter()
             .map(|line| line.as_str().map(str::to_owned).ok_or_else(not_lines))
             .collect(),
-        Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
-            Err(not_lines())
-        }
+        // A small AI writes them under one another in one text.
+        Some(Value::String(text)) => Ok(match serde_json::from_str(text) {
+            Ok(lines @ Value::Array(_)) => {
+                let lines = serde_json::Map::from_iter([(name.to_owned(), lines)]);
+                return list_of_lines(job, &lines, name);
+            }
+            _ => text
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect(),
+        }),
+        Some(Value::Bool(_) | Value::Number(_) | Value::Object(_)) => Err(not_lines()),
     }
 }
 

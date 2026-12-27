@@ -194,20 +194,24 @@ impl Refused {
             }
         });
         let said: String = said.trim().chars().take(MAX_SAID_CHARS).collect();
-        // A small AI copies the first call it is shown. A call that changes something
-        // else as well was most likely sent for that, and lost a step on the way.
-        let mut ways: Vec<String> = rest
-            .iter()
-            .map(|rest| format!("To leave every step as it is: {rest}."))
-            .collect();
-        ways.extend(gone.iter().take(MAX_WAYS_OUT).map(|gone| {
-            let step = gone.step.as_str();
-            format!(
-                "To take {} out and change nothing else: {}.",
-                in_quotes(step),
-                json!({ "edits": [{ "remove": step }] })
-            )
-        }));
+        // A call that changes something else as well was most likely sent for that, and
+        // lost a step on the way. A small AI that is also shown how to take the step out
+        // sends both in one, so it is shown the one call. The same call again does both.
+        let ways: Vec<String> = match rest {
+            Some(rest) => vec![format!("To leave every step as it is: {rest}.")],
+            None => gone
+                .iter()
+                .take(MAX_WAYS_OUT)
+                .map(|gone| {
+                    let step = gone.step.as_str();
+                    format!(
+                        "To take {} out and change nothing else: {}.",
+                        in_quotes(step),
+                        json!({ "edits": [{ "remove": step }] })
+                    )
+                })
+                .collect(),
+        };
         let asks = if said.is_empty() {
             "Send what the person asked for and nothing else.".to_owned()
         } else {
@@ -442,12 +446,13 @@ mod tests {
             silent.starts_with("Send what the person asked for and nothing else."),
             "{silent}"
         );
-        // The step was most likely lost on the way to the other change, so that comes first.
-        let keeps = silent
-            .find("To leave every step as it is: {\"when\":\"every Monday at 10:00\"}.")
-            .unwrap();
-        let takes_out = silent.find("To take \"list\" out").unwrap();
-        assert!(keeps < takes_out, "{silent}");
+        // The step was most likely lost on the way to the other change. Regression: shown
+        // how to take it out as well, a small AI sent both calls as one.
+        assert!(
+            silent.contains("To leave every step as it is: {\"when\":\"every Monday at 10:00\"}."),
+            "{silent}"
+        );
+        assert!(!silent.contains("To take"), "{silent}");
     }
 
     #[test]

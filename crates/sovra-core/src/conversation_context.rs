@@ -232,6 +232,14 @@ impl ConversationContext {
         }
         result
     }
+    /// The same message with nothing before it: what was said earlier no longer holds,
+    /// and an AI that reads it goes by it.
+    #[must_use]
+    pub fn without_what_was_said(mut self) -> Self {
+        self.messages.clear();
+        self.shortened = false;
+        self
+    }
     pub fn messages(&self) -> &[ContextMessage] {
         &self.messages
     }

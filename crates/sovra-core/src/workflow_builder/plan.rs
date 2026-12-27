@@ -1512,7 +1512,9 @@ impl TurnFacts {
              Do not do the task yourself, do not plan, and do not ask whether to go on. When the \
              answer says that the change is made, tell the person in one or two short sentences \
              what the workflow does now. When they only ask something about the workflow, answer \
-             in one or two short sentences and call nothing. When their message is about \
+             in one or two short sentences and call nothing. You cannot turn the workflow on or \
+             off, try it or run it, so never offer to: the person does, with the buttons over \
+             the workflow beside this chat. When their message is about \
              something else, say that this chat is about the workflow while the mark \"About\" is \
              on at the message box in Sovra, and that they can take it off there."
         )

@@ -58,7 +58,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, "", None, false))
+        Arc::new(self.builders.port(chat, "", None, None, false))
     }
 
     /// The person sends a message in the chat.

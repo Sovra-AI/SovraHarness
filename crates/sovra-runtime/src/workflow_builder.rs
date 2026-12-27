@@ -364,7 +364,13 @@ impl ChatBuilders {
             let beside = context.and_then(ConversationContext::open_workflow);
             let about_it = beside.is_some() && is_only_words(prompt);
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, prompt, beside.cloned(), about_it)),
+                builder: Arc::new(self.port(
+                    session_id,
+                    prompt,
+                    context.map(written_before),
+                    beside.cloned(),
+                    about_it,
+                )),
                 words: asked_for(skills, prompt),
                 plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
                 before: open.map(|open| open.said.clone()),
@@ -464,6 +470,7 @@ impl ChatBuilders {
         &self,
         session_id: &str,
         prompt: &str,
+        before: Option<String>,
         beside: Option<WorkflowId>,
         about_it: bool,
     ) -> ChatPort {
@@ -475,6 +482,7 @@ impl ChatBuilders {
                 over: AtomicBool::new(false),
                 goes_on: prompt.trim() == BUILD_IT,
                 said: prompt.to_owned(),
+                before,
                 beside,
                 about_it,
                 compared: AtomicBool::new(false),
@@ -482,6 +490,16 @@ impl ChatBuilders {
             }),
         }
     }
+}
+
+/// What the person wrote in the chat before the message that is answered now.
+fn written_before(context: &ConversationContext) -> String {
+    let theirs = context
+        .messages()
+        .iter()
+        .filter(|message| message.speaker == sovra_core::SaidBy::Person);
+    let theirs: Vec<_> = theirs.map(|message| message.text()).collect();
+    theirs.join("\n")
 }
 
 /// One turn of the helper's: the reply to one message.
@@ -495,6 +513,9 @@ struct Turn {
     goes_on: bool,
     /// The message this answers.
     said: String,
+    /// What the person wrote in this chat before it, a message on each line. `None` when
+    /// the chat did not come with the message.
+    before: Option<String>,
     /// The workflow that was on the screen beside the chat when the message
     /// was sent, with the mark on that says the message is about it.
     beside: Option<WorkflowId>,
@@ -928,6 +949,17 @@ impl ChatPort {
 
     /// Makes one change: the call is read as the edits it means, a place the
     /// helper made up is refused, and the desk decides the rest.
+    /// What the person told in this chat: what they wrote, and the plan as they approved
+    /// it. `None` when Sovra does not know all of it.
+    fn told(&self) -> Option<String> {
+        let mut told = vec![self.turn.before.clone()?, self.turn.said.clone()];
+        let plans = self.shared.plans();
+        if let Some(plan) = plans.get(&self.session).and_then(Planning::to_build) {
+            told.extend(plan.lines.iter().chain(&plan.assumptions).cloned());
+        }
+        Some(told.join("\n"))
+    }
+
     async fn change(&self, named: Option<WorkflowId>, asked: &ChangeAsked) -> BuilderAnswer {
         let view = match self.meant(named).await {
             Ok(view) => view,
@@ -949,6 +981,7 @@ impl ChatPort {
         // The list of actions the desk will decide this change with.
         let catalogue = desk.catalogue();
         let zone = crate::local_zone().unwrap_or_else(LocalZone::utc);
+        let told = self.told();
         let on = On {
             workflow: &view.definition,
             catalogue: &catalogue,
@@ -957,6 +990,7 @@ impl ChatPort {
             // As the words of this turn say it (`TurnFacts::told`).
             steps_are_all: self.turn.about_it
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
+            told: told.as_deref(),
         };
         let edits = match edits_asked(asked, &on) {
             Ok(edits) => edits,

@@ -17,7 +17,8 @@
 //!
 //! - **Forgiving where the meaning is certain**: a number sent as a text, one
 //!   step where a list was meant, an input called by the words beside its box.
-//!   Never where it is not, and never for a folder.
+//!   Never where it is not. A folder is never guessed: the person's own words name it, or
+//!   it is left blank for them (`places`).
 //! - **All or nothing.** A call with a mistake in it changes nothing, and is
 //!   told where the mistake is and what to write there, with its own values in
 //!   it ([`Wrong`]).
@@ -38,6 +39,7 @@ use crate::workflows::{
 };
 
 mod guide;
+mod places;
 mod read;
 mod words;
 mod write;
@@ -45,6 +47,7 @@ mod write;
 pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
 pub use write::EasyWorkflow;
 
+use places::Told;
 use read::{KINDS, Known, Reader, listed, opened};
 use write::easy_steps;
 
@@ -108,6 +111,10 @@ pub struct On<'a> {
     /// be, and that one it leaves out is taken out. Nobody else's silence about a step
     /// takes it out.
     pub steps_are_all: bool,
+    /// What the person wrote in this chat, with the plan they approved. A folder in it is
+    /// used, and one they never gave is left blank for them. `None` when that is not
+    /// known: then a folder that is not named in full is refused.
+    pub told: Option<&'a str>,
 }
 
 /// One mistake in a call, with what to write in its place.
@@ -163,6 +170,15 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
         places: Vec::new(),
         only_steps: false,
         steps_were_sent: !listed(&asked.steps).is_empty(),
+        told: Told::new(
+            on.told,
+            &format!(
+                "{}{}{}",
+                asked.steps,
+                asked.edits,
+                on.workflow.canonical_json()
+            ),
+        ),
     };
     // A name or a start that the workflow has already says nothing.
     let name = asked.name.as_str().map(str::trim);
@@ -290,6 +306,7 @@ struct Work<'a> {
     only_steps: bool,
     /// Whether the call holds steps of the workflow, beside its edits.
     steps_were_sent: bool,
+    told: Told,
 }
 
 impl Work<'_> {
@@ -595,6 +612,7 @@ impl Work<'_> {
     ) -> Vec<Step> {
         let mut reader = Reader::new(self.on.catalogue, workflow);
         reader.before = before;
+        reader.told = self.told.clone();
         let read = reader.steps(items, at, 0);
         let Reader {
             wrong,
@@ -775,6 +793,8 @@ impl Work<'_> {
         }
         let mut reader = Reader::new(self.on.catalogue, &without);
         reader.before = before;
+        reader.told = self.told.clone();
+        reader.was = Some(&step);
         let read = reader.step(&Json::Object(whole), at, 0);
         let (wrong, starts) = (reader.wrong, reader.starts);
         self.places.push((id.clone(), at.to_owned()));
