@@ -22,7 +22,7 @@ use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
 use sovra_core::workflow_runs::{RunRefusal, STARTING_UP, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, ActionRunner, Definition, Value as Data,
+    ActionCall, ActionName, ActionOutcome, ActionRunner, Definition, Input, Step, Value as Data,
     builtin_actions, in_quotes,
 };
 use sovra_core::{
@@ -1069,6 +1069,36 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
     assert_eq!(steps, ["list", "paid", "say"]);
 
+    // A step that is made into another thing is asked about too, and answering that by
+    // leaving it out is something new to ask, not the same call again.
+    let turned = json!([
+        { "id": "list" },
+        { "id": "paid" },
+        { "do": "notify.show", "id": "say", "title": "Paid", "text": "{paid.count}" },
+    ]);
+    let without = json!([{ "id": "list" }, { "id": "paid" }]);
+    window
+        .says(
+            &chat,
+            "I do not want the last one any more.",
+            vec![
+                change(json!({ "steps": turned })),
+                change(json!({ "steps": without })),
+                Says::Words("Done."),
+            ],
+        )
+        .await;
+    let requests = chat.requests();
+    let told = read_by_the_model(&requests[requests.len() - 2]);
+    assert!(
+        told.contains("another one. It is: ")
+            && told.contains("To take \\\"say\\\" out and change nothing else"),
+        "{told}"
+    );
+    assert_eq!(chat.open(&id).await.definition.steps.len(), 2);
+    let back = chat.desk(DeskCommand::Undo { id: id.clone() }).await;
+    assert!(matches!(back, DeskEvent::Changed { .. }), "{back:?}");
+
     // No step at all is asked about the same way, and then it is made.
     window
         .says(
@@ -1088,20 +1118,20 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         "{told}"
     );
     assert_eq!(chat.open(&id).await.definition.steps, Vec::new());
+    // The person takes that back, and the helper is told: this chat still reads as if
+    // it were wanted.
+    let back = chat.desk(DeskCommand::Undo { id: id.clone() }).await;
+    assert!(matches!(back, DeskEvent::Changed { .. }), "{back:?}");
+    let before = chat.requests().len();
     window
-        .says(
-            &chat,
-            "Put them back.",
-            vec![
-                change(json!({ "steps": [
-                    { "do": "files.list", "id": "list", "folder": folder("Invoices") },
-                    { "do": "files.list", "id": "paid", "folder": folder("Paid") },
-                    { "do": "chat.say", "id": "say", "text": "{paid.count}" },
-                ] })),
-                Says::Words("Done."),
-            ],
-        )
+        .says(&chat, "Is it on?", vec![Says::Words("No.")])
         .await;
+    let told = read_by_the_model(&chat.requests()[before]);
+    assert!(told.contains("The person has pressed Undo since"), "{told}");
+    // Told alone, a small AI still went by the chat and took the steps out again. So the
+    // chat before the Undo is not there to go by.
+    assert!(!told.contains("Take every step out."), "{told}");
+    assert!(told.contains("Is it on?"), "{told}");
     assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
 
     // With the mark off, "this workflow" is nobody's guess: nothing is changed.
@@ -1118,6 +1148,46 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .await;
     assert_eq!(last_result(&chat)["result"], "refused");
     assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
+    chat.stop().await;
+}
+
+/// Regression: Sovra's own example says "my Invoices folder", which says no location. The
+/// helper wrote the folder of the guide's example, was refused each time, and ended with a
+/// question for a step.
+#[tokio::test]
+async fn a_folder_the_person_only_named_is_a_blank_for_them_in_what_is_built() {
+    const WISH: &str = "/workflows Every weekday at nine, count the files in my Invoices folder \
+                        and tell me how many there are.";
+    let chat = Chat::start().await;
+    let mut window = Window::new(1);
+    window
+        .says(&chat, WISH, vec![plan(), Says::Words("On the card.")])
+        .await;
+    let answers = vec![AssumptionAnswer::AsItWas; window.cards()[0].assumptions.len()];
+    let steps = json!([
+        { "do": "files.list", "id": "list", "folder": "/home/somebody/Invoices" },
+        { "do": "chat.say", "text": "There are {list.count} files." },
+    ]);
+    window
+        .builds(
+            &chat,
+            answers,
+            vec![change(json!({ "steps": steps })), Says::Words("Done.")],
+        )
+        .await;
+    window.until_the_building_ends(&chat).await;
+    let rows = chat.workflows().await;
+    let made = chat.open(&rows[0].id).await.definition;
+    let Step::Do(list) = &made.steps[0] else {
+        panic!("{made:?}");
+    };
+    assert_eq!(made.steps.len(), 2);
+    assert_eq!(
+        list.inputs["folder"],
+        Input::Blank {
+            ask: "Which folder is \"Invoices\"?".to_owned()
+        }
+    );
     chat.stop().await;
 }
 

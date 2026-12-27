@@ -72,7 +72,7 @@ pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_something,
     is_only_words, note_without_a_plan, only_asks, still_planning,
 };
-pub use unasked::{Twice, steps_gone, steps_twice};
+pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
     QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose, watching,
@@ -176,6 +176,8 @@ pub enum BuilderAnswer {
     /// helper waits for the person.
     PlanNoted {
         plan: PlanId,
+        /// The plan as it goes on the card.
+        noted: Plan,
     },
     Created {
         view: Box<WorkflowView>,

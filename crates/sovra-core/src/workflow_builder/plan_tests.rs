@@ -273,6 +273,7 @@ fn a_helper_that_fills_a_workflow_is_handed_all_it_needs() {
             id: workflow("art-1"),
             title: "Mine".into(),
             on: false,
+            undone: false,
             is: None,
         }),
         to_fill: Some(EasyWorkflow {
@@ -360,6 +361,7 @@ fn a_build_that_broke_off_can_be_carried_on_and_the_plan_is_told_again() {
             id: workflow("art-1"),
             title: "Mine".into(),
             on: false,
+            undone: false,
             is: None,
         }),
         ..TurnFacts::default()
@@ -801,6 +803,7 @@ fn what_a_kind_of_turn_is_there_for_reads_the_same_in_every_chat() {
         id: workflow(name),
         title: format!("Workflow {name}"),
         on: false,
+        undone: false,
         is: Some(is(name)),
     };
     let built = |name: &str, line: &str| PlanFact::Built {
@@ -948,6 +951,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
         id: workflow(id),
         title: hostile.into(),
         on: false,
+        undone: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "stop": hostile })],
@@ -1003,6 +1007,7 @@ fn the_workflow_on_the_screen_is_told_with_its_steps_and_once() {
         id: workflow(name),
         title: format!("Workflow {name}"),
         on: false,
+        undone: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "id": step, "wait": "1 minute" })],
@@ -1175,6 +1180,7 @@ fn only_a_message_that_asks_for_a_workflow_or_builds_one_is_for_workflows_alone(
         id: workflow("art-1-0"),
         title: "Count my invoices".into(),
         on: false,
+        undone: false,
         is: None,
     };
     let later = TurnFacts {
@@ -1266,6 +1272,7 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
         id: workflow("w1"),
         title: "Count my invoices".into(),
         on: false,
+        undone: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps,
@@ -1290,6 +1297,19 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     assert_eq!(facts.changes().unwrap().id, workflow("w1"));
     assert_eq!(facts.planning(), None);
     let words = facts.words().unwrap();
+    assert!(words.contains("What their earlier messages asked for is dealt with"));
+    // Asked whether it is on, a small AI offered to turn it on, which it cannot.
+    assert!(words.contains("You cannot turn the workflow on or off, try it or run it"));
+    // The chat still reads as if the change were wanted, so an Undo is said, and only then.
+    assert!(!words.contains("pressed Undo"));
+    let mut taken_back = facts.clone();
+    taken_back.open.as_mut().unwrap().undone = true;
+    assert!(
+        taken_back
+            .words()
+            .unwrap()
+            .contains("Do not make it again unless this message asks for it")
+    );
     for said in [
         "your whole reply is one call of workflow_edit",
         "every step as the workflow is to be",
@@ -1337,6 +1357,47 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     ] {
         assert!(other.changes().is_none(), "{other:?}");
     }
+}
+
+/// Regression, both seen live with qwen3-coder:30b: "Invoices folder is
+/// /home/somebody/letters" was an assumption, and a file to be copied once was copied
+/// every day at 8:00.
+#[test]
+fn what_came_out_of_the_example_does_not_stay_on_the_plan() {
+    let plan = |lines: &[&str], assumptions: &[&str]| {
+        let owned = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|&line| line.to_owned())
+                .collect::<Vec<_>>()
+        };
+        Plan::checked(&owned(lines), &owned(assumptions)).unwrap()
+    };
+    assert!(PLAN_IT.contains(EXAMPLE_START) && PLAN_IT.contains(EXAMPLE_TIME));
+    let once = plan(
+        &[EXAMPLE_START, "Copy report.pdf", "Save a note"],
+        &[EXAMPLE_TIME, "The note is short"],
+    );
+    let told = "Copy report.pdf into /home/sam/backup, and then save a note.";
+    assert_eq!(
+        once.clone().without_examples(Some(told)),
+        plan(&["Copy report.pdf", "Save a note"], &["The note is short"])
+    );
+    // They said when, or nobody knows what they said, or nothing would be left of it.
+    for told in [Some("Copy report.pdf every morning"), None] {
+        assert_eq!(once.clone().without_examples(told), once, "{told:?}");
+    }
+    let short = plan(&[EXAMPLE_START, "Copy report.pdf"], &[]);
+    assert_eq!(short.clone().without_examples(Some(told)), short);
+
+    let folder = plan(
+        &["Count the files in /home/somebody/letters", "Tell you"],
+        &["Invoices folder is /home/somebody/letters", "PDF files"],
+    );
+    assert_eq!(
+        folder.without_examples(Some("Count my invoices")),
+        plan(&["Count the files in letters", "Tell you"], &["PDF files"])
+    );
 }
 
 /// "Every day at 8:00", which nobody had asked for, was the first line of a plan.

@@ -2245,7 +2245,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let PromptJob {
         private_access,
         project,
-        context,
+        mut context,
         memory_reader,
         harness,
         router,
@@ -2332,6 +2332,10 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
                 turn.made_ready().await;
                 let facts = turn.facts().await;
+                // The chat still reads as if what the person undid were wanted.
+                if facts.changes().is_some_and(|workflow| workflow.undone) {
+                    context = context.map(sovra_core::ConversationContext::without_what_was_said);
+                }
                 match base.with_workflow_builder(&turn.port(), &facts) {
                     Ok(equipped) => Some(equipped),
                     // `base` has every other tool, and this turn is to have none of them.

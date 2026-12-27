@@ -427,13 +427,20 @@ impl Chat {
             "the model said everything in its script"
         );
         // The last thing the model was sent in this turn holds everything
-        // the tools answered since the person's message.
+        // the tools answered since the person's message. What Sovra itself asks the
+        // model once more is no message of theirs.
+        let asked_again = |message: &Value| {
+            let words = message["content"]
+                .as_str()
+                .or_else(|| message["content"][0]["text"].as_str());
+            words.is_some_and(|words| words.starts_with("Sovra: "))
+        };
         let requests = self.requests();
         let last = requests[before..].last().expect("the model was asked");
         let messages = last.body["messages"].as_array().unwrap();
         let from = messages
             .iter()
-            .rposition(|message| message["role"] == "user")
+            .rposition(|message| message["role"] == "user" && !asked_again(message))
             .unwrap_or(0);
         let told = messages[from..]
             .iter()
@@ -535,6 +542,7 @@ impl Chat {
             now: Timestamp(1),
             zone: &LocalZone::utc(),
             steps_are_all: false,
+            told: None,
         };
         let asked: Value = serde_json::from_str(easy).unwrap();
         let edits = edits_asked(&ChangeAsked::of(asked.as_object().unwrap()), &on).unwrap();
@@ -780,6 +788,8 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
                 change(json!({ "steps": [{ "do": "files.list", "folder": "my invoices" }] })),
                 edits(json!([{"add_step": {"at": top(0), "step": list_step(&json!({"blank": {"ask": "Which folder holds your invoices?"}}))}}])),
                 Says::Words("Which folder holds your invoices?"),
+                // One step for a plan of three lines: it is asked for the rest.
+                Says::Words("The rest comes when you have told me the folder."),
             ],
         )
         .await;

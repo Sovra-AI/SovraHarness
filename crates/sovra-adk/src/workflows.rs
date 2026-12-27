@@ -41,7 +41,7 @@ use sovra_core::workflow_builder::{
 use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
 use sovra_core::workflows::{FindingKind, StepId, WorkflowId, in_quotes};
 
-use crate::asked_again::{CLOSING, Wanted};
+use crate::asked_again::{CLOSING, LOOK_AGAIN, Wanted};
 
 pub(crate) const LIST: &str = "workflow_list";
 pub(crate) const ACTIONS: &str = "workflow_actions";
@@ -525,6 +525,10 @@ fn with_reading(result: &str, mut told: Value, extra: Value) -> Value {
     told
 }
 
+/// Why the reply of the helper is not the line "Tell me".
+const ONLY_A_STEP_TELLS: &str =
+    "a workflow tells the person something only with a step such as chat.say or notify.show.";
+
 /// Said once in a turn that builds a plan, and only when something may be missing: the
 /// numbers, so that a model looks again, and the way on in the same reply.
 fn to_compare(compare: &ComparePlan) -> String {
@@ -549,6 +553,10 @@ fn to_compare(compare: &ComparePlan) -> String {
         " Go through the lines under quoted.plan. When the workflow does not do one of them yet, \
          add it now with one more call of workflow_edit, with only the new steps in \"steps\".",
     );
+    if !compare.unused.is_empty() {
+        words.push_str(" What you write in your reply is no step: ");
+        words.push_str(ONLY_A_STEP_TELLS);
+    }
     words
 }
 
@@ -644,6 +652,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             );
             if let Some(compare) = compare {
                 told["quoted"]["plan"] = json!(compare.lines);
+                told[LOOK_AGAIN] = json!(true);
             }
             if !taken_out.is_empty() {
                 told["quoted"]["taken_out"] = json!(taken_out);
@@ -784,9 +793,19 @@ fn list_of_lines(
             .iter()
             .map(|line| line.as_str().map(str::to_owned).ok_or_else(not_lines))
             .collect(),
-        Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
-            Err(not_lines())
-        }
+        // A small AI writes them under one another in one text.
+        Some(Value::String(text)) => Ok(match serde_json::from_str(text) {
+            Ok(lines @ Value::Array(_)) => {
+                let lines = serde_json::Map::from_iter([(name.to_owned(), lines)]);
+                return list_of_lines(job, &lines, name);
+            }
+            _ => text
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect(),
+        }),
+        Some(Value::Bool(_) | Value::Number(_) | Value::Object(_)) => Err(not_lines()),
     }
 }
 
@@ -865,9 +884,9 @@ impl WorkflowTool {
                     &list_of_lines(job, &parts, "lines")?,
                     &list_of_lines(job, &parts, "assumptions")?,
                 )?;
-                let answer = self.builder.ask(BuilderRequest::Plan(plan.clone())).await;
-                let card = if let BuilderAnswer::PlanNoted { plan: id } = &answer {
-                    Some(PlanCard::new(id.clone(), plan))
+                let answer = self.builder.ask(BuilderRequest::Plan(plan)).await;
+                let card = if let BuilderAnswer::PlanNoted { plan: id, noted } = &answer {
+                    Some(PlanCard::new(id.clone(), noted.clone()))
                 } else {
                     None
                 };

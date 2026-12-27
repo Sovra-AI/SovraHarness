@@ -25,6 +25,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::easy::without_examples;
 use super::{
     EasyGuide, EasyWorkflow, MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINE_CHARS,
     MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, PlanAsk, QUOTED_NOTICE,
@@ -116,6 +117,54 @@ impl Plan {
         }
         Ok(Self { lines, assumptions })
     }
+
+    /// The plan without what came out of an example Sovra shows an AI, and not from the
+    /// person, who wrote `told`. A small AI writes what it sees written: a folder nobody
+    /// has as an assumption, and "Every day at 8:00" for something to be done once.
+    ///
+    /// Only what is an example's word for word goes, so nothing the person said does.
+    #[must_use]
+    pub fn without_examples(mut self, told: Option<&str>) -> Self {
+        for line in &mut self.lines {
+            *line = without_examples(line).0;
+        }
+        self.assumptions.retain(|line| !without_examples(line).1);
+        let is_the_start = |line: &String| line.trim_end_matches('.') == EXAMPLE_START;
+        if self.lines.len() > MIN_PLAN_LINES
+            && self.lines.iter().any(is_the_start)
+            && told.is_some_and(|told| !may_say_when(told))
+        {
+            self.lines.retain(|line| !is_the_start(line));
+            self.assumptions
+                .retain(|line| line.trim_end_matches('.') != EXAMPLE_TIME);
+        }
+        self
+    }
+}
+
+/// The start in the example of [`PLAN_IT`], and what is assumed there.
+const EXAMPLE_START: &str = "Every day at 8:00, start by itself";
+const EXAMPLE_TIME: &str = "Morning is 8:00";
+
+/// Whether there is anything in `told` that could stand for "every day at 8:00".
+fn may_say_when(told: &str) -> bool {
+    const HINTS: [&str; 13] = [
+        "day",
+        "daily",
+        "morning",
+        "every",
+        "each",
+        "8",
+        "eight",
+        "automatic",
+        "regular",
+        "routine",
+        "schedule",
+        "itself",
+        "when",
+    ];
+    let told = told.to_lowercase();
+    HINTS.iter().any(|hint| told.contains(hint))
 }
 
 /// On one line: a plan is shown as a list, so a line break inside an entry
@@ -1189,6 +1238,9 @@ pub struct NamedWorkflow {
     pub title: String,
     /// Whether it is on. One that is told with a time is else taken to be on.
     pub on: bool,
+    /// Whether the last thing that happened to it is that a change was undone. The chat
+    /// still reads as if that change were wanted.
+    pub undone: bool,
     /// The workflow as it is when the turn begins, when the helper is to know
     /// it without asking.
     pub is: Option<EasyWorkflow>,
@@ -1408,7 +1460,8 @@ impl TurnFacts {
                 .is_some_and(EasyWorkflow::is_written_again);
             standing.push(Self::how_to_change(is.is_some(), short));
             standing.extend(self.guide.as_ref().map(|guide| guide.words(!short)));
-            now.push(format!("{ABOUT_THIS}\n{}", named(workflow, is)));
+            let undone = if workflow.undone { UNDONE } else { "" };
+            now.push(format!("{ABOUT_THIS}\n{}{undone}", named(workflow, is)));
             return Told::of(&standing, &now);
         }
         match &self.plan {
@@ -1503,10 +1556,14 @@ impl TurnFacts {
              {how}\n\
              - For what starts it, \"when\".\n\
              - For its name, \"name\".\n\
+             What their earlier messages asked for is dealt with: the workflow is now as they \
+             want it, except for what this message asks. \
              Do not do the task yourself, do not plan, and do not ask whether to go on. When the \
              answer says that the change is made, tell the person in one or two short sentences \
              what the workflow does now. When they only ask something about the workflow, answer \
-             in one or two short sentences and call nothing. When their message is about \
+             in one or two short sentences and call nothing. You cannot turn the workflow on or \
+             off, try it or run it, so never offer to: the person does, with the buttons over \
+             the workflow beside this chat. When their message is about \
              something else, say that this chat is about the workflow while the mark \"About\" is \
              on at the message box in Sovra, and that they can take it off there."
         )
@@ -1514,6 +1571,8 @@ impl TurnFacts {
 }
 
 const ABOUT_THIS: &str = "The workflow the person's message is about, as it is now:";
+const UNDONE: &str = "\nThe person has pressed Undo since: the last change was taken back, and it \
+     stays taken back. Do not make it again unless this message asks for it.";
 const GO_ON: &str = "The person asks you to go on building the workflow below. You made it from \
      the plan below, which they approved with Build it, and it is not finished. \
      Read it with workflow_read, then add what is missing with workflow_edit, in \

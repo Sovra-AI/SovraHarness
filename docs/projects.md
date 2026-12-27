@@ -118,6 +118,9 @@ you want from **Projects**.
   question, even if you discussed it earlier. A new file attached directly to
   a message goes through the separate attachment reader. Use **Add** first
   when you want a document to stay in the project.
+- **Every Monday at nine, count the files in my Invoices folder** is something to do
+  again and again, not a question about your documents. Sovra answers it with all its
+  tools, so it can plan a [workflow](workflows.md) for it.
 
 When a chat starts with a project lookup or document question, its title
 comes from your question. You can rename it in the chat list.

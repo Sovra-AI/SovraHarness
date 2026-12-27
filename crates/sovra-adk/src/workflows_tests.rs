@@ -159,8 +159,14 @@ impl WorkflowBuilder for FakeBuilder {
                 let id = PlanId::new(format!("plan-{}", noted.len()));
                 noted.push(id.clone());
                 let count = noted.len() as u64;
-                self.planning.lock().unwrap().noted(id.clone(), plan, count);
-                BuilderAnswer::PlanNoted { plan: id }
+                self.planning
+                    .lock()
+                    .unwrap()
+                    .noted(id.clone(), plan.clone(), count);
+                BuilderAnswer::PlanNoted {
+                    plan: id,
+                    noted: plan,
+                }
             }
             BuilderRequest::Create { .. } => {
                 let mut planning = self.planning.lock().unwrap();
@@ -183,6 +189,7 @@ impl WorkflowBuilder for FakeBuilder {
                     now: Timestamp(1),
                     zone: &LocalZone::utc(),
                     steps_are_all: false,
+                    told: None,
                 };
                 match edits_asked(&asked, &on) {
                     Ok(edits) => self.edits.lock().unwrap().extend(edits),
@@ -835,11 +842,7 @@ async fn a_call_that_is_not_written_right_is_explained_and_never_reaches_the_des
             json!({"workflow": "a", "skip": -1}),
             "\"skip\" must be a whole number",
         ),
-        (
-            Job::Plan,
-            json!({"lines": "one line"}),
-            "\"lines\" must be a list",
-        ),
+        (Job::Plan, json!({"lines": 3}), "\"lines\" must be a list"),
         (
             Job::Plan,
             json!({"lines": ["Only one line"]}),
@@ -1041,6 +1044,26 @@ async fn turn(harness: &crate::AdkHarness, prompt: &str) -> Vec<PlanCard> {
             _ => None,
         })
         .collect()
+}
+
+/// Regression: a small AI writes the lines under one another in one text, and sent the
+/// same again when that was refused.
+#[test]
+fn the_lines_of_a_plan_may_come_as_one_text() {
+    let read = |lines: Value| {
+        let parts = json!({ "lines": lines });
+        list_of_lines(Job::Plan, parts.as_object().unwrap(), "lines")
+    };
+    let three = ["Every Monday at 9:00", "Count the files", "Tell me"];
+    for lines in [
+        json!(three),
+        json!("Every Monday at 9:00\nCount the files\n\n  Tell me\n"),
+        json!("[\"Every Monday at 9:00\", \"Count the files\", \"Tell me\"]"),
+    ] {
+        assert_eq!(read(lines.clone()).unwrap(), three, "{lines}");
+    }
+    assert!(read(json!([1, 2])).is_err());
+    assert!(read(json!("[1, 2]")).is_err());
 }
 
 #[tokio::test]
@@ -1603,6 +1626,7 @@ async fn a_plan_and_the_workflow_made_from_it_take_one_request_each() {
                 id: view.id.clone(),
                 title: view.definition.title.clone(),
                 on: view.on,
+                undone: false,
                 is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
             }),
             ..TurnFacts::default()
@@ -1631,6 +1655,7 @@ async fn a_message_about_the_open_workflow_has_that_workflow_and_what_changes_it
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()
@@ -1684,6 +1709,7 @@ async fn an_ordinary_turn_is_told_of_the_workflow_that_is_open() {
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()
@@ -1711,6 +1737,7 @@ async fn a_change_of_the_workflow_leaves_everything_before_the_message_as_it_was
             id: view.id.clone(),
             title: view.definition.title.clone(),
             on: view.on,
+            undone: false,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         });
         TurnFacts {

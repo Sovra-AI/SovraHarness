@@ -48,6 +48,18 @@ pub(crate) struct Wanted {
 const NOT_READ: &str = "Sovra: that was no call, and the person cannot read it. For a change of the \
      workflow, send one call of workflow_edit. Otherwise answer in one or two short sentences.";
 
+/// Under this name a tool's answer says that what was built may fall short of its plan.
+pub(crate) const LOOK_AGAIN: &str = "look_again";
+
+/// Said when what was built may fall short of its plan and the reply was words. Seen live
+/// with qwen3-coder:30b: it made the step that counts, and then told the person that the
+/// workflow will let them know how many there are.
+const FALLS_SHORT: &str = "Sovra: your reply added no step, and the workflow may not do everything \
+     on the approved plan yet. What you write to the person is no step: a workflow tells them \
+     something only with a step such as chat.say or notify.show. Send one call of workflow_edit \
+     with only the missing steps in \"steps\", and nothing else. When every line is done by a \
+     step that is there, say so in one short sentence.";
+
 /// How much of the first reply the model is shown again.
 const MAX_SHOWN_CHARS: usize = 1_000;
 
@@ -123,6 +135,28 @@ impl AskedAgain {
         }
     }
 
+    /// Asks once more for the steps that may be missing, when the reply to a call that
+    /// fell short of the plan is words. Those words stay the reply unless a call comes:
+    /// nobody can tell from outside whether a step does what a line says. It happens once
+    /// in a turn, because the plan is compared once.
+    async fn ask_for_the_rest(
+        &self,
+        request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let mut again = request.clone();
+        let first = self.reply(request, stream).await?;
+        if calls(&first) {
+            return Ok(given(first));
+        }
+        tracing::info!("the workflow may fall short of its plan; asking once more");
+        ask(&mut again, &text_of(&first), FALLS_SHORT);
+        match self.reply(again, stream).await {
+            Ok(second) if calls(&second) => Ok(given(second)),
+            Ok(_) | Err(_) => Ok(given(first)),
+        }
+    }
+
     async fn reply(&self, request: LlmRequest, stream: bool) -> adk_core::Result<Vec<LlmResponse>> {
         self.inner
             .generate_content(request, stream)
@@ -153,6 +187,9 @@ impl Llm for AskedAgain {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
+        if falls_short(&request) {
+            return self.ask_for_the_rest(request, stream).await;
+        }
         let Some((say, words_will_do)) = self.due(&request) else {
             return self.inner.generate_content(request, stream).await;
         };
@@ -199,14 +236,7 @@ impl Llm for AskedAgain {
             .a_step_alone
             .filter(|_| words_will_do && wants_a_change && is_one_step(&words))
             .unwrap_or(say);
-        let shown: String = words.trim().chars().take(MAX_SHOWN_CHARS).collect();
-        let shown = if shown.is_empty() {
-            "…".to_owned()
-        } else {
-            shown
-        };
-        again.contents.push(Content::new("model").with_text(shown));
-        again.contents.push(Content::new("user").with_text(say));
+        ask(&mut again, &words, say);
         let second = self.reply(again, stream).await?;
         let tried = words_will_do && !words.trim().is_empty();
         Ok(given(if calls(&second) {
@@ -219,6 +249,25 @@ impl Llm for AskedAgain {
             self.readable(second)
         }))
     }
+}
+
+/// Puts what Sovra has to `say` after the `words` the model replied with.
+fn ask(request: &mut LlmRequest, words: &str, say: &str) {
+    let mut shown: String = words.trim().chars().take(MAX_SHOWN_CHARS).collect();
+    if shown.is_empty() {
+        "…".clone_into(&mut shown);
+    }
+    request
+        .contents
+        .push(Content::new("model").with_text(shown));
+    request.contents.push(Content::new("user").with_text(say));
+}
+
+/// Whether the last thing in `request` is a change that may fall short of the plan.
+fn falls_short(request: &LlmRequest) -> bool {
+    let last = request.contents.last().and_then(|last| last.parts.last());
+    matches!(last, Some(Part::FunctionResponse { function_response: answer, .. })
+        if answer.name == EDIT && answer.response.get(LOOK_AGAIN) == Some(&serde_json::Value::Bool(true)))
 }
 
 /// Under this name a tool's answer holds the words that end the reply, when nothing is

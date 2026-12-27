@@ -106,6 +106,78 @@ pub fn asks_to_change_board(prompt: &str) -> bool {
         })
 }
 
+/// Whether the person asks for something to be done again and again, or by itself: "every
+/// Monday, count the files in my folder". No reading of documents can answer that.
+///
+/// Looked for only where such words say when: at the start, at the end, and in "make a
+/// workflow". A question about "the rent each month" stays a question.
+fn asks_for_a_routine(prompt: &str, words: &[&str]) -> bool {
+    const ASKS: [&str; 9] = [
+        "what", "which", "who", "how", "why", "where", "does", "is", "are",
+    ];
+    const TIMES: [&str; 21] = [
+        "minute",
+        "minutes",
+        "hour",
+        "hours",
+        "day",
+        "days",
+        "morning",
+        "afternoon",
+        "evening",
+        "night",
+        "week",
+        "weeks",
+        "weekday",
+        "month",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    const MAKES: [&str; 8] = [
+        "make", "create", "build", "set", "plan", "want", "need", "start",
+    ];
+    /// "every second Monday" and "every 5 minutes" have a word between.
+    const NEAR: usize = 3;
+    /// "every Monday at nine in the morning" may end a sentence.
+    const AT_THE_END: usize = 10;
+    let says_when = |at: usize| {
+        matches!(words[at], "every" | "each")
+            && words[at + 1..]
+                .iter()
+                .take(NEAR)
+                .any(|word| TIMES.contains(word))
+    };
+    let Some(first) = words.first() else {
+        return false;
+    };
+    // "Can you tell me every Monday how many there are?" is a request all the same.
+    let requests = matches!(
+        *first,
+        "can" | "could" | "will" | "would" | "please" | "every" | "each"
+    );
+    let asks = prompt.contains('?') && words.iter().any(|word| ASKS.contains(word));
+    if ASKS.contains(first) || (asks && !requests) {
+        return false;
+    }
+    let begins = says_when(0)
+        || matches!(*first, "whenever" | "automate")
+        || (*first == "when"
+            && matches!(words.get(1), Some(&("a" | "an" | "any" | "new" | "there"))));
+    let ends = (words.len().saturating_sub(AT_THE_END)..words.len()).any(says_when);
+    let makes = words.iter().enumerate().any(|(at, word)| {
+        matches!(*word, "workflow" | "workflows")
+            && words[at.saturating_sub(4)..at]
+                .iter()
+                .any(|word| MAKES.contains(word))
+    });
+    begins || ends || makes
+}
+
 /// When the person asks for an answer from their documents, use a fresh
 /// reader without unrelated chat context or other connected services.
 pub fn documents_only(prompt: &str) -> bool {
@@ -117,6 +189,9 @@ pub fn documents_only(prompt: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
+    if asks_for_a_routine(&prompt, &line) {
+        return false;
+    }
     let mut source = false;
     for (i, word) in line.iter().enumerate() {
         if !matches!(
@@ -524,6 +599,36 @@ mod tests {
             "How do I connect a folder?",
         ] {
             assert!(!documents_only(q), "{q}");
+        }
+    }
+
+    /// Regression: "in my Invoices folder" made this a question about the project's
+    /// documents, so no workflow could be planned and no answer was found.
+    #[test]
+    fn what_is_to_be_done_again_and_again_is_no_question_about_documents() {
+        for q in [
+            "Every Monday at nine, count the files in my Invoices folder and show me the number.",
+            "Check the files in my Invoices folder every weekday at 8.",
+            "Read the notes file every second Friday at nine in the morning, please",
+            "Each morning, summarise the new documents.",
+            "Whenever a file lands in my Inbox folder, move it.",
+            "When a new file appears in the Inbox folder, read it to me",
+            "Can you check my Invoices folder every 30 minutes?",
+            "Can you tell me how many files are in my Invoices folder every Monday?",
+            "Make me a workflow that copies files from one folder into another",
+            "Automate the files in my Invoices folder",
+        ] {
+            assert!(!documents_only(q), "{q}");
+        }
+        // Words about time in a question about what stands there change nothing.
+        for q in [
+            "What rent do the files say we pay every month?",
+            "According to the lease file, the rent is due each month on which day, and to whom?",
+            "Search the files for the workflow we agreed on",
+            "When was the lease in this folder signed?",
+            "Ask files: what happens every Monday?",
+        ] {
+            assert!(documents_only(q), "{q}");
         }
     }
     #[test]

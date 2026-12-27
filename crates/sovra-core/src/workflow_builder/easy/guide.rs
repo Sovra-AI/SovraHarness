@@ -123,6 +123,11 @@ const EXAMPLES: [(&str, &str, &str); 2] = [
     ("files.list", "ending", ".pdf"),
     ("files.make_folder", "name", "Letters"),
 ];
+/// The words the examples here have for `input`, which may be left out of the action.
+pub(super) fn is_an_examples(action: &ActionName, input: &str, value: &str) -> bool {
+    (action.as_str(), input) == ("files.list", "ending") && [".pdf", ".png"].contains(&value)
+}
+
 /// What a step gives that says something of the step itself. A small AI takes
 /// it for the result.
 const OF_ITSELF: [&str; 1] = ["shortened"];

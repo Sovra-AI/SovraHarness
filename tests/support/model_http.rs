@@ -148,6 +148,12 @@ fn serve(mut socket: TcpStream, handler: &Handler, observed: &Mutex<Vec<Request>
         headers,
         body,
     };
+    // Whoever stopped listening gets no answer, and uses none up: a request that was cut
+    // off can be read late, when the next answer is meant for another one.
+    if nobody_listens(&socket) {
+        observed.lock().unwrap().push(request);
+        return;
+    }
     let reply = (*handler.lock().unwrap())(&request);
     observed.lock().unwrap().push(request);
     if reply.status == 0 {
@@ -184,6 +190,15 @@ fn serve(mut socket: TcpStream, handler: &Handler, observed: &Mutex<Vec<Request>
             let _ = socket.flush();
         }
     }
+}
+
+/// Whether the other side has closed the connection. One that waits for its answer sends
+/// nothing meanwhile.
+fn nobody_listens(socket: &TcpStream) -> bool {
+    let _ = socket.set_nonblocking(true);
+    let gone = matches!(socket.peek(&mut [0u8; 1]), Ok(0));
+    let _ = socket.set_nonblocking(false);
+    gone
 }
 
 /// Separates the pieces of a `Reply::tail` that are released one at a time.

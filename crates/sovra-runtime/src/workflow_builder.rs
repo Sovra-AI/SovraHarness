@@ -47,9 +47,10 @@ use serde_json::Value as Json;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
     ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
-    MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
-    PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
-    easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone, steps_twice,
+    Gone, MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact,
+    PlanId, PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan,
+    easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults, steps_gone,
+    steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
@@ -197,11 +198,11 @@ impl Shared {
         let mut told = Vec::new();
         {
             let mut plans = self.plans();
-            let replaced =
-                plans
-                    .entry(session.to_owned())
-                    .or_default()
-                    .noted(id.clone(), plan, self.next());
+            let replaced = plans.entry(session.to_owned()).or_default().noted(
+                id.clone(),
+                plan.clone(),
+                self.next(),
+            );
             if let Some((older, standing)) = replaced {
                 told.push((session.to_owned(), older, standing));
             }
@@ -228,7 +229,10 @@ impl Shared {
         }
         self.tell(session, id.clone(), PlanStanding::Waiting, None)
             .await;
-        BuilderAnswer::PlanNoted { plan: id }
+        BuilderAnswer::PlanNoted {
+            plan: id,
+            noted: plan,
+        }
     }
 
     /// What the desk answered, in the words of the list of actions it decides
@@ -363,7 +367,13 @@ impl ChatBuilders {
             let beside = context.and_then(ConversationContext::open_workflow);
             let about_it = beside.is_some() && is_only_words(prompt);
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, prompt, beside.cloned(), about_it)),
+                builder: Arc::new(self.port(
+                    session_id,
+                    prompt,
+                    context.map(written_before),
+                    beside.cloned(),
+                    about_it,
+                )),
                 words: asked_for(skills, prompt),
                 plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
                 before: open.map(|open| open.said.clone()),
@@ -463,6 +473,7 @@ impl ChatBuilders {
         &self,
         session_id: &str,
         prompt: &str,
+        before: Option<String>,
         beside: Option<WorkflowId>,
         about_it: bool,
     ) -> ChatPort {
@@ -474,6 +485,7 @@ impl ChatBuilders {
                 over: AtomicBool::new(false),
                 goes_on: prompt.trim() == BUILD_IT,
                 said: prompt.to_owned(),
+                before,
                 beside,
                 about_it,
                 compared: AtomicBool::new(false),
@@ -481,6 +493,16 @@ impl ChatBuilders {
             }),
         }
     }
+}
+
+/// What the person wrote in the chat before the message that is answered now.
+fn written_before(context: &ConversationContext) -> String {
+    let theirs = context
+        .messages()
+        .iter()
+        .filter(|message| message.speaker == sovra_core::SaidBy::Person);
+    let theirs: Vec<_> = theirs.map(|message| message.text()).collect();
+    theirs.join("\n")
 }
 
 /// One turn of the helper's: the reply to one message.
@@ -494,6 +516,9 @@ struct Turn {
     goes_on: bool,
     /// The message this answers.
     said: String,
+    /// What the person wrote in this chat before it, a message on each line. `None` when
+    /// the chat did not come with the message.
+    before: Option<String>,
     /// The workflow that was on the screen beside the chat when the message
     /// was sent, with the mark on that says the message is about it.
     beside: Option<WorkflowId>,
@@ -502,9 +527,9 @@ struct Turn {
     /// Whether the helper was asked in this turn to compare the plan with what it
     /// made. Once is enough.
     compared: AtomicBool,
-    /// The steps the helper was told it left out when it wrote them all again. When it
-    /// leaves them out once more it means to.
-    left_out: Mutex<BTreeSet<StepId>>,
+    /// The steps the helper was told it left out, or made into another thing, when it
+    /// wrote them all again. When it does the same once more it means to.
+    left_out: Mutex<BTreeSet<Gone>>,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -745,6 +770,7 @@ impl WorkflowTurn {
                 is: Some(easy(&view)),
                 title: view.definition.title.clone(),
                 on: view.on,
+                undone: view.can_redo,
                 id: view.id,
             })
         };
@@ -926,6 +952,17 @@ impl ChatPort {
 
     /// Makes one change: the call is read as the edits it means, a place the
     /// helper made up is refused, and the desk decides the rest.
+    /// What the person told in this chat: what they wrote, and the plan as they approved
+    /// it. `None` when Sovra does not know all of it.
+    fn told(&self) -> Option<String> {
+        let mut told = vec![self.turn.before.clone()?, self.turn.said.clone()];
+        let plans = self.shared.plans();
+        if let Some(plan) = plans.get(&self.session).and_then(Planning::to_build) {
+            told.extend(plan.lines.iter().chain(&plan.assumptions).cloned());
+        }
+        Some(told.join("\n"))
+    }
+
     async fn change(&self, named: Option<WorkflowId>, asked: &ChangeAsked) -> BuilderAnswer {
         let view = match self.meant(named).await {
             Ok(view) => view,
@@ -947,6 +984,7 @@ impl ChatPort {
         // The list of actions the desk will decide this change with.
         let catalogue = desk.catalogue();
         let zone = crate::local_zone().unwrap_or_else(LocalZone::utc);
+        let told = self.told();
         let on = On {
             workflow: &view.definition,
             catalogue: &catalogue,
@@ -955,6 +993,7 @@ impl ChatPort {
             // As the words of this turn say it (`TurnFacts::told`).
             steps_are_all: self.turn.about_it
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
+            told: told.as_deref(),
         };
         let edits = match edits_asked(asked, &on) {
             Ok(edits) => edits,
@@ -974,7 +1013,9 @@ impl ChatPort {
                 || edits
                     .iter()
                     .any(|edit| !matches!(edit, Edit::RemoveStep { .. })));
-        if is_a_list && let Some(refused) = self.is_forgotten(&view, &edits, &catalogue, &zone) {
+        if is_a_list
+            && let Some(refused) = self.is_forgotten(&view, asked, &edits, &catalogue, &zone)
+        {
             return BuilderAnswer::Refused(refused);
         }
         let workflow = view.id.clone();
@@ -1039,12 +1080,13 @@ impl ChatPort {
         }
     }
 
-    /// Why a list of all steps that leaves some out, and is there for something else, is
-    /// not taken the first time in a reply. A small AI forgets a step as easily as it takes one out, and then says that
-    /// it is still there.
+    /// Why a list of all steps that leaves some out or makes them into other ones, and is
+    /// there for something else, is not taken the first time in a reply. A small AI
+    /// forgets a step as easily as it takes one out, and then says that it is still there.
     fn is_forgotten(
         &self,
         view: &WorkflowView,
+        asked: &ChangeAsked,
         edits: &[Edit],
         catalogue: &ActionCatalogue,
         zone: &LocalZone,
@@ -1061,10 +1103,23 @@ impl ChatPort {
             return None;
         }
         told.extend(gone.iter().cloned());
+        // What is really different besides the steps, in the helper's own words.
+        let starts = |edit: &Edit| matches!(edit, Edit::SetWhen { .. });
+        let names = |edit: &Edit| matches!(edit, Edit::Rename { .. });
+        let mut rest = serde_json::Map::new();
+        if edits.iter().any(starts) {
+            rest.insert("when".to_owned(), asked.when.clone());
+        }
+        if edits.iter().any(names) {
+            rest.insert("name".to_owned(), asked.name.clone());
+        }
+        let rest = (!rest.is_empty()).then_some(Json::Object(rest));
         Some(Refused::for_gone(
             &gone,
             &sentences(working, catalogue, zone),
+            &sentences(&applied.definition, catalogue, zone),
             &self.turn.said,
+            rest.as_ref(),
         ))
     }
 
@@ -1176,7 +1231,10 @@ impl WorkflowBuilder for ChatPort {
                     BuilderAnswer::Actions(Box::new(easy_guide(&actions, &pickable, find)))
                 }
             }
-            BuilderRequest::Plan(plan) => self.shared.note(&self.session, plan).await,
+            BuilderRequest::Plan(plan) => {
+                let plan = plan.without_examples(self.told().as_deref());
+                self.shared.note(&self.session, plan).await
+            }
             BuilderRequest::Create { name, description } => self.create(name, description).await,
             BuilderRequest::Change { workflow, asked } => self.change(workflow, &asked).await,
         }

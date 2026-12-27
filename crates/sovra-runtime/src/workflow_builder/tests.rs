@@ -58,7 +58,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, "", None, false))
+        Arc::new(self.builders.port(chat, "", None, None, false))
     }
 
     /// The person sends a message in the chat.
@@ -69,7 +69,7 @@ impl Fixture {
     /// The helper notes a plan in `chat`.
     async fn planned(&self, chat: &str) -> PlanId {
         match self.port(chat).ask(plan()).await {
-            BuilderAnswer::PlanNoted { plan } => plan,
+            BuilderAnswer::PlanNoted { plan, .. } => plan,
             other => panic!("noted: {other:?}"),
         }
     }
@@ -386,7 +386,7 @@ async fn after_a_newer_plan_the_earlier_yes_builds_nothing() {
     );
     // In the very reply that was to build the first one.
     let port = fixture.person_writes();
-    let BuilderAnswer::PlanNoted { plan: second } = port.ask(plan()).await else {
+    let BuilderAnswer::PlanNoted { plan: second, .. } = port.ask(plan()).await else {
         panic!("noted");
     };
     assert_eq!(
@@ -675,7 +675,7 @@ async fn sovra_makes_a_workflow_for_a_press_alone_and_has_a_name_for_it() {
     let lines = ["Use sk-live-4f9a8b7c6d5e4f3a2b1c", "Look", "Tell you"].map(str::to_owned);
     let secret = BuilderRequest::Plan(Plan::checked(&lines, &[]).unwrap());
     let port = fixture.port(CHAT);
-    let BuilderAnswer::PlanNoted { plan } = port.ask(secret).await else {
+    let BuilderAnswer::PlanNoted { plan, .. } = port.ask(secret).await else {
         panic!("noted");
     };
     // The same words typed before the press, and another message after it.
