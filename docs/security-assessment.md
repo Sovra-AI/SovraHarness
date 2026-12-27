@@ -701,9 +701,11 @@ address in the heading, without cookies or a sign-in.
 handler, so the web engine gets no bridge object, and it injects no script. It is
 incognito, denies permissions, downloads and new windows, and has developer tools off in
 every build. Navigation is checked against loopback. An outside link becomes a question in
-native controls, since the web engines do not say reliably whether a person clicked. Limits
-that remain: the page's own requests, frames and forms can reach the internet and other local
-services as in any browser, subject to their own cross-origin rules. The plugin and screen
+native controls, since the web engines do not say reliably whether a person clicked. The
+check covers frames too with WebKit (macOS, Linux); WebView2 on Windows reports only the
+page itself, so frames from other sites load there. Limits that remain: the page's own
+requests can reach the internet and other local services as in any browser, subject to
+their own cross-origin rules. The plugin and screen
 [policy](../crates/sovra-ui/src/plugin_workspace.rs) is not shared; only the code that places
 a native view is.
 
