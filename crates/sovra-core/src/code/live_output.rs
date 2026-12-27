@@ -105,6 +105,40 @@ impl PageAddress {
         self.secure
     }
 
+    /// `localhost:9000/admin?all=1`: the whole address, cut when it is very long. For
+    /// the person about to open a page somebody else named.
+    pub fn shown_whole(&self) -> String {
+        const MOST: usize = 160;
+        let path = self.path().unwrap_or_default();
+        let mut whole: String = path.chars().take(MOST).collect();
+        if whole.len() < path.len() {
+            whole.push('…');
+        }
+        format!("{}{whole}", self.shown())
+    }
+
+    /// What follows the server in the address, such as `/admin?all=1`. `None` for the
+    /// server's first page.
+    pub fn path(&self) -> Option<&str> {
+        let after = self.url.find("://").map_or(0, |at| at + 3);
+        let path = self.url[after..]
+            .find('/')
+            .map_or("", |at| &self.url[after + at..]);
+        (!matches!(path, "" | "/")).then_some(path)
+    }
+
+    /// The first page of the same server. This is all that is asked of an address that
+    /// was only named: opening a path can do something, and text alone may not choose
+    /// one.
+    #[must_use]
+    pub fn first_page(&self) -> Self {
+        let end = self.url.len() - self.path().map_or(0, |path| path.len());
+        Self {
+            url: format!("{}/", self.url[..end].trim_end_matches('/')),
+            ..self.clone()
+        }
+    }
+
     /// Whether both are pages of one server: `http://localhost:8080/` and
     /// `http://[::1]:8080/help`.
     pub fn same_server(&self, other: &Self) -> bool {
@@ -401,6 +435,14 @@ impl LiveRun {
             LivePhase::Running { address } => Some(address),
             LivePhase::Starting { .. } | LivePhase::Stopped { .. } | LivePhase::Failed(_) => None,
         }
+    }
+
+    /// Whether its page may open without the person choosing that address. Pressing Run
+    /// covers whatever that command prints. Of an address somebody else named, only a
+    /// server's first page opens by itself: the rest came from text nobody approved.
+    pub fn opens_by_itself(&self) -> bool {
+        self.address()
+            .is_some_and(|address| self.started_by == StartedBy::Sovra || address.path().is_none())
     }
 
     /// Whether Stop has something to stop.

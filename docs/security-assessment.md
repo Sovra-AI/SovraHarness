@@ -721,10 +721,23 @@ archive, removal of the copy and quitting end its whole process group; a program
 deliberately leaves its group is not followed.
 
 **Finding the address.** Terminal output and helper replies are untrusted text. Only `http`
-and `https` with a loopback host and an explicit port are read, and the address is kept only
-after it answers a request that uses no proxy and follows no redirect. A hostile program can
-still name another service listening on this computer. It then shows in the pane, with its
-address in the heading, without cookies or a sign-in.
+and `https` with a loopback host and an explicit port are read. Requests use no proxy and
+follow no redirect. Words alone cannot choose a request:
+
+- For an address nobody pressed Run for, the check asks `GET /` of that server and never
+  sends the path or query from the text. A server that gives nothing is asked again after
+  0.4, 0.8, 1.6 and 3.2 seconds, then every 5, for two minutes after it was last named. One
+  that answers but is not shown is left alone for two minutes.
+- Such a page opens by itself only at `/`, with no query and no fragment. Anything more waits
+  for a press on a button that names the whole address (cut after 160 characters), also
+  when the pane is open already. One press opens it once: after the server went away, it is
+  asked for again.
+- What a start prints after the person pressed Run is asked and opened whole, with waits of
+  at most 2 seconds between checks. The person approved that command.
+
+A hostile text can still make Sovra ask the first page of another service listening on this
+computer, and show it: in the pane, with its address in the heading, without cookies or a
+sign-in. A service that acts on `GET /` is not protected by this.
 
 **Showing.** The [host](../crates/sovra-ui/src/code_view/live_output/page.rs) sets no message
 handler, so the web engine gets no bridge object, and it injects no script. It is

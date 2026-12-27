@@ -423,6 +423,14 @@ any browser, a page can still load pictures, scripts and data from the internet 
 what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
 limits are unchanged.
 
+Sovra also shows a page that a helper, or a program in a session's terminal, says is
+running. That is text anyone can write, so it may not choose what is requested. Until you
+press a button, Sovra asks only the first page (`GET /`) of the named server on this
+computer, less and less often while nothing answers, and only a server's first page opens
+by itself. For an address with a path, a query or a `#` part, **See it running** names the
+whole address, and your press opens it. What your own Run prints is asked and opened as
+printed.
+
 For a plain `index.html`, Sovra serves the project folder itself, on this computer only
 and while it runs. Other programs on the computer can read those files meanwhile. Hidden
 files and anything outside the folder are never served.
