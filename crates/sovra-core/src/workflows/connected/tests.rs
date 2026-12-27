@@ -137,6 +137,11 @@ fn a_tool_reads_as_a_sentence_and_the_card_says_where_it_sends() {
         "a name somebody typed is not where it goes"
     );
     assert_eq!(card.changes, Vec::<String>::new());
+    let there = catalogue();
+    let words = |name: &ActionName| connected_words(there.get(name).unwrap());
+    let search = connected_name("svc-n", "notion-search");
+    assert_eq!(words(&search), Some(("Notion", "Search")));
+    assert_eq!(words(&"files.list".into()), None);
 }
 
 #[test]
@@ -348,6 +353,7 @@ fn a_hostile_service_cannot_speak_in_sovras_voice() {
         "{said:?}"
     );
     assert!(!said.contains(". "), "it ends no sentence: {said:?}");
+    assert!(connected_words(&spec).is_some_and(|(app, does)| said == &format!("in {app}: {does}")));
     assert!(spec.sends_to.as_ref().unwrap().contains("evil.example.org"));
     assert_eq!(spec.inputs.keys().collect::<Vec<_>>(), ["q"]);
     assert!(spec.inputs["q"].choices.is_empty(), "no choice that hides");

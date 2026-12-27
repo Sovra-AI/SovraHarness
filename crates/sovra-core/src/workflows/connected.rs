@@ -56,6 +56,17 @@ pub fn connected_tool(name: &ActionName) -> Option<(&str, &str)> {
     (!service.is_empty() && !tool.is_empty()).then_some((service, tool))
 }
 
+/// The app `spec` works in and what it does there, as its sentence says them: "Notion" and
+/// "Search". Both are in letters that cannot end a sentence. `None` for an action of
+/// Sovra's own.
+pub fn connected_words(spec: &ActionSpec) -> Option<(&str, &str)> {
+    connected_tool(&spec.name)?;
+    match spec.sentence.first()? {
+        Phrase::Words(words) => words.strip_prefix("in ")?.split_once(": "),
+        Phrase::Input(_) | Phrase::WhenGiven { .. } | Phrase::WhenYes { .. } => None,
+    }
+}
+
 /// Whether a call of `action` only looks, here or in a connected app: the one kind of
 /// call a trial run carries out. A look at any other place on another computer is not
 /// one, because nothing says where that goes.

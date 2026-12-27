@@ -121,7 +121,7 @@ pub use builtin::{
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
 pub use connected::{
     ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_name, connected_result,
-    connected_tool, with_connected,
+    connected_tool, connected_words, with_connected,
 };
 pub use dates::date_findings;
 pub use definition::{
