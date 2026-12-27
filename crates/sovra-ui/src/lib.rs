@@ -83,6 +83,7 @@ mod widgets;
 mod window_bound;
 mod window_host;
 mod work_log;
+mod workflow_needs;
 pub mod workflow_panel;
 mod workflow_plan_card;
 mod workflow_shortcuts;

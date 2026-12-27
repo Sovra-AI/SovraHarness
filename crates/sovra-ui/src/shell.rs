@@ -1012,6 +1012,7 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Mcp(event) = &event {
+                            shell.apps_heard(event, cx);
                             if let sovra_core::mcp::McpEvent::OpenSignIn { url, .. } = event {
                                 // The address comes from a service: only a secure
                                 // page, or one on this computer, is ever opened.

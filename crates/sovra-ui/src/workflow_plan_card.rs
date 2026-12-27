@@ -18,7 +18,9 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, button::ButtonVariants as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
@@ -26,16 +28,16 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_builder::{
-    ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, FallsShort, PlanCard, PlanCommand,
-    PlanFace, PlanId, PlanStanding, within_bounds,
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, FallsShort, Needs, PlanCard,
+    PlanCommand, PlanFace, PlanId, PlanStanding, within_bounds, without_it,
 };
 use sovra_core::workflow_desk::WorkflowRow;
 use sovra_core::{AgUiWidget, Command, WorkspaceState};
 
 use crate::RuntimeClient;
-use crate::chat_view::ChatPresentation;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
+use crate::workflow_needs;
 use crate::workflow_panel::parts::{self, Tone};
 use crate::workflow_panel::words;
 
@@ -88,6 +90,19 @@ impl PlanEdits {
 
     fn answer(&self, at: usize) -> &AssumptionAnswer {
         self.answers.get(at).unwrap_or(&AssumptionAnswer::AsItWas)
+    }
+
+    /// The assumptions of `card` that stand, as the person has them now.
+    fn standing<'a>(&'a self, card: &'a PlanCard) -> Vec<&'a str> {
+        card.assumptions
+            .iter()
+            .enumerate()
+            .filter_map(|(at, was)| match self.answer(at) {
+                AssumptionAnswer::AsItWas => Some(was.as_str()),
+                AssumptionAnswer::Changed { to } => Some(to.as_str()),
+                AssumptionAnswer::TakenOut => None,
+            })
+            .collect()
     }
 
     /// A message that asks for another plan, started for the person to finish:
@@ -322,6 +337,35 @@ impl Shell {
         self.put_in_message_box(&typed, &message, window, cx);
     }
 
+    /// **Leave it out**: asks for the plan again without `app`, with what the person
+    /// already did on this card. What they are writing in the message box stays there.
+    pub(crate) fn plan_without(
+        &mut self,
+        card: &Rc<PlanCard>,
+        app: &str,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.keep_assumption(card, place, window, cx) {
+            return;
+        }
+        let asked = without_it(app);
+        let message = self.plan_edits(card, cx).message_for_a_change(&asked);
+        self.send_prompt_text(&message, window, cx);
+        self.return_to_message_box(window, cx);
+    }
+
+    /// The keyboard stays with the card whose button is about to go.
+    pub(crate) fn keep_plan_in_focus(
+        &mut self,
+        card: &Rc<PlanCard>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.plan_edits(card, cx).focus.focus(window, cx);
+    }
+
     /// **Ask for it again**: the question goes in front of what the person was
     /// writing, once.
     fn ask_for_plan_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -422,10 +466,10 @@ fn made_row<'a>(face: &PlanFace, state: &'a WorkspaceState) -> Option<&'a Workfl
 pub(crate) fn render(
     card: &PlanCard,
     place: Place,
-    state: &WorkspaceState,
-    chat: &ChatPresentation,
+    shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let Shell { state, chat, .. } = shell;
     let t = design::tokens(cx);
     let face = face_of(state, card);
     let card = Rc::new(card.clone());
@@ -498,6 +542,21 @@ pub(crate) fn render(
                 .children(rows),
         );
     }
+    // What it needs of the person's apps, as they are now. A plan that has its answer
+    // needs nothing more.
+    let needs = if waiting {
+        let standing = edits.map_or_else(
+            || card.assumptions.iter().map(String::as_str).collect(),
+            |edits| edits.standing(&card),
+        );
+        chat.apps.needs_of(shell, &card, &standing, cx)
+    } else {
+        Needs::default()
+    };
+    if !needs.is_empty() {
+        let at = workflow_needs::Place::Plan(place, Rc::clone(&card));
+        body = body.child(workflow_needs::render(&needs, &at, shell, cx));
+    }
     if card
         .lines
         .iter()
@@ -522,7 +581,18 @@ pub(crate) fn render(
             cx,
         ));
     }
-    if let Some(actions) = actions(&card, &face, place, state, edits, cx) {
+    let waits = needs.why_it_waits();
+    if let Some(why) = waits.clone() {
+        body = body.child(parts::words(
+            ("workflow-plan-waits", place.widget),
+            why,
+            Role::Note,
+            TextRole::Body,
+            Tone::Plain,
+            cx,
+        ));
+    }
+    if let Some(actions) = actions(&card, &face, place, (state, edits, waits), cx) {
         body = body.child(actions);
     }
     body.child(standing(&card, &face, place, state, cx))
@@ -598,8 +668,7 @@ fn actions(
     card: &Rc<PlanCard>,
     face: &PlanFace,
     place: Place,
-    state: &WorkspaceState,
-    edits: Option<&PlanEdits>,
+    (state, edits, waits): (&WorkspaceState, Option<&PlanEdits>, Option<String>),
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let t = design::tokens(cx);
@@ -612,6 +681,10 @@ fn actions(
         let row = row
             .child(
                 design::primary_button(("workflow-plan-build", place.widget), "Build it", cx)
+                    .disabled(waits.is_some())
+                    .when_some(waits, |button, why| {
+                        button.accessibility_label(format!("Build it. {why}"))
+                    })
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.build_plan(&build, place, window, cx);
                     }))

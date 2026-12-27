@@ -72,7 +72,7 @@ pub(crate) struct ServicesScreen {
 }
 
 /// Said before sending when the list is already full, so the form keeps what was typed.
-const FULL_TEXT: &str =
+pub(crate) const FULL_TEXT: &str =
     "You already have the most MCP servers Sovra can keep. Remove one you don't use first.";
 
 impl ServicesScreen {

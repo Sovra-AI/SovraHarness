@@ -107,6 +107,8 @@ enum Row {
     Terminal {
         index: usize,
     },
+    /// The apps the person's message needs, under everything else.
+    Apps,
 }
 
 pub(crate) struct ChatPresentation {
@@ -131,6 +133,8 @@ pub(crate) struct ChatPresentation {
     plan_to_show: Option<(usize, PlanInSight, u8)>,
     pub(crate) plan_edits:
         HashMap<sovra_core::workflow_builder::PlanId, crate::workflow_plan_card::PlanEdits>,
+    /// How far the apps are that this chat needs.
+    pub(crate) apps: crate::workflow_needs::AppsOnScreen,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
@@ -367,6 +371,7 @@ impl ChatPresentation {
             screen_answers: HashSet::new(),
             plan_to_show: None,
             plan_edits: HashMap::new(),
+            apps: crate::workflow_needs::AppsOnScreen::new(cx),
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
@@ -540,6 +545,9 @@ impl ChatPresentation {
         if awaiting_first_output(state) {
             rows.push(Row::Waiting);
         }
+        if self.apps.shown.is_some() {
+            rows.push(Row::Apps);
+        }
         if rows != self.rows {
             let kept = self
                 .rows
@@ -586,6 +594,24 @@ impl ChatPresentation {
         for (index, row) in self.rows.iter().enumerate() {
             if matches!(row, Row::Terminal { .. }) {
                 self.list.remeasure_items(index..index + 1);
+            }
+        }
+    }
+
+    /// The apps a chat needs changed: their row is as high as they now need, and so is
+    /// the card of a plan that waits for them.
+    pub(crate) fn remeasure_apps(&self, state: &WorkspaceState) {
+        if let Some(row) = self.rows.iter().rposition(|row| *row == Row::Apps) {
+            self.list.remeasure_items(row..row + 1);
+        }
+        for (index, message) in state.messages.iter().enumerate() {
+            let waits = message.widgets.iter().any(|widget| {
+                matches!(widget, AgUiWidget::WorkflowPlan(card)
+                    if state.workflow_plans.standing(&card.plan)
+                        == Some(&sovra_core::workflow_builder::PlanStanding::Waiting))
+            });
+            if waits {
+                self.remeasure_cards(index);
             }
         }
     }
@@ -721,6 +747,7 @@ impl Render for Transcript {
             return div().into_any_element();
         };
         let (transcript, again) = shell.update(cx, |shell, cx| {
+            shell.follow_apps_in_chat(cx);
             let Shell { chat, state, .. } = shell;
             chat.sync(state, cx);
             let again = chat.move_to_the_plan();
@@ -1154,6 +1181,12 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
             ),
             None => (div().into_any_element(), Rems::ZERO, Rems::ZERO),
         },
+        Some(Row::Apps) => (
+            crate::workflow_needs::render_in_chat(shell, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+            message_gap,
+            message_gap,
+        ),
         Some(Row::Waiting) | None => (
             h_flex()
                 .w_full()
@@ -1752,7 +1785,7 @@ fn render_assistant_segment(
                             widget: index * 10 + widget_index,
                             message: index,
                         };
-                        return crate::workflow_plan_card::render(card, place, state, chat, cx);
+                        return crate::workflow_plan_card::render(card, place, shell, cx);
                     }
                     // A board whose turn failed or was stopped never got its last
                     // update; once the turn is over it must not read "in progress".

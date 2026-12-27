@@ -901,7 +901,13 @@ fn draft(id: &str) -> Box<WorkflowView> {
 impl Desk {
     /// The helper makes a draft from the approved plan, as the desk and then
     /// the runtime tell it.
-    fn helper_builds(&self, cx: &mut TestAppContext, session: &str, plan: &str, workflow: &str) {
+    pub(super) fn helper_builds(
+        &self,
+        cx: &mut TestAppContext,
+        session: &str,
+        plan: &str,
+        workflow: &str,
+    ) {
         self.tell(
             cx,
             Event::WorkflowDesk(DeskEvent::Created {
@@ -1042,7 +1048,7 @@ fn listed(on: bool, steps: Option<usize>) -> Event {
     })
 }
 
-fn made(reply: BuildReply) -> PlanStanding {
+pub(super) fn made(reply: BuildReply) -> PlanStanding {
     PlanStanding::Built {
         workflow: WorkflowId::from("w1"),
         reply,
