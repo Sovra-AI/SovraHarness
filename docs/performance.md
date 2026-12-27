@@ -318,48 +318,6 @@ one Linux development machine, with far rows drawn and put away:
 | 300 answers | 108.6 ms | 4.3 ms |
 | 300 steps | 22.5 ms | 4.4 ms |
 
-## At rest
-
-What one Linux development machine used while Sovra stood open and nobody touched it.
-Both columns are development builds with an empty data folder and the same clicks,
-measured over a minute. "Before" is version 0.66.0. The numbers are a share of one
-processor core.
-
-| Page | Before | After |
-| --- | --- | --- |
-| Chat, first run with its tour | 11.9% | 3.4% |
-| Chat | 10.1 to 12.1% | 2.2% |
-| Code, no conversation | 4.9 to 5.1% | 1.3 to 1.4% |
-| Models | 5.8% | 1.6% |
-
-On the Chat page the memory in use went from about 780 to 590 MB, and what was written
-to the disk from 2.2 to 0.2 MB a minute.
-
-Two things remain. On X11 the window system wakes the program about every 8 ms, which is
-in GPUI. After **Training** has been opened once, the graphics library keeps one thread
-that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
-closed; it has no public way to stop it.
-
-## Follow-up messages
-
-The time to the first word of the same four short questions, asked in the app one after
-another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
-10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
-version 0.66.0.
-
-| Message | Before | After | Tokens it did not read again |
-| --- | --- | --- | --- |
-| First | 7.1 s | 6.0 s | none |
-| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
-| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
-| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
-
-After each message Sovra also asks once what to remember. It used to ask three times.
-
-With two small folders connected, 0.66.0 refused every question to this AI: "This request
-cannot fit the selected model's input budget". It guessed the size of a request too high.
-Now it goes by the size the AI itself reports, and answers from the folders.
-
 ## Building a workflow by chat
 
 `workflow_live::a_whole_building_is_timed` sends one chat through a real AI in Ollama: a
@@ -439,6 +397,48 @@ Tried and left out, each because fewer workflows came out right:
   claim: a first draft came out right in 6 of 24 replies. An answer to the AI's own
   question brought a change in 6 of 12, and in 12 of 12 with that question kept, which is
   how it is done.
+
+## At rest
+
+What one Linux development machine used while Sovra stood open and nobody touched it.
+Both columns are development builds with an empty data folder and the same clicks,
+measured over a minute. "Before" is version 0.66.0. The numbers are a share of one
+processor core.
+
+| Page | Before | After |
+| --- | --- | --- |
+| Chat, first run with its tour | 11.9% | 3.4% |
+| Chat | 10.1 to 12.1% | 2.2% |
+| Code, no conversation | 4.9 to 5.1% | 1.3 to 1.4% |
+| Models | 5.8% | 1.6% |
+
+On the Chat page the memory in use went from about 780 to 590 MB, and what was written
+to the disk from 2.2 to 0.2 MB a minute.
+
+Two things remain. On X11 the window system wakes the program about every 8 ms, which is
+in GPUI. After **Training** has been opened once, the graphics library keeps one thread
+that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
+closed; it has no public way to stop it.
+
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
 
 ## Schedules
 
