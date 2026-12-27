@@ -81,8 +81,15 @@ impl Sim {
         fits
     }
 
+    /// What is next. Every test that asks this also says that asking with the
+    /// version's identity worked out beforehand, as a driver does, gives the
+    /// very same.
     fn next(&self) -> Vec<Effect> {
-        next(&self.state(), &self.definition, Timestamp(self.now)).unwrap()
+        let (state, now) = (self.state(), Timestamp(self.now));
+        let effects = next(&state, &self.definition, now);
+        let version = KnownVersion::of(Arc::new(self.definition.clone()));
+        assert_eq!(next_in(&state, &version, now), effects);
+        effects.unwrap()
     }
 
     /// Asks what to do and writes down the entry each effect starts with.
@@ -1131,6 +1138,13 @@ fn a_run_keeps_to_the_version_it_started_with() {
             got: edited.hash(),
         })
     );
+    // Neither is another version taken up when its identity was worked out
+    // beforehand.
+    let other = KnownVersion::of(Arc::new(edited.clone()));
+    assert_eq!(
+        next_in(&state, &other, Timestamp(sim.now)),
+        next(&state, &edited, Timestamp(sim.now))
+    );
     // Tidying the picture is not another version: the run carries on.
     let mut tidied = sim.definition.clone();
     tidied
@@ -2159,7 +2173,7 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         state: &state,
         head: &head,
         definition: &definition,
-        numbers: BTreeMap::new(),
+        numbers: OnceCell::new(),
         now: Timestamp(0),
     };
     let Step::If(step) = &definition.steps[0] else {
@@ -2929,6 +2943,74 @@ fn a_journal_survives_being_saved_and_read_back() {
         assert_eq!(back, entries);
         assert_eq!(fold(&back), fold(&entries));
     }
+}
+
+/// Whoever shows a run takes in only what its journal has gained. That adds
+/// up to the same as reading the whole of it, wherever it was cut.
+#[test]
+fn a_journal_read_on_from_any_place_adds_up_to_the_same() {
+    for seed in 0..20 {
+        let entries = random_run(&mixed(), seed);
+        let whole = fold(&entries);
+        for cut in 0..=entries.len() {
+            let (before, after) = entries.split_at(cut);
+            let mut state = fold(before);
+            state.read_on(after, &head(&entries)).unwrap();
+            assert_eq!(state, whole, "seed {seed}, cut at {cut}");
+            // Nothing new is no reason to doubt it.
+            state.read_on(&[], &head(&entries)).unwrap();
+            assert_eq!(state, whole);
+        }
+    }
+}
+
+#[test]
+fn a_journal_that_does_not_carry_on_from_what_was_read_is_refused() {
+    let mut sim = Sim::new(invoices());
+    let read = sim.run_step();
+    sim.finish_step(&read, invoice(800));
+    sim.open_wait();
+    let whole = sim.entries.clone();
+    let read_on = |more: &[JournalEntry], ends: &JournalHead| fold(&whole[..2]).read_on(more, ends);
+    assert_eq!(read_on(&whole[2..], &head(&whole)), Ok(()));
+    // One is missing in between, or was read before.
+    assert_eq!(
+        read_on(&whole[3..], &head(&whole)),
+        Err(WorkflowError::JournalGap {
+            expected: 2,
+            found: 3
+        })
+    );
+    assert_eq!(
+        read_on(&whole[1..], &head(&whole)),
+        Err(WorkflowError::JournalRepeat {
+            expected: 2,
+            found: 1
+        })
+    );
+    // The last is missing.
+    assert_eq!(
+        read_on(&whole[2..3], &head(&whole)),
+        Err(WorkflowError::JournalCutShort {
+            recorded: 4,
+            found: 3
+        })
+    );
+    // One that was read before has gone from the store since.
+    assert_eq!(
+        read_on(&[], &head(&whole[..1])),
+        Err(WorkflowError::JournalCutShort {
+            recorded: 1,
+            found: 2
+        })
+    );
+    // The last was changed, and the store's own record was not.
+    let mut changed = whole[2..].to_vec();
+    changed[1].at = Timestamp(changed[1].at.0 + 1);
+    assert_eq!(
+        read_on(&changed, &head(&whole)),
+        Err(WorkflowError::JournalChanged { at: 3 })
+    );
 }
 
 #[test]

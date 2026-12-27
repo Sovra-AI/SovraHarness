@@ -24,6 +24,7 @@ mod copies;
 mod driver;
 mod gate;
 mod history;
+mod read_back;
 mod run;
 mod signals;
 mod timers;
@@ -488,7 +489,7 @@ pub enum Notice {
 pub struct RunSnapshot {
     /// What the journal adds up to. For a damaged journal, as far as it can
     /// be read.
-    pub state: RunState,
+    pub state: Arc<RunState>,
     /// The run step by step. `None` when Sovra no longer has the version of
     /// the workflow the run keeps to.
     pub view: Option<RunView>,

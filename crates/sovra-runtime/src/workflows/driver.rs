@@ -14,7 +14,7 @@ use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
     self, ActedFrom, Answer, DefinitionHash, OpenWait, RunId, RunIndex, RunState, StartClaim,
     StartDecision, StartLoad, StartedBy, TriggerEventId, WaitId, Who, WorkflowError, WorkflowId,
-    fold, may_start, run_view, trial_notes, trial_result,
+    may_start, run_view, trial_notes, trial_result,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
@@ -22,6 +22,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use super::control::{Damaged, EveryStop};
 use super::copies::TrialCopies;
 use super::history::{HistoryNote, keep_history};
+use super::read_back::ReadBack;
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
 use super::signals::{AnswerAsk, Mailbox, Pending, Said, StoppedBy};
 use super::timers::{TimerBell, keep_time};
@@ -130,6 +131,8 @@ impl Drop for Owned {
 struct Inner {
     shared: Arc<Shared>,
     requests: mpsc::Sender<Request>,
+    /// The runs that are being shown, as far as they were read.
+    read: ReadBack,
     _owned: Owned,
 }
 
@@ -234,6 +237,7 @@ impl WorkflowDriver {
             inner: Arc::new(Inner {
                 shared,
                 requests,
+                read: ReadBack::default(),
                 _owned: Owned {
                     supervisor,
                     timer,
@@ -475,11 +479,8 @@ impl WorkflowDriver {
     /// One run, read back from its journal: its state, and step by step.
     pub async fn run(&self, run: &RunId) -> Result<RunSnapshot, DriverError> {
         let ports = &self.inner.shared.ports;
-        let stored = ports.store.load(run).await?;
-        let (state, damage) = match stored.state() {
-            Ok(state) => (state, None),
-            Err(damage) => (fold(&stored.entries), Some(sentence(&damage.to_string()))),
-        };
+        let (state, damage) = self.inner.read.run(ports.store.as_ref(), run).await?;
+        let damage = damage.map(|damage| sentence(&damage.to_string()));
         // The version the run keeps to: for a trial, the copy it was handed.
         let definition = match (state.workflow(), state.definition_hash()) {
             (Some(workflow), Some(hash)) => self.inner.shared.definition_of(workflow, hash).await?,

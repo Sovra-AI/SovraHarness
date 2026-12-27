@@ -141,12 +141,12 @@ pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use newest::{Came, Newest, newest};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
-    JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
-    Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision, StartLoad,
-    StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet, TrialAction,
-    TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened,
-    WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
-    next, repeat_key, start, start_trial, undo_key, wake_at,
+    JournalEntry, JournalHead, KnownVersion, LimitHit, Lost, NotDone, NotRunReason, Occurrence,
+    Outcome, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision,
+    StartLoad, StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet,
+    TrialAction, TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId,
+    WaitOpened, WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load,
+    may_start, next, next_in, repeat_key, start, start_trial, undo_key, wake_at,
 };
 pub use seen::{FileSeen, FilesSeen};
 pub use shown::in_quotes;

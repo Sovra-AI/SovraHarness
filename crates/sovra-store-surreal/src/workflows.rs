@@ -167,6 +167,12 @@ SELECT count, last FROM ONLY type::record('workflow_run', [$run]);
 SELECT position, json FROM workflow_entry WHERE run = $run ORDER BY position;
 COMMIT TRANSACTION;";
 
+/// [`LOAD`] from one entry on.
+pub(crate) const LOAD_FROM: &str = "BEGIN TRANSACTION;
+SELECT count, last FROM ONLY type::record('workflow_run', [$run]);
+SELECT position, json FROM workflow_entry WHERE run = $run AND position >= $from ORDER BY position;
+COMMIT TRANSACTION;";
+
 /// The questions the index answers. None of them names the journal table, so
 /// finding what is waiting, and listing a workflow's runs, never reads an entry.
 pub(crate) const RUNS_IN_PROGRESS: &str =
@@ -911,10 +917,19 @@ impl SurrealStore {
     /// A run's head and its entries as they are stored, read in one
     /// transaction. `None` when there is no such run.
     async fn read_rows(&self, doing: &str, run: &RunId) -> Result<Option<ReadRows>, WorkflowError> {
-        let mut response = self
+        let response = self
             .workflow_query(doing, LOAD, ("run", named(run.as_str(), "run")?))
             .await?
             .map_err(|refusal| unexpected(doing, refusal))?;
+        Self::rows_of(doing, response)
+    }
+
+    /// The head and the entries, out of the answer to [`LOAD`] or
+    /// [`LOAD_FROM`].
+    fn rows_of(
+        doing: &str,
+        mut response: IndexedResults,
+    ) -> Result<Option<ReadRows>, WorkflowError> {
         // `BEGIN` has a place of its own among the results, so the two reads
         // are the second and the third.
         let head: Option<HeadRow> = response.take(1).map_err(|error| failed(doing, &error))?;
@@ -1163,6 +1178,26 @@ impl WorkflowStore for SurrealStore {
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
         self.read_rows("reading a run", run)
             .await?
+            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
+            .journal()
+    }
+
+    async fn load_from(&self, run: &RunId, from: u64) -> Result<StoredJournal, WorkflowError> {
+        const DOING: &str = "reading the end of a run";
+        let response = self
+            .workflow_query(
+                DOING,
+                LOAD_FROM,
+                (
+                    "run",
+                    named(run.as_str(), "run")?,
+                    "from",
+                    stored(from, "the entry number")?,
+                ),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        Self::rows_of(DOING, response)?
             .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
             .journal()
     }

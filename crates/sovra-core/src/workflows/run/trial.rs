@@ -1247,7 +1247,7 @@ impl Walk<'_> {
 
     /// "step 2.1", or what a step that is not there is called.
     fn named(&self, step: &StepId) -> String {
-        self.numbers.get(step).map_or_else(
+        self.numbers().get(step).map_or_else(
             || REMOVED_STEP.to_owned(),
             |number| format!("step {number}"),
         )

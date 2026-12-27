@@ -16,8 +16,9 @@ use std::time::Duration;
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, Attempt, AttemptOutcome, Covered, Definition,
-    DefinitionHash, Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState,
-    StepId, StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
+    DefinitionHash, Effect, FilesSeen, JournalEntry, KnownVersion, Outcome, RunEvent, RunId,
+    RunIndex, RunState, StepId, StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId,
+    next_in,
 };
 use tokio::sync::broadcast;
 
@@ -238,7 +239,7 @@ struct Carrier {
     run: RunId,
     mail: Arc<Mailbox>,
     state: RunState,
-    definition: Option<Arc<Definition>>,
+    definition: Option<KnownVersion>,
     held: bool,
     /// Tries the runner was already asked about in this task, so that it is
     /// asked once and not in a loop.
@@ -402,7 +403,8 @@ impl Carrier {
             .shared
             .definition_of(workflow, hash)
             .await
-            .map_err(Halt::fault)?;
+            .map_err(Halt::fault)?
+            .map(KnownVersion::of);
         Ok(())
     }
 
@@ -427,13 +429,13 @@ impl Carrier {
             if self.held && !stopped && !over {
                 return Ok(RunEnd::Waiting);
             }
-            let Some(definition) = self.definition.clone() else {
+            let Some(version) = self.definition.clone() else {
                 return self.without_its_workflow().await;
             };
             if self.settle_a_lost_try().await? {
                 continue;
             }
-            let effects = next(&self.state, &definition, now).map_err(Halt::fault)?;
+            let effects = next_in(&self.state, &version, now).map_err(Halt::fault)?;
             if effects.is_empty() {
                 if self.mail.has_any() {
                     continue;
@@ -596,7 +598,7 @@ impl Carrier {
         let step_time = self
             .definition
             .as_ref()
-            .map_or(0, |definition| definition.limits.step_time_ms);
+            .map_or(0, |version| version.definition().limits.step_time_ms);
         let mut over = self
             .shared
             .now()

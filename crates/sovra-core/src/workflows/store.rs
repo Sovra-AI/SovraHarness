@@ -473,6 +473,19 @@ pub trait WorkflowStore: Send + Sync {
     /// A run's journal with the store's own record of where it ends.
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError>;
 
+    /// [`Self::load`] without the first `from` entries, for whoever has taken
+    /// those in already ([`RunState::read_on`](super::RunState::read_on)).
+    /// The head is where the whole journal ends, read together with the
+    /// entries. A journal that has no more entries than that gives none.
+    ///
+    /// A run is shown while it goes on, so it is read again each time it has
+    /// grown. A store that can read the end of a journal by itself does so.
+    async fn load_from(&self, run: &RunId, from: u64) -> Result<StoredJournal, WorkflowError> {
+        let mut stored = self.load(run).await?;
+        stored.entries.retain(|entry| entry.seq >= from);
+        Ok(stored)
+    }
+
     /// Runs that have started and not finished.
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError>;
 
