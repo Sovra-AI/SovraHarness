@@ -8,7 +8,7 @@ not a guarantee for the current tree; use the commands to measure it.
 ## Benchmarks
 
 The search benchmarks use [Divan](https://docs.rs/divan); Code hot paths,
-CPU timing, schedules and project IO use Criterion. They live in each crate's
+CPU timing, schedules, workflows and project IO use Criterion. They live in each crate's
 `benches/` and build with the optimised `bench` profile (it inherits `release`).
 Choose flags for that benchmark's harness: Criterion baseline flags do not
 apply to Divan. On the shared development Mac, queue benchmark builds and
@@ -339,6 +339,86 @@ Two things remain. On X11 the window system wakes the program about every 8 ms, 
 in GPUI. After **Training** has been opened once, the graphics library keeps one thread
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
+
+## Workflows between the window, the phone and the files
+
+What a press on a workflow takes until its answer is there, on one Linux development
+machine in the build `cargo xtask dev` makes, with other work going on beside it. Each
+number is the middle one of eleven, but the first list after Sovra opens was timed once.
+"Before" is the first version with workflows.
+
+| Press | Before | After |
+| --- | --- | --- |
+| List, 20 workflows of 5 steps | 2.1 ms | 0.4 ms |
+| List, 200 workflows of 5 steps | 10.8 ms | 1.4 ms |
+| Open one of 200, 5 steps | 11.5 ms | 0.8 ms |
+| Open one of 20, 200 steps | 44 ms | 22 ms |
+| Change a field, one workflow of 5 steps | 6.2 ms | 3.0 ms |
+| Change a field, one of 20 with 50 steps | 30 ms | 21 ms |
+| Change a field, one of 20 with 200 steps | 116 ms | 49 ms |
+| Turn off, one of 200 | 11.6 ms | 1.3 ms |
+| `/its-name` until the run is there, one of 200 | 83 ms | 8 ms |
+| First list after Sovra opens, 200 workflows of 5 steps | 0.41 s | 0.28 s |
+| First list after Sovra opens, 200 workflows of 50 steps, 5 versions of each | 3.0 s | 1.2 s |
+
+What made the difference:
+
+- **The desk went through every workflow for every message**, also for one that only
+  reads, to see whether a shortcut had changed. It now does so only when a shortcut may
+  have (`names_in_doubt` in `workflow_desk.rs`). A phone asks every second or two and a
+  start sends several messages, so they felt it most.
+- **The checker looked at each text letter by letter**, and for sixteen names of a
+  password in each. Most texts are plain and hold none. A workflow of 50 steps is checked
+  in 2.1 ms instead of 6.0 and hashed in 0.33 instead of 1.04. `serde_json` writes the
+  canonical form now. A test holds it, byte for byte, against the writer it replaced.
+- **A list of a folder asked the disk about every file**, though it holds only the first
+  500 names. For 50,000 files it takes 65 ms instead of 240.
+
+How often each part runs for one change of a person: the workflow is read twice (from
+where it is kept, and once more to see that what will be written reads back the same),
+checked twice (before the change is accepted and for the screen), hashed three times and
+written once, with one more write for the desk's record when who changed it is new. When
+the workflow is on, the version in use is read and hashed too. None of that grows with the
+number of workflows. What is written does grow with the versions that are kept, because
+they are saved together: 6 KB for one version of 5 steps and 2.4 MB for 100
+versions of 50 steps. That takes 0.1 seconds for each change in a development build,
+nearly all of it for writing the text of the versions as JSON.
+
+A look of a phone with 100 workflows and 1,000 runs, the quickest of two rounds in which
+both versions took turns:
+
+| Asked for | Before | After | Answer | Answer when nothing changed |
+| --- | --- | --- | --- | --- |
+| The list | 12.2 ms | 8.9 ms | 41,420 bytes | 44 bytes |
+| One workflow | 3.4 ms | 2.4 ms | 1,752 bytes | 44 bytes |
+| One run | 5.7 ms | 2.8 ms | 1,693 bytes | 44 bytes |
+| The questions | 0.8 ms | 0.7 ms | 724 bytes | 44 bytes |
+
+The questions cost the same as before: that difference is within what two rounds differ.
+The answer is worked out in full each time and compared with what the phone holds. For a
+phone that looks at the list every second that is about one hundredth of a processor core.
+
+Tried and left out, because nobody would notice:
+
+- Judging a folder with fewer questions to the disk. Each file step asks about 800 times
+  whether its folder is closed, which takes 1.2 ms and could take 0.5. A copy or a move
+  takes 8 to 20 ms, nearly all of it for waiting until the disk has what was written.
+- Letting the system copy a file (`copy_file_range`). A copy of 1 GB takes 6.7 seconds.
+  Copying it with `dd` takes 2.5 to 4.3 and with the system's own copy 5 to 11, because
+  the disk is what takes the time. The file would also have to be read once more for its
+  mark.
+
+Measure it again with:
+
+```sh
+cargo bench -p sovra-core --bench workflows --profile dev
+cargo nextest run -p sovra-runtime --test integration --run-ignored only --no-capture workflow_desk_timings::
+cargo nextest run -p sovra-runtime --test integration --run-ignored only --no-capture how_long_a_look
+cargo nextest run -p sovra-files --run-ignored only --no-capture workflow_files::tests::timings
+```
+
+The second and the last write to the temporary folder. Where that is in memory, set
+`TMPDIR` to a folder on a disk, or the files say nothing about one.
 
 ## Follow-up messages
 
