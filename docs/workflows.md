@@ -764,7 +764,8 @@ time of its own.
 
 1. On the Workflows page, press **Describe a task in chat**. Chat opens with
    `/workflows ` in the message box. Words you had already typed there stay,
-   after it.
+   after it. If the chat you had open last is another workflow's own, a new chat
+   opens.
 2. Type what you want done, in your own words, and press Enter.
 3. Sovra's helper answers with a plan on a card. Nothing is built yet.
 4. Press **Build it**. Sovra makes a draft, a pane opens, and you watch the helper

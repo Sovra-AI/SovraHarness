@@ -22,6 +22,7 @@ use sovra_core::development::UiRequest;
 use sovra_core::group::DeviceId;
 use sovra_core::models::InterfaceScale;
 use sovra_core::remote_control::{PairedPhone, RemoteCommand, RemoteEvent, RemoteState};
+use sovra_core::workflow_chat::is_workflow_chat;
 use sovra_core::workflow_desk::{
     Asked, DeskCommand, DeskEvent, DeskFailure, DeskRefusal, PersonAt, Proposer,
 };
@@ -29,7 +30,7 @@ use sovra_core::workflows::{
     BuiltinAction, Comparison, DoStep, Edit, Input, Reference, SequenceRef, Slot, Step, Template,
     Value, WaitFor, When,
 };
-use sovra_core::{Command, Event};
+use sovra_core::{Command, Event, NavTab};
 use sovra_ui::design;
 
 use super::workflow_building::{
@@ -2161,4 +2162,33 @@ fn the_wheel_reaches_both_ends_of_a_long_list_after_a_change(cx: &mut TestAppCon
     desk.tell(cx, by_helper(&mut model, &[add(40, stop("end"))]));
     turn(cx, 60., first);
     turn(cx, -60., last);
+}
+
+/// A workflow's own chat is about that workflow. A new one is planned in a chat of its own.
+#[gpui_kit::test]
+fn a_new_workflow_is_not_planned_in_another_workflows_chat(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1500., 1050., 100), ThemeMode::Dark);
+    let model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    desk.open(cx, &model);
+    let open_chat = |cx: &mut TestAppContext| {
+        desk.with(cx, |_, cx| {
+            desk.shell.read(cx).workspace().session_id.clone()
+        })
+    };
+    assert!(is_workflow_chat(&open_chat(cx)));
+    desk.with(cx, |_, cx| {
+        desk.shell
+            .update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+    });
+    desk.with(cx, |window, cx| window.click("workflows-describe", cx));
+    let planned_in = open_chat(cx);
+    assert!(!is_workflow_chat(&planned_in), "{planned_in}");
+
+    // In the person's own chat it stays there.
+    desk.with(cx, |_, cx| {
+        desk.shell
+            .update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+    });
+    desk.with(cx, |window, cx| window.click("workflows-describe", cx));
+    assert_eq!(open_chat(cx), planned_in);
 }
