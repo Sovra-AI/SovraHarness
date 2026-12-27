@@ -132,7 +132,7 @@ impl PageAddress {
     /// one.
     #[must_use]
     pub fn first_page(&self) -> Self {
-        let end = self.url.len() - self.path().map_or(0, |path| path.len());
+        let end = self.url.len() - self.path().map_or(0, str::len);
         Self {
             url: format!("{}/", self.url[..end].trim_end_matches('/')),
             ..self.clone()

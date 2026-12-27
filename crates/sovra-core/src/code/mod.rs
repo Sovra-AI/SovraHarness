@@ -1729,8 +1729,6 @@ impl CodeState {
                     }
                 }
             },
-            // Only what the window shows by itself depends on it.
-            CodeEvent::AskedByPhone => {}
             CodeEvent::LiveOutput { session_id, live } => {
                 let pressed = |live: &live_output::LiveOutput| {
                     let run = live.run.as_ref()?;
@@ -1928,9 +1926,11 @@ impl CodeState {
                 tail.restored = true;
                 tail.note(NOTE, false);
             }
+            // Only what the window shows by itself depends on a phone asking.
+            CodeEvent::AskedByPhone
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::TerminalAgents(_)
+            | CodeEvent::TerminalAgents(_)
             | CodeEvent::Integration(_)
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }

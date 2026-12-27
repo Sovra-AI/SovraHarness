@@ -73,21 +73,30 @@ impl Default for LivePanes {
     }
 }
 
+/// Whether a pane is open, and who opened or closed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Place {
+    #[default]
+    Closed,
+    /// The person closed or hid it: it stays so until they ask for it.
+    Dismissed,
+    /// Open by itself, so it goes before it would cover the conversation.
+    CameUp,
+    /// Open because the person asked for it.
+    Asked,
+    /// The person gave it all the room, although the conversation would fit too.
+    Full,
+}
+
 #[derive(Default)]
 struct Pane {
-    shown: bool,
-    /// Covers the conversation although both would fit.
-    full: bool,
+    place: Place,
     width: PageWidth,
     /// The page, and the start it belongs to.
     page: Option<(u64, Entity<LivePage>)>,
     looked: u64,
     /// Run was pressed and nothing is heard yet: the start known then, 0 for none.
     pressed: Option<u64>,
-    /// The person closed or hid the pane: it stays so until they ask for it.
-    dismissed: bool,
-    /// It came up by itself, so it goes before it would cover the conversation.
-    unasked: bool,
     /// The start whose page could open by itself when it was last heard of.
     answering: Option<u64>,
     /// The address the person pressed a button for, when somebody else named it.
@@ -95,6 +104,20 @@ struct Pane {
 }
 
 impl Pane {
+    fn shown(&self) -> bool {
+        match self.place {
+            Place::Closed | Place::Dismissed => false,
+            Place::CameUp | Place::Asked | Place::Full => true,
+        }
+    }
+
+    /// Makes room for something beside it.
+    fn share(&mut self) {
+        if self.place == Place::Full {
+            self.place = Place::Asked;
+        }
+    }
+
     /// Whether the page of `run` may be opened. An address with more than its server
     /// came from text nobody approved, and opening it can do something: only the
     /// person's press opens that one.
@@ -109,21 +132,23 @@ impl Pane {
 impl LivePanes {
     /// Whether this session's pane is open.
     pub(super) fn shown(&self, session_id: &str) -> bool {
-        self.panes.get(session_id).is_some_and(|pane| pane.shown)
+        self.panes.get(session_id).is_some_and(Pane::shown)
     }
 
     /// Whether the pane was given all the room.
     pub(super) fn full(&self, session_id: &str) -> bool {
         self.panes
             .get(session_id)
-            .is_some_and(|pane| pane.shown && pane.full)
+            .is_some_and(|pane| pane.place == Place::Full)
     }
 
     /// Closes every page with its window. The projects go on running, and the button
     /// opens a page again.
     pub(super) fn close_all(&mut self, cx: &mut App) {
         for pane in self.panes.values_mut() {
-            pane.shown = false;
+            if pane.shown() {
+                pane.place = Place::Closed;
+            }
             close(pane, cx);
         }
         self.drawn = None;
@@ -210,12 +235,10 @@ impl CodeView {
         if let Some(run) = answers
             && pane.answering != Some(run.number)
             && room
-            && !pane.dismissed
-            && !pane.shown
+            && pane.place == Place::Closed
         {
             // Beside the conversation, and the keyboard stays where it is.
-            pane.shown = true;
-            pane.unasked = true;
+            pane.place = Place::CameUp;
             cx.notify();
         }
         pane.answering = answers.map(|run| run.number);
@@ -306,9 +329,9 @@ impl CodeView {
     /// Opens the pane of a session. What there is no room for beside it closes.
     fn show_live(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let pane = self.live.panes.entry(session_id.to_owned()).or_default();
-        pane.shown = true;
-        pane.dismissed = false;
-        pane.unasked = false;
+        if pane.place != Place::Full {
+            pane.place = Place::Asked;
+        }
         if self.width_class < design::WidthClass::ExtraLarge {
             self.front = Front::Chat;
             self.rail_open = None;
@@ -359,24 +382,21 @@ impl CodeView {
             } else if (strip || files || self.front != Front::Chat)
                 && let Some(pane) = self.live.panes.get_mut(&session.id)
             {
-                pane.full = false;
+                pane.share();
             }
         } else if strip {
             self.hide_live(&session.id, cx);
         } else if let Some(pane) = self.live.panes.get_mut(&session.id)
-            && pane.unasked
+            && pane.place == Place::CameUp
         {
             // The window became smaller; the line with the button takes its place.
-            pane.shown = false;
-            pane.full = false;
+            pane.place = Place::Closed;
         }
     }
 
     fn hide_live(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if let Some(pane) = self.live.panes.get_mut(session_id) {
-            pane.shown = false;
-            pane.full = false;
-            pane.dismissed = true;
+            pane.place = Place::Dismissed;
         }
         cx.notify();
     }
@@ -404,7 +424,7 @@ impl CodeView {
         };
         if self.live.full(&session.id) && self.width_class.fits_detail_pane() {
             if let Some(pane) = self.live.panes.get_mut(&session.id) {
-                pane.full = false;
+                pane.share();
             }
             return true;
         }
@@ -869,8 +889,10 @@ impl CodeView {
                     })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(pane) = view.live.panes.get_mut(&whole) {
-                            pane.full = !pane.full;
-                            if pane.full {
+                            if pane.place == Place::Full {
+                                pane.share();
+                            } else {
+                                pane.place = Place::Full;
                                 view.front = Front::Chat;
                                 view.files_open = None;
                                 view.rail_open = None;
@@ -1311,7 +1333,7 @@ impl CodeView {
     fn step_aside(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if self.width_class.fits_detail_pane() {
             if let Some(pane) = self.live.panes.get_mut(session_id) {
-                pane.full = false;
+                pane.share();
             }
         } else {
             self.hide_live(session_id, cx);
