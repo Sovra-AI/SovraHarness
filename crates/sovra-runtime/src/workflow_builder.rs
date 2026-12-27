@@ -554,7 +554,7 @@ impl ChatBuilders {
                 beside,
                 about_it,
                 apps,
-                compared: AtomicBool::new(false),
+                compared: Mutex::new(Vec::new()),
                 left_out: Mutex::new(BTreeSet::new()),
             }),
         }
@@ -592,9 +592,9 @@ struct Turn {
     about_it: bool,
     /// The apps the person named on the way to a plan, this message included.
     apps: Vec<String>,
-    /// Whether the helper was asked in this turn to compare the plan with what it
-    /// made. Once is enough.
-    compared: AtomicBool,
+    /// How many steps there were each time the helper was asked in this turn to compare
+    /// the plan with what it made.
+    compared: Mutex<Vec<usize>>,
     /// The steps the helper was told it left out, or made into another thing, when it
     /// wrote them all again. When it does the same once more it means to.
     left_out: Mutex<BTreeSet<Gone>>,
@@ -1318,7 +1318,7 @@ impl ChatPort {
     }
 
     /// The plan this turn builds, when the workflow may not do all of it yet and the
-    /// helper was not asked to look at that before. What is wrong in it comes first.
+    /// helper is still to be asked to look at that. What is wrong in it comes first.
     fn to_compare(&self, view: &WorkflowView, catalogue: &ActionCatalogue) -> Option<ComparePlan> {
         if !self.turn.goes_on || view.report.needs_mending() {
             return None;
@@ -1333,7 +1333,22 @@ impl ChatPort {
                 catalogue,
             )?
         };
-        (!self.turn.compared.swap(true, Ordering::Relaxed)).then_some(compare)
+        let mut before = self
+            .turn
+            .compared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Asked again only when nothing was added since, and never a third time. Seen
+        // live: the helper used the call after the first time to put a folder right.
+        let again = match before.as_slice() {
+            [] => true,
+            [steps] => *steps == compare.steps,
+            _ => false,
+        };
+        again.then(|| {
+            before.push(compare.steps);
+            compare
+        })
     }
 }
 

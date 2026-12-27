@@ -555,7 +555,7 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     assert!(refused(&port).await.contains("already been used"));
     builds.made_ready().await;
 
-    // A small AI stops halfway. It is asked once to compare, with what is wrong.
+    // A small AI stops halfway. It is asked to compare, with what is wrong.
     let half = json!({ "steps": [{ "do": "files.list", "folder": folder("Invoices") }] });
     let BuilderAnswer::Applied {
         compare,
@@ -570,21 +570,29 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     assert_eq!(compare.unused.len(), 1);
     let out = json!({ "edits": [{ "remove": "list" }] });
     let more = json!({ "steps": [{ "do": "chat.say", "text": "Counted." }] });
-    for part in [&more, &json!({ "edits": [{ "remove": "say" }] }), &out] {
+    let back = json!({ "edits": [{ "remove": "say" }] });
+    // Once it added something it is let be. Back where it was it is asked again, and
+    // then no more.
+    for (part, asks) in [(&more, false), (&back, true), (&out, false), (&half, false)] {
         // Steps that come one call at a time are never taken for the whole plan.
         let answer = port.ask(change(None, part)).await;
         assert!(
             matches!(
-                answer,
+                &answer,
                 BuilderAnswer::Applied {
-                    compare: None,
+                    compare,
                     filled: false,
                     ..
-                }
+                } if compare.is_some() == asks
             ),
-            "and only once in a reply: {answer:?}"
+            "{part}: {answer:?}"
         );
     }
+    let answer = port.ask(change(None, &out)).await;
+    assert!(
+        matches!(answer, BuilderAnswer::Applied { .. }),
+        "{answer:?}"
+    );
 
     let whole = json!({
         "name": "Count my invoices",

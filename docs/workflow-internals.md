@@ -2836,7 +2836,8 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   its plan, the answer to the call says so (`look_again`). A reply in words after that is
   asked once more for the missing steps, and stays the reply unless a call comes. The
   30B model made the step that counts and wrote "it will let you know how many there
-  are", which no step did.
+  are", which no step did. The plan is compared at most twice in a turn, the second time
+  only when no step was added after the first.
 - **What came out of an example goes** (`Plan::without_examples`). The examples hold
   "Every day at 8:00, start by itself" and a folder in `/home/somebody`. A small AI put
   both on plans they had no place on. An assumption with that folder is dropped, and a

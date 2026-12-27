@@ -137,8 +137,8 @@ impl AskedAgain {
 
     /// Asks once more for the steps that may be missing, when the reply to a call that
     /// fell short of the plan is words. Those words stay the reply unless a call comes:
-    /// nobody can tell from outside whether a step does what a line says. It happens once
-    /// in a turn, because the plan is compared once.
+    /// nobody can tell from outside whether a step does what a line says. It ends by
+    /// itself, because the plan is compared at most twice in a turn.
     async fn ask_for_the_rest(
         &self,
         request: LlmRequest,
