@@ -40,6 +40,7 @@ pub(crate) fn render_agui_widget(
     index: usize,
     deployments: &std::collections::BTreeMap<String, String>,
     pi: &crate::raspberry_pi_gpio_view::PiChatPresentation,
+    maps: &std::rc::Rc<std::cell::RefCell<crate::map_view::MapState>>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     match widget {
@@ -54,7 +55,7 @@ pub(crate) fn render_agui_widget(
             .on_click(cx.listener(|shell, _, _, cx| shell.show_code_panel(true, cx)))
             .into_any_element(),
         AgUiWidget::Components { components, .. } => {
-            crate::native_surface::render_surface(components, index, cx)
+            crate::native_surface::render_surface(components, index, maps, cx)
         }
         AgUiWidget::BuildProgress {
             title,

@@ -95,11 +95,22 @@ through the project.
 
 ## Places, pictures and charts in replies
 
-A reply can show named places on a map, a picture, or a bar or line chart.
-Ask in ordinary words, such as “Show these places on a map” or “Compare these
-three monthly totals.” A place without known coordinates stays in the list;
-choosing a place sends its name as your next message. A chart displays the
-numbers supplied to it, so check their source before relying on the comparison.
+A reply can show named places on an interactive OpenStreetMap map, a picture, or
+a bar or line chart. Ask in ordinary words, such as “Show these places on a map”
+or “Compare these three monthly totals.”
+
+Located places appear as numbered pins inside a Web Mercator map with `+` / `−`
+zoom controls, a **Fit** reset button when zoomed, **Open in Maps** links,
+automatic dark-mode styling, and visible `© OpenStreetMap contributors`
+attribution. Clicking a pin selects it and opens its detail bar. A place without
+valid coordinates stays in the list with its name, area, and description (and
+when no place has coordinates, no empty map box is drawn). Choosing a place name
+sends only that visible name as your next message. Map tiles are cached locally
+for 7 days inside Sovra’s data directory. Paired Android and iOS apps show the
+same places with native maps; see [Remote control](remote-control.md#activity-in-phone-chat).
+
+A chart displays the numbers supplied to it, so check their source before
+relying on the comparison.
 
 Pictures use inline image data or an existing local file. This display tool
 does not fetch web image addresses or generate new images. If a picture cannot

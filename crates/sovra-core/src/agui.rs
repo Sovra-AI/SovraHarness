@@ -489,6 +489,26 @@ pub struct MapPlace {
     pub longitude_micro: Option<i32>,
 }
 
+impl MapPlace {
+    /// Valid `(latitude, longitude)` in degrees, or `None` when either coordinate
+    /// is missing or outside real Earth bounds.
+    #[must_use]
+    pub fn coordinates(&self) -> Option<(f64, f64)> {
+        let (lat_m, lon_m) = (self.latitude_micro?, self.longitude_micro?);
+        let lat = f64::from(lat_m) / 1_000_000.0;
+        let lon = f64::from(lon_m) / 1_000_000.0;
+        if lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            Some((lat, lon))
+        } else {
+            None
+        }
+    }
+}
+
 /// How a comparison of numbers is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -544,6 +564,24 @@ pub fn microdegrees(degrees: f64) -> Option<i32> {
         reason = "scaled is rounded and range-checked to fit in i32"
     )]
     Some(scaled as i32)
+}
+
+/// Millionths of a degree for a real Earth latitude (`-90..=90`), or nothing.
+#[must_use]
+pub fn latitude_micro(degrees: f64) -> Option<i32> {
+    if !degrees.is_finite() || !(-90.0..=90.0).contains(&degrees) {
+        return None;
+    }
+    microdegrees(degrees)
+}
+
+/// Millionths of a degree for a real Earth longitude (`-180..=180`), or nothing.
+#[must_use]
+pub fn longitude_micro(degrees: f64) -> Option<i32> {
+    if !degrees.is_finite() || !(-180.0..=180.0).contains(&degrees) {
+        return None;
+    }
+    microdegrees(degrees)
 }
 
 /// Thousandths of a chart value, or nothing when it is not a finite comparison.

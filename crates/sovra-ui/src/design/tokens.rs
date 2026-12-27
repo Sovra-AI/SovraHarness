@@ -284,6 +284,22 @@ pub struct TrainingTokens {
     pub legend_mark_height: Rems,
 }
 
+/// Interactive OpenStreetMap place cards inside chat replies.
+#[derive(Debug, Clone, Copy)]
+pub struct MapTokens {
+    pub width: Rems,
+    pub height: Rems,
+    pub pin_size: Rems,
+    pub pin_half: Rems,
+    pub pin_bg: Hsla,
+    pub pin_fg: Hsla,
+    pub pin_selected_bg: Hsla,
+    pub pin_selected_fg: Hsla,
+    pub pin_ring: Hsla,
+    pub overlay_bg: Hsla,
+    pub overlay_fg: Hsla,
+}
+
 /// Code tab change cards: added and removed lines read in both themes without
 /// relying on colour alone (each line also keeps its `+`/`−` marker).
 #[derive(Debug, Clone, Copy)]
@@ -328,6 +344,7 @@ pub struct SovraTokens {
     pub chat: ChatTokens,
     pub graph: GraphTokens,
     pub training: TrainingTokens,
+    pub map: MapTokens,
     pub text_secondary: Hsla,
     pub canvas: Hsla,
     pub chrome: Hsla,
@@ -662,6 +679,19 @@ fn build_tokens(cx: &App) -> SovraTokens {
             sample_max_height: rem(192.),
             legend_mark: rem(16.),
             legend_mark_height: rem(3.),
+        },
+        map: MapTokens {
+            width: rem(560.),
+            height: rem(315.),
+            pin_size: rem(28.),
+            pin_half: rem(14.),
+            pin_bg: colour(if dark { VIOLET } else { VIOLET_DEEP }),
+            pin_fg: colour(WHITE),
+            pin_selected_bg: colour(if dark { WHITE } else { 0x1e_1b_4b }),
+            pin_selected_fg: colour(if dark { 0x1e_1b_4b } else { WHITE }),
+            pin_ring: colour(if dark { 0x0011_1216 } else { WHITE }),
+            overlay_bg: colour(if dark { 0x0011_1216 } else { WHITE }).alpha(0.88),
+            overlay_fg: colour(p.text),
         },
         text_secondary: colour(p.secondary_text),
         canvas,

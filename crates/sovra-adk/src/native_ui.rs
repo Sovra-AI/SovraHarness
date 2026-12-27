@@ -779,6 +779,33 @@ mod tests {
         );
         println!("places tool returned both malls with distinct coordinates");
 
+        let invalid = run_tool(
+            "render_places",
+            json!({
+                "places": [
+                    {
+                        "name": "Bad Latitude",
+                        "area": "Nowhere",
+                        "description": "Out of range.",
+                        "latitude": 95.0,
+                        "longitude": 55.0
+                    },
+                    {
+                        "name": "Bad Longitude",
+                        "area": "Nowhere",
+                        "description": "Out of range.",
+                        "latitude": 25.0,
+                        "longitude": 200.0
+                    }
+                ]
+            }),
+        );
+        let UiComponent::Places { places: bad } = first_component("render_places", &invalid) else {
+            panic!("places tool must keep unlocated places");
+        };
+        assert_eq!(bad.len(), 2);
+        assert!(bad.iter().all(|place| place.coordinates().is_none()));
+
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         let image = run_tool(
             "render_image",

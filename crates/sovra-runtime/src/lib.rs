@@ -52,6 +52,7 @@ mod knowledge_analysis;
 mod local_endpoint;
 mod local_host;
 mod local_models;
+mod map_tiles;
 mod mcp;
 mod memory_capture;
 mod memory_review;
@@ -486,6 +487,7 @@ pub fn start_with_auth(
             schedule_search: None,
             notifications: None,
             screen_packages: None,
+            map_tiles_dir: None,
             recording_selector: None,
             projects: None,
             updates: None,
@@ -553,6 +555,8 @@ pub struct RuntimeServices {
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
     pub screen_packages: Option<std::path::PathBuf>,
+    /// Disk cache for OpenStreetMap tiles shown in chat place maps.
+    pub map_tiles_dir: Option<std::path::PathBuf>,
     /// Local X11 display or explicitly selected macOS output monitor.
     pub recording_selector: Option<String>,
     /// Private folder for the files and notes people put in their projects.
@@ -680,6 +684,7 @@ async fn serve(
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
         screen_packages,
+        map_tiles_dir,
         recording_selector,
         projects: projects_directory,
         updates: updates_config,
@@ -873,6 +878,7 @@ async fn serve(
         screen_packages,
     );
     screens.tidy(&handle);
+    let map_tiles = map_tiles::MapTileService::new(map_tiles_dir, events.clone());
     let home_folder = code.as_ref().and_then(|config| config.home.clone());
     let mut project_prep = project_prep::Worker::new(
         home_folder.clone(),
@@ -1391,6 +1397,7 @@ async fn serve(
             }
             Command::Teams(command) => team.handle(&handle, command),
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::FetchMapTiles { tiles } => map_tiles.fetch(&handle, tiles),
             Command::PrepareProject(request) => {
                 let enabled = web_search_enabled
                     && skill_catalog

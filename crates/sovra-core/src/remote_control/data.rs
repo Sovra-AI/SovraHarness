@@ -367,6 +367,10 @@ pub fn messages(
             if !cards.is_empty() {
                 row["activity_cards"] = cards.into();
             }
+            let places = activity.places(message);
+            if !places.is_empty() {
+                row["places"] = places.into();
+            }
             if let Some(speaker) = &message.speaker {
                 row["speaker"] = json!({"name": speaker.name, "role": speaker.role});
             }
@@ -1248,5 +1252,37 @@ mod tests {
         let value = skills(&[off, on]);
         assert_eq!(value["skills"].as_array().unwrap().len(), 1);
         assert_eq!(value["skills"][0]["name"], "on");
+    }
+
+    #[test]
+    fn messages_include_places_when_present() {
+        use crate::agui::{AgUiWidget, ChatMessage, MapPlace, UiComponent};
+        let mut thread = ChatThread::new("places-chat", Timestamp(1));
+        thread.messages.push(ChatMessage::assistant(
+            "places-msg-1",
+            "Here are nearby branches.",
+            "Just now",
+            vec![AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![MapPlace {
+                        name: "Jumeirah Park".into(),
+                        area: "Dubai".into(),
+                        description: "Open 24/7.".into(),
+                        latitude_micro: crate::latitude_micro(25.0422),
+                        longitude_micro: crate::longitude_micro(55.1494),
+                    }],
+                }],
+            }],
+        ));
+        let payload = messages(&thread, None, None, &[]);
+        let places = payload["messages"][0]["places"]
+            .as_array()
+            .expect("places array");
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0]["name"], "Jumeirah Park");
+        assert_eq!(places[0]["latitude"], json!(25.0422));
+        assert_eq!(places[0]["longitude"], json!(55.1494));
     }
 }

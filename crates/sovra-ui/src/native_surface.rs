@@ -9,16 +9,21 @@ use gpui_kit::component::{
     progress::Progress, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div, img,
+    StyledImage as _, TestSupportExt as _, div, img, relative,
 };
 use sovra_core::{ChartKind, ChartValue, MapPlace, PictureKind, UiComponent};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
+
+use crate::map_view::{MAP_BITMAP_HEIGHT, MAP_BITMAP_WIDTH, MapState, TilesStatus};
 
 pub(crate) fn render_surface(
     components: &[UiComponent],
     index: usize,
+    maps: &Rc<RefCell<MapState>>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
@@ -29,21 +34,25 @@ pub(crate) fn render_surface(
         .min_w_0()
         .gap(t.space.small)
         .children(
-            components
-                .iter()
-                .enumerate()
-                .map(|(i, component)| render_component(component, &format!("{index}-{i}"), cx)),
+            components.iter().enumerate().map(|(i, component)| {
+                render_component(component, &format!("{index}-{i}"), maps, cx)
+            }),
         )
         .into_any_element()
 }
 
-fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>) -> AnyElement {
+fn render_component(
+    component: &UiComponent,
+    path: &str,
+    maps: &Rc<RefCell<MapState>>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let t = design::tokens(cx);
     let children = |items: &[UiComponent], cx: &mut Context<Shell>| -> Vec<AnyElement> {
         items
             .iter()
             .enumerate()
-            .map(|(i, item)| render_component(item, &format!("{path}-{i}"), cx))
+            .map(|(i, item)| render_component(item, &format!("{path}-{i}"), maps, cx))
             .collect()
     };
     match component {
@@ -214,7 +223,7 @@ fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>
             .border_b_1()
             .border_color(cx.theme().border)
             .into_any_element(),
-        UiComponent::Places { places } => render_places(places, path, cx),
+        UiComponent::Places { places } => render_places(places, path, maps, cx),
         UiComponent::Image { name, bytes } => render_image(name, bytes.as_deref(), path, cx),
         UiComponent::Chart {
             title,
@@ -224,54 +233,366 @@ fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>
     }
 }
 
-/// A square of the places that have coordinates, then every place by name.
-/// Choosing one sends only the name a person can read.
-fn render_places(places: &[MapPlace], path: &str, cx: &mut Context<Shell>) -> AnyElement {
+/// An interactive OpenStreetMap view of located places, followed by a card for
+/// every place by name (including unlocated ones). Choosing a place name sends
+/// only the name a person can read.
+fn render_places(
+    places: &[MapPlace],
+    path: &str,
+    maps: &Rc<RefCell<MapState>>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let t = design::tokens(cx);
-    let laid = sovra_core::layout_places(places);
-    let map_size = t.training.chart_height;
-    let mut markers = Vec::new();
-    let mut rows = Vec::new();
-    for (index, place) in laid.iter().enumerate() {
-        let name = place.name.clone();
-        let area = place.area.clone();
-        let description = place.description.clone();
-        if let (Some(x), Some(y)) = (place.x, place.y) {
-            let prompt = name.clone();
+    let dark = cx.theme().is_dark();
+    let zoom_delta = maps.borrow().zoom_delta(path);
+    let selected_pin = maps.borrow().selected_pin(path);
+    let viewport =
+        sovra_core::map::compute_viewport(places, MAP_BITMAP_WIDTH, MAP_BITMAP_HEIGHT, zoom_delta);
+
+    // Assign sequential pin numbers (1, 2, ...) to located places so map markers
+    // and list cards match 1:1.
+    let mut pin_numbers: Vec<Option<usize>> = Vec::with_capacity(places.len());
+    let mut next_pin = 1usize;
+    for place in places {
+        if place.coordinates().is_some() {
+            pin_numbers.push(Some(next_pin));
+            next_pin += 1;
+        } else {
+            pin_numbers.push(None);
+        }
+    }
+
+    let map_section = viewport.map(|viewport| {
+        let (pending_fetch, composed, tiles_status) = {
+            let mut state = maps.borrow_mut();
+            let pending = state.request_missing_tiles(&viewport);
+            let image = state.composed_image(&viewport, dark);
+            let status = state.status(&viewport);
+            (pending, image, status)
+        };
+        if let Some(cmd) = pending_fetch {
+            let _ = cx.global::<crate::RuntimeClient>().0.send(cmd);
+        }
+
+        let mut markers = Vec::new();
+        for pin in &viewport.pins {
+            if !pin.in_view {
+                continue;
+            }
+            let Some(place) = places.get(pin.index) else {
+                continue;
+            };
+            let number = pin_numbers
+                .get(pin.index)
+                .copied()
+                .flatten()
+                .unwrap_or(pin.index + 1);
+            let is_selected = selected_pin == Some(pin.index);
+            let pin_bg = if is_selected {
+                t.map.pin_selected_bg
+            } else {
+                t.map.pin_bg
+            };
+            let pin_fg = if is_selected {
+                t.map.pin_selected_fg
+            } else {
+                t.map.pin_fg
+            };
+            let pin_path = path.to_owned();
+            let pin_index = pin.index;
+            let name = place.name.clone();
             markers.push(
                 div()
-                    .id(SharedString::from(format!("place-marker-{path}-{index}")))
+                    .id(SharedString::from(format!(
+                        "place-marker-{path}-{}",
+                        pin.index
+                    )))
                     .test_support()
-                    .aria_label(name.clone())
+                    .aria_label(name)
+                    .cursor_pointer()
                     .absolute()
-                    .left(along(map_size, x))
-                    .top(along(map_size, y))
-                    .child(
+                    .left(relative(pin.x_ratio))
+                    .top(relative(pin.y_ratio))
+                    .ml(-t.map.pin_half)
+                    .mt(-t.map.pin_half)
+                    .w(t.map.pin_size)
+                    .h(t.map.pin_size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius.pill)
+                    .bg(pin_bg)
+                    .text_color(pin_fg)
+                    .border_2()
+                    .border_color(t.map.pin_ring)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(number.to_string())
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell
+                            .chat
+                            .maps
+                            .borrow_mut()
+                            .toggle_pin(&pin_path, pin_index);
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let zoom_in_path = path.to_owned();
+        let zoom_out_path = path.to_owned();
+        let zoom_reset_path = path.to_owned();
+        let mut controls = h_flex()
+            .absolute()
+            .top(t.space.small)
+            .right(t.space.small)
+            .gap(t.space.compact)
+            .items_center()
+            .child(
+                design::button(SharedString::from(format!("place-zoom-in-{path}")), "+", cx)
+                    .small()
+                    .accessibility_label("Zoom in")
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.chat.maps.borrow_mut().adjust_zoom(&zoom_in_path, 1);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                design::button(
+                    SharedString::from(format!("place-zoom-out-{path}")),
+                    "−",
+                    cx,
+                )
+                .small()
+                .accessibility_label("Zoom out")
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.chat.maps.borrow_mut().adjust_zoom(&zoom_out_path, -1);
+                    cx.notify();
+                })),
+            );
+        if zoom_delta != 0 {
+            controls = controls.child(
+                design::button(
+                    SharedString::from(format!("place-zoom-reset-{path}")),
+                    "Fit",
+                    cx,
+                )
+                .small()
+                .accessibility_label("Reset map view")
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.chat.maps.borrow_mut().reset_zoom(&zoom_reset_path);
+                    cx.notify();
+                })),
+            );
+        }
+
+        let status_note = match tiles_status {
+            TilesStatus::Ready => None,
+            TilesStatus::Loading => Some("Loading map…"),
+            TilesStatus::Unavailable => Some("Map tiles unavailable offline"),
+        };
+
+        let mut map_box = div()
+            .id(SharedString::from(format!("place-map-{path}")))
+            .test_support()
+            .aria_label("Map of places")
+            .relative()
+            .overflow_hidden()
+            .w(t.map.width)
+            .h(t.map.height)
+            .max_w_full()
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(t.graph.backdrop)
+            .child(img(composed).w_full().h_full().object_fit(ObjectFit::Fill))
+            .children(markers)
+            .child(controls)
+            .child(
+                div()
+                    .id(SharedString::from(format!("place-attribution-{path}")))
+                    .test_support()
+                    .aria_label("OpenStreetMap copyright")
+                    .cursor_pointer()
+                    .absolute()
+                    .bottom(t.space.compact)
+                    .right(t.space.compact)
+                    .px(t.space.compact)
+                    .py(t.space.hair)
+                    .rounded(t.radius.small)
+                    .bg(t.map.overlay_bg)
+                    .text_color(t.map.overlay_fg)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child("© OpenStreetMap contributors")
+                    .on_click(|_, _, cx| cx.open_url(sovra_core::map::OSM_COPYRIGHT_URL)),
+            );
+
+        if let Some(message) = status_note {
+            map_box = map_box.child(
+                div()
+                    .id(SharedString::from(format!("place-map-status-{path}")))
+                    .test_support()
+                    .aria_label(message)
+                    .absolute()
+                    .bottom(t.space.compact)
+                    .left(t.space.compact)
+                    .px(t.space.compact)
+                    .py(t.space.hair)
+                    .rounded(t.radius.small)
+                    .bg(t.map.overlay_bg)
+                    .text_color(t.map.overlay_fg)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(message),
+            );
+        }
+
+        let callout = selected_pin
+            .and_then(|idx| places.get(idx).map(|place| (idx, place)))
+            .map(|(idx, place)| {
+                let ask_name = place.name.clone();
+                let open_maps_url = place
+                    .coordinates()
+                    .map(|(lat, lon)| sovra_core::map::osm_place_url(lat, lon, 16));
+                let mut actions = h_flex().flex_wrap().gap(t.space.compact).child(
+                    design::button(
+                        SharedString::from(format!("place-callout-ask-{path}-{idx}")),
+                        "Ask about this place",
+                        cx,
+                    )
+                    .small()
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.send_prompt_text(&ask_name, window, cx);
+                    })),
+                );
+                if let Some(url) = open_maps_url {
+                    actions = actions.child(
                         design::button(
-                            SharedString::from(format!("place-pin-{path}-{index}")),
-                            name.clone(),
+                            SharedString::from(format!("place-callout-maps-{path}-{idx}")),
+                            "Open in Maps",
                             cx,
                         )
                         .small()
-                        .on_click(cx.listener(
-                            move |shell, _, window, cx| {
-                                shell.send_prompt_text(&prompt, window, cx);
-                            },
-                        )),
-                    ),
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    );
+                }
+                v_flex()
+                    .id(SharedString::from(format!("place-callout-{path}")))
+                    .test_support()
+                    .w(t.map.width)
+                    .max_w_full()
+                    .p(t.space.small)
+                    .gap(t.space.compact)
+                    .sovra_surface(Surface::Matte, cx)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(place.name.clone()),
+                    )
+                    .children((!place.area.is_empty()).then(|| {
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(place.area.clone())
+                    }))
+                    .child(actions)
+            });
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(map_box)
+            .children(callout)
+    });
+
+    let mut rows = Vec::new();
+    for (index, place) in places.iter().enumerate() {
+        let name = place.name.clone();
+        let area = place.area.clone();
+        let description = place.description.clone();
+        let number = pin_numbers.get(index).copied().flatten();
+        let is_selected = selected_pin == Some(index);
+        let badge = if let Some(n) = number {
+            div()
+                .flex_shrink_0()
+                .w(t.map.pin_size)
+                .h(t.map.pin_size)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(t.radius.pill)
+                .bg(if is_selected {
+                    t.map.pin_selected_bg
+                } else {
+                    t.map.pin_bg
+                })
+                .text_color(if is_selected {
+                    t.map.pin_selected_fg
+                } else {
+                    t.map.pin_fg
+                })
+                .sovra_text(TextRole::Caption, cx)
+                .child(n.to_string())
+        } else {
+            div()
+                .flex_shrink_0()
+                .w(t.map.pin_size)
+                .h(t.map.pin_size)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(t.radius.pill)
+                .sovra_surface(Surface::Matte, cx)
+                .text_color(t.text_secondary)
+                .sovra_text(TextRole::Caption, cx)
+                .child("•")
+        };
+
+        let prompt = name.clone();
+        let mut header = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(badge)
+            .child(
+                design::button(
+                    SharedString::from(format!("place-open-{path}-{index}")),
+                    name.clone(),
+                    cx,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.send_prompt_text(&prompt, window, cx);
+                })),
+            );
+        if let Some((lat, lon)) = place.coordinates() {
+            let url = sovra_core::map::osm_place_url(lat, lon, 16);
+            header = header.child(
+                design::button(
+                    SharedString::from(format!("place-maps-{path}-{index}")),
+                    "Open in Maps",
+                    cx,
+                )
+                .small()
+                .accessibility_label(format!("Open {name} in Maps"))
+                .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
-        let prompt = name.clone();
-        let mut row = v_flex().min_w_0().gap(t.space.compact).child(
-            design::button(
-                SharedString::from(format!("place-open-{path}-{index}")),
-                name.clone(),
+
+        let mut row = v_flex()
+            .w_full()
+            .min_w_0()
+            .p(t.space.small)
+            .gap(t.space.compact)
+            .sovra_surface(
+                if is_selected {
+                    Surface::Matte
+                } else {
+                    Surface::Subtle
+                },
                 cx,
             )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.send_prompt_text(&prompt, window, cx);
-            })),
-        );
+            .child(header);
         if !area.is_empty() {
             row = row.child(
                 div()
@@ -280,6 +601,7 @@ fn render_places(places: &[MapPlace], path: &str, cx: &mut Context<Shell>) -> An
                     .aria_label(area.clone())
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
                     .child(area),
             );
         }
@@ -296,25 +618,12 @@ fn render_places(places: &[MapPlace], path: &str, cx: &mut Context<Shell>) -> An
         }
         rows.push(row);
     }
+
     v_flex()
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .child(
-            div()
-                .id(SharedString::from(format!("place-map-{path}")))
-                .test_support()
-                .aria_label("Map of places")
-                .relative()
-                .w(map_size)
-                .h(map_size)
-                .max_w_full()
-                .rounded(t.radius.card)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(t.graph.backdrop)
-                .children(markers),
-        )
+        .children(map_section)
         .children(rows)
         .into_any_element()
 }
@@ -405,7 +714,7 @@ fn render_chart(
                     .child(
                         div()
                             .h_full()
-                            .w(gpui_kit::relative(bar_share(value.value_milli, peak)))
+                            .w(relative(bar_share(value.value_milli, peak)))
                             .rounded(t.radius.pill)
                             .bg(ink),
                     ),
@@ -484,20 +793,6 @@ fn image_format(kind: PictureKind) -> ImageFormat {
         PictureKind::Bmp => ImageFormat::Bmp,
         PictureKind::Svg => ImageFormat::Svg,
     }
-}
-
-/// A 0..=1 layout fraction, measured from the top-left of `span`.
-fn along(span: gpui_kit::Rems, unit: f64) -> gpui_kit::Rems {
-    let unit = if unit.is_finite() {
-        unit.clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a fraction from 0 to 1 times a rem size fits in f32"
-    )]
-    gpui_kit::Rems(span.0 * unit as f32)
 }
 
 fn bar_share(value: i64, peak: i64) -> f32 {

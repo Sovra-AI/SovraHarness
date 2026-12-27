@@ -71,8 +71,9 @@ fn places_image_and_chart_show_in_both_themes(cx: &mut TestAppContext) {
             let festival = label(window, "surface-chart-label-0-2-1");
             let central_at = window.find("place-marker-0-0-0").bounds();
             let jung_at = window.find("place-marker-0-0-1").bounds();
+            let map_bounds = window.find("place-map-0-0").bounds();
             println!(
-                "theme={mode:?} central={central:?} jungceylon={jungceylon:?} patong={patong:?} image={image:?} missing={missing:?} title={title:?} floresta={floresta:?} festival={festival:?} central_bounds={central_at:?} jung_bounds={jung_at:?}"
+                "theme={mode:?} central={central:?} jungceylon={jungceylon:?} patong={patong:?} image={image:?} missing={missing:?} title={title:?} floresta={floresta:?} festival={festival:?} map_bounds={map_bounds:?} central_bounds={central_at:?} jung_bounds={jung_at:?}"
             );
             assert_eq!(central, "Central Phuket");
             assert_eq!(jungceylon, "Jungceylon");
@@ -92,15 +93,89 @@ fn places_image_and_chart_show_in_both_themes(cx: &mut TestAppContext) {
                 central_at, jung_at,
                 "different coordinates must land on different markers"
             );
+            for marker in [central_at, jung_at] {
+                assert!(
+                    marker.origin.x >= map_bounds.origin.x - px(1.)
+                        && marker.origin.y >= map_bounds.origin.y - px(1.)
+                        && marker.bottom_right().x <= map_bounds.bottom_right().x + px(1.)
+                        && marker.bottom_right().y <= map_bounds.bottom_right().y + px(1.),
+                    "marker {marker:?} must stay inside map bounds {map_bounds:?}"
+                );
+            }
+            assert!(
+                window.try_find("place-attribution-0-0").is_some(),
+                "OpenStreetMap attribution must be visible"
+            );
             assert!(
                 window.try_find("place-marker-0-0-2").is_none(),
                 "a place without coordinates is listed, not plotted"
             );
         }
+        reveal(window, "place-zoom-in-0-0", cx);
+        window.click("place-zoom-in-0-0", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_some(),
+            "zooming in reveals Fit reset control"
+        );
+        window.click("place-zoom-reset-0-0", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("place-zoom-reset-0-0").is_none(),
+            "resetting zoom hides Fit control"
+        );
+        reveal(window, "place-marker-0-0-0", cx);
+        window.click("place-marker-0-0-0", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("place-callout-0-0").is_some(),
+            "selecting a pin reveals the callout card"
+        );
         reveal(window, "place-open-0-0-0", cx);
         window.click("place-open-0-0-0", cx);
     })
     .expect("window");
+    let tile_event = Event::MapTileLoaded {
+        coord: sovra_core::map::TileCoord {
+            z: 10,
+            x: 791,
+            y: 489,
+        },
+        png: Some(MALL_PNG.to_vec()),
+    };
+    events.send_blocking(tile_event).expect("tile event");
+    // Places without any coordinates must not render an empty map box.
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            widget: AgUiWidget::Components {
+                surface_id: "unlocated".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![MapPlace {
+                        name: "Mystery Cafe".into(),
+                        area: "Old Town".into(),
+                        description: "No coordinates yet.".into(),
+                        latitude_micro: None,
+                        longitude_micro: None,
+                    }],
+                }],
+            },
+        })
+        .expect("unlocated surface event");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let unlocated_surface = shell.read(cx).workspace().messages.len() - 1;
+        let map_id = format!("place-map-{unlocated_surface}0-0");
+        assert!(
+            window.try_find(element_id(&map_id)).is_none(),
+            "all-unlocated places must not draw an empty map box"
+        );
+    })
+    .expect("window unlocated check");
     let dispatched = std::iter::from_fn(|| commands.try_recv().ok())
         .find(|command| matches!(command, Command::RunPrompt { .. }));
     let Some(Command::RunPrompt { prompt, .. }) = dispatched else {

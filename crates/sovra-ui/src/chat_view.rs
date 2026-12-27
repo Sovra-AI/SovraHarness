@@ -96,6 +96,7 @@ enum Row {
 
 pub(crate) struct ChatPresentation {
     pub(crate) pi: crate::raspberry_pi_gpio_view::PiChatPresentation,
+    pub(crate) maps: std::rc::Rc<std::cell::RefCell<crate::map_view::MapState>>,
     pub(crate) list: ListState,
     /// Keyed by position: a conversation only grows, and saved history can hold
     /// duplicate message ids from older builds.
@@ -308,6 +309,7 @@ impl ChatPresentation {
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
+            maps: std::rc::Rc::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
             last_status: (false, false),
@@ -1415,6 +1417,7 @@ fn render_assistant_segment(
                         index * 10 + widget_index,
                         &state.artifacts.deployments,
                         &chat.pi,
+                        &chat.maps,
                         cx,
                     )
                 }),
@@ -1552,6 +1555,7 @@ fn render_assistant_segment(
                         index * 10 + widget_index,
                         &state.artifacts.deployments,
                         &chat.pi,
+                        &chat.maps,
                         cx,
                     )
                     .into_any_element()
