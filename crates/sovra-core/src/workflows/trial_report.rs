@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::acted_from::ActedFrom;
+use super::connected::only_looks;
 use super::definition::{Definition, DefinitionHash, Step, StepId, When};
 use super::run::{
     Asked, Assumption, AttemptOutcome, NotDone, Outcome, RunState, StopReason, WaitEnd, WaitId,
@@ -356,11 +357,15 @@ pub fn trial_notes(state: &RunState, definition: &Definition) -> Vec<TrialNote> 
         }
         match row.step {
             Step::Do(_) => {
-                let finished = state.attempts(id).iter().any(|attempt| {
+                let done = state.attempts(id).iter().find(|attempt| {
                     matches!(attempt.outcome, Some(AttemptOutcome::Finished { .. }))
                 });
-                if finished {
-                    found.really_done.add(id, number);
+                match done {
+                    Some(done) if done.planned.leaves_computer => {
+                        found.looked_up.add(id, number);
+                    }
+                    Some(_) => found.really_done.add(id, number),
+                    None => {}
                 }
             }
             Step::AskMeFirst(_) => found.asked(state, id, number),
@@ -425,6 +430,8 @@ impl Steps {
 #[derive(Debug, Default)]
 struct Found {
     really_done: Steps,
+    /// Really done too, in an app on another computer.
+    looked_up: Steps,
     not_done: Steps,
     /// The places the steps in `not_done` and `not_sent` would have reached,
     /// in full.
@@ -447,7 +454,8 @@ impl Found {
             Would::Do(call) => {
                 // One reason is given for each step: the one that would
                 // hold even if every other were gone.
-                if call.leaves_computer {
+                let looks = only_looks(&call.action, call.class, call.leaves_computer);
+                if call.leaves_computer && !looks {
                     self.not_sent.add(id, number);
                 } else {
                     match call.why {
@@ -538,6 +546,22 @@ impl Found {
                 )
             };
             notes.push(self.really_done.note(TrialNoteKind::ReallyDone, text));
+        }
+        if !self.looked_up.is_empty() {
+            let text = if self.looked_up.one() {
+                format!(
+                    "{} was really done: it only looks something up in a connected app, which \
+                     was given the words it looks for. Nothing was changed there.",
+                    self.looked_up.words()
+                )
+            } else {
+                format!(
+                    "{} were really done: they only look something up in a connected app, which \
+                     was given the words they look for. Nothing was changed there.",
+                    self.looked_up.words()
+                )
+            };
+            notes.push(self.looked_up.note(TrialNoteKind::ReallyDone, text));
         }
         if !self.not_done.is_empty() {
             let text = if self.not_done.one() {

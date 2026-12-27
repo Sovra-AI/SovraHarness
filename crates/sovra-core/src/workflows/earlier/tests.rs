@@ -42,6 +42,7 @@ fn right_value(spec: &InputSpec) -> Input {
         }),
         (Shape::Text, Some(TextRule::EmailAddress)) => Value::text("sam@example.com"),
         (Shape::Text, Some(TextRule::FileName) | None) => Value::text("a.pdf"),
+        (Shape::Text, Some(TextRule::OwnForm)) => Value::text("[]"),
         (Shape::Number, _) => Value::number(7),
         (Shape::YesNo, _) => Value::YesNo(false),
         (Shape::List(_), _) => Value::List(Vec::new()),

@@ -25,6 +25,7 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::WorkflowError;
+use super::connected::connected_tool;
 use super::effects::{ActionCatalogue, ActionName, EffectClass};
 use super::shown::in_quotes;
 use super::start_time::StartTime;
@@ -1155,6 +1156,35 @@ pub fn unused_results(definition: &Definition, catalogue: &ActionCatalogue) -> V
         .filter(|row| only_reads(row.step) && !used.contains(row.step.id()))
         .map(|row| row.step.id().clone())
         .collect()
+}
+
+/// The earlier steps whose results `step` hands to a connected app they did not come
+/// from, each once, in the order of its inputs. None for an action of Sovra's own.
+///
+/// What came from the very app it goes back to is known there already, and an answer a
+/// person gave was theirs to give, so neither counts.
+pub(super) fn carried_out<'a>(definition: &'a Definition, step: &'a DoStep) -> Vec<&'a StepId> {
+    let Some((goes_to, _)) = connected_tool(&step.action) else {
+        return Vec::new();
+    };
+    let mut used = Vec::new();
+    for input in step.inputs.values() {
+        input_references(input, &mut used);
+    }
+    let mut carried: Vec<&StepId> = Vec::new();
+    for reference in used {
+        let stays = match definition.find(&reference.step) {
+            Some(Step::Do(earlier)) => {
+                connected_tool(&earlier.action).is_some_and(|(service, _)| service == goes_to)
+            }
+            Some(Step::AskMeFirst(_)) => true,
+            Some(Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => false,
+        };
+        if !stays && !carried.contains(&&reference.step) {
+            carried.push(&reference.step);
+        }
+    }
+    carried
 }
 
 /// Whether `input` is taken from what `step` gives back, or from text built

@@ -3,8 +3,9 @@
 //! A trial is a run with a journal like any other. It is a trial because its
 //! first entry says so, and from there three things differ:
 //!
-//! - **Nothing is changed or sent.** A step is really carried out only when
-//!   the call reads and stays on this computer. Every other step is written
+//! - **Nothing is changed.** A step is really carried out only when the call
+//!   reads. A look-up in a connected app reads too: it hands over the words it
+//!   looks for, under the same rules as in a real run. Every other step is written
 //!   down as what it would do ([`WouldStep`]) and nobody carries it out. As
 //!   with every rule of a run, this is held twice: [`next`](super::next)
 //!   never asks for more, and the fold refuses the start of anything else.
@@ -28,6 +29,7 @@ use super::{
 };
 use crate::Timestamp;
 use crate::workflows::WorkflowError;
+use crate::workflows::connected::only_looks;
 use crate::workflows::definition::{
     AskKind, AskStep, Comparison, ConnectionKind, Definition, DoStep, IfStep, Input,
     MAX_ENTRY_BYTES, MAX_REASON_BYTES, MAX_SAID_BYTES, Part, Reference, Shape, Step, StepId,
@@ -531,8 +533,8 @@ impl RunState {
 }
 
 /// What [`next`](super::next) is about to ask of a trial run, looked at one
-/// last time: a trial ends as a trial, starts nothing but a read that stays
-/// on this computer, and sets no timer.
+/// last time: a trial ends as a trial, starts nothing but a read, and sets no
+/// timer.
 ///
 /// The walk below never asks for anything else. This is the second line: if
 /// a change to the walk ever let one through, `next` refuses to hand it out.
@@ -544,7 +546,7 @@ pub(super) fn held_to_a_trial(
         .into_iter()
         .map(|effect| match effect {
             Effect::RunStep { planned } => {
-                if planned.class == EffectClass::Reads && !planned.leaves_computer {
+                if only_looks(&planned.action, planned.class, planned.leaves_computer) {
                     Ok(Effect::RunStep { planned })
                 } else {
                     Err(WorkflowError::TrialChangesNothing)
@@ -565,10 +567,10 @@ pub(super) fn held_to_a_trial(
         .collect()
 }
 
-/// Whether a call only reads, stays on this computer, and is given nothing
-/// but real values: the one kind of call a trial carries out.
-fn is_a_look_from_here(call: &Prepared) -> bool {
-    call.class == EffectClass::Reads && !call.leaves_computer && call.stand_ins.is_empty()
+/// Whether a call of `action` only looks and is given nothing but real values: the
+/// one kind of call a trial carries out.
+fn is_a_real_look(action: &ActionName, call: &Prepared) -> bool {
+    only_looks(action, call.class, call.leaves_computer) && call.stand_ins.is_empty()
 }
 
 /// Room kept in an entry for what the journal adds around what a step would
@@ -824,7 +826,7 @@ impl Walk<'_> {
             let would_start_it = route.certain()
                 && self
                     .prepare_or_say_why(step)
-                    .is_ok_and(|prepared| is_a_look_from_here(&prepared));
+                    .is_ok_and(|prepared| is_a_real_look(&step.action, &prepared));
             if finished || would_start_it {
                 // A read that was really started is carried on as in any
                 // run: tried again when it is lost, asked about when it
@@ -852,10 +854,9 @@ impl Walk<'_> {
             Ok(prepared) => prepared,
             Err(reason) => return Self::would_fail(&step.id, route, reason),
         };
-        // The one kind of step a trial really does: it reads, it stays on
-        // this computer, a real run certainly comes to it, and everything it
-        // is given is real.
-        if route.certain() && is_a_look_from_here(&prepared) {
+        // The one kind of step a trial really does: it reads, a real run
+        // certainly comes to it, and everything it is given is real.
+        if route.certain() && is_a_real_look(&step.action, &prepared) {
             return self.plan(step, path, attempts, before).into();
         }
         self.would_do(step, before, route, prepared)
@@ -946,7 +947,7 @@ impl Walk<'_> {
             .map(|undo| self.put_back_words(&step.id, undo, &call));
         let why = if call.class.changes() {
             NotDone::Changes
-        } else if call.leaves_computer {
+        } else if !only_looks(&call.action, call.class, call.leaves_computer) {
             NotDone::LeavesComputer
         } else if !call.stand_ins.is_empty() {
             NotDone::RestsOnStandIn

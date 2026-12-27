@@ -13,12 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::connected::connected_tool;
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
     MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY,
     MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry,
     Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
-    When, Who, references_of, takes_from,
+    When, Who, carried_out, references_of, takes_from,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
@@ -88,6 +89,11 @@ pub enum FindingKind {
     /// A step uses the answer to the very question that asks whether it may
     /// go ahead, so what a yes covers would depend on the yes.
     UsesOwnApproval,
+    /// A step sends what an earlier step gave back to an app it did not come
+    /// from, and no **Ask me first** that asks yes or no is directly before it.
+    CarriesOut,
+    /// A step uses something of a connected app that a workflow may not use now.
+    NotAllowed,
     /// Something that can end the run early comes after a step that cannot be
     /// put back.
     AfterFinal,
@@ -1026,13 +1032,25 @@ impl<'a> Checker<'a> {
         let id = Some(&step.id);
         let spec = self.catalogue.get(&step.action);
         if spec.is_none() {
-            self.error(
-                FindingKind::UnknownAction,
-                id,
+            let message = if connected_tool(&step.action).is_some() {
+                format!(
+                    "Step {number} uses an app that is not connected here, or something that app \
+                     does not offer any more. Connect the app under Connections, or change step \
+                     {number}."
+                )
+            } else {
                 format!(
                     "Step {number} uses {}, which this Sovra does not have.",
                     in_quotes(step.action.as_str())
-                ),
+                )
+            };
+            self.error(FindingKind::UnknownAction, id, message);
+        }
+        if let Some(why) = self.catalogue.why_closed(&step.action) {
+            self.error(
+                FindingKind::NotAllowed,
+                id,
+                format!("Step {number} cannot run now. {why}"),
             );
         }
         if spec.is_some() && self.catalogue.is_undo_only(&step.action) {
@@ -1080,8 +1098,17 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        if class.changes() {
+        let leaves = spec.is_some_and(ActionSpec::leaves_computer);
+        let carried = if class == EffectClass::Final {
+            Vec::new()
+        } else {
+            carried_out(self.definition, step)
+        };
+        if class.changes() || !carried.is_empty() {
             self.covered_by_its_own_answer(whole, number, previous);
+        }
+        if !carried.is_empty() {
+            self.ask_shows_what_goes_out(step, spec, &carried, number, previous);
         }
         if class == EffectClass::Final {
             self.ask_comes_first(step, number, previous);
@@ -1089,9 +1116,7 @@ impl<'a> Checker<'a> {
                 .after_final
                 .get_or_insert_with(|| (&step.id, number.to_owned()));
         }
-        if spec.is_some_and(ActionSpec::leaves_computer)
-            && self.definition.limits.budgets.sends_per_run == 0
-        {
+        if leaves && self.definition.limits.budgets.sends_per_run == 0 {
             self.error(
                 FindingKind::Limits,
                 id,
@@ -1186,6 +1211,48 @@ impl<'a> Checker<'a> {
                 ),
             ),
         }
+    }
+
+    /// A look-up hands over what it asks for. One that asks for something an
+    /// earlier step read goes out only after a yes to exactly that, so a letter
+    /// that was read cannot decide what is sent on to somebody else.
+    fn ask_shows_what_goes_out(
+        &mut self,
+        step: &DoStep,
+        spec: Option<&ActionSpec>,
+        carried: &[&StepId],
+        number: &str,
+        previous: Option<&Step>,
+    ) {
+        let asks = own_question(previous).is_some_and(|asked| match asked.on_expiry {
+            OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. } => true,
+            OnExpiry::Skip => false,
+        });
+        if asks {
+            return;
+        }
+        let from: Vec<String> = carried
+            .iter()
+            .map(|earlier| {
+                self.everywhere.get(earlier).map_or_else(
+                    || REMOVED_STEP.to_owned(),
+                    |number| format!("step {number}"),
+                )
+            })
+            .collect();
+        let to = spec
+            .and_then(|spec| spec.sends_to.clone())
+            .unwrap_or_else(|| "another computer".to_owned());
+        self.error(
+            FindingKind::CarriesOut,
+            Some(&step.id),
+            format!(
+                "Step {number} gives {to} something from {}, so you have to see it before it \
+                 goes out. Add an \"Ask me first\" that asks yes or no, and that stops the \
+                 workflow when nobody answers, directly before step {number}.",
+                from.join(" and "),
+            ),
+        );
     }
 
     fn connection(&mut self, step: &DoStep, spec: &ActionSpec, number: &str) {
@@ -1285,6 +1352,18 @@ impl<'a> Checker<'a> {
                     "Step {number} is given its {what} ({}) by an earlier step. Type \
                      or pick the {what} for step {number}; a {what} cannot come from an \
                      earlier step.",
+                    in_quotes(&input_name(name, Some(wanted)))
+                ),
+            );
+            return;
+        }
+        if wanted.rule == Some(TextRule::OwnForm) && worked_out {
+            self.error(
+                FindingKind::Input,
+                Some(id),
+                format!(
+                    "Step {number} is given its {} by an earlier step. That is written in the \
+                     app's own form, so write it in step {number} itself.",
                     in_quotes(&input_name(name, Some(wanted)))
                 ),
             );
@@ -1756,7 +1835,7 @@ impl<'a> Checker<'a> {
 pub(super) fn place_noun(input: &InputSpec) -> &'static str {
     match input.rule {
         Some(TextRule::FolderLocation) => "folder",
-        Some(TextRule::FileName | TextRule::EmailAddress) | None => "place",
+        Some(TextRule::FileName | TextRule::EmailAddress | TextRule::OwnForm) | None => "place",
     }
 }
 
@@ -1915,7 +1994,7 @@ fn is_short_name(name: &str, most: usize) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
 }
 
-fn looks_like_a_secret_name(name: &str) -> bool {
+pub(super) fn looks_like_a_secret_name(name: &str) -> bool {
     const WORDS: [&str; 9] = [
         "password",
         "passwd",

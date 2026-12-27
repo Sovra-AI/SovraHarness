@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::WorkflowError;
+use super::connected::MAX_OWN_FORM_BYTES;
 use super::definition::{ConnectionKind, Input, Shape, Value, text_id, unique_map};
 use super::shown::in_quotes;
 use super::summary::field_words;
@@ -73,6 +74,11 @@ pub enum TextRule {
     /// empty part, so the text names one folder and cannot be read as a way
     /// from some other one.
     FolderLocation,
+    /// Something a connected app takes in no simpler form, written as the app
+    /// itself writes it: a list or a group in JSON. Like a place it is written
+    /// in the workflow, because nobody could tell a person what an earlier step
+    /// would put into it.
+    OwnForm,
 }
 
 impl TextRule {
@@ -92,6 +98,15 @@ impl TextRule {
         }
         let plain = !text.chars().any(char::is_control);
         match self {
+            Self::OwnForm => {
+                if text.len() > MAX_OWN_FORM_BYTES {
+                    return Err("it is longer than Sovra can hand to an app");
+                }
+                match serde_json::from_str::<serde_json::Value>(text) {
+                    Ok(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => Ok(()),
+                    Ok(_) | Err(_) => Err("it is not a list or a group in JSON"),
+                }
+            }
             Self::FileName => {
                 // ":" names a drive or a hidden stream on Windows and was the
                 // folder separator on older Macs.
@@ -330,6 +345,9 @@ pub struct InputSpec {
     /// checker refuses a line break in them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub several_lines: bool,
+    /// The only texts it takes, when there is a list of them to pick from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
     /// A few words for a picker: "Folder to move into".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -347,6 +365,7 @@ impl InputSpec {
             rule: None,
             place: None,
             several_lines: false,
+            choices: Vec::new(),
             label: String::new(),
             help: String::new(),
         }
@@ -359,6 +378,7 @@ impl InputSpec {
             rule: None,
             place: None,
             several_lines: false,
+            choices: Vec::new(),
             label: String::new(),
             help: String::new(),
         }
@@ -403,6 +423,7 @@ impl InputSpec {
             rule: self.rule,
             place: self.place,
             several_lines: false,
+            choices: self.choices.clone(),
             label: String::new(),
             help: String::new(),
         }
@@ -412,6 +433,12 @@ impl InputSpec {
     pub fn refuses(&self, value: &Value) -> Option<String> {
         if let Some(why) = self.refuses_kind(value) {
             return Some(why);
+        }
+        if let Value::Text(text) = value
+            && !self.choices.is_empty()
+            && !self.choices.contains(text)
+        {
+            return Some("it is not one of the choices there are".to_owned());
         }
         let rule = self.rule?;
         rule_refuses(rule, value).map(str::to_owned)
@@ -801,6 +828,8 @@ pub struct ActionCatalogue {
     actions: BTreeMap<ActionName, ActionSpec>,
     /// The actions that exist only to put another one back.
     undo_only: BTreeSet<ActionName>,
+    /// The actions that may not be used now, each with why.
+    closed: BTreeMap<ActionName, String>,
 }
 
 impl ActionCatalogue {
@@ -812,7 +841,36 @@ impl ActionCatalogue {
                 .map(|action| (action.name.clone(), action))
                 .collect(),
             undo_only: BTreeSet::new(),
+            closed: BTreeMap::new(),
         }
+    }
+
+    /// Adds actions a person may pick for a step. One of the same name is replaced.
+    #[must_use]
+    pub fn with(mut self, actions: impl IntoIterator<Item = ActionSpec>) -> Self {
+        for action in actions {
+            self.actions.insert(action.name.clone(), action);
+        }
+        self
+    }
+
+    /// Adds actions that may not be used now, each with a sentence that says why.
+    ///
+    /// They are here so that a workflow that uses one still reads as what it does.
+    /// The checker refuses a step that uses one, a run does not start it, and no
+    /// picker offers it.
+    #[must_use]
+    pub fn with_closed(mut self, actions: impl IntoIterator<Item = (ActionSpec, String)>) -> Self {
+        for (action, why) in actions {
+            self.closed.insert(action.name.clone(), why);
+            self.actions.insert(action.name.clone(), action);
+        }
+        self
+    }
+
+    /// Why `name` may not be used now, when it is here and may not.
+    pub fn why_closed(&self, name: &ActionName) -> Option<&str> {
+        self.closed.get(name).map(String::as_str)
     }
 
     /// Adds actions that exist only to put another action back, such as
@@ -851,9 +909,9 @@ impl ActionCatalogue {
 
     /// The actions a person may pick for a step, in the order of their names.
     pub fn pickable(&self) -> impl Iterator<Item = &ActionSpec> {
-        self.actions
-            .values()
-            .filter(|action| !self.undo_only.contains(&action.name))
+        self.actions.values().filter(|action| {
+            !self.undo_only.contains(&action.name) && !self.closed.contains_key(&action.name)
+        })
     }
 
     /// What Sovra acts on for `name`: its own facts, or the strictest ones when

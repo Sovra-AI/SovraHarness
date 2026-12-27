@@ -36,12 +36,13 @@ pub use trial::{
 use super::WorkflowError;
 use super::acted_from::ActedFrom;
 use super::check::{check, place_noun};
+use super::connected::only_looks;
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
     DefinitionHash, DoStep, IfStep, Input, Limits, MAX_ENTRY_BYTES, MAX_REASON_BYTES,
     MAX_RESULT_BYTES, MAX_SAID_BYTES, OnExpiry, Overlap, Part, Reference, Step, StepId, StepPath,
-    StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId, canonical_json, text_id,
-    unique_map,
+    StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId, canonical_json, carried_out,
+    text_id, unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::seen::FilesSeen;
@@ -2592,13 +2593,14 @@ impl RunState {
         if planned.path.0.last() != Some(&planned.step) {
             return Err(WorkflowError::UnknownStep);
         }
-        // A trial really does a step only when the call reads and stays on
-        // this computer. Whatever a driver writes, a trial's journal never
-        // holds the start of anything else. The class is held to what the
-        // run recorded about the action further down, so a call cannot be
-        // written here as a read when it is not one.
+        // A trial really does a step only when the call changes nothing.
+        // Whatever a driver writes, a trial's journal never holds the start
+        // of anything else. The class is held to what the run recorded about
+        // the action further down, so a call cannot be written here as a read
+        // when it is not one. A look-up in a connected app is one: what it
+        // hands over is held to the same yes as in a real run.
         if head.trial.is_some() {
-            if planned.class != EffectClass::Reads || planned.leaves_computer {
+            if !only_looks(&planned.action, planned.class, planned.leaves_computer) {
                 return Err(WorkflowError::TrialChangesNothing);
             }
             // What a step would do is shown once and is then not done.
@@ -4109,11 +4111,16 @@ impl<'a> Walk<'a> {
                 reason,
             })
         };
-        let needs_a_yes = declared == EffectClass::Final;
+        let is_final = declared == EffectClass::Final;
+        let needs_a_yes = is_final || !carried_out(self.definition, step).is_empty();
         let no_yes = || {
+            let why = if is_final {
+                "cannot be put back once it is done"
+            } else {
+                "hands on something an earlier step read"
+            };
             failed(format!(
-                "{called} cannot be put back once it is done, and nobody said yes to it, so \
-                 Sovra did not start it."
+                "{called} {why}, and nobody said yes to it, so Sovra did not start it."
             ))
         };
         let question = match before {
@@ -4131,7 +4138,7 @@ impl<'a> Walk<'a> {
             Some(_) => Err(failed(format!(
                 "{called} is no longer exactly what was said yes to, so Sovra did not start it."
             ))),
-            // The question was asked when this call changed nothing.
+            // The question was asked when this call changed nothing and handed nothing on.
             None if needs_a_yes => Err(no_yes()),
             None => Ok(None),
         }
@@ -4251,7 +4258,8 @@ impl<'a> Walk<'a> {
     }
 
     /// The action a yes to `step` lets through: the step directly after it,
-    /// when that is a **Do** that changes something and `step` asks yes or no.
+    /// when that is a **Do** that changes something or hands an app what an earlier
+    /// step read, and `step` asks yes or no.
     ///
     /// The call is worked out now, before anyone is asked, so the person is
     /// shown the real thing and the hash of the question covers all of it. A
@@ -4283,7 +4291,8 @@ impl<'a> Walk<'a> {
         let prepared = self
             .prepare_or_say_why(covered)
             .map_err(|reason| (covered.id.clone(), reason))?;
-        if !prepared.class.changes() {
+        let hands_on = !carried_out(self.definition, covered).is_empty();
+        if !prepared.class.changes() && !hands_on {
             return Ok(None);
         }
         Ok(Some(self.as_covered(covered, prepared)))

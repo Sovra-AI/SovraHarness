@@ -4541,3 +4541,6 @@ mod trouble;
 
 // What was in a step's file when a person was asked about it.
 mod files_seen;
+
+// Steps that look and change things in connected apps.
+mod connected;

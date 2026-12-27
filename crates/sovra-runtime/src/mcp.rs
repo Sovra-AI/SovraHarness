@@ -763,6 +763,12 @@ impl Actor {
             McpCommand::SetToolEnabled { id, tool, enabled } => {
                 self.set_tool_enabled(&id, tool, enabled).await;
             }
+            McpCommand::LetWorkflows { id, access } => {
+                if let Some(live) = self.live_mut(&id) {
+                    live.service.workflows = access;
+                    self.publish(&id).await;
+                }
+            }
             McpCommand::Reconnect { id } => self.reconnect(&id).await,
             McpCommand::Rename { id, name } => self.rename(&id, &name).await,
             McpCommand::CallTool {
@@ -2288,6 +2294,7 @@ impl Actor {
             None
         };
         live.service.tools = tools;
+        live.service.first_workflow_access();
         live.service.phase = McpPhase::Connected;
         "Connected.".clone_into(&mut live.service.message);
         Some(live.service.clone())

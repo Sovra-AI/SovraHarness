@@ -998,10 +998,19 @@ pub(super) fn input_name_in(action: &ActionName, name: &str) -> String {
 pub(super) fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
     match (value, spec.and_then(|spec| spec.rule)) {
         (Value::Text(location), Some(TextRule::FolderLocation)) => in_quotes(folder_name(location)),
-        (Value::Text(_), Some(TextRule::FileName | TextRule::EmailAddress) | None)
+        (
+            Value::Text(_),
+            Some(TextRule::FileName | TextRule::EmailAddress | TextRule::OwnForm) | None,
+        )
         | (
             Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
-            Some(TextRule::FileName | TextRule::EmailAddress | TextRule::FolderLocation) | None,
+            Some(
+                TextRule::FileName
+                | TextRule::EmailAddress
+                | TextRule::FolderLocation
+                | TextRule::OwnForm,
+            )
+            | None,
         ) => value_words(value),
     }
 }

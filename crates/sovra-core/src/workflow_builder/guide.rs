@@ -688,6 +688,10 @@ const fn rule_words(rule: TextRule) -> &'static str {
     match rule {
         TextRule::FileName => "One file name, with no folder in it.",
         TextRule::EmailAddress => "One email address.",
+        TextRule::OwnForm => {
+            "A list or a group in JSON, as text, exactly as the app describes it. Written here, \
+             never taken from an earlier step."
+        }
         TextRule::FolderLocation => {
             "The full location of one folder on this computer, which the person chose. Never \
              make one up or guess it from a name: when the person has not given the full \

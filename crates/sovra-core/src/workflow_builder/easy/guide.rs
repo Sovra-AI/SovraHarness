@@ -147,6 +147,8 @@ fn example(action: &ActionName, name: &str, spec: &InputSpec, folders: &mut usiz
         }
         (Some(TextRule::FileName), _) => json!("letter.txt"),
         (Some(TextRule::EmailAddress), _) => json!("somebody@example.com"),
+        (Some(TextRule::OwnForm), _) => json!("{}"),
+        (None, Shape::Text) if !spec.choices.is_empty() => json!(spec.choices[0]),
         (None, Shape::YesNo) => json!(true),
         (None, Shape::Number) => json!(10),
         (None, Shape::List(_)) => json!([]),
@@ -162,6 +164,10 @@ fn may_take(action: &ActionName, name: &str, spec: &InputSpec) -> String {
         (None, Some(TextRule::FileName), _) => ", for another name".to_owned(),
         (None, Some(TextRule::FolderLocation), _) => ", a folder".to_owned(),
         (None, Some(TextRule::EmailAddress), _) => ", an email address".to_owned(),
+        (None, Some(TextRule::OwnForm), _) => ", JSON as text".to_owned(),
+        (None, None, Shape::Text) if !spec.choices.is_empty() => {
+            format!(", one of {}", spec.choices.join(", "))
+        }
         (None, None, Shape::Text) => String::new(),
         (None, None, other) => format!(", {}", other.words()),
     };

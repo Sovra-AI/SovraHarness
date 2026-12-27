@@ -23,6 +23,11 @@
 //!   catalogue of actions ([`ActionCatalogue`]);
 //! - `builtin.rs`: the first actions a **Do** step can use, declared as data
 //!   ([`builtin_actions`]), and which of them a person may pick;
+//! - `connected.rs`: what a connected app can do, as actions a step can use
+//!   ([`connected_action`], [`with_connected`]), and what a step gives turned
+//!   back into what the app is asked ([`arguments_from`]);
+//! - `gate.rs`: whether one call may go out now ([`decide`]), asked right
+//!   before it is made;
 //! - `check.rs`: the checker that decides whether a workflow may be turned on
 //!   ([`check`]);
 //! - `earlier.rs`: what a step may use from the steps before it, for a picker
@@ -73,6 +78,7 @@ mod actions;
 mod address;
 mod builtin;
 mod check;
+mod connected;
 mod dates;
 mod definition;
 mod details;
@@ -80,6 +86,7 @@ mod earlier;
 mod edit;
 mod effects;
 mod flow;
+mod gate;
 mod history;
 mod newest;
 mod run;
@@ -112,6 +119,10 @@ pub use builtin::{
     builtin_actions, pickable_actions, shared_builtin_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
+pub use connected::{
+    ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_name, connected_result,
+    connected_tool, with_connected,
+};
 pub use dates::date_findings;
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
@@ -137,6 +148,7 @@ pub use flow::{
     FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
     Neighbours, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
+pub use gate::{GateAnswer, decide};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use newest::{Came, Newest, newest};
 pub use run::{

@@ -83,7 +83,7 @@ impl Fix {
                 SequenceRef::Top,
                 0,
             )))),
-            FindingKind::NeedsAskFirst => finding
+            FindingKind::NeedsAskFirst | FindingKind::CarriesOut => finding
                 .step
                 .as_ref()
                 .and_then(|step| question_before(definition, step)),
@@ -101,6 +101,7 @@ impl Fix {
             FindingKind::TooDeep
             | FindingKind::StepName
             | FindingKind::UnknownAction
+            | FindingKind::NotAllowed
             | FindingKind::UndoOnlyAction
             | FindingKind::UndeclaredClass
             | FindingKind::Connection

@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 
 use super::WorkflowError;
+use super::connected::only_looks;
 use super::definition::{ConnectionKind, Value, WorkflowId};
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass};
 use super::run::{Covered, RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted};
@@ -55,7 +56,7 @@ pub struct ActionCall {
     pub class: EffectClass,
     pub leaves_computer: bool,
     /// The call belongs to a trial run: the run behind **Try it**. Such a
-    /// call only ever reads and stays on this computer. A runner that is
+    /// call only ever reads, here or in a connected app. A runner that is
     /// handed one and would do anything else with it must refuse instead:
     /// see [`Self::refused_in_a_trial`].
     pub trial: bool,
@@ -71,14 +72,14 @@ impl ActionCall {
     /// The call that carries out the try `planned` started, in the run `state`
     /// is the state of.
     ///
-    /// Refused for a trial run unless the call reads and stays on this
-    /// computer. The journal of a trial never holds the start of anything
+    /// Refused for a trial run unless the call reads and changes nothing.
+    /// The journal of a trial never holds the start of anything
     /// else, so this only fails for a driver that did not write the entry
     /// first.
     pub fn for_step(state: &RunState, planned: &StepPlanned) -> Result<Self, WorkflowError> {
         let (run, workflow) = ids(state)?;
         let trial = state.is_trial();
-        if trial && (planned.class != EffectClass::Reads || planned.leaves_computer) {
+        if trial && !only_looks(&planned.action, planned.class, planned.leaves_computer) {
             return Err(WorkflowError::TrialChangesNothing);
         }
         Ok(Self {
@@ -167,30 +168,28 @@ impl ActionCall {
     }
 
     /// Why this call must not be carried out, when it belongs to a trial run
-    /// and is anything but a look that stays on this computer. `None` for a
-    /// call of a real run, and for a trial's call that may go ahead.
+    /// and is anything but a look. `None` for a call of a real run, and for a
+    /// trial's call that may go ahead.
     ///
     /// The journal already keeps a trial to reads, by what the run recorded
     /// about its actions when it started. This asks `catalogue`, which is
     /// what Sovra knows about the action **now**, so a trial is kept to
     /// reads even where that record is wrong or old: an action the catalogue
-    /// does not describe, one that changes something, and one that reaches
-    /// another computer are all refused. A driver asks this before it hands
-    /// a call to a runner, and writes the reason as "it did not happen".
+    /// does not describe, one that changes something, and one that reaches another
+    /// computer other than through a connected app are all refused. What a
+    /// look-up may hand to such an app is for the gate to say
+    /// ([`decide`](super::decide)), in a trial as in a real run. A driver asks
+    /// this before it hands a call to a runner, and writes the reason as "it
+    /// did not happen".
     pub fn refused_in_a_trial(&self, catalogue: &ActionCatalogue) -> Option<String> {
         if !self.trial {
             return None;
         }
-        let reads_here = |class: EffectClass, leaves_computer: bool| {
-            class == EffectClass::Reads && !leaves_computer
-        };
-        let known = catalogue.get(&self.action).is_some_and(|spec| {
-            reads_here(
-                spec.facts().class_of_call(&self.inputs),
-                spec.leaves_computer(),
-            )
+        let looks = catalogue.get(&self.action).is_some_and(|spec| {
+            let class = spec.facts().class_of_call(&self.inputs);
+            only_looks(&self.action, class, spec.leaves_computer())
         });
-        if known && reads_here(self.class, self.leaves_computer) {
+        if looks && only_looks(&self.action, self.class, self.leaves_computer) {
             return None;
         }
         Some(

@@ -244,6 +244,7 @@ fn done_before<'a>(
 const fn is_a_mistake(kind: FindingKind) -> bool {
     match kind {
         FindingKind::UnknownAction
+        | FindingKind::NotAllowed
         | FindingKind::Connection
         | FindingKind::Input
         | FindingKind::Reference
@@ -265,6 +266,7 @@ const fn is_a_mistake(kind: FindingKind) -> bool {
         | FindingKind::TooManySteps
         | FindingKind::TooDeep
         | FindingKind::NeedsAskFirst
+        | FindingKind::CarriesOut
         | FindingKind::AfterFinal
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction

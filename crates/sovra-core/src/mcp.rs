@@ -6,8 +6,11 @@
 //! review before a program runs, search) is in [`servers`]. HTTP, processes and
 //! the browser hand-off live in `sovra-runtime`. Design: `docs/connected-services.md`.
 
+mod directory;
 mod servers;
+mod workflow_access;
 
+pub use directory::{KNOWN_APPS, KnownApp, app_at, app_named, apps_in};
 pub use servers::{
     DraftSetup, ImportHost, ImportProblem, MAX_SERVICES, MAX_TOOL_NAME, McpSummary, McpTransport,
     ProgramNote, SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint,
@@ -16,6 +19,7 @@ pub use servers::{
     program_display, program_from_command_line, program_from_command_line_on, program_id_for,
     program_notes,
 };
+pub use workflow_access::{ToolKind, ToolPrint, ToolStanding, WorkflowAccess};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -715,6 +719,9 @@ pub struct McpService {
     /// Extra headers sent to a web address (names only).
     #[serde(default)]
     pub header_names: Vec<String>,
+    /// What workflows may do here, which is the person's to say.
+    #[serde(default)]
+    pub workflows: WorkflowAccess,
 }
 
 const fn default_enabled() -> bool {
@@ -734,6 +741,7 @@ impl Default for McpService {
             enabled: true,
             disabled_tools: Vec::new(),
             header_names: Vec::new(),
+            workflows: WorkflowAccess::default(),
         }
     }
 }
@@ -875,6 +883,13 @@ pub enum McpCommand {
         tool: String,
         enabled: bool,
     },
+    /// The person says what workflows may do with a service. It holds the tools as
+    /// they were on the screen, made with [`McpService::let_workflows`] on the service
+    /// shown there: one that the service changed in between is not let in by it.
+    LetWorkflows {
+        id: String,
+        access: WorkflowAccess,
+    },
     /// Connect again: restart a program or reconnect a web address.
     Reconnect {
         id: String,
@@ -999,6 +1014,12 @@ impl std::fmt::Debug for McpCommand {
                 .field("id", id)
                 .field("tool", tool)
                 .field("enabled", enabled)
+                .finish(),
+            Self::LetWorkflows { id, access } => formatter
+                .debug_struct("LetWorkflows")
+                .field("id", id)
+                .field("look", &access.look)
+                .field("change", &access.change)
                 .finish(),
             Self::Reconnect { id } => formatter.debug_struct("Reconnect").field("id", id).finish(),
             Self::Rename { id, name } => formatter

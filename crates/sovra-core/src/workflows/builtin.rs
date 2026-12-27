@@ -1699,6 +1699,7 @@ mod tests {
         match spec.rule {
             Some(TextRule::FileName) => Value::text(format!("other-{name}.txt")),
             Some(TextRule::EmailAddress) => Value::text("other@example.com"),
+            Some(TextRule::OwnForm) => Value::text("[]"),
             Some(TextRule::FolderLocation) => Value::text(place(&format!("Other-{name}"))),
             None => Value::text(format!("Another {name}")),
         }

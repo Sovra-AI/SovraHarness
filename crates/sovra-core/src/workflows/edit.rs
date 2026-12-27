@@ -1043,6 +1043,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::TooManySteps
         | FindingKind::TooDeep
         | FindingKind::NeedsAskFirst
+        | FindingKind::CarriesOut
         | FindingKind::AfterFinal
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
@@ -1057,6 +1058,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::StartTime
         | FindingKind::NoSteps
         | FindingKind::UnknownAction
+        | FindingKind::NotAllowed
         | FindingKind::UndeclaredClass
         | FindingKind::Connection
         | FindingKind::Input
@@ -1183,6 +1185,20 @@ fn refusal_for(
             "Put a yes-or-no question directly before {}.",
             named(step)
         )),
+        FindingKind::CarriesOut => Refusal::new(
+            RefusalKind::NeedsAskFirst,
+            format!(
+                "{} would give an app something an earlier step read, so the person has to see \
+                 it before it goes out: it needs a yes-or-no question directly before it, and one \
+                 that stops the workflow when nobody answers.",
+                start(step)
+            ),
+        )
+        .with_fix(format!(
+            "Put a yes-or-no question directly before {}, or give it words that are written in \
+             the workflow.",
+            named(step)
+        )),
         FindingKind::AfterFinal => {
             // The checker names the step that cannot be undone. A finding
             // that names none still says what is wrong.
@@ -1272,6 +1288,7 @@ fn refusal_for(
         | FindingKind::StartTime
         | FindingKind::NoSteps
         | FindingKind::UnknownAction
+        | FindingKind::NotAllowed
         | FindingKind::UndeclaredClass
         | FindingKind::Connection
         | FindingKind::Input

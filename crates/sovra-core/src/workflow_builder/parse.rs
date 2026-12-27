@@ -332,7 +332,7 @@ fn input_fault(
             "Give the full location of the folder the person named, or leave it blank with a \
              question: {\"blank\":{\"ask\":\"Which folder holds your invoices?\"}}."
         }
-        Some(TextRule::FileName | TextRule::EmailAddress) | None => {
+        Some(TextRule::FileName | TextRule::EmailAddress | TextRule::OwnForm) | None => {
             "Give exactly what the person named, or leave it blank with a question: \
              {\"blank\":{\"ask\":\"Where should this go?\"}}."
         }
