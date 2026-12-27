@@ -5,10 +5,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _,
-    Pixels, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, relative,
+    AnyElement, App, Bounds, Context, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Rems, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    relative,
 };
 use sovra_core::workflows::{Came, FLOW_BOX_WIDTH, Mark};
 
@@ -16,9 +16,6 @@ use super::state::{Tone, kind_icon, mark_icon};
 use super::{FlowCanvas, Mode, StepState};
 use crate::design;
 
-/// How often the edge of a running step is redrawn. It is a slow slide, and
-/// every frame of it redraws the picture.
-const RUNNING_FPS: f32 = 30.;
 /// The height of one line of words in the picture, as a multiple of their size.
 pub(super) const LEADING: f32 = 1.3;
 
@@ -332,7 +329,7 @@ impl FlowCanvas {
             element = element.child(marks);
         }
         if state == Some(StepState::Running) && look != Look::LeftBehind {
-            element = element.child(running_edge(at, place.size.width, s, cx));
+            element = element.child(running_edge(place.size.width, s, cx));
         }
         match look {
             Look::Carried => element
@@ -389,7 +386,7 @@ fn came_tag(at: usize, came: Came, s: Sizes, cx: &App) -> AnyElement {
 
 /// The edge that slides along the top of a running step. With reduced motion
 /// it is a still edge the whole width: the step is running, and nothing moves.
-fn running_edge(at: usize, width: Pixels, s: Sizes, cx: &App) -> AnyElement {
+fn running_edge(width: Pixels, s: Sizes, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     let w = t.workflow;
     let edge = div()
@@ -403,17 +400,5 @@ fn running_edge(at: usize, width: Pixels, s: Sizes, cx: &App) -> AnyElement {
         return edge.w(width).into_any_element();
     }
     let length = s.running_edge.min(width / 2.);
-    let travel = width - length;
-    edge.w(length)
-        .with_animation(
-            ("workflow-flow-running", at),
-            Animation::new(w.running_pass)
-                .repeat_synced()
-                .with_max_fps(RUNNING_FPS),
-            move |edge, turn| {
-                // There and back, so the edge never jumps.
-                edge.left(travel * (1. - (2. * turn - 1.).abs()))
-            },
-        )
-        .into_any_element()
+    design::sliding(edge.w(length), width - length, w.running_pass).into_any_element()
 }
