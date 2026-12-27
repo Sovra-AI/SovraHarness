@@ -795,6 +795,13 @@ impl Shared {
             return Went::Malformed(NOT_THIS_KIND);
         };
         let approves = asked.needs_the_window();
+        // Apps are connected on the computer, where the browser signs in to them.
+        if let Some(why) = self.builders.why_it_waits(&command) {
+            return Went::refused(
+                WhyNot::NotNow,
+                format!("{why} You can do that on the plan's card in Sovra on your computer."),
+            );
+        }
         match self.builders.answer(command).await {
             Ok(PlanStanding::Approved) if approves => Went::done("Sovra's helper is building it."),
             // It was put aside, or had been already.
