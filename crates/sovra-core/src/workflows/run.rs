@@ -17,8 +17,10 @@
 //! missing, repeated, foreign or altered entry is never acted on: the fold
 //! stops there and [`next`] refuses to go on.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -3531,7 +3533,52 @@ pub fn next(
     definition: &Definition,
     now: Timestamp,
 ) -> Result<Vec<Effect>, WorkflowError> {
-    let effects = what_is_next(state, definition, now)?;
+    held_to_its_kind(
+        state,
+        what_is_next(state, definition, || definition.hash(), now)?,
+    )
+}
+
+/// The version of a workflow a run keeps to, with its identity worked out
+/// once.
+///
+/// [`next`] makes sure that it is handed the version the run started with,
+/// and for that it writes the whole workflow out and hashes it. A driver asks
+/// after every entry of a run, and a version never changes, so it asks with
+/// this instead ([`next_in`]). The identity can only be one that was worked
+/// out here from the version beside it.
+#[derive(Debug, Clone)]
+pub struct KnownVersion {
+    definition: Arc<Definition>,
+    hash: DefinitionHash,
+}
+
+impl KnownVersion {
+    pub fn of(definition: Arc<Definition>) -> Self {
+        Self {
+            hash: definition.hash(),
+            definition,
+        }
+    }
+
+    pub fn definition(&self) -> &Definition {
+        &self.definition
+    }
+}
+
+/// [`next`], for whoever asks again and again about one run.
+pub fn next_in(
+    state: &RunState,
+    version: &KnownVersion,
+    now: Timestamp,
+) -> Result<Vec<Effect>, WorkflowError> {
+    held_to_its_kind(
+        state,
+        what_is_next(state, &version.definition, || version.hash, now)?,
+    )
+}
+
+fn held_to_its_kind(state: &RunState, effects: Vec<Effect>) -> Result<Vec<Effect>, WorkflowError> {
     if state.is_trial() {
         // The last look at what a trial is about to ask for, whatever the
         // walk above worked out.
@@ -3544,6 +3591,7 @@ pub fn next(
 fn what_is_next(
     state: &RunState,
     definition: &Definition,
+    hash: impl FnOnce() -> DefinitionHash,
     now: Timestamp,
 ) -> Result<Vec<Effect>, WorkflowError> {
     if let Some(damage) = &state.damage {
@@ -3555,7 +3603,7 @@ fn what_is_next(
     if state.finished.is_some() {
         return Ok(Vec::new());
     }
-    let got = definition.hash();
+    let got = hash();
     if got != head.definition {
         return Err(WorkflowError::WrongDefinition {
             expected: head.definition,
@@ -3592,7 +3640,7 @@ fn what_is_next(
         state,
         head,
         definition,
-        numbers: definition.numbers(),
+        numbers: OnceCell::new(),
         now,
     };
     let effects = if head.trial.is_some() {
@@ -3672,7 +3720,8 @@ pub(super) struct Walk<'a> {
     state: &'a RunState,
     head: &'a RunHead,
     definition: &'a Definition,
-    numbers: BTreeMap<StepId, String>,
+    /// What [`Self::numbers`] gave, once anything asked.
+    numbers: OnceCell<BTreeMap<StepId, String>>,
     now: Timestamp,
 }
 
@@ -3684,9 +3733,15 @@ impl<'a> Walk<'a> {
             state,
             head: state.head.as_ref()?,
             definition,
-            numbers: definition.numbers(),
+            numbers: OnceCell::new(),
             now: Timestamp(0),
         })
+    }
+
+    /// The number a person sees for each step. Only a sentence about another
+    /// step needs them, and most walks say none.
+    fn numbers(&self) -> &BTreeMap<StepId, String> {
+        self.numbers.get_or_init(|| self.definition.numbers())
     }
 
     fn sequence(&self, steps: &[Step], around: &[StepId]) -> Flow {
@@ -4301,7 +4356,7 @@ impl<'a> Walk<'a> {
 
     /// "Step 2.1", or what a step that is not there is called.
     fn called(&self, step: &StepId) -> String {
-        self.numbers.get(step).map_or_else(
+        self.numbers().get(step).map_or_else(
             || capitalised(REMOVED_STEP),
             |number| format!("Step {number}"),
         )
@@ -4318,7 +4373,7 @@ impl<'a> Walk<'a> {
         self.lookup(reference).ok_or_else(|| {
             format!(
                 "Sovra needed {}, and it was not there.",
-                reference_words(&self.numbers, self.made_by(&reference.step), reference)
+                reference_words(self.numbers(), self.made_by(&reference.step), reference)
             )
         })
     }

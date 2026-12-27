@@ -1611,6 +1611,11 @@ A run has a task only while it has something to do. The task:
 
 - **The state is kept by applying each entry that was written.** The journal
   is read again only when the store says another writer got there first.
+- **The workflow's identity is worked out once.** `next` holds the workflow it
+  is given to the version the run started with, and hashes all of it to do so.
+  A task asks after every entry about a version that never changes, so it asks
+  with a `KnownVersion` (`next_in`), which hashed the workflow when it was
+  made. Nobody can hand it a hash.
 - **An entry the store kept and called a fault is told when it is found.** A
   store may write an entry and still say that it failed. When the driver gives
   up on it, it remembers which entry nobody was told of. The run's next task
