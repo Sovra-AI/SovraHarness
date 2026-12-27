@@ -340,6 +340,42 @@ impl ModelRepository {
         atomic_json(&self.directory.join("connections.json"), saved)
     }
 
+    pub fn load_ollama_library(
+        &self,
+    ) -> Result<Option<(Vec<sovra_core::models::OllamaLibraryModel>, u64)>, ModelError> {
+        #[derive(Deserialize)]
+        struct CachedLibrary {
+            models: Vec<sovra_core::models::OllamaLibraryModel>,
+            fetched_at: u64,
+        }
+        let file = self.directory.join("ollama-library.json");
+        match std::fs::read(file) {
+            Ok(bytes) => Ok(serde_json::from_slice::<CachedLibrary>(&bytes)
+                .ok()
+                .map(|cached| (cached.models, cached.fetched_at))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(ModelError(
+                "Could not read the cached Ollama library.".into(),
+            )),
+        }
+    }
+
+    pub fn save_ollama_library(
+        &self,
+        models: &[sovra_core::models::OllamaLibraryModel],
+        fetched_at: u64,
+    ) -> Result<(), ModelError> {
+        #[derive(Serialize)]
+        struct CachedLibrary<'a> {
+            models: &'a [sovra_core::models::OllamaLibraryModel],
+            fetched_at: u64,
+        }
+        atomic_json(
+            &self.directory.join("ollama-library.json"),
+            &CachedLibrary { models, fetched_at },
+        )
+    }
+
     pub fn credential(&self, connection: &ModelConnection) -> Result<ModelSecret, ModelError> {
         if connection.has_credential {
             return self.credentials.get(&connection.id);

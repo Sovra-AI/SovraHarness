@@ -553,6 +553,7 @@ async fn start_with_helper(
             search_helper,
             models: Some(ModelsConfig {
                 laya: None,
+                hardware: None,
                 readiness: None,
                 repository: fixture.repo.clone(),
                 providers: vec![Arc::new(CompatibleProvider)],
@@ -1701,6 +1702,7 @@ async fn visible_conversation_context_survives_restart_and_model_change_with_rem
         })),
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(CompatibleProvider)],

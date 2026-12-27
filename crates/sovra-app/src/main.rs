@@ -301,6 +301,7 @@ fn main() -> anyhow::Result<ExitCode> {
             dir: data_dir.as_path().join("laya"),
             loader: Arc::new(sovra_laya::CpuLayaLoader),
         }),
+        hardware: Some(Arc::new(sovra_train::probe_system_hardware)),
     };
     // WhatsApp credentials (Signal keys) live in one SQLite file in the app data directory.
     let whatsapp = sovra_whatsapp::WhatsAppChannel::new(data_dir.as_path().join("whatsapp"));

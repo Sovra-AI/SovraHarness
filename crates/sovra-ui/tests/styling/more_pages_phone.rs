@@ -158,6 +158,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                 logical_cores: 8,
                 memory_total_bytes: 16 * 1024 * 1024 * 1024,
                 memory_available_bytes: 8 * 1024 * 1024 * 1024,
+                gpu_memory_bytes: 0,
                 engine: TrainingEngineKind::Cpu,
                 engine_name: "Built-in processor engine".into(),
                 gpus: Vec::new(),

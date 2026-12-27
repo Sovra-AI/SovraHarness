@@ -289,6 +289,7 @@ fn child_sovra() {
                 providers: vec![Arc::new(CompatibleProvider)],
                 readiness: None,
                 laya: None,
+                hardware: None,
             }),
             presence: Some(ownership.config("test", None)),
             ..RuntimeServices::default()

@@ -1047,6 +1047,7 @@ impl ModelsView {
         self.filter.scope = sovra_core::models::CatalogScope::Ollama;
         self.download_open = true;
         self.controls_dirty = true;
+        self.ensure_ollama_library(cx);
         self.rebuild_rows();
         cx.notify();
     }
