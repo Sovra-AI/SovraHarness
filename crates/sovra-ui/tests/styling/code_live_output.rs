@@ -301,6 +301,11 @@ fn the_page_has_its_controls_at_every_size(cx: &mut TestAppContext) {
                     inside(window, id, &name);
                     assert!(window.find(id).visible(), "{name}: {id}");
                 }
+                let row = |id: &'static str| window.find(id).bounds().center().y;
+                assert!(
+                    (row("live-stop") - row("live-reload")).abs() < px(1.),
+                    "{name}: its buttons share a row, which leaves the page the height"
+                );
                 let page = window.find("live-page").bounds();
                 assert!(
                     page.size.height > px(40.),

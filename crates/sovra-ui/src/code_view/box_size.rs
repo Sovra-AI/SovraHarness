@@ -235,7 +235,8 @@ impl CodeView {
             .tab_index(0)
             .role(Role::Splitter)
             .aria_label(format!(
-                "Message box height, {lines} lines. Up and down arrows change it"
+                "Message box height, {lines} line{}. Up and down arrows change it",
+                if lines == 1 { "" } else { "s" }
             ))
             .absolute()
             .left_0()

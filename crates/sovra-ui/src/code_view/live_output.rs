@@ -792,10 +792,13 @@ impl CodeView {
             .p(t.space.compact);
         if !beside {
             let id = id();
+            // A second row of buttons would leave the page no height there.
+            let label = if self.tiny() { "" } else { "Show the chat" };
             bar = bar.child(
-                design::button("live-back", "Show the chat", cx)
+                design::button("live-back", label, cx)
                     .icon(IconName::ArrowLeft)
                     .accessibility_label("Show the chat")
+                    .tooltip("Show the chat")
                     .on_click(cx.listener(move |view, _, _, cx| view.hide_live(&id, cx))),
             );
         }

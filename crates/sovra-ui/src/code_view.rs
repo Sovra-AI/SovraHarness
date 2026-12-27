@@ -4893,11 +4893,7 @@ impl CodeView {
         let tight = compact && session.is_some();
         // The eight buttons of the smallest window at the largest text size fit on that
         // row only side by side; a second row would leave a running page no height.
-        let touching = tight
-            && self
-                .columns
-                .room
-                .is_some_and(|(across, _)| across < EIGHT_BUTTONS);
+        let touching = tight && self.tiny();
         let mut bar = h_flex()
             .w_full()
             .min_w_0()
@@ -5201,6 +5197,13 @@ impl CodeView {
             None => bar,
         }
         .into_any_element()
+    }
+
+    /// Whether the page is as narrow as in the smallest window at the largest text size.
+    fn tiny(&self) -> bool {
+        self.columns
+            .room
+            .is_some_and(|(across, _)| across < EIGHT_BUTTONS)
     }
 
     /// Whether the list of projects shows: the person's choice, or on its own where it
