@@ -2163,6 +2163,9 @@ async fn restarted_computer_reuses_the_port_without_restoring_a_relay_or_network
 
 #[tokio::test]
 async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board() {
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
     use sovra_core::projects::{ProjectCommand, ProjectEvent};
     let fixture = Fixture::new();
     let (client, endpoints) = fixture.start();
@@ -2272,6 +2275,137 @@ async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board()
     };
     assert_eq!(value["meeting"]["actions"][0]["card_id"], 1);
     assert_eq!(value["meeting"]["actions"][0]["column"], "to_do");
+    let list = || DataQuery::Library {
+        project: Some("test".into()),
+        filter: None,
+        query: None,
+        offset: 0,
+    };
+    let RemoteResponse::Result { value } = phone.call(data(7, list())).await else {
+        panic!("library")
+    };
+    let revision = value["projects"][0]["revision"].as_u64().unwrap();
+    let meeting = &value["items"][0];
+    assert_eq!(meeting["title"], "Weekly");
+    assert_eq!(meeting["kind"], "meeting");
+    assert!(!value.to_string().contains("Malik"));
+    let read = |kind: &str, id: &str, updated_at_ms: i64| DataQuery::LibraryItem {
+        project: Some("test".into()),
+        item_kind: kind.into(),
+        id: id.into(),
+        updated_at_ms,
+        offset: 0,
+    };
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            8,
+            read(
+                "meeting",
+                "meeting-1",
+                meeting["updated_at_ms"].as_i64().unwrap(),
+            ),
+        ))
+        .await
+    else {
+        panic!("meeting preview")
+    };
+    assert_eq!(value["text"], "Action: Call Malik");
+    client
+        .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            title: "Plan".into(),
+            content: "Budget".into(),
+            language: String::new(),
+            source: ArtifactSource::default(),
+            kind: ArtifactKind::Document,
+        })))
+        .unwrap();
+    let item = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Artifacts(ArtifactEvent::Saved(a)) = events.recv().await.unwrap() {
+                break a;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let saved = || read("saved", &item.id, item.updated_at.0);
+    assert!(matches!(
+        phone.call(data(9, saved())).await,
+        RemoteResponse::Error { .. }
+    ));
+    let link = |revision, linked| DataQuery::LibraryLink {
+        project: "test".into(),
+        id: item.id.clone(),
+        revision,
+        linked,
+        updated_at_ms: item.updated_at.0,
+    };
+    let RemoteResponse::Result { value } = phone.call(data(10, link(revision, true))).await else {
+        panic!("link")
+    };
+    let new_revision = value["revision"].as_u64().unwrap();
+    assert!(new_revision > revision);
+    assert!(changed().await.artifact_ids.contains(&item.id));
+    let RemoteResponse::Result { value } = phone.call(data(11, saved())).await else {
+        panic!("read")
+    };
+    assert_eq!(value["text"], "Budget");
+    assert!(matches!(
+        phone.call(data(12, link(revision, false))).await,
+        RemoteResponse::Error {
+            code: ErrorCode::StaleObservation,
+            ..
+        }
+    ));
+    // Stale document updated_at_ms must also map to StaleObservation.
+    let stale_doc = phone
+        .call(data(
+            13,
+            DataQuery::LibraryLink {
+                project: "test".into(),
+                id: item.id.clone(),
+                revision: new_revision,
+                linked: false,
+                updated_at_ms: item.updated_at.0 + 1,
+            },
+        ))
+        .await;
+    assert!(
+        matches!(
+            stale_doc,
+            RemoteResponse::Error {
+                code: ErrorCode::StaleObservation,
+                ..
+            }
+        ),
+        "expected StaleObservation, got {stale_doc:?}"
+    );
+    let RemoteResponse::Result { value } = phone.call(data(14, list())).await else {
+        panic!("list linked")
+    };
+    assert_eq!(value["items"].as_array().unwrap().len(), 2);
+    assert!(matches!(
+        phone.call(data(15, link(new_revision, false))).await,
+        RemoteResponse::Result { .. }
+    ));
+    assert_eq!(changed().await.artifact_ids.len(), 0);
+    assert!(matches!(
+        phone.call(data(16, saved())).await,
+        RemoteResponse::Error { .. }
+    ));
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            17,
+            DataQuery::ProjectChats {
+                project: "test".into(),
+            },
+        ))
+        .await
+    else {
+        panic!("chat list")
+    };
+    assert_eq!(value["chats"], serde_json::json!([]));
+
     stop(&client, &fixture).await;
 }
 

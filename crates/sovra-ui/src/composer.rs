@@ -66,11 +66,15 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .and_then(|(skill, _)| skill.placeholder());
     let for_a_skill = leading.is_some();
     let selected_skill = leading.map(|(skill, range)| {
-        (
-            range,
-            skill.title.clone(),
-            crate::skill_library::skill_icon(skill),
-        )
+        let title = if state.chat_project().is_some()
+            && skill.builtin
+            && draft[range.clone()].eq_ignore_ascii_case("/agents")
+        {
+            "Project agents".to_string()
+        } else {
+            skill.title.clone()
+        };
+        (range, title, crate::skill_library::skill_icon(skill))
     });
     // A short window gives this padding to the conversation. The review
     // actions have to fit in that pane, and the message box was taking it.
@@ -78,6 +82,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let asking = shell.unsent_question(cx);
     let mut bar = h_flex()
         .id("sovra-composer-bar")
+        .test_support()
         .drag_over::<ExternalPaths>(|style, _, _, cx| {
             style
                 .bg(cx.theme().tokens.drop_target)
@@ -775,7 +780,7 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
             .iter()
             .any(|message| message.session_id == state.session_id)
         || state.terminal.calls_for(&state.session_id).next().is_some();
-    if shell.short_window && conversation && !has_files {
+    if (shell.short_window && conversation || state.chat_project().is_some()) && !has_files {
         return None;
     }
     if state.messages.is_empty()

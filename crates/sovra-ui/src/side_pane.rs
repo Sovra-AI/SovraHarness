@@ -9,7 +9,6 @@ use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
-use sovra_core::{NavTab, ScreenRoute};
 
 use crate::design;
 use crate::shell::Shell;
@@ -265,6 +264,11 @@ impl SideSlot {
         self.showing.is_some_and(|(_, covers)| covers)
     }
 
+    /// Whether this frame draws a pane at all.
+    pub(crate) fn in_use(&self) -> bool {
+        self.showing.is_some()
+    }
+
     /// The pane this frame draws, for tests.
     #[cfg(test)]
     pub(crate) fn on_show(&self) -> Option<SidePane> {
@@ -296,16 +300,38 @@ impl Shell {
     /// aside as after its own Close, and one beside the chat only gives up its full size.
     /// A workflow with something typed that cannot be saved asks about that first.
     pub(crate) fn show_message_box(&mut self, cx: &mut Context<Self>) {
-        for pane in SidePane::ALL {
-            let shows = self.side.is_open(*pane) && pane.view(self, cx).is_some();
-            if !shows || !self.side.uncover_chat(*pane) {
-                continue;
+        for pane in self.panes_with_something(cx) {
+            if self.side.uncover_chat(pane) {
+                self.leave_side_pane(pane, cx);
             }
-            match pane {
-                SidePane::Screen => self.drop_screen(),
-                SidePane::Workflow => self.leave_workflow(cx),
-                SidePane::Code => self.close_side_pane(SidePane::Code, cx),
-            }
+        }
+    }
+
+    /// Gives the place beside the chat to something else: a project's tools. Every pane
+    /// that has something to show here goes as after its own Close, so none comes up from
+    /// under another.
+    pub(crate) fn put_side_pane_away(&mut self, cx: &mut Context<Self>) {
+        for pane in self.panes_with_something(cx) {
+            self.leave_side_pane(pane, cx);
+        }
+    }
+
+    /// The panes that are open and have something to show for the chat on screen.
+    fn panes_with_something(&self, cx: &mut Context<Self>) -> Vec<SidePane> {
+        SidePane::ALL
+            .iter()
+            .copied()
+            .filter(|pane| self.side.is_open(*pane) && pane.view(self, cx).is_some())
+            .collect()
+    }
+
+    /// Each pane's own Close. A workflow with something typed that cannot be saved asks
+    /// about that first, and stays until that is answered.
+    fn leave_side_pane(&mut self, pane: SidePane, cx: &mut Context<Self>) {
+        match pane {
+            SidePane::Screen => self.drop_screen(),
+            SidePane::Workflow => self.leave_workflow(cx),
+            SidePane::Code => self.close_side_pane(SidePane::Code, cx),
         }
     }
 
@@ -319,8 +345,9 @@ impl Shell {
     /// The pane in the slot, placed: a column beside the chat, or a layer over
     /// it. The caller adds it to the row that holds the sidebar and the chat.
     pub(crate) fn side_pane(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The slot is beside the chat, so no other page has one.
-        if self.state.active_tab != NavTab::Chat {
+        // The slot is beside the chat, so a page without one has none. A project's chat is
+        // on the project's own page.
+        if !self.chat_on_screen(cx) {
             return None;
         }
         let order = self.side.order.clone();
@@ -330,6 +357,7 @@ impl Shell {
             .find_map(|pane| pane.view(self, cx).map(|view| (pane, view)))?;
         let beside = self.side.beside(pane);
         self.side.showing = Some((pane, !beside));
+        self.chat_comes_after_the_pane();
         let t = design::tokens(cx);
         let slot = div()
             .id("side-pane")
@@ -392,9 +420,7 @@ impl Shell {
                 }
             }
             None if held => {
-                if self.state.route == ScreenRoute::MainWorkspace
-                    && self.state.active_tab == NavTab::Chat
-                {
+                if self.chat_on_screen(cx) {
                     self.return_to_message_box(window, cx);
                 } else {
                     // Another page is in front: Tab starts from its first control.

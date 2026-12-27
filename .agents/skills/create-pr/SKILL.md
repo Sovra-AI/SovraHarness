@@ -73,14 +73,20 @@ head changes and reverify affected workflows before marking ready.
    draft ready only when requested as a ready PR and all checks pass.
 4. Give the user the verified GitHub link and number, what changed, dependency
    and revision, verification results, blockers and cleanup. Distinguish open
-   from merged. If publication fails report the failure and retain the branch.
+   from merged. If publication fails report the failure and retain the branch
+   and worktree.
+5. Once the PR is verified on GitHub, follow "Clean up after the PR opens" in
+   AGENTS.md: remove the task worktree, its `target/` build cache, its other
+   build output and the local branch. End with `ALL CLEAN AND SAFE TO DELETE`
+   only when every cleanup step passed.
 
 ## Release resources on every exit
 
 Track what you start. Stop owned dev processes, MCP bridges, servers, test apps,
 simulators, emulators and background shells as soon as unused. Restore any
-changed emulator size and test state. Remove only your temporary files and
-private scratch build outputs. Preserve shared harness sessions, caches,
-other agents' work, worktrees, branches, logs needed for diagnosis and data.
+changed emulator size and test state. Remove your temporary files, private
+scratch build outputs and, once the PR is open, your task worktree and local
+branch. Preserve shared harness sessions, shared caches, other agents' work,
+worktrees and branches, logs needed for diagnosis and data.
 Check memory and disk before heavy work and after cleanup. On shared Macs use
 the heavy queue and its status command. Report anything still running and why.

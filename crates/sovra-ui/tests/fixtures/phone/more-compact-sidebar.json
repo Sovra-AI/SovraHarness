@@ -178,6 +178,16 @@
       }
     },
     {
+      "target": "f6a68d1e186005a7",
+      "visible": true,
+      "bounds": {
+        "x": 160.0,
+        "y": 162.0,
+        "width": 432.0,
+        "height": 82.0
+      }
+    },
+    {
       "composer_action": "options",
       "target": "f72fed2a91488f07",
       "label": "Chat options",
@@ -370,7 +380,7 @@
       }
     },
     {
-      "target": "c77ea6164df64331",
+      "target": "72db8faf2b260de1",
       "label": "Conversation",
       "role": "Log",
       "visible": false,
@@ -706,7 +716,7 @@
       }
     }
   ],
-  "total": 62,
+  "total": 63,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -793,6 +803,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "de2025a4b5821c2d",
-  "view": "30384dd2b8597d7e"
+  "revision": "4f02e0718d8a4c64",
+  "view": "496775778521fc71"
 }

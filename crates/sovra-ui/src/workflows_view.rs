@@ -25,6 +25,7 @@ use gpui_kit::{
 use sovra_core::models::SetupStage;
 use sovra_core::skills::{SkillAction, SkillKind, WORKFLOW_EXAMPLE};
 use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
+use sovra_core::workflow_chat::is_workflow_chat;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::RunId;
@@ -215,6 +216,17 @@ fn send(command: DeskCommand, cx: &App) -> bool {
 }
 
 impl Shell {
+    /// The chat of the person's own that was open last, for a new workflow. A project's
+    /// chat is no place to begin one from another page: the project would have it, and
+    /// nobody asked for that. Nor is another workflow's own chat. What was typed in
+    /// either stays there.
+    fn open_a_chat_to_plan_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_regular_chat(window, cx);
+        if is_workflow_chat(&self.state.session_id) {
+            self.open_empty_chat(window, cx);
+        }
+    }
+
     /// The one way a described task reaches Sovra's helper: `/workflows` and
     /// its other names with words after them, the example on Skills, and
     /// **Describe a task in chat** all end here. The words go to chat as the
@@ -229,22 +241,26 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let message = format!("/{SKILL} {}", words.trim());
+        // From another page it goes to an ordinary chat, as every skill does. In a
+        // project's chat it stays there.
+        if !self.state.showing_chat() {
+            self.open_a_chat_to_plan_in(window, cx);
+        }
+        // From chat the box holds the words, as they were typed.
+        let typed = self.draft_in_the_box(cx);
+        let holds_them = self.skills.resolve(&typed).is_ok_and(|found| {
+            found.is_some_and(|found| {
+                found.skill.kind == SkillKind::Action(SkillAction::Workflows)
+                    && found.arguments == words.trim()
+            })
+        });
         // The AI is chosen and only its key is missing. As for any other
         // message, the page where the key goes opens and the words stay in the
         // message box.
         if crate::chat_view::needs_setup(&self.state)
             && matches!(self.state.setup_stage, SetupStage::NeedsModelKey { .. })
         {
-            self.select_tab(NavTab::Chat, cx);
-            // From chat the box still holds them, as they were typed. From
-            // another page they go in, in front of what was being written.
-            let typed = self.composer_input.read(cx).value().to_string();
-            let holds_them = self.skills.resolve(&typed).is_ok_and(|found| {
-                found.is_some_and(|found| {
-                    found.skill.kind == SkillKind::Action(SkillAction::Workflows)
-                        && found.arguments == words.trim()
-                })
-            });
+            // From another page they go in, in front of what was being written.
             if !holds_them {
                 let draft = if typed.trim().is_empty() {
                     message
@@ -256,7 +272,11 @@ impl Shell {
             self.handle_llm_setup_action("selected-key", window, cx);
             return;
         }
-        self.clear_composer(window, cx);
+        // A project's chat belongs to it before anything is written there. Where that
+        // cannot be, the words stay in the message box.
+        if !self.link_project_draft(cx) {
+            return;
+        }
         // Questions about a chat's files are answered from the files, by an
         // answer that has no workflow tools, so the plan gets a chat of its own.
         let session = &self.state.session_id;
@@ -270,12 +290,19 @@ impl Shell {
                 .file_drafts
                 .get(session)
                 .is_some_and(|draft| !draft.files.is_empty());
-        if with_files {
-            self.start_new_chat(window, cx);
+        let left = self.state.session_id.clone();
+        if with_files && !self.start_chat_here(window, cx) {
+            // It said why, and the words are still in the message box.
+            return;
+        }
+        if self.state.session_id == left {
+            self.clear_composer(window, cx);
+        } else if holds_them {
+            // The words go to the new chat, so the one that was left does not keep them.
+            self.forget_draft_of(&left);
         }
         // Sovra's own helper plans it, also in a chat with other helpers.
         self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
-        self.select_tab(NavTab::Chat, cx);
         self.send_prompt_text(&message, window, cx);
         if with_files {
             self.say_taken(NEW_CHAT, cx);
@@ -520,7 +547,7 @@ impl Shell {
         // Read before the pane takes the event in: a pane that is gone no
         // longer says where it was.
         let beside = self.workflow_pane.read(cx).beside().to_owned();
-        let showing = self.state.active_tab == NavTab::Chat && beside == self.state.session_id;
+        let showing = self.state.showing_chat() && beside == self.state.session_id;
         if let DeskEvent::Deleted { id } = event {
             self.workflows.builds.gone(id);
         }
@@ -650,7 +677,7 @@ fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoEle
         // that were already there, and the keyboard after it.
         design::primary_button("workflows-describe", "Describe a task in chat", cx)
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.select_tab(NavTab::Chat, cx);
+                shell.open_a_chat_to_plan_in(window, cx);
                 shell.start_composer_command(&format!("/{SKILL} "), window, cx);
             }))
             .map(design::in_sight)

@@ -242,16 +242,15 @@ impl Console {
                 pixel_height: 0,
             })
             .map_err(|error| failed(&error))?;
-        let (mut command, after) = match program {
-            Some(program) => {
-                let mut command = CommandBuilder::new(&program.command);
-                command.args(program.args);
-                for (key, value) in &program.variables {
-                    command.env(key, value);
-                }
-                (command, Some(program.after))
+        let (mut command, after) = if let Some(program) = program {
+            let mut command = CommandBuilder::new(&program.command);
+            command.args(program.args);
+            for (key, value) in &program.variables {
+                command.env(key, value);
             }
-            None => (shell(), None),
+            (command, Some(program.after))
+        } else {
+            (shell(), None)
         };
         command.cwd(folder);
         command.env("TERM", "xterm-256color");

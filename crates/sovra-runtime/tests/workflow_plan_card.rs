@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use sovra_core::chat_history::ChatThread;
+use sovra_core::projects::{ProjectCommand, ProjectEvent};
 use sovra_core::workflow_builder::{
     AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
 };
@@ -1081,6 +1082,50 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .await;
     assert_eq!(last_result(&chat)["result"], "refused");
     assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
+    chat.stop().await;
+}
+
+/// A project's chat answers questions about files from the project's documents, with no
+/// other tools. Words under the mark of an open workflow are no such question.
+#[tokio::test]
+async fn a_workflow_open_beside_a_projects_chat_is_changed_by_words_about_files() {
+    const WISH: &str = "Use the files in Paid instead.";
+    assert!(sovra_core::projects::documents_only(WISH));
+    let chat = Chat::start().await;
+    let (_, id) = persons_draft(&chat, 1, "Count my invoices").await;
+    let mut window = Window::new(9);
+    chat.client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "kitchen".into(),
+            name: "Kitchen refit".into(),
+            chat: Some(window.session()),
+        }))
+        .unwrap();
+    window
+        .until(&chat, |event| {
+            matches!(event, Event::Projects(ProjectEvent::Changed(_)))
+        })
+        .await;
+    assert!(window.state.chat_project().is_some());
+    assert!(!window.state.is_local_project_request(WISH));
+    window.state.workflow_beside = Some((window.session(), id.clone()));
+    let steps = json!([{ "do": "files.list", "id": "paid", "folder": folder("Paid") }]);
+    let before = chat.requests().len();
+    window
+        .says(
+            &chat,
+            WISH,
+            vec![change(json!({ "steps": steps })), Says::Words("Done.")],
+        )
+        .await;
+    let given = ["workflow_actions", "workflow_edit", "workflow_read"];
+    assert_eq!(
+        offered_in(&chat.requests()[before]),
+        given.map(str::to_owned).into()
+    );
+    let now = chat.open(&id).await.definition;
+    let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
+    assert_eq!(steps, ["paid"]);
     chat.stop().await;
 }
 

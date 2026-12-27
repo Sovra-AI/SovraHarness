@@ -349,7 +349,9 @@ impl Session {
             lines.push("\n**Saved work**".into());
             let items = self.artifacts.project_items(&p, 0, 201, 0).await?;
             if items.is_empty() {
-                lines.push("Nothing saved from this project’s chats yet.".into());
+                lines.push(
+                    "Nothing saved here yet. Save a reply or link an item from Artifacts.".into(),
+                );
             }
             for item in items.iter().take(200) {
                 lines.push(format!(

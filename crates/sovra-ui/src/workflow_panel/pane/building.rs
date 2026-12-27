@@ -30,7 +30,7 @@ use sovra_core::workflow_builder::{
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskState, WorkflowView};
 use sovra_core::workflows::{Definition, FindingKind, Newest, WorkflowId, layout_as, newest};
-use sovra_core::{Command, LocalZone, NavTab, WorkspaceState};
+use sovra_core::{Command, LocalZone, WorkspaceState};
 
 use super::{Keyboard, Sheet, WorkflowPane};
 use crate::RuntimeClient;
@@ -771,7 +771,7 @@ impl Shell {
             let pane = self.workflow_pane.clone();
             cx.defer(move |cx| pane.update(cx, |_, cx| cx.notify()));
         }
-        if self.state.active_tab == NavTab::Chat {
+        if self.state.showing_chat() {
             self.workflows.builds.shown(&session);
         }
     }

@@ -1415,7 +1415,7 @@ fn card(
                         return;
                     }
                     if let Some(draft) = &coding_draft {
-                        shell.select_tab(sovra_core::NavTab::Chat, cx);
+                        shell.open_regular_chat(window, cx);
                         shell.offer_words_to_sovra(draft, window, cx);
                         return;
                     }

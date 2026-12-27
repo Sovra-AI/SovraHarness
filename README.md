@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.66.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.67.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -147,7 +147,7 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chat, notes and recordings.</td>
+    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chat, boards, documents and recordings.</td>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>

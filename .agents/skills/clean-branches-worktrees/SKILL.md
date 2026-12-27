@@ -29,6 +29,12 @@ Do not use it to free a path for a new task. Unrelated checkouts stay, even
 when a folder name would be convenient. Do not start a sweep during an
 unrelated task.
 
+Your own task's worktree is not swept. Remove it as soon as its PR opens or its
+work is on `main`, by
+[Clean up after the PR opens](../../../AGENTS.md#clean-up-after-the-pr-opens).
+This sweep still keeps other sessions' open pull requests, because another
+agent may still be working in them.
+
 ## Decide
 
 From any checkout of this repository:

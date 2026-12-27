@@ -21,6 +21,11 @@ pub enum Citation {
         citation: String,
         recorded: Timestamp,
     },
+    Project {
+        id: String,
+        node: String,
+        updated: Timestamp,
+    },
     Artifact {
         id: String,
         updated: Timestamp,

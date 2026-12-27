@@ -12,7 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::NavTab;
-use sovra_core::skills::{Offered, SkillAction, SkillKind};
+use sovra_core::skills::{Offered, Skill, SkillAction, SkillKind, slash_query};
 
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
@@ -80,6 +80,29 @@ impl Shell {
         let offered = self.skill_matches(cx)?;
         let last = offered.len().checked_sub(1)?;
         Some(offered[self.skill_menu.selected.min(last)])
+    }
+
+    /// In a project, /agents opens the people answering this conversation.
+    /// Keep model settings discoverable and autocomplete their own shortcut.
+    fn skill_suggestion<'a>(
+        &self,
+        skill: &'a Skill,
+        cx: &gpui_kit::App,
+    ) -> (&'a str, &'a str, &'a str) {
+        if skill.name == "agents" && skill.builtin && self.state.chat_project().is_some() {
+            let input = self.composer_input.read(cx);
+            let draft = input.value();
+            let query = slash_query(&draft, input.cursor()).unwrap_or_default();
+            if "agents".starts_with(&query.to_ascii_lowercase()) {
+                return (
+                    "agents",
+                    "Project agents",
+                    "Choose or create helpers for this project chat.",
+                );
+            }
+            return ("my-ais", &skill.title, &skill.description);
+        }
+        (&skill.name, &skill.title, &skill.description)
     }
 
     /// The first word can also be a helper's handle. Preserve its routing
@@ -213,7 +236,7 @@ impl Shell {
                 self.stage_workflow_shortcut(&name, window, cx);
                 return true;
             }
-            Some(Offered::Skill(skill)) => skill.name.clone(),
+            Some(Offered::Skill(skill)) => self.skill_suggestion(skill, cx).0.to_owned(),
         };
         // A fully typed project shortcut is already a complete request.
         // Partial names and Tab still autocomplete without invoking the action.
@@ -257,8 +280,9 @@ impl Shell {
             return;
         }
         let procedure = skill.kind == SkillKind::Procedure;
-        let name = skill.name.clone();
-        self.select_tab(NavTab::Chat, cx);
+        if !self.state.showing_chat() {
+            self.open_regular_chat(window, cx);
+        }
         // A shortcut with no words of its own is for what is typed already.
         let typed = self.draft_in_the_box(cx);
         let arguments = if arguments.is_empty() && !self.nobody_typed_the_draft(cx) {
@@ -410,12 +434,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let writing = self.composer_input.read(cx).value().to_string();
-        let free = self.phone_words.free(&self.state.session_id, &writing);
+        let writing = self.draft_in_the_box(cx);
+        let chat = self.state.session_id.clone();
+        let free = self.phone_words.free(&chat, &writing);
         self.skill_menu.notice = None;
         self.run_skill_action(action, arguments, window, cx);
         let said = self.skill_menu.notice.take();
-        if !writing.is_empty() && self.composer_input.read(cx).value().is_empty() {
+        // A chat that was left has kept them.
+        if !writing.is_empty()
+            && self.state.session_id == chat
+            && self.draft_in_the_box(cx).is_empty()
+        {
             self.fill_composer_draft(&writing, window, cx);
             self.phone_words.put(&self.state.session_id, &writing, free);
         }
@@ -435,6 +464,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Resolve project actions before changing the draft. Cancelling a
+        // location review must leave the original shortcut available to edit.
+        if self.state.showing_chat() && self.state.chat_project().is_some() {
+            match action {
+                SkillAction::IndexFolder => {
+                    self.project_navigation(&format!("Add folder {arguments}"), window, cx);
+                    return;
+                }
+                SkillAction::TeamChat => {
+                    self.project_team_command(arguments, window, cx);
+                    return;
+                }
+                SkillAction::Artifacts => {
+                    self.project_navigation("open saved work", window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if !matches!(
             action,
             SkillAction::AddFiles
@@ -501,16 +549,27 @@ impl Shell {
             SkillAction::NewChat => {
                 let left = self.state.session_id.clone();
                 let free = self.free_for_a_phone(cx);
-                self.start_new_chat(window, cx);
-                // An empty chat is used again, and its box was emptied just now. A phone
-                // has to hear that its words were not sent, so they stay. In any other
-                // chat they stay behind as its draft.
-                if self.state.session_id == left
-                    && !arguments.trim().is_empty()
-                    && crate::remote_control_view::is_remote_input(cx)
-                    && !self.box_is_left_alone()
-                {
-                    self.put_words(arguments, free, window, cx);
+                if arguments.trim().is_empty() {
+                    self.clear_composer(window, cx);
+                }
+                // In a project it is another chat of that project.
+                if self.state.showing_chat() && self.state.chat_project().is_some() {
+                    if !self.start_chat_here(window, cx) {
+                        return;
+                    }
+                } else {
+                    self.start_new_chat(window, cx);
+                }
+                // An empty chat is used again, and its box is emptied. A phone has to hear
+                // that its words were not sent, so they stay. In any other chat they stay
+                // behind as its draft.
+                if self.state.session_id == left && !self.box_is_left_alone() {
+                    self.clear_composer(window, cx);
+                    if !arguments.trim().is_empty()
+                        && crate::remote_control_view::is_remote_input(cx)
+                    {
+                        self.put_words(arguments, free, window, cx);
+                    }
                 }
             }
             SkillAction::ProjectNote
@@ -1097,7 +1156,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                         );
                     }
                 };
-                let name = skill.name.clone();
+                let (name, title, description) = shell.skill_suggestion(skill, cx);
+                let name = name.to_owned();
                 design::button(("skill-command", index), "", cx)
                     .ghost()
                     .selected(index == selected)
@@ -1105,16 +1165,16 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .justify_start()
                     .child(crate::widgets::skill_pill::pill(
                         ("menu-skill-pill", index),
-                        &skill.title,
+                        title,
                         crate::skill_library::skill_icon(skill),
                         cx,
                     ))
-                    .child(format!("/{}", skill.name))
+                    .child(format!("/{name}"))
                     .accessibility_label(format!(
                         "/{}. {} {}",
-                        skill.name, skill.description, skill.argument_hint
+                        name, description, skill.argument_hint
                     ))
-                    .tooltip(format!("{} {}", skill.description, skill.argument_hint))
+                    .tooltip(format!("{} {}", description, skill.argument_hint))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.choose_skill(&name, window, cx);
                     }))

@@ -62,11 +62,11 @@ fn everywhere() -> impl Iterator<Item = ((f32, f32, u16), ThemeMode)> {
 }
 
 /// A plan that was approved, and the workflow the helper makes of it.
-struct Build {
-    desk: Desk,
-    model: Model,
+pub(super) struct Build {
+    pub(super) desk: Desk,
+    pub(super) model: Model,
     /// The chat it is built in.
-    chat: String,
+    pub(super) chat: String,
 }
 
 fn counts(id: &str) -> Step {
@@ -79,7 +79,7 @@ fn counts(id: &str) -> Step {
 
 /// What the helper adds, one edit at a time: a step with a blank, an **If** with
 /// something in both its lists, and a step after it.
-fn steps() -> Vec<Edit> {
+pub(super) fn steps() -> Vec<Edit> {
     let inside = |branch, step| Edit::AddStep {
         at: Slot::new(branch, 0),
         step,
@@ -134,12 +134,12 @@ impl Build {
         );
     }
 
-    fn says(&self, cx: &mut TestAppContext, event: DeskEvent) {
+    pub(super) fn says(&self, cx: &mut TestAppContext, event: DeskEvent) {
         self.desk.tell(cx, Event::WorkflowDesk(event));
     }
 
     /// The helper makes the empty draft.
-    fn draft(&mut self, cx: &mut TestAppContext) {
+    pub(super) fn draft(&mut self, cx: &mut TestAppContext) {
         self.model
             .record
             .note_change(Proposer::Helper, &PersonAt::ThisComputer);
@@ -158,7 +158,7 @@ impl Build {
     }
 
     /// The helper changes the workflow.
-    fn helper(&mut self, cx: &mut TestAppContext, edit: Edit) {
+    pub(super) fn helper(&mut self, cx: &mut TestAppContext, edit: Edit) {
         self.model.definition = apply_edits(&self.model.definition, &[edit], &builtin_actions())
             .unwrap()
             .definition;
@@ -179,7 +179,7 @@ impl Build {
     }
 
     /// The reply is over, well or not.
-    fn ends(&self, cx: &mut TestAppContext, reply: BuildReply) {
+    pub(super) fn ends(&self, cx: &mut TestAppContext, reply: BuildReply) {
         self.stands(cx, reply);
         self.desk.tell(
             cx,
@@ -200,7 +200,7 @@ impl Build {
         );
     }
 
-    fn close(self, cx: &mut TestAppContext) {
+    pub(super) fn close(self, cx: &mut TestAppContext) {
         self.desk.with(cx, |window, _| window.remove_window());
     }
 }
@@ -215,7 +215,7 @@ fn prompts(sent: Vec<Command>) -> Vec<String> {
 }
 
 /// Whether the window has room for the pane beside the chat.
-fn docks((width, _, scale): (f32, f32, u16)) -> bool {
+pub(super) fn docks((width, _, scale): (f32, f32, u16)) -> bool {
     width / (0.16 * f32::from(scale)) >= 75.
 }
 

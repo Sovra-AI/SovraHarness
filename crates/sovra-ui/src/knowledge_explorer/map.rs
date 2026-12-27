@@ -21,6 +21,7 @@ impl EvidenceMap {
 
 fn origin(citation: &Citation) -> &'static str {
     match citation {
+        Citation::Project { .. } => "Project",
         Citation::File { .. } => "File",
         Citation::User { .. } => "Personal record",
         Citation::Artifact { .. } => "Artifact",
@@ -40,7 +41,7 @@ fn source_stamp(citation: &Citation, zone: &sovra_core::LocalZone) -> String {
         Citation::User { recorded, .. } => {
             ("Recorded".into(), Some(recorded.millis().div_euclid(1000)))
         }
-        Citation::Artifact { updated, .. } => (
+        Citation::Project { updated, .. } | Citation::Artifact { updated, .. } => (
             "Current version saved".into(),
             Some(updated.millis().div_euclid(1000)),
         ),

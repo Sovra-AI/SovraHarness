@@ -1350,7 +1350,7 @@ async fn serve(
                     let _ = events.send(Event::Group(reply)).await;
                 }
             }
-            Command::Projects(command) => projects.handle(command).await,
+            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {
@@ -2381,7 +2381,8 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             Some(skill) => (Some(skill.name.as_str()), skill.tools.as_slice()),
             None => (None, [].as_slice()),
         };
-        let documents_only=!builds && project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
+        let about_it = workflows.as_ref().is_some_and(workflow_builder::WorkflowTurn::about_it);
+        let documents_only=!builds && !about_it && project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
         let coding = !documents_only && !about_a_workflow && sovra_core::starts_coding_run(
             skill_name,
             skill_tools,

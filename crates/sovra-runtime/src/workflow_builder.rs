@@ -587,6 +587,12 @@ impl WorkflowTurn {
         }
     }
 
+    /// Whether the message was written under the mark **About** a workflow. It is about
+    /// that workflow alone, also where its words sound like a question about files.
+    pub(crate) fn about_it(&self) -> bool {
+        self.builder.turn.about_it
+    }
+
     /// Whether what is written in this chat is likely about a workflow, so it
     /// is not taken for a request to write a program.
     pub(crate) fn about_a_workflow(&self) -> bool {

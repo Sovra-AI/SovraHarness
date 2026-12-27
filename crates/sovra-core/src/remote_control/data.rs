@@ -4,6 +4,8 @@
 //! on screen, the chat list vanishes when the sidebar folds, a page shows only while it
 //! is open. These replies do not depend on the window at all. Pure; the runtime fetches.
 
+pub mod library;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -69,6 +71,35 @@ pub enum DataQuery {
         chat: String,
         id: String,
         offset: usize,
+    },
+    ProjectChats {
+        project: String,
+    },
+    Library {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default)]
+        offset: usize,
+    },
+    LibraryItem {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        item_kind: String,
+        id: String,
+        updated_at_ms: i64,
+        #[serde(default)]
+        offset: usize,
+    },
+    LibraryLink {
+        project: String,
+        id: String,
+        revision: u64,
+        updated_at_ms: i64,
+        linked: bool,
     },
     MeetingProjects {},
     Meetings {
@@ -167,6 +198,10 @@ impl DataQuery {
             | Self::Agents { limit }
             | Self::Notifications { limit } => *limit,
             Self::Schedules {}
+            | Self::ProjectChats { .. }
+            | Self::Library { .. }
+            | Self::LibraryItem { .. }
+            | Self::LibraryLink { .. }
             | Self::MeetingProjects {}
             | Self::Meetings { .. }
             | Self::Meeting { .. }
@@ -189,7 +224,18 @@ impl DataQuery {
             | Self::WorkflowQuestion { .. } => None,
         };
         self.names_workflows_soundly()?;
+        library::validate(self)?;
         if let Self::Meetings { project }
+        | Self::Library {
+            project: Some(project),
+            ..
+        }
+        | Self::LibraryItem {
+            project: Some(project),
+            ..
+        }
+        | Self::ProjectChats { project }
+        | Self::LibraryLink { project, .. }
         | Self::Meeting { project, .. }
         | Self::SaveMeeting { project, .. } = self
             && !crate::projects::valid_id(project)
@@ -217,7 +263,10 @@ impl DataQuery {
         {
             return Err(WireError);
         }
-        if let Self::Output { id, .. } | Self::Attachment { id, .. } = self
+        if let Self::Output { id, .. }
+        | Self::LibraryItem { id, .. }
+        | Self::LibraryLink { id, .. }
+        | Self::Attachment { id, .. } = self
             && (id.is_empty() || id.len() > MAX_CHAT_ID_BYTES || id.chars().any(char::is_control))
         {
             return Err(WireError);
@@ -287,6 +336,10 @@ impl DataQuery {
                     })
             }
             Self::Chats { .. }
+            | Self::ProjectChats { .. }
+            | Self::Library { .. }
+            | Self::LibraryItem { .. }
+            | Self::LibraryLink { .. }
             | Self::Messages { .. }
             | Self::Approval { .. }
             | Self::Outputs { .. }

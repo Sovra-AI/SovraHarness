@@ -1,11 +1,74 @@
-//! Only current versions whose source chat is in this project. Never send a
+//! Only the current versions of linked items or work from this project’s chats. Never send a
 //! library dump, the original conversation, previous versions or local paths.
 use super::{ArtifactRuntime, COULD_NOT_OPEN};
 use serde_json::{Value, json};
-use sovra_core::projects::Project;
+use sovra_core::{
+    Timestamp,
+    projects::{Project, ProjectBook, ProjectError},
+};
 use std::collections::HashSet;
 
 impl ArtifactRuntime {
+    /// Validate and apply a link change against an already-loaded library snapshot.
+    pub(crate) fn set_project_link_in(
+        library: &std::collections::BTreeMap<String, sovra_core::artifacts::Artifact>,
+        book: &mut ProjectBook,
+        project: &str,
+        id: &str,
+        linked: bool,
+        expected: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        if !linked {
+            if let (Some(stamp), Some(item)) = (expected, library.get(id))
+                && stamp != item.updated_at.0
+            {
+                return Err(ProjectError(crate::projects::phone::STALE.into()));
+            }
+            // Unlinking must work even after deletion so a missing item cannot
+            // trap a project at its link limit.
+            return book
+                .set_artifact_link(project, id, false, now, |key| library.contains_key(key));
+        }
+        let item = library.get(id).ok_or_else(|| {
+            ProjectError(if expected.is_some() {
+                crate::projects::phone::STALE.into()
+            } else {
+                "This item is no longer in Artifacts. Choose another one.".into()
+            })
+        })?;
+        if expected.is_some_and(|stamp| stamp != item.updated_at.0) {
+            return Err(ProjectError(crate::projects::phone::STALE.into()));
+        }
+        if book.get(project).is_some_and(|p| {
+            p.chats.contains(&item.source.session_id) && !p.artifact_ids.contains(&item.id)
+        }) {
+            return Err(ProjectError(
+                "This item already belongs to the project through its chat.".into(),
+            ));
+        }
+        book.set_artifact_link(project, id, true, now, |key| library.contains_key(key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_project_link(
+        &self,
+        book: &mut ProjectBook,
+        project: &str,
+        id: &str,
+        linked: bool,
+        expected: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let library = self.inner.library.try_lock().map_err(|_| {
+            ProjectError("Artifacts is updating. Try linking this item again in a moment.".into())
+        })?;
+        let library = library
+            .as_ref()
+            .ok_or_else(|| ProjectError(COULD_NOT_OPEN.into()))?;
+        Self::set_project_link_in(library, book, project, id, linked, expected, now)
+    }
+
     pub(crate) async fn project_items(
         &self,
         project: &Project,
@@ -13,12 +76,18 @@ impl ArtifactRuntime {
         limit: usize,
         excerpt: usize,
     ) -> Result<Vec<Value>, String> {
+        if !project.is_active() {
+            return Ok(Vec::new());
+        }
         let chats: HashSet<_> = project.chats.iter().map(String::as_str).collect();
+        let linked: HashSet<_> = project.artifact_ids.iter().map(String::as_str).collect();
         let library = self.library().await;
         let library = library.as_ref().ok_or(COULD_NOT_OPEN)?;
         let mut items: Vec<_> = library
             .values()
-            .filter(|a| chats.contains(a.source.session_id.as_str()))
+            .filter(|a| {
+                chats.contains(a.source.session_id.as_str()) || linked.contains(a.id.as_str())
+            })
             .collect();
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));
         Ok(items
@@ -47,7 +116,7 @@ impl ArtifactRuntime {
             .as_ref()
             .ok_or(COULD_NOT_OPEN)?
             .get(id)
-            .filter(|a| project.chats.contains(&a.source.session_id))
+            .filter(|a| project.includes_artifact(a))
             .ok_or("Choose saved work in this project.")?;
         let text = &item.content;
         if !text.is_char_boundary(offset) {
@@ -57,5 +126,71 @@ impl ArtifactRuntime {
         Ok(
             json!({"title":item.title,"text":&text[offset..end],"next_offset":(end<text.len()).then_some(end)}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ArtifactRuntime;
+    use sovra_core::{
+        Timestamp,
+        artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource},
+        projects::ProjectBook,
+    };
+
+    #[tokio::test]
+    async fn item_reads_honor_unlink_deletion_and_overlapping_chat_membership() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, _events) = async_channel::unbounded();
+        let library = ArtifactRuntime::new(None, sender, dir.path().into(), None);
+        let item = library
+            .save(ArtifactDraft {
+                title: "Plan".into(),
+                kind: ArtifactKind::Document,
+                language: String::new(),
+                content: "Review on Tuesday".into(),
+                source: ArtifactSource {
+                    session_id: "original".into(),
+                    ..ArtifactSource::default()
+                },
+            })
+            .await
+            .unwrap();
+        let mut book = ProjectBook::default();
+        let initial = book.create("p", "Review", Timestamp(1)).unwrap();
+        assert!(library.project_text(&initial, &item.id, 0).await.is_err());
+        let linked = library
+            .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(2))
+            .unwrap();
+        let page = library.project_text(&linked, &item.id, 0).await.unwrap();
+        assert_eq!(page["text"], item.content);
+        let removed = library
+            .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(3))
+            .unwrap();
+        assert!(library.project_text(&removed, &item.id, 0).await.is_err());
+
+        library
+            .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(4))
+            .unwrap();
+        book.add_chat("p", "original", Timestamp(5)).unwrap();
+        let both = book.get("p").unwrap();
+        let rows = library.project_items(both, 0, 10, 0).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], item.id);
+        library
+            .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(6))
+            .unwrap();
+        assert!(
+            library
+                .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(7))
+                .is_err()
+        );
+        let both = book.get("p").unwrap();
+        library.delete(&item.id).await;
+        assert!(library.project_text(both, &item.id, 0).await.is_err());
+        assert_eq!(
+            library.project_items(both, 0, 10, 0).await.unwrap().len(),
+            0
+        );
     }
 }

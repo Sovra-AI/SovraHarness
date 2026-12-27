@@ -1,6 +1,8 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 mod project_chat;
+mod project_reader;
+mod studio;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
@@ -225,7 +227,7 @@ pub struct Shell {
     pub(crate) file_index: crate::file_index_view::FileIndexView,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
     history_search_input: Entity<InputState>,
-    rename_thread_input: Entity<InputState>,
+    pub(crate) rename_thread_input: Entity<InputState>,
     schedule_name_input: Entity<InputState>,
     schedule_cadence_input: Entity<InputState>,
     schedule_prompt_input: Entity<InputState>,
@@ -274,14 +276,13 @@ pub struct Shell {
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
     pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
-    team_view: Entity<crate::team_view::TeamView>,
+    pub(crate) team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
     pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
+    studio: studio::Studio,
     projects_view: Entity<crate::projects_view::ProjectsView>,
-    /// The list of what a project chat can use is open above the message box.
-    pub(crate) project_uses_open: bool,
     /// The workflow beside this chat that the person's messages are not about: they
     /// took the mark off (`workflow_panel/about.rs`).
     pub(crate) not_about: Option<(String, sovra_core::workflows::WorkflowId)>,
@@ -1168,7 +1169,7 @@ impl Shell {
                             widget: sovra_core::AgUiWidget::CodeOffer(offer),
                         } = &event
                             && *session_id == shell.state.session_id
-                            && shell.state.active_tab == NavTab::Chat
+                            && shell.state.showing_chat()
                         {
                             let chat_pi = shell.chat_pi_reference();
                             shell.route_project(offer.project(), chat_pi.as_ref(), cx);
@@ -1354,6 +1355,7 @@ impl Shell {
                             shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let sovra_core::Event::Projects(event) = &event {
+                            shell.artifacts_view.update(cx, |view,cx| view.project_event(event,cx));
                             // A confirmation belongs to one take. Timer ticks keep it
                             // armed, but stopping or starting a take must clear it.
                             if let sovra_core::projects::ProjectEvent::Recording(status) = event
@@ -1362,7 +1364,7 @@ impl Shell {
                             {
                                 shell.forget_pending_delete(cx);
                             }
-                            shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
+                            shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx);});
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
@@ -1867,8 +1869,8 @@ impl Shell {
             team_view,
             artifacts_view,
             decisions_view,
+            studio: studio::Studio::default(),
             projects_view,
-            project_uses_open: false,
             not_about: None,
             project_drop: None,
             records_view,
@@ -2343,7 +2345,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_tab(NavTab::Chat, cx);
+        if self.state.showing_chat() && self.state.chat_project().is_some() {
+            self.choose_project_helpers(ask, window, cx);
+            return;
+        }
+        self.open_regular_chat(window, cx);
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {
@@ -2391,6 +2397,10 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        if tab == NavTab::Chat && self.state.chat_project().is_some() {
+            self.return_to_regular_chat(window, cx);
+            return;
+        }
         if tab == NavTab::Projects {
             self.press_projects(window, cx);
         }
@@ -2712,6 +2722,13 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            if self.state.active_tab == NavTab::Projects
+                && self.state.chat_project().is_some_and(|p| p.id != id)
+            {
+                self.skill_menu.notice = Some("This chat belongs to another project. Open Chat to choose a different one. Your message is still here.".into());
+                cx.notify();
+                return;
+            }
             let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
                 self.clear_composer(window, cx);
@@ -2853,6 +2870,9 @@ impl Shell {
                 cx.notify();
                 return;
             }
+        }
+        if !self.link_project_draft(cx) {
+            return;
         }
         if self
             .state
@@ -3180,6 +3200,9 @@ impl Shell {
         let owned = draft.to_owned();
         let end = owned.len();
         self.skill_menu = crate::skill_menu::MenuState::default();
+        // They take the place of a draft of this chat that was still to be drawn, too.
+        // The next frame would put it back over them.
+        self.pending_composer_text = None;
         self.composer_input.update(cx, |input, cx| {
             input.replace_all(owned, window, cx);
             input.set_selected_range(end..end, cx);
@@ -3432,7 +3455,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = self.composer_input.read(cx).value().to_string();
+        let typed = self.draft_in_the_box(cx);
         if typed.trim().is_empty() {
             self.offer_words(command, window, cx);
         } else if !typed.trim_start().starts_with('/') {
@@ -3445,6 +3468,9 @@ impl Shell {
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {
+            if !self.link_project_draft(cx) {
+                return;
+            }
             self.chat.follow_latest();
         }
         self.message_waits = None;
@@ -3481,13 +3507,36 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_chat(window, cx);
+    }
+
+    /// An empty chat for a button that is about something else than New chat. What was
+    /// typed in it before and not sent is still there.
+    pub(crate) fn open_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((words, free)) = self.begin_chat(window, cx) {
+            self.phone_words.put(&self.state.session_id, &words, free);
+            self.pending_composer_text = Some(words);
+        }
+    }
+
+    /// Starts a new chat with an empty message box. Core may use an empty chat again:
+    /// gives back what was typed in it, and whether nobody at the computer typed it.
+    fn begin_chat(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, bool)> {
         self.cancel_preparation(cx);
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
         self.keep_text_draft(&previous, cx);
-        self.text_drafts.remove(&self.state.session_id);
+        let words = self.text_drafts.remove(&self.state.session_id);
+        let words = words.map(|words| {
+            let free = self.phone_words.free(&self.state.session_id, &words);
+            (words, free)
+        });
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
         // Core may reuse an empty thread; New chat still starts a fresh introduction.
@@ -3499,6 +3548,7 @@ impl Shell {
         self.select_tab(NavTab::Chat, cx);
         self.return_to_message_box(window, cx);
         self.refresh(cx);
+        words
     }
 
     /// Tells the runtime which conversation is on screen whenever that changes, by any
@@ -3531,29 +3581,33 @@ impl Shell {
         project_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
+        self.remember_regular_chat();
         let previous = self.state.session_id.clone();
         let Some(thread) = self.state.start_project_chat(project_id) else {
-            return;
+            return false;
         };
         // The runtime must know the chat is in the project before its first
         // message arrives, and commands are handled in the order they are sent.
-        self.project_command(
+        let sent = self.project_command(
             sovra_core::projects::ProjectCommand::AddChat {
                 id: project_id.to_owned(),
                 session_id: thread.id.clone(),
             },
             cx,
         );
+        self.state.projects.open = Some(project_id.to_owned());
+        self.select_tab(NavTab::Projects, cx);
+        if self.state.session_id == previous {
+            // The empty chat is the one that is open already. Its message is in the box.
+            self.return_to_message_box(window, cx);
+            self.refresh(cx);
+            return sent;
+        }
         self.keep_text_draft(&previous, cx);
-        // The empty chat may be the one that is open already. Its message is in the box.
-        let draft = if thread.id == previous {
-            self.draft_in_the_box(cx)
-        } else {
-            self.text_drafts.remove(&thread.id).unwrap_or_default()
-        };
+        let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
         let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
@@ -3563,9 +3617,10 @@ impl Shell {
             self.fill_composer_draft(&draft, window, cx);
             self.phone_words.put(&thread.id, &draft, free);
         }
-        self.select_tab(NavTab::Chat, cx);
+        self.chat.follow_latest();
         self.return_to_message_box(window, cx);
         self.refresh(cx);
+        sent
     }
 
     fn project_command(
@@ -3587,6 +3642,7 @@ impl Shell {
 
     /// Shows one project's page.
     pub(crate) fn show_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.studio.reset_panel();
         self.state.projects.open = Some(id.to_owned());
         self.state.projects.notice = None;
         self.project_drop = None;
@@ -3610,18 +3666,7 @@ impl Shell {
         self.projects_view
             .update(cx, crate::projects_view::ProjectsView::settle);
         self.show_project(id, cx);
-    }
-
-    pub(crate) fn open_chat_board(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .state
-            .chat_project()
-            .filter(|p| p.is_active())
-            .map(|p| p.id.clone())
-        else {
-            return;
-        };
-        self.open_project_board(&id, cx);
+        self.reveal_project_tools(cx);
     }
 
     pub(crate) fn open_project_board(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3666,6 +3711,7 @@ impl Shell {
     pub(crate) fn close_project(&mut self, cx: &mut Context<Self>) {
         self.state.projects.open = None;
         self.state.projects.notice = None;
+        self.studio.reset_panel();
         self.project_drop = None;
         self.forget_pending_delete(cx);
         self.refresh(cx);
@@ -3840,6 +3886,16 @@ impl Shell {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
         if self.state.select_thread(session_id) {
+            if let Some(id) = self
+                .state
+                .chat_project()
+                .filter(|p| p.is_active())
+                .map(|p| p.id.clone())
+            {
+                self.state.active_tab = NavTab::Projects;
+                self.state.projects.open = Some(id);
+                self.studio.reset_panel();
+            }
             self.chat_model_picker = None;
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
@@ -3866,6 +3922,12 @@ impl Shell {
     #[cfg(test)]
     pub(crate) fn draft_of(&self, session_id: &str) -> Option<&str> {
         self.text_drafts.get(session_id).map(String::as_str)
+    }
+
+    /// The unsent text of a conversation that was left has gone somewhere else.
+    pub(crate) fn forget_draft_of(&mut self, session_id: &str) {
+        self.text_drafts.remove(session_id);
+        self.phone_words.forget(session_id);
     }
 
     /// Remembers the unsent text of `session_id` (the conversation being left).
@@ -4022,8 +4084,7 @@ impl Shell {
     pub fn delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
-        self.text_drafts.remove(&owned);
-        self.phone_words.forget(&owned);
+        self.forget_draft_of(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -4449,6 +4510,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+        self.sync_studio(cx);
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
         self.state.workflow_beside = self.workflow_beside(cx);
@@ -4981,6 +5043,9 @@ impl Shell {
             )
             .into_any_element(),
             ScreenRoute::MainWorkspace => {
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                // Before the page: a project's tools make room for it.
+                let pane = self.side_pane(cx);
                 let center = match self.state.active_tab {
                     NavTab::Models | NavTab::Settings | NavTab::Connections | NavTab::Groups => {
                         div()
@@ -4991,7 +5056,7 @@ impl Shell {
                             .into_any_element()
                     }
                     NavTab::Code => self.code_view.clone().into_any_element(),
-                    NavTab::Projects => self.projects_view.clone().into_any_element(),
+                    NavTab::Projects => self.render_studio(cx),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::Schedules => render_schedules_view(
                         &self.state,
@@ -5062,7 +5127,7 @@ impl Shell {
                                     .gap(t.space.small)
                                     .p(t.space.small)
                                     .child(
-                                        design::button("saved-work-artifacts", "Saved work", cx)
+                                        design::button("saved-work-artifacts", "Library", cx)
                                             .selected(self.saved_page == SavedPage::Work)
                                             .toggled(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
@@ -5126,8 +5191,6 @@ impl Shell {
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
-                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
-                let pane = self.side_pane(cx);
                 let center = if self.side.chat_keeps_its_width() {
                     h_flex()
                         .flex_1()

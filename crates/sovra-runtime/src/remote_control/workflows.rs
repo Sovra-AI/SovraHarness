@@ -333,6 +333,10 @@ impl PhoneWorkflows {
                 (shared.question_page(question).await, view)
             }
             DataQuery::Chats { .. }
+            | DataQuery::ProjectChats { .. }
+            | DataQuery::Library { .. }
+            | DataQuery::LibraryItem { .. }
+            | DataQuery::LibraryLink { .. }
             | DataQuery::Messages { .. }
             | DataQuery::Approval { .. }
             | DataQuery::Outputs { .. }

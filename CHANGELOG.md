@@ -13,6 +13,16 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.67.0] — 2026-12-27
+
+- **Continue a project from a paired phone.** Open project chats, look up documents and meeting notes, and link saved work with confirmation. Recording details are visible on the phone while playback stays on your computer.
+
+- **One library for project work.** Find recordings, documents, notes, meetings and saved work together in Artifacts. Filter by project, play local recordings and link a saved document to another project without copying it.
+
+- **Work inside a project.** Use the full chat box and slash suggestions, choose helpers, and open the board, meetings, files or saved views beside your conversation. Each project has its own chat history.
+- **Read project notes and scanned text in Sovra.** Review a pasted folder path before adding it. Long messages fit inside chat, and desktop meeting notes create cards only when you choose to.
+- **Find projects in Knowledge.** Follow connections between projects, their sources, chats, meetings and tasks, or search for a phrase and open its project.
+
 ## [0.66.0] — 2026-12-25
 
 - **Choose a model in a small window.** The first suggested model’s button stays fully visible at the minimum window size.
@@ -6009,7 +6019,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...HEAD
+[0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
 [0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0
 [0.64.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...v0.64.0

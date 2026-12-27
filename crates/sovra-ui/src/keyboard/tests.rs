@@ -243,7 +243,9 @@ fn places() -> Vec<Place> {
                 shell.start_new_chat(window, cx);
                 shell.select_tab(NavTab::Projects, cx);
             },
-            Press::Calls(|shell, window, cx| shell.start_project_chat(PROJECT, window, cx)),
+            Press::Calls(|shell, window, cx| {
+                shell.start_project_chat(PROJECT, window, cx);
+            }),
         ),
         place(
             "Ask a helper",

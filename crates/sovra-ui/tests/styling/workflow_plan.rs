@@ -42,8 +42,8 @@ const HOSTILE: &str =
 pub(super) struct Desk {
     pub(super) window: gpui_kit::WindowHandle<Root>,
     pub(super) shell: Entity<Shell>,
-    commands: async_channel::Receiver<Command>,
-    events: async_channel::Sender<Event>,
+    pub(super) commands: async_channel::Receiver<Command>,
+    pub(super) events: async_channel::Sender<Event>,
 }
 
 fn settle(cx: &mut TestAppContext) {

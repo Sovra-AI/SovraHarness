@@ -764,7 +764,9 @@ time of its own.
 
 1. On the Workflows page, press **Describe a task in chat**. Chat opens with
    `/workflows ` in the message box. Words you had already typed there stay,
-   after it.
+   after it. If the chat you had open last belongs to a project, you come to your
+   ordinary chat, and if it is the chat of another workflow, to an empty one. What you
+   typed in the project or in that workflow's chat is still there when you go back.
 2. Type what you want done, in your own words, and press Enter.
 3. Sovra's helper answers with a plan on a card. Nothing is built yet.
 4. Press **Build it**. Sovra makes a draft, a pane opens, and you watch the helper
@@ -894,6 +896,8 @@ You stay in the same chat and on the same page:
   brings it back.
 - In another chat nothing opens. The pane is there when you come back to the chat
   the plan is in.
+- In a [project's](projects.md#arrange-your-workspace) chat the pane takes the place of
+  the project tools. **Tools** at the top of the project brings those back.
 
 ### Change it by writing
 
@@ -922,7 +926,8 @@ that workflow and does nothing else. No plan is needed for a change.
   message box.
 - **The AI cannot use tools.** Sovra says so. Choose another AI in **Models**.
 - **The chat has files attached.** Sovra starts a new chat for the plan and says
-  so. Files in the old chat are not read for it.
+  so. Files in the old chat are not read for it. In a project it is a new chat of the
+  same project.
 - **Automate a task is switched off on the Skills page.** The Workflows page
   says so and offers **Open Skills** instead of **Describe a task in chat**, and
   `/workflows` in chat answers "/workflows is disabled. Enable it in Skills

@@ -1,0 +1,50 @@
+{
+  "projects": [
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "revision": 7
+    },
+    {
+      "id": "office",
+      "name": "Office",
+      "revision": 2
+    }
+  ],
+  "items": [
+    {
+      "id": "doc-7",
+      "title": "Plan",
+      "kind": "saved",
+      "updated_at_ms": 1798220000000,
+      "projects": [
+        "kitchen"
+      ],
+      "origin": "kitchen",
+      "detail": "Document"
+    },
+    {
+      "id": "source-7-0",
+      "title": "Delivery",
+      "kind": "note",
+      "updated_at_ms": 1798219999000,
+      "projects": [
+        "kitchen"
+      ],
+      "origin": "kitchen",
+      "detail": "Note"
+    },
+    {
+      "id": "Computer audio-1798219998000",
+      "title": "Computer audio · 2026-12-25 · 17:59:58",
+      "kind": "recording",
+      "updated_at_ms": 1798219998000,
+      "projects": [
+        "office"
+      ],
+      "origin": "office",
+      "detail": "123 KB"
+    }
+  ],
+  "next_offset": null
+}

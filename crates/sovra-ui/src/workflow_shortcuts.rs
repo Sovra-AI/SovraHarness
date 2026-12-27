@@ -72,6 +72,11 @@ impl Shell {
         };
         match runs {
             Ok(runs) => {
+                // A line about the run is kept in this chat. A project's chat belongs to
+                // it before anything is written there.
+                if !self.link_project_draft(cx) {
+                    return true;
+                }
                 // Running it opens the workflow's own chat.
                 let chat = self.state.session_id.clone();
                 self.clear_composer(window, cx);
