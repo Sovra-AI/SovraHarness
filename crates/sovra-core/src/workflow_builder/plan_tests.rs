@@ -272,6 +272,7 @@ fn a_helper_that_fills_a_workflow_is_handed_all_it_needs() {
         made_here: Some(NamedWorkflow {
             id: workflow("art-1"),
             title: "Mine".into(),
+            on: false,
             is: None,
         }),
         to_fill: Some(EasyWorkflow {
@@ -358,6 +359,7 @@ fn a_build_that_broke_off_can_be_carried_on_and_the_plan_is_told_again() {
         made_here: Some(NamedWorkflow {
             id: workflow("art-1"),
             title: "Mine".into(),
+            on: false,
             is: None,
         }),
         ..TurnFacts::default()
@@ -841,6 +843,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
     let named = |id: &str| NamedWorkflow {
         id: workflow(id),
         title: hostile.into(),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "stop": hostile })],
@@ -895,6 +898,7 @@ fn the_workflow_on_the_screen_is_told_with_its_steps_and_once() {
     let known = |name: &str, step: &str| NamedWorkflow {
         id: workflow(name),
         title: format!("Workflow {name}"),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "id": step, "wait": "1 minute" })],
@@ -930,6 +934,8 @@ fn the_workflow_on_the_screen_is_told_with_its_steps_and_once() {
     let quoted = quoted_lines(&words);
     assert_eq!(quoted.len(), 1, "it is told once");
     assert_eq!(quoted[0]["workflow"], "w1");
+    // Seen live with qwen2.5-coder:7b: a draft with a time was said to be on.
+    assert_eq!(quoted[0]["on"], false);
     assert_eq!(quoted[0]["quoted"]["as_it_is"]["steps"][0]["id"], "pause");
 
     // Another one was made here: both are told, the one on the screen first.
@@ -1064,6 +1070,7 @@ fn only_a_message_that_asks_for_a_workflow_or_builds_one_is_for_workflows_alone(
     let named = NamedWorkflow {
         id: workflow("art-1-0"),
         title: "Count my invoices".into(),
+        on: false,
         is: None,
     };
     let later = TurnFacts {
@@ -1154,6 +1161,7 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     let open = |steps: Vec<serde_json::Value>| NamedWorkflow {
         id: workflow("w1"),
         title: "Count my invoices".into(),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps,

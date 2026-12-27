@@ -1521,6 +1521,7 @@ async fn a_message_about_the_open_workflow_has_that_workflow_and_what_changes_it
         open: Some(NamedWorkflow {
             id: view.id.clone(),
             title: view.definition.title.clone(),
+            on: view.on,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()
@@ -1573,6 +1574,7 @@ async fn an_ordinary_turn_is_told_of_the_workflow_that_is_open() {
         open: Some(NamedWorkflow {
             id: view.id.clone(),
             title: view.definition.title.clone(),
+            on: view.on,
             is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
         }),
         ..TurnFacts::default()

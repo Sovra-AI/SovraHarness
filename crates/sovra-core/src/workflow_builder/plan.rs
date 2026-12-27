@@ -1187,6 +1187,8 @@ pub enum PlanFact {
 pub struct NamedWorkflow {
     pub id: WorkflowId,
     pub title: String,
+    /// Whether it is on. One that is told with a time is else taken to be on.
+    pub on: bool,
     /// The workflow as it is when the turn begins, when the helper is to know
     /// it without asking.
     pub is: Option<EasyWorkflow>,
@@ -1586,7 +1588,9 @@ fn quoted(content: &serde_json::Value) -> String {
 
 fn named(workflow: &NamedWorkflow, is: Option<serde_json::Value>) -> String {
     let title: String = workflow.title.chars().take(MAX_LINE_CHARS).collect();
-    let mut told = json!({ "workflow": workflow.id, "quoted": { "name": title } });
+    let mut told = json!({
+        "workflow": workflow.id, "on": workflow.on, "quoted": { "name": title }
+    });
     if let Some(is) = is {
         told["quoted"]["as_it_is"] = is;
     }

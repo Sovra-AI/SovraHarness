@@ -736,6 +736,7 @@ impl WorkflowTurn {
             Some(NamedWorkflow {
                 is: Some(easy(&view)),
                 title: view.definition.title.clone(),
+                on: view.on,
                 id: view.id,
             })
         };
