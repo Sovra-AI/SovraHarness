@@ -284,7 +284,8 @@ from `cx.theme()`.
   line from the last step into the gap after it, with no arrowhead, so the
   last place to add a step does not hang under the picture.
 - **Never colour alone.** A state is an icon and a word. A mark is an icon and
-  its words. The box the keyboard is on and the selected box have a thicker
+  its words. A step in a connected app has a plug where the other steps have the
+  icon of their kind, and names the app ("Do in Notion"). The box the keyboard is on and the selected box have a thicker
   edge as well as the ring colour. The edge that slides along a running step
   is still, and the whole width, when `cx.reduce_motion()` is on.
 - **One Tab stop.** The picture takes focus as a whole. Arrow keys move
@@ -451,6 +452,12 @@ theme and the shared tokens.
   its question. A finding is an icon and "Needs fixing" or "Worth knowing"
   before the checker's sentence. The row the keyboard is on has a thicker edge
   as well as the ring colour. A chosen option has a tick.
+- **What an app says is never said by Sovra.** The name of an app and what it calls the
+  things it does are cut and cleaned in one place (`connected_app_name`,
+  `connected_tool_words`). What it says about them stands in quotes that nothing in it
+  can end (`apps::quoted`), and what came back from it in a run stands in a box of its
+  own under **What came back from Notion, in its own words**, with hidden characters
+  marked. An app has a tile with its first letter: Sovra ships no logos of others.
 - **The list is one Tab stop, then the buttons of one row.** Arrow keys move
   between rows, Enter opens one, **M** moves a step and **A** adds one (arrow
   keys choose the place, Enter confirms, Escape cancels), the same keys as the
@@ -657,6 +664,9 @@ div()
   to something that is not wholly in sight, by as little as shows it, and never for a click or
   the wheel. It moves at once, with and without `cx.reduce_motion()`. An area inside another one
   has a line of its own, and what it cannot show it asks of the area around it.
+- `design::scrolls_before_its_page` is the same for a short list with a height of its own inside
+  a page that scrolls. The wheel moves the list first and the page once the list is at its end.
+  GPUI alone moves both at once.
 - A GPUI `List` follows the keyboard by itself. Where it lies in an area that scrolls, wrap it in
   `design::list_beside_others`, or it forgets what the controls beside it asked for.
 - Where something lies over the lower edge of a GPUI `List`, or the list keeps to its end, as in a

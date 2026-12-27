@@ -21,7 +21,8 @@ use sovra_core::workflows::{
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-use crate::workflow_panel::fixes::{Clock, Fix};
+use crate::workflow_panel::EditorSubject;
+use crate::workflow_panel::fixes::{Clock, Fix, asks_the_app, the_question};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
@@ -273,6 +274,26 @@ impl WorkflowPane {
                     self.edit(edits, false, cx);
                 }
             }
+            Fix::AddQuestion { step } => {
+                let made = self
+                    .open_view(cx)
+                    .map(|view| the_question(&view.definition, &self.apps, &step));
+                match made {
+                    Some(Ok(edits)) => self.edit(edits, false, cx),
+                    Some(Err(Some(place))) => self.go_to(place, cx),
+                    Some(Err(None)) | None => {}
+                }
+            }
+            Fix::Allow { .. } | Fix::UseAgain { .. } => {
+                if let Some(command) = asks_the_app(&fix, &self.apps) {
+                    self.ask_app(command, cx);
+                }
+            }
+            Fix::LookAgain { step, .. } => self.go_to(EditorSubject::Step(step), cx),
+            Fix::Connect { step, app } => {
+                self.go_to(EditorSubject::Step(step), cx);
+                self.editor.update(cx, |editor, cx| editor.connect(app, cx));
+            }
         }
     }
 
@@ -295,7 +316,7 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let ways = Fix::all(finding, definition, self.clock());
+        let ways = Fix::all(finding, definition, &self.apps, self.clock());
         if ways.is_empty() {
             return None;
         }

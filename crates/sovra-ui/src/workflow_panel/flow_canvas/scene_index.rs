@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
-use sovra_core::workflows::{FlowBox, FlowRect, FlowScene, StepId};
+use sovra_core::workflows::{FlowBox, FlowRect, FlowScene, StepApp, StepId};
 
 use super::super::words::visible;
 use super::viewport::around;
@@ -20,8 +20,22 @@ pub(super) struct BoxWords {
     pub(super) short: SharedString,
     /// The sentence in the box. It has no kind word: the header says the kind.
     pub(super) sentence: SharedString,
+    /// What the box is called beside its number: "Do", or "Do in Notion" for a step in
+    /// a connected app.
+    pub(super) kind: SharedString,
     /// Its marks in one sentence, empty when it has none.
     pub(super) marks: String,
+}
+
+/// "Do", or "Do in Notion": a step in a connected app is told from Sovra's own by its
+/// words, wherever its box is drawn or read out.
+fn kind_words(one: &FlowBox) -> String {
+    let kind = one.kind.words();
+    match &one.app {
+        None => kind.to_owned(),
+        Some(StepApp::Named(app)) => format!("{kind} in {}", visible(app)),
+        Some(app @ StepApp::NotHere) => format!("{kind}: {}", app.words()),
+    }
 }
 
 #[derive(Debug)]
@@ -57,7 +71,7 @@ impl SceneIndex {
             .map(|one| {
                 // A sentence can hold the workflow's own words.
                 let sentence = visible(one.sentence.trim());
-                let kind = one.kind.words();
+                let kind = kind_words(one);
                 let (name, short) = match &one.number {
                     Some(number) => (
                         format!("Step {number}, {kind}. {sentence}"),
@@ -73,6 +87,7 @@ impl SceneIndex {
                     .join(" ");
                 BoxWords {
                     name: name.into(),
+                    kind: kind.into(),
                     short: short.into(),
                     sentence: SharedString::from(sentence.into_owned()),
                     marks,

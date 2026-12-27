@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use sovra_core::workflows::{Came, FLOW_BOX_WIDTH, Mark};
 
-use super::state::{Tone, kind_icon, mark_icon};
+use super::state::{Tone, app_icon, kind_icon, mark_icon};
 use super::{FlowCanvas, Mode, StepState};
 use crate::design;
 
@@ -175,9 +175,15 @@ impl FlowCanvas {
             .flex_shrink_0()
             .items_center()
             .gap(s.gap.max(s.hair));
-        if !s.reduced {
+        // The plug of a connected app stays in a small box as well: it is what tells the
+        // step from one of Sovra's own there.
+        if !s.reduced || one.app.is_some() {
+            let icon = one
+                .app
+                .as_ref()
+                .map_or_else(|| kind_icon(one.kind), app_icon);
             head = head.child(
-                Icon::new(kind_icon(one.kind))
+                Icon::new(icon)
                     .size(s.icon)
                     .flex_shrink_0()
                     .text_color(cx.theme().link),
@@ -199,7 +205,7 @@ impl FlowCanvas {
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(one.kind.words()),
+                .child(words.kind.clone()),
         );
         head = head.child(div().flex_1().min_w_0());
         // No room for the words of the marks. One icon says there is something

@@ -35,6 +35,7 @@ use super::{FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
+use crate::workflow_panel::apps::{what_a_try_does, what_a_try_is};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::questions::Place;
 use crate::workflow_panel::{EditorSubject, StepEditor, words};
@@ -984,6 +985,7 @@ impl WorkflowPane {
         // While a run is looked at that is still going, the bar over the pane
         // is where it is stopped or left.
         let busy = pressed.is_some() || self.watching_one_go(cx);
+        let a_try = what_a_try_does(&self.apps.a_try_looks_in(&view.definition));
         let mut row = vec![
             design::button(
                 "workflow-try",
@@ -997,8 +999,13 @@ impl WorkflowPane {
             .icon(IconName::Eye)
             .when(next == Next::Try && marked, ButtonVariants::primary)
             .disabled(busy)
-            .accessibility_label("Try it. Nothing is changed or sent")
-            .tooltip("Shows what each step would do. Nothing is changed or sent.")
+            .accessibility_label(SharedString::from(format!(
+                "Try it. {}",
+                a_try.trim_end_matches('.')
+            )))
+            .tooltip(SharedString::from(format!(
+                "Shows what each step would do. {a_try}"
+            )))
             .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
                 // A double click is one press, however soon the first is over.
                 if event.click_count() == 1 {
@@ -1332,7 +1339,10 @@ impl WorkflowPane {
         }
         let needs_you = |run: &RunId| runs.questions.iter().any(|one| one.run == *run);
         let (icon, words) = match (looked_at, shown, others.as_slice()) {
-            (Some(looked_at), _, _) if looked_at.trial => (IconName::Eye, "Simulated".to_owned()),
+            (Some(looked_at), _, _) if looked_at.trial => {
+                let looks_in = self.run_looks_in(runs);
+                (IconName::Eye, what_a_try_is(&looks_in).to_owned())
+            }
             (Some(looked_at), Some(run), _) if run.in_progress => {
                 match going_words(run.waiting_its_turn, needs_you(&looked_at.run)) {
                     Some(said) => said,

@@ -15,10 +15,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, BoxKind, BuiltinAction, Comparison, Definition,
-    DoStep, Input, MAX_READ_DEPTH, PickableAction, Reference, Severity, Shape, Slot, Step, StepId,
-    Wanted, earlier_results,
+    DoStep, Input, MAX_READ_DEPTH, Reference, Severity, Shape, Slot, Step, StepId, Wanted,
+    earlier_results,
 };
 
+use super::apps::WorkflowApps;
 use super::new_step::{StepKind, cannot_add, new_step as started};
 
 pub(super) const fn kind_of(step: &Step) -> BoxKind {
@@ -33,7 +34,7 @@ pub(super) const fn kind_of(step: &Step) -> BoxKind {
 
 /// The icons of each kind of box and of each mark are the picture's own: one
 /// table, so a step looks the same in the picture, the list and the editor.
-pub(super) use super::flow_canvas::{kind_icon, mark_icon};
+pub(super) use super::flow_canvas::{app_icon, kind_icon, mark_icon};
 
 /// How a finding is told apart from another without colour: an icon and a word.
 pub(super) const fn finding_look(severity: Severity) -> (IconName, &'static str) {
@@ -63,9 +64,28 @@ pub(super) fn wrapping_button(
         .child(div().min_w_0().whitespace_normal().child(words))
 }
 
-/// The words a picker shows for an action, when it is one a person may pick.
-pub(super) fn action_words(name: &ActionName) -> Option<PickableAction> {
-    BuiltinAction::named(name).and_then(BuiltinAction::pick)
+/// The words a list shows for an action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ActionWords {
+    pub(super) title: String,
+    /// What it does. In the words of its app, and maybe none, for a connected one.
+    pub(super) about: String,
+}
+
+/// The words a list shows for an action, when it is one a person may pick.
+pub(super) fn action_words(apps: &WorkflowApps, name: &ActionName) -> Option<ActionWords> {
+    if let Some(thing) = apps.thing(name) {
+        return Some(ActionWords {
+            title: thing.title.clone(),
+            about: thing.about.clone(),
+        });
+    }
+    BuiltinAction::named(name)
+        .and_then(BuiltinAction::pick)
+        .map(|pick| ActionWords {
+            title: pick.title.to_owned(),
+            about: pick.description.to_owned(),
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +297,7 @@ pub(super) fn label_of(name: &str, label: &str) -> String {
 /// reason in plain words.
 pub(super) fn new_step(
     definition: &Definition,
-    catalogue: &ActionCatalogue,
+    apps: &WorkflowApps,
     at: &Slot,
     picked: &NewStep,
 ) -> Result<Step, String> {
@@ -286,10 +306,13 @@ pub(super) fn new_step(
         return Err(why.to_owned());
     }
     let action = match picked {
-        NewStep::Do(action) => action_words(action),
+        NewStep::Do(action) => action_words(apps, action).map(|words| (action, words.title)),
         NewStep::AskMeFirst | NewStep::If | NewStep::Wait | NewStep::Stop => None,
     };
-    started(definition, catalogue, kind, action, at)
+    let action = action
+        .as_ref()
+        .map(|(action, title)| ((*action).clone(), title.as_str()));
+    started(definition, apps.actions(), kind, action, at)
         .ok_or_else(|| "This Sovra does not have that action.".to_owned())
 }
 

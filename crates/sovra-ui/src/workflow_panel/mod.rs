@@ -22,10 +22,16 @@
 //!   the workflow's own chat.
 //! - `run_step`: one step of a run or a try, as the list and the card beside
 //!   the picture both show it.
+//! - `access`: **What may workflows do here?** about one connected app, for this panel
+//!   and the Connections page.
+//! - `apps`: everything a workflow can use, Sovra's own and what the connected apps
+//!   can do, as one list for the whole window.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 
 mod about;
+pub(crate) mod access;
+pub(crate) mod apps;
 pub(crate) mod builds;
 mod fixes;
 pub mod flow_canvas;
@@ -39,9 +45,11 @@ mod run_step;
 pub mod step_editor;
 mod step_words;
 pub mod steps_list;
+pub(crate) mod used_by;
 pub(crate) mod words;
 
 pub(crate) use about::about_strip;
+pub use apps::WorkflowApps;
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
 
 /// Where the person who is pressing something is: at this computer, or at the

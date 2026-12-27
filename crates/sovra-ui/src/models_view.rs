@@ -41,6 +41,10 @@ pub(crate) struct GoToPiChat {
 }
 impl gpui_kit::EventEmitter<GoToPiChat> for ModelsView {}
 
+/// The shell opens a workflow that uses a connected app.
+pub(crate) struct OpenWorkflow(pub(crate) sovra_core::workflows::WorkflowId);
+impl gpui_kit::EventEmitter<OpenWorkflow> for ModelsView {}
+
 pub(crate) struct GoToChat;
 impl gpui_kit::EventEmitter<GoToChat> for ModelsView {}
 

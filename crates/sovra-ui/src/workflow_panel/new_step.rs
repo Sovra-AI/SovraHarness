@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use sovra_core::workflows::{
-    ActionCatalogue, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input, OnExpiry,
-    PickableAction, Reference, SequenceRef, Slot, Step, StopStep, Template, WaitFor, WaitStep, Who,
+    ActionCatalogue, ActionName, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
+    OnExpiry, Reference, SequenceRef, Slot, Step, StopStep, Template, WaitFor, WaitStep, Who,
 };
 
 /// How long a new **Wait** waits, and how long a new question waits for its
@@ -133,20 +133,19 @@ pub(crate) fn cannot_add(
 }
 
 /// A new step of `kind` for the gap `slot`, named so that no other step has
-/// its name. `action` is the action a **Do** uses, and is not read for any
-/// other kind. `None` when the kind cannot be added there ([`cannot_add`]) or
+/// its name. `action` is the action a **Do** uses and what a list calls it, and is
+/// not read for any other kind. `None` when the kind cannot be added there ([`cannot_add`]) or
 /// a **Do** was asked for with no action.
 pub(crate) fn new_step(
     definition: &Definition,
     catalogue: &ActionCatalogue,
     kind: StepKind,
-    action: Option<PickableAction>,
+    action: Option<(ActionName, &str)>,
     slot: &Slot,
 ) -> Option<Step> {
     Some(match kind {
         StepKind::Do => {
-            let picked = action?;
-            let name = picked.action.action_name();
+            let (name, title) = action?;
             // Everything the action must be given starts as a blank that
             // asks for it by the words a picker shows.
             let inputs: BTreeMap<String, Input> = catalogue
@@ -164,7 +163,7 @@ pub(crate) fn new_step(
                 })
                 .collect();
             Step::Do(DoStep {
-                id: definition.new_step_id(picked.title),
+                id: definition.new_step_id(title),
                 action: name,
                 connection: None,
                 inputs,
@@ -200,7 +199,9 @@ pub(crate) fn new_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sovra_core::workflows::{Edit, WorkflowId, apply_edits, builtin_actions, pickable_actions};
+    use sovra_core::workflows::{
+        Edit, PickableAction, WorkflowId, apply_edits, builtin_actions, pickable_actions,
+    };
 
     fn top(index: usize) -> Slot {
         Slot::new(SequenceRef::Top, index)
@@ -213,6 +214,7 @@ mod tests {
         slot: &Slot,
     ) -> Definition {
         let catalogue = builtin_actions();
+        let action = action.map(|pick| (pick.action.action_name(), pick.title));
         let step = new_step(definition, &catalogue, kind, action, slot)
             .unwrap_or_else(|| panic!("{kind:?} can be added at {slot:?}"));
         apply_edits(

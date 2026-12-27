@@ -79,7 +79,7 @@ impl Stage {
         let mut made = None;
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
             let editor = cx.new(|cx| {
-                let mut editor = StepEditor::new(sample::catalogue(), cx);
+                let mut editor = StepEditor::new(Rc::default(), cx);
                 editor.set_clock(LocalZone::utc(), now(), cx);
                 editor.set_workflow(definition, &check(definition, &sample::catalogue()), cx);
                 editor.edit(subject, cx);
@@ -167,6 +167,8 @@ impl Stage {
                 | StepEditorEvent::PickFolder { .. }
                 | StepEditorEvent::PickFile { .. }
                 | StepEditorEvent::FolderTyped { .. }
+                | StepEditorEvent::AskApp(_)
+                | StepEditorEvent::OpenConnections
                 | StepEditorEvent::GoTo(_) => None,
             })
             .collect();
@@ -561,6 +563,8 @@ fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
             | StepEditorEvent::PickFolder { .. }
             | StepEditorEvent::PickFile { .. }
             | StepEditorEvent::FolderTyped { .. }
+            | StepEditorEvent::AskApp(_)
+            | StepEditorEvent::OpenConnections
             | StepEditorEvent::GoTo(_) => None,
         })
         .collect()
@@ -1595,15 +1599,27 @@ fn a_finding_put_right_in_another_part_has_a_button_that_opens_it(cx: &mut TestA
         }
     }
     let stage = Stage::tall(cx, &unsafe_move, of("move"));
-    stage.with(cx, |window, cx| {
+    stage.with(cx, |window, _| {
         assert_eq!(
             label(window, "workflow-step-finding-0-go-0"),
-            "Add a step before step 3.1"
+            "Add the question"
         );
+    });
+    // The question is put there, and does not have to be made by the person.
+    let edits = stage.change(cx, |window, cx| {
         press(window, cx, "workflow-step-finding-0-go-0");
     });
-    let before = EditorSubject::NewStep(Slot::new(SequenceRef::Then { of: step("check") }, 0));
-    assert_eq!(stage.reported(), vec![StepEditorEvent::GoTo(before)]);
+    let before = Slot::new(SequenceRef::Then { of: step("check") }, 0);
+    let [
+        Edit::AddStep {
+            at,
+            step: Step::AskMeFirst(_),
+        },
+    ] = edits.as_slice()
+    else {
+        panic!("one question: {edits:?}");
+    };
+    assert_eq!(*at, before);
     // A wait longer than a run may take: the step is on screen, and the
     // time a run may take is in another part.
     let long = Step::Wait(WaitStep {

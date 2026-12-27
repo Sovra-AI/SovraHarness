@@ -187,10 +187,16 @@ in its step. You are asked again only when the helper enters another folder. A
 folder that you picked or typed in a step yourself is not asked about. What a
 try reads is not sent to the AI and is not written into a chat.
 
+A try really looks things up in [your other apps](#a-step-in-another-app) too,
+where you let workflows do that. The try says so: "Nothing is changed. Sovra
+really looks things up in Notion." It never changes anything in an app.
+
 **Simulated** stands in a bar over the pane for as long as you look at the
-try. The bar does not scroll away, and **Stop** is in it. The picture and the
+try, or **A try** when it really looks in one of your apps. The bar does not
+scroll away, and **Stop** is in it. The picture and the
 steps show how far the try has come. A step that would change something is
-marked **Would do**. Press it to read:
+marked **Would do**, and one in an app **Would do in Notion**. One that looked
+there is marked **Really looked in Notion**. Press a step to read:
 
 - exactly what it would do, and why;
 - everything it would be given, and which step each part would come from;
@@ -298,6 +304,10 @@ it stands or ended, who started it and from where, when, and how long it took.
 Press one to see it in the picture and the steps as it was. **Show older runs**
 brings the next ones.
 
+Under a step that used one of your apps stand **What Notion was given** and
+**What came back from Notion, in its own words**, each in a box of its own.
+Whatever is in the second box, the app wrote it, not Sovra.
+
 When the workflow has changed since, the run is shown on the version it was
 made from, and the pane says so. If Sovra no longer has that version, it says
 how the run ended and shows no steps.
@@ -359,6 +369,8 @@ each step. The two sides of an **If** are side by side.
   the box where you put it; **Tidy** puts every box back in line.
 - **Open a step.** Press its box to [fill it in](#fill-in-a-step). Press the
   **When** box to choose [when the workflow starts](#when-it-starts).
+- **See which app a step is in.** A step in [another app](#a-step-in-another-app)
+  has a plug in its corner and says so, such as **Do in Notion**.
 - **Move around.** Drag the background to move the picture. The zoom buttons
   and **Fit** change its size. The mouse wheel moves the picture while there
   is more of it to see that way, and then scrolls the pane.
@@ -376,6 +388,7 @@ and **Otherwise**. Under a step you see:
 
 - what it still needs, each as a chip that says **Still to fill in**;
 - anything that needs fixing or is worth knowing;
+- which of your apps it is in, such as **In Notion**, with a plug beside it;
 - marks such as **Cannot be undone** and **Asks you first**.
 
 Press a step anywhere in its row to open it. The step you are on then shows **Open**, **Move
@@ -395,13 +408,53 @@ list says why and what to do instead. The line stays until your next change.
 
 Pressing a **+** opens **New step**, which says where the step will go and
 lists what it can do: every action, such as **Save a note** or **Move a
-file**, then **Ask me first**, **If**, **Wait** and **Stop**. Type in the box
-above the list to find one. Press one and the step is added, and opens to be
-filled in.
+file**, then **Ask me first**, **If**, **Wait** and **Stop**. Under them,
+**In another app** lists what your connected apps can do. Type in the box
+above the list to find something in all of it. Press one and the step is added,
+and opens to be filled in.
 
 A kind that cannot go in that place says why under the list. An **If** looks
 at what an earlier step found, so it needs a **Do** or an **Ask me first**
 before it.
+
+### A step in another app
+
+A step can use the apps you work with, such as Notion, Linear or Airtable.
+Under **In another app** in the list of what a step can do, press an app to see
+what it can do: first what **looks things up**, then what **changes things**.
+Each says what the app itself says about it, in quotes. With no app connected,
+or to use one more:
+
+1. Press **Connect an app**. The apps listed are those Sovra knows the maker's
+   own address of. For any other, press **Open Connections**.
+2. Press **Connect** beside the app and sign in on its page in your browser.
+   The step waits where you left it. **Never mind** takes the app away again.
+3. Choose **What may workflows do in Notion?**: **Look things up**, **Change
+   things (Sovra asks you every time)**, both or neither.
+4. Press **Go on**, and pick what the step does.
+
+Something that changes things comes with an **Ask me first** directly before
+it, added in the same change. It cannot be taken away: each time, Sovra waits
+for your yes.
+
+What a step cannot use now is in the list as well, with a lock, the reason and
+the way on:
+
+- you have not let workflows do it: **Let workflows change things in Notion**;
+- the app changed it, or added it, after you said what workflows may do:
+  **Look at what changed**, then **Allow again**;
+- you paused the app, or are signed out of it: **Use Notion again** or **Sign
+  in to Notion**.
+
+A step in an app is [filled in](#fill-in-a-step) like any other. **Which app** and
+**What it does** at the top are buttons to choose another. What the app
+needs comes first, and the rest is behind **More choices**. Some apps ask for
+something in a form of their own. That is a plain text box, which Sovra checks
+as you type.
+
+What you let workflows do is about the app, not about one workflow. Change it
+at any time on the app's card under
+[Connections](connected-services.md#what-may-workflows-do-here).
 
 ### Fill in a step
 
@@ -475,8 +528,14 @@ you choose another way to give it.
 Some things Sovra finds in a step are put right somewhere else: a wait that is
 longer than one run may take, a step that needs a question before it. The line
 that says so has a button that takes you there, such as **Open its limits** or
-**Add a step before step 2**. The same buttons stand beside each line under
-**What this can do**.
+**Add a step before step 2**.
+
+For a step in one of your apps the button does it there and then: **Let
+workflows look things up in Notion**, **Look at what Notion changed**, **Use
+Notion again**, **Connect Notion**. When a step would hand on what another step read,
+or would change something without a question, **Add the question** puts the
+right **Ask me first** directly before it. The same buttons stand beside each
+line under **What this can do**.
 
 **Replace a file of the same name** can only be on with a question directly before
 the step. When there is none, press **Add the question** under the refusal. Sovra puts
@@ -611,7 +670,8 @@ missed run is named after the last time that was missed, not the first.
 
 **What this can do** opens a card that says what the workflow reads, what it
 can change, where it can send, and when it will ask you. Every folder is
-written in full. Below that:
+written in full. Each app is named, and for one whose address Sovra does not
+know, the address stands beside the name it gave itself. Below that:
 
 - **Before it can be turned on** lists everything that stops it, each with
   its step number.

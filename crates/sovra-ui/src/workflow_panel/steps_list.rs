@@ -38,8 +38,8 @@ use sovra_core::workflows::{
     StepId, StepView, WouldKind,
 };
 
-use super::run_step;
-use super::step_words::{finding_look, kind_icon, mark_icon, wrapping_button};
+use super::run_step::{self, Around};
+use super::step_words::{app_icon, finding_look, kind_icon, mark_icon, wrapping_button};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use rows::{Found, RowKind, Rows, StepRow};
 
@@ -108,19 +108,39 @@ const REVEAL_FRAMES: u8 = 2;
 pub struct RunSteps {
     steps: HashMap<StepId, StepView>,
     zone: LocalZone,
+    /// The connected app each step is in, for those that are in one.
+    apps: Rc<HashMap<StepId, String>>,
+    trial: bool,
 }
 
 impl RunSteps {
     /// `zone` is the person's own clock, for when each step started.
     #[must_use]
-    pub fn new(steps: &[StepView], zone: LocalZone) -> Self {
+    pub fn new(
+        steps: &[StepView],
+        zone: LocalZone,
+        apps: Rc<HashMap<StepId, String>>,
+        trial: bool,
+    ) -> Self {
         Self {
             steps: steps
                 .iter()
                 .map(|step| (step.step.clone(), step.clone()))
                 .collect(),
             zone,
+            apps,
+            trial,
         }
+    }
+
+    /// `step` as the run has it, with what is said around it.
+    fn step(&self, step: &StepId) -> Option<(&StepView, Around<'_>)> {
+        let around = Around {
+            zone: &self.zone,
+            app: self.apps.get(step).map(String::as_str),
+            trial: self.trial,
+        };
+        Some((self.steps.get(step)?, around))
     }
 }
 
@@ -1277,9 +1297,7 @@ impl StepsList {
         };
 
         let run = self.run.clone();
-        let ran = run
-            .as_deref()
-            .and_then(|run| Some((run.steps.get(id)?, &run.zone)));
+        let ran = run.as_deref().and_then(|run| run.step(id));
         // A try judges the call as it would be made, which can be stricter
         // or milder than the step in general.
         let marks_of = ran
@@ -1289,13 +1307,14 @@ impl StepsList {
 
         // What a screen reader says after the row's name.
         let mut said: Vec<String> = ran
-            .map(|(step, zone)| run_step::said(step, zone))
+            .map(|(step, around)| run_step::said(step, around))
             .unwrap_or_default();
         said.extend(
             row.label
                 .iter()
                 .map(|label| format!("Your name for it: {label}.")),
         );
+        said.extend(row.app.iter().map(|app| format!("{}.", app.words())));
         said.extend(marks_of.iter().map(|mark| format!("{}.", mark.words())));
         said.extend(
             row.blanks
@@ -1367,7 +1386,28 @@ impl StepsList {
                     .child(row.sentence.clone()),
             );
 
-        let marks = (!marks_of.is_empty()).then(|| {
+        // Which app the step is in stands first among its marks, with a plug: a step of
+        // Sovra's own has neither.
+        let app = row.app.as_ref().map(|app| {
+            let words = SharedString::from(app.words());
+            h_flex()
+                .id(named("workflow-steps-app", id))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(words.clone())
+                .max_w_full()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.hair)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(
+                    Icon::new(app_icon(app))
+                        .size(t.layout.icon_small)
+                        .flex_shrink_0(),
+                )
+                .child(div().min_w_0().whitespace_normal().child(words))
+        });
+        let marks = (app.is_some() || !marks_of.is_empty()).then(|| {
             h_flex()
                 .id(named("workflow-steps-marks", id))
                 .test_support()
@@ -1378,6 +1418,7 @@ impl StepsList {
                 .gap_y(t.space.hair)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
+                .children(app)
                 .children(marks_of.iter().map(|mark| {
                     h_flex()
                         .flex_shrink_0()
@@ -1489,11 +1530,11 @@ impl StepsList {
                             .text_color(t.text_secondary)
                             .child(label.clone())
                     }))
-                    .children(ran.map(|(step, _)| {
-                        run_step::state_tag(named("workflow-steps-state", id), step, cx)
+                    .children(ran.map(|(step, around)| {
+                        run_step::state_tag(named("workflow-steps-state", id), step, around, cx)
                     }))
-                    .children(ran.and_then(|(step, zone)| {
-                        run_step::details(&format!("workflow-steps-run-{id}"), step, zone, cx)
+                    .children(ran.and_then(|(step, around)| {
+                        run_step::details(&format!("workflow-steps-run-{id}"), step, around, cx)
                     }))
                     .children(marks)
                     .children(blanks)

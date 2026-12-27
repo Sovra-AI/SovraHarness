@@ -7,6 +7,7 @@
 //! person has read its exact command and pressed **Run it**.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div,
 };
 use sovra_core::Command;
@@ -29,12 +30,15 @@ use sovra_core::mcp::{
     check_service_address, count_new_services, parse_server_settings_on,
     program_from_command_line_on, program_id_for, program_notes, service_id_for,
 };
+use sovra_core::workflows::connected_app_name;
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
+use crate::service_workflows_view::{Stops, warning, what_stops};
 use crate::settings_view::settings_section;
+use crate::workflow_panel::used_by::Uses;
 
 /// Show the search box once the list is longer than this.
 const SEARCH_AFTER: usize = 4;
@@ -62,6 +66,11 @@ pub(crate) struct ServicesScreen {
     pub(crate) rename: Entity<InputState>,
     pub(crate) renaming: Option<String>,
     pub(crate) confirm_remove: Option<String>,
+    /// The app whose switch was pressed while a workflow that is on uses it.
+    pub(crate) confirm_pause: Option<String>,
+    /// Which workflows use each app. The shell reads it from the workflows.
+    pub(crate) uses: Rc<Uses>,
+    pub(crate) known_scroll: ScrollHandle,
     pub(crate) expanded: HashSet<String>,
     /// A problem with what was typed, shown under the add form.
     pub(crate) form_problem: Option<String>,
@@ -72,7 +81,7 @@ pub(crate) struct ServicesScreen {
 }
 
 /// Said before sending when the list is already full, so the form keeps what was typed.
-const FULL_TEXT: &str =
+pub(crate) const FULL_TEXT: &str =
     "You already have the most MCP servers Sovra can keep. Remove one you don't use first.";
 
 impl ServicesScreen {
@@ -102,6 +111,9 @@ impl ServicesScreen {
             rename: cx.new(|cx| InputState::new(window, cx).placeholder("New name")),
             renaming: None,
             confirm_remove: None,
+            confirm_pause: None,
+            uses: Rc::default(),
+            known_scroll: ScrollHandle::new(),
             expanded: HashSet::new(),
             form_problem: None,
         }
@@ -220,7 +232,14 @@ impl ModelsView {
         let mut section = settings_section("mcp-connect-section", title, description, cx)
             .children((mode != AddMode::RaspberryPi).then_some(header));
         if mode != AddMode::Closed {
-            section = section.child(self.render_add_panel(mode, cx));
+            // The apps with an official address first: one press, and nothing to type.
+            section = section
+                .children(
+                    (mode != AddMode::RaspberryPi)
+                        .then(|| self.render_known_apps(cx))
+                        .flatten(),
+                )
+                .child(self.render_add_panel(mode, cx));
         }
         let has_sample = state.services.iter().any(|service| {
             service
@@ -585,14 +604,8 @@ impl ModelsView {
                     } else {
                         "Turn this service back on"
                     })
-                    .on_click(cx.listener(move |_, checked: &bool, _, cx| {
-                        send(
-                            cx,
-                            McpCommand::SetEnabled {
-                                id: enabled_id.clone(),
-                                enabled: *checked,
-                            },
-                        );
+                    .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                        view.switch_service(&enabled_id, *checked, cx);
                     })),
             );
 
@@ -631,7 +644,8 @@ impl ModelsView {
                         .text_color(t.text_secondary)
                         .child(location),
                 )
-            });
+            })
+            .children(self.render_pause_question(service, cx));
 
         let show_message = service.enabled
             && service.phase != McpPhase::Connected
@@ -764,6 +778,9 @@ impl ModelsView {
 
         if service.phase == McpPhase::Connected && !service.tools.is_empty() {
             card = card.child(self.render_tools(service, cx));
+        }
+        if !reviewing {
+            card = card.child(self.render_for_workflows(service, cx));
         }
 
         if screen.renaming.as_deref() == Some(id.as_str()) {
@@ -1018,12 +1035,15 @@ impl ModelsView {
         let screen = &self.services_screen;
         if screen.confirm_remove.as_deref() == Some(id.as_str()) {
             let confirm_id = id.clone();
+            let app = connected_app_name(service);
+            let stops = what_stops(&app, self.uses_of(&id), Stops::Removing);
             return h_flex()
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
                 .items_center()
                 .gap(t.space.small)
+                .children(stops.map(|words| warning(sid("mcp-remove-stops", &id), words, cx)))
                 .child(
                     div()
                         .min_w_0()
@@ -1162,7 +1182,7 @@ impl ModelsView {
 
     /// Whether the list is full for a service that would be saved under `id`.
     /// The runtime refuses then; saying so here keeps what was typed.
-    fn no_room_for(&self, id: &str) -> bool {
+    pub(crate) fn no_room_for(&self, id: &str) -> bool {
         self.services.services.len() >= MAX_SERVICES
             && !self
                 .services

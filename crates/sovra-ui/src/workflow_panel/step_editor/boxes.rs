@@ -29,9 +29,26 @@ pub(super) fn ways_to_give(wanted: &InputSpec) -> Vec<How> {
         };
     }
     match wanted.shape {
+        // One of a few is picked, and nothing is written around it.
+        Shape::Text if !wanted.choices.is_empty() => {
+            vec![How::Type, How::Earlier, How::Later]
+        }
         Shape::Text => vec![How::Type, How::Earlier, How::Text, How::Later],
         Shape::Number | Shape::YesNo => vec![How::Type, How::Earlier, How::Later],
+        // A list of words is typed with one on each line.
+        Shape::List(_) if is_typed(&wanted.shape) => {
+            vec![How::Type, How::Earlier, How::Later]
+        }
         Shape::List(_) | Shape::Record(_) => vec![How::Earlier, How::Later],
+    }
+}
+
+/// Whether a value of this shape can be typed: a list, only when it is one of words.
+fn is_typed(shape: &Shape) -> bool {
+    match shape {
+        Shape::Text | Shape::Number | Shape::YesNo => true,
+        Shape::List(of) => **of == Shape::Text,
+        Shape::Record(_) => false,
     }
 }
 
@@ -104,7 +121,7 @@ impl StepEditor {
             let Some(Step::Do(step)) = step else {
                 return None;
             };
-            let wanted = self.catalogue.get(&step.action)?.inputs.get(name)?;
+            let wanted = self.apps.actions().get(&step.action)?.inputs.get(name)?;
             let given = step.inputs.get(name);
             Some((wanted, given, self.way_given(part, name, wanted, given)))
         };
@@ -129,7 +146,10 @@ impl StepEditor {
         };
         match field {
             FieldId::Typed(name) => input(name).is_some_and(|(wanted, _, how)| {
-                how == How::Type && wanted.shape != Shape::YesNo && !is_a_folder(wanted)
+                how == How::Type
+                    && wanted.shape != Shape::YesNo
+                    && wanted.choices.is_empty()
+                    && !is_a_folder(wanted)
             }),
             FieldId::Folder(name) => {
                 input(name).is_some_and(|(wanted, ..)| is_a_folder(wanted))
@@ -164,7 +184,7 @@ impl StepEditor {
             FieldId::ElseName | FieldId::ElseExpires => asked
                 .is_some_and(|asked| matches!(asked.on_expiry, OnExpiry::AskSomeoneElse { .. })),
             FieldId::CompareValue => compared.is_some_and(|step| {
-                let looked_at = shape_of(definition, &self.catalogue, &step.id, &step.left);
+                let looked_at = shape_of(definition, self.apps.actions(), &step.id, &step.left);
                 match &step.test {
                     Comparison::Equals { .. }
                     | Comparison::Contains { .. }
@@ -217,6 +237,30 @@ impl StepEditor {
             | FieldId::Note
             | FieldId::Remove => true,
         }
+    }
+
+    /// Whether something is typed for `input` of the part shown, or said about it, that a
+    /// person would miss if the input were folded away.
+    pub(super) fn has_words_about(&self, input: &str) -> bool {
+        let part = self.subject_key();
+        let about = |key: &Key| {
+            key.0 == part
+                && match &key.1 {
+                    FieldId::How(of)
+                    | FieldId::Typed(of)
+                    | FieldId::Folder(of)
+                    | FieldId::Ask(of)
+                    | FieldId::Words(Owner::Input(of), _)
+                    | FieldId::Pieces(Owner::Input(of)) => of == input,
+                    _ => false,
+                }
+        };
+        self.drafts.keys().chain(self.problems.keys()).any(about)
+            || self
+                .refused
+                .as_ref()
+                .and_then(|refused| Some((refused.subject.clone(), refused.field.clone()?)))
+                .is_some_and(|key| about(&key))
     }
 
     /// Lets go of what was typed in the boxes of `part` that a choice of the

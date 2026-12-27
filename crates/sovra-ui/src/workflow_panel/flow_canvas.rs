@@ -43,7 +43,7 @@ use gpui_kit::{
 };
 use sovra_core::workflows::{
     BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, FlowShape, Mark, Moves, Newest, SequenceRef,
-    Slot, StepId, slot_at,
+    Slot, StepApp, StepId, slot_at,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -59,6 +59,11 @@ pub(super) use watching::{Drawing, PictureFor};
 /// and the step list and the step editor read it through here.
 pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
     state::kind_icon(kind)
+}
+
+/// The icon of a step in a connected app, from the same one table.
+pub(super) const fn app_icon(app: &StepApp) -> IconName {
+    state::app_icon(app)
 }
 
 /// The icon of each mark, from the same one table.
