@@ -317,7 +317,47 @@ struct Bench {
     chats: ChatHistoryRuntime,
     notes: ArtifactRuntime,
     files: Arc<StandInFiles>,
+    ai: Arc<StandInAi>,
     runner: BuiltinActionRunner,
+}
+
+/// Says what a test told it to say, and keeps what it was asked.
+struct StandInAi {
+    says: Mutex<Result<ask_ai::Said, String>>,
+    asked: Mutex<Vec<(String, String, AiAnswers)>>,
+    never_answers: AtomicBool,
+}
+
+impl StandInAi {
+    fn says(&self, answer: &str) {
+        self.says_after_reading(answer, false);
+    }
+
+    fn says_after_reading(&self, answer: &str, cut: bool) {
+        *self.says.lock().unwrap() = Ok(ask_ai::Said {
+            answer: answer.to_owned(),
+            cut,
+        });
+    }
+}
+
+#[async_trait]
+impl QuestionsToAi for StandInAi {
+    async fn ask(
+        &self,
+        question: &str,
+        text: &str,
+        answers: AiAnswers,
+    ) -> Result<ask_ai::Said, String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((question.to_owned(), text.to_owned(), answers));
+        if self.never_answers.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        self.says.lock().unwrap().clone()
+    }
 }
 
 impl Bench {
@@ -339,8 +379,18 @@ impl Bench {
         let chats = ChatHistoryRuntime::start(store.clone(), to_window.clone(), &handle);
         let notes = ArtifactRuntime::new(store, to_window, scratch.path().join("views"), None);
         let files = Arc::new(StandInFiles::default());
+        let ai = Arc::new(StandInAi {
+            // Words, and a yes: right for either kind of question.
+            says: Mutex::new(Ok(ask_ai::Said {
+                answer: "Yes.".to_owned(),
+                cut: false,
+            })),
+            asked: Mutex::default(),
+            never_answers: AtomicBool::new(false),
+        });
         let runner =
             BuiltinActionRunner::new(inbox.poster(), chats.lines(), notes.clone(), files.clone())
+                .with_ai(ai.clone())
                 .with_titles(|workflow| {
                     (workflow.as_str() == "tidy-invoices").then(|| "Tidy invoices".to_owned())
                 });
@@ -353,6 +403,7 @@ impl Bench {
             chats,
             notes,
             files,
+            ai,
             runner,
         }
     }
@@ -506,6 +557,22 @@ fn file_calls() -> Vec<ActionCall> {
     ]
 }
 
+/// A sample question to the AI of each kind.
+fn ai_calls() -> [ActionCall; 2] {
+    [(BuiltinAction::AiAnswer, 30), (BuiltinAction::AiYesNo, 31)].map(|(action, number)| {
+        let mut asks = call(
+            action,
+            number,
+            &[
+                ("question", words("Is anything due this week?")),
+                ("text", words("Rent, on Monday")),
+            ],
+        );
+        asks.leaves_computer = true;
+        asks
+    })
+}
+
 /// The sample move, with only `milliseconds` left.
 fn a_move_within(milliseconds: i64) -> ActionCall {
     within(file_calls().remove(4), milliseconds)
@@ -574,6 +641,8 @@ async fn the_runner_carries_out_exactly_what_the_catalogue_describes() {
             "files.move",
             "files.move_back",
             "files.make_folder",
+            "ai.answer",
+            "ai.yes_no",
         ]
     );
     // Every action a workflow may name has a runner, the undo-only ones
@@ -581,7 +650,7 @@ async fn the_runner_carries_out_exactly_what_the_catalogue_describes() {
     assert_eq!(runner_gaps(&builtin_actions(), &bench.runner), []);
     // A driver holds it without naming it.
     let shared: Arc<dyn ActionRunner> = Arc::new(bench.runner);
-    assert_eq!(shared.actions().len(), 11);
+    assert_eq!(shared.actions().len(), BuiltinAction::ALL.len());
 }
 
 #[tokio::test]
@@ -634,7 +703,8 @@ async fn a_call_whose_time_is_already_up_does_nothing() {
         remove_note("run-1", 4, "workflow-note-x"),
     ];
     calls.extend(file_calls());
-    assert_eq!(calls.len(), 11);
+    calls.extend(ai_calls());
+    assert_eq!(calls.len(), BuiltinAction::ALL.len());
     for call in calls {
         for late in [0, -1, -60_000] {
             assert_eq!(
@@ -1724,6 +1794,7 @@ async fn only_the_file_a_copy_or_a_move_takes_is_looked_at_before_a_question() {
         save_note(3, "Note", "Text"),
         remove_note("run-1", 4, "note-1"),
     ]);
+    calls.extend(ai_calls());
     assert_eq!(calls.len(), BuiltinAction::ALL.len());
     for call in &calls {
         let held = matches!(call.action.as_str(), "files.copy" | "files.move");
@@ -1914,7 +1985,7 @@ impl Bench {
     }
 }
 
-/// One call of each of the eleven actions. `note` is a note the run "run-1"
+/// One call of each action. `note` is a note the run "run-1"
 /// saved, for the call that removes one.
 fn one_of_each(note: &str) -> Vec<ActionCall> {
     let mut calls = vec![
@@ -1924,26 +1995,125 @@ fn one_of_each(note: &str) -> Vec<ActionCall> {
         remove_note("run-1", 4, note),
     ];
     calls.extend(file_calls());
+    calls.extend(ai_calls());
     assert_eq!(calls.len(), BuiltinAction::ALL.len());
     calls
 }
 
 fn only_reads(call: &ActionCall) -> bool {
-    ["files.list", "files.read_text"].contains(&call.action.as_str())
+    ["files.list", "files.read_text", "ai.answer", "ai.yes_no"].contains(&call.action.as_str())
+}
+
+// ---- ai.answer and ai.yes_no -------------------------------------------------
+
+#[tokio::test]
+async fn the_ai_is_given_the_question_and_the_text_and_its_answer_is_the_result() {
+    let bench = Bench::new();
+    let [in_words, yes_or_no] = ai_calls();
+    bench.ai.says("  The rent, on Monday. ");
+    assert_eq!(
+        happened(bench.runner.carry_out(&in_words).await),
+        Value::record([("answer", words("The rent, on Monday."))])
+    );
+    bench.ai.says("Yes.");
+    assert_eq!(
+        happened(bench.runner.carry_out(&yes_or_no).await),
+        Value::record([("yes", Value::YesNo(true))])
+    );
+    bench.ai.says("no");
+    assert_eq!(
+        happened(bench.runner.carry_out(&yes_or_no).await),
+        Value::record([("yes", Value::YesNo(false))])
+    );
+    let asked = |answers| {
+        (
+            "Is anything due this week?".to_owned(),
+            "Rent, on Monday".to_owned(),
+            answers,
+        )
+    };
+    assert_eq!(
+        *bench.ai.asked.lock().unwrap(),
+        [
+            asked(AiAnswers::InWords),
+            asked(AiAnswers::WithYesOrNo),
+            asked(AiAnswers::WithYesOrNo),
+        ]
+    );
+    // Whoever reads the answer is told when the AI did not read everything.
+    bench.ai.says_after_reading("Nothing is due.", true);
+    let answer = format!("{:?}", happened(bench.runner.carry_out(&in_words).await));
+    assert!(answer.contains("read only its first part"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_question_the_ai_does_not_answer_did_not_happen_and_nothing_is_guessed() {
+    let bench = Bench::new();
+    let [in_words, yes_or_no] = ai_calls();
+    bench.ai.says(" ");
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&in_words).await),
+        "The AI you chose for your chats gave no answer."
+    );
+    bench.ai.says("Perhaps. The rent may be due.");
+    let why = did_not_happen_because(bench.runner.carry_out(&yes_or_no).await);
+    assert!(
+        why.starts_with("The AI answered with neither yes nor no"),
+        "{why}"
+    );
+    *bench.ai.says.lock().unwrap() = Err("It is resting.".to_owned());
+    for call in [&in_words, &yes_or_no] {
+        assert_eq!(
+            did_not_happen_because(bench.runner.carry_out(call).await),
+            "It is resting."
+        );
+    }
+    bench.ai.never_answers.store(true, Ordering::SeqCst);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&within(in_words, 50)).await),
+        "The AI did not answer in the time this step was given."
+    );
+}
+
+#[tokio::test]
+async fn without_an_ai_a_question_says_where_to_choose_one() {
+    let nobody = ChosenForChats {
+        chosen: None,
+        otherwise: None,
+    };
+    let why = nobody
+        .ask("Is anything due?", "Rent", AiAnswers::InWords)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        "No AI is ready to answer. Choose one in Models, then try again."
+    );
+    let not_ready = ChosenForChats {
+        chosen: Some(Arc::new(tokio::sync::RwLock::new(
+            crate::models::ModelExecution::Unavailable("key sk-123 was refused".to_owned()),
+        ))),
+        otherwise: None,
+    };
+    let said = not_ready
+        .ask("Is anything due?", "Rent", AiAnswers::InWords)
+        .await;
+    assert_eq!(said, Err(why));
 }
 
 #[test]
 fn the_runner_and_the_catalogue_agree_on_which_actions_only_read() {
     for action in BuiltinAction::ALL {
         let spec = action.spec();
-        let by_the_catalogue = spec.class() == EffectClass::Reads && !spec.leaves_computer();
-        assert_eq!(only_reads_here(action), by_the_catalogue, "{action:?}");
+        let by_the_catalogue =
+            spec.class() == EffectClass::Reads && (!spec.leaves_computer() || action.asks_the_ai());
+        assert_eq!(only_looks(action), by_the_catalogue, "{action:?}");
     }
     let reads = BuiltinAction::ALL
         .into_iter()
-        .filter(|action| only_reads_here(*action))
+        .filter(|action| only_looks(*action))
         .count();
-    assert_eq!(reads, 2);
+    assert_eq!(reads, 4);
 }
 
 #[tokio::test]

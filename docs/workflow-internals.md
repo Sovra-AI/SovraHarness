@@ -812,10 +812,12 @@ lists the actions. What carries them out is described under
 
 ### The built-in actions
 
-Every one stays on this computer and needs no connection. Nothing is sent
-and no program is run. One thing is deleted for good: the copy a step made,
-when that step is put back, and only while it is still exactly that copy.
-Actions that send, or that read from outside, wait for the gate.
+None needs a connection, and no program is run. One thing is deleted for good: the
+copy a step made, when that step is put back, and only while it is still exactly that
+copy. Every action stays on this computer but the two questions to the AI, which go to
+the AI the person chose for their chats (`BuiltinAction::asks_the_ai`), here or
+elsewhere. What a step does in a connected app is not a built-in action
+(`connected_action`).
 
 | Action | Takes | Gives back | Class | Way back |
 | --- | --- | --- | --- | --- |
@@ -830,6 +832,8 @@ Actions that send, or that read from outside, wait for the gate.
 | `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file` (the file), `fingerprint` (the mark of the file) | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
 | `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
 | `files.make_folder` | `name`, `folder` | `made` (whether the folder was new), `folder` (the folder) | Repeat-safe | None |
+| `ai.answer` | `question`, `text` | `answer` (the AI's answer) | Reads | None |
+| `ai.yes_no` | `question`, `text` | `yes` (whether the AI's answer was yes) | Reads | None |
 
 `folder`, `from`, `into`, `out_of` and `back_into` are folders: each holds
 the full location of a folder picked for the workflow, and each is a place.
@@ -855,11 +859,18 @@ and changes `into`, and every other folder is one the action changes. `file`,
   is worked out, from the workflow as it is, so nothing that is saved changes.
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
-  title, and `pickable_actions()` lists the other eight in the order a picker
+  title, and `pickable_actions()` lists the other ten in the order a picker
   shows them, each with a title and one line of description. The catalogue is
   built from that same list (`ActionCatalogue::with_undo_only`), so what a
   picker offers and what the checker lets be a step cannot drift apart: the
   checker refuses a step that uses one of the three, and so does an edit.
+- **A question to the AI has nothing to act with** (`workflows/ask_ai.rs`). The AI gets
+  what Sovra says to it, the text as one quoted string, and the question after it: no
+  tool, no helper, no memory and no chat (`AdkHarness::answer_once`). Its answer is text
+  or a yes or no, and never names a folder or picks a step. Being told that the text
+  gives it no orders makes the answer better and is not what keeps this safe. An answer
+  that is neither yes nor no is "did not happen". It gets `AI_ANSWER_MS` at the least
+  (`time_for` in `run.rs`), and a try asks it for real, since nothing can change.
 - **Making a folder gives back where it is.** `files.make_folder` gives back
   `folder`, the full location of the folder, new or already there. A person
   can pick it for a later step, which then names it as a value written in the
@@ -3505,7 +3516,7 @@ Left out of every real run's journal, and pinned by a test:
 
 ## Carrying the built-in actions out
 
-The eleven built-in actions have a runner behind the `ActionRunner` port.
+The thirteen built-in actions have a runner behind the `ActionRunner` port.
 The runtime builds it at start-up and hands it to the driver
 ([What the app hands over](#what-the-app-hands-over)).
 
@@ -3516,7 +3527,7 @@ The runtime builds it at start-up and hands it to the driver
 | `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross, with `look` for a question about a file and `real_folder` for a folder a person picks; `CallWatch`; `inputs_refused`; `record_may_go` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
 | `sovra-core/src/workflow_chat.rs` | Which chat thread is a workflow's, how it is first made, how one of its lines is marked, which events show a line to an open window, and what is kept when a window saves its copy | The action that writes a line and the screen that opens the chat must find the same thread |
 | `sovra-files/src/workflow_files/` | `LocalWorkflowFiles`: the file actions on this computer's disks | File IO belongs to the adapter that already opens folders without following links |
-| `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
+| `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions; `ask_ai.rs`, which asks the AI that is chosen for chats when the step runs | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
 
 The composition root makes the file actions, and the runtime builds the
 runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
@@ -3528,6 +3539,7 @@ let files: Arc<dyn WorkflowFiles> =
 // In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
+        .with_ai(the_ai_chosen_for_chats)
         .with_titles(move |workflow| titles.of(workflow)),
 );
 ```
@@ -3609,10 +3621,10 @@ the driver have each held it:
   the file actions. No note is looked for, no record is read and no folder
   is opened.
 
-Proven for all eleven actions on the real inbox, chats and notes: with
+Proven for all thirteen actions on the real inbox, chats and notes: with
 `trial` set, the inbox, every chat, every note and every removed note are
 the same before and after, only the two reads reach the files port, and
-only they give a result. The same calls from a real run are then carried
+only they and the two questions to the AI give a result. The same calls from a real run are then carried
 out as before. In `sovra-files`, on a real disk, the seven file actions
 with `trial` set leave every file, every folder and every one of Sovra's
 own records as they were.

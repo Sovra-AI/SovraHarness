@@ -1,10 +1,11 @@
 //! The first actions a **Do** step can use, declared as data.
 //!
-//! The set is small on purpose. Every action here stays on this computer and
-//! none can do lasting harm: nothing is sent to anyone, no program is run, and
-//! nothing is deleted for good except a copy the same run made, and only while
-//! it is still exactly that copy. The gate that judges sending and content
-//! from outside is a later piece, and actions that need it wait for it.
+//! The set is small on purpose. None of these can do lasting harm: no program is
+//! run, and nothing is deleted for good except a copy the same run made, and only
+//! while it is still exactly that copy. All but one kind stay on this computer. A
+//! question to the AI goes to the AI the person chose for their chats, which reads
+//! and answers and has nothing to act with ([`BuiltinAction::asks_the_ai`]). What a
+//! step does in a connected app is not here: see [`super::connected_action`].
 //!
 //! This file only says what each action is. Carrying one out is the work of
 //! an [`ActionRunner`](super::ActionRunner) in the runtime, and three rules
@@ -54,6 +55,14 @@ const NOTIFICATIONS: &str = "notifications on this computer";
 const CHAT: &str = "this workflow's chat";
 const NOTES: &str = "notes in your Artifacts";
 const FILES: &str = "files in a folder";
+const GIVEN_TO_THE_AI: &str = "what you give the AI to read";
+/// Where a question to the AI goes. It may be a program on this computer: that is the
+/// person's choice, made for their chats, and it can change after this was read.
+const YOUR_AI: &str = "the AI you chose for your chats";
+
+/// The least time a question to the AI is given. An AI on this computer can need
+/// minutes for a long text, where any other step that takes that long is stuck.
+pub(super) const AI_ANSWER_MS: u64 = 10 * 60 * 1_000;
 
 /// Every built-in action. A runner matches on this, so the compiler lists
 /// each place to change when one is added.
@@ -73,6 +82,11 @@ pub enum BuiltinAction {
     /// The undo of [`Self::FilesMove`]. Not offered as a step.
     FilesMoveBack,
     FilesMakeFolder,
+    /// The AI reads a text and answers one question about it. It has nothing to act
+    /// with: what it gives back is words.
+    AiAnswer,
+    /// The same, answered with yes or no.
+    AiYesNo,
 }
 
 /// An action a person may pick for a **Do** step, with the words a picker
@@ -115,7 +129,7 @@ impl OutputLabel {
 impl BuiltinAction {
     /// Every built-in action, in the order a picker shows them, each undo
     /// directly after the action it puts back.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::NotifyShow,
         Self::ChatSay,
         Self::NoteSave,
@@ -127,6 +141,8 @@ impl BuiltinAction {
         Self::FilesMove,
         Self::FilesMoveBack,
         Self::FilesMakeFolder,
+        Self::AiAnswer,
+        Self::AiYesNo,
     ];
 
     /// The name a workflow is saved with. It never changes: a saved workflow
@@ -144,6 +160,8 @@ impl BuiltinAction {
             Self::FilesMove => "files.move",
             Self::FilesMoveBack => "files.move_back",
             Self::FilesMakeFolder => "files.make_folder",
+            Self::AiAnswer => "ai.answer",
+            Self::AiYesNo => "ai.yes_no",
         }
     }
 
@@ -198,6 +216,16 @@ impl BuiltinAction {
                 "Make a folder",
                 "Makes a new folder inside a folder you chose, if it is not there already.",
             ),
+            Self::AiAnswer => (
+                "Ask the AI about a text",
+                "The AI you chose for your chats reads a text, such as what an app or a file \
+                 gave, and answers your question about it. It can do nothing else.",
+            ),
+            Self::AiYesNo => (
+                "Ask the AI yes or no",
+                "The AI you chose for your chats reads a text and answers your question with \
+                 yes or no, so that the workflow can go one way or the other.",
+            ),
             Self::NoteRemove | Self::FilesRemoveCopy | Self::FilesMoveBack => return None,
         };
         Some(PickableAction {
@@ -221,7 +249,9 @@ impl BuiltinAction {
             | Self::FilesReadText
             | Self::FilesRemoveCopy
             | Self::FilesMoveBack
-            | Self::FilesMakeFolder => false,
+            | Self::FilesMakeFolder
+            | Self::AiAnswer
+            | Self::AiYesNo => false,
         }
     }
 
@@ -260,6 +290,14 @@ impl BuiltinAction {
                 "fingerprint" => thing("the mark of the file"),
                 _ => None,
             },
+            Self::AiAnswer => match field {
+                "answer" => thing("the AI's answer"),
+                _ => None,
+            },
+            Self::AiYesNo => match field {
+                "yes" => whether("whether the AI's answer", "was yes"),
+                _ => None,
+            },
             Self::FilesMakeFolder => match field {
                 "made" => whether("whether the folder", "was new"),
                 "folder" => thing("the folder"),
@@ -287,7 +325,9 @@ impl BuiltinAction {
             | Self::NoteSave
             | Self::NoteRemove
             | Self::FilesList
-            | Self::FilesMakeFolder => None,
+            | Self::FilesMakeFolder
+            | Self::AiAnswer
+            | Self::AiYesNo => None,
         }
     }
 
@@ -300,11 +340,33 @@ impl BuiltinAction {
             Self::FilesReadText => Some("text"),
             Self::FilesCopy | Self::FilesMove => Some("file"),
             Self::FilesMakeFolder => Some("folder"),
+            Self::AiAnswer => Some("answer"),
+            Self::AiYesNo => Some("yes"),
             Self::NotifyShow
             | Self::ChatSay
             | Self::NoteRemove
             | Self::FilesRemoveCopy
             | Self::FilesMoveBack => None,
+        }
+    }
+
+    /// Whether this is a question to the AI. It is the one thing Sovra does by itself
+    /// that may leave this computer: to the AI the person chose for their chats, which
+    /// may be a program here or a service elsewhere, and to nobody else.
+    pub const fn asks_the_ai(self) -> bool {
+        match self {
+            Self::AiAnswer | Self::AiYesNo => true,
+            Self::NotifyShow
+            | Self::ChatSay
+            | Self::NoteSave
+            | Self::NoteRemove
+            | Self::FilesList
+            | Self::FilesReadText
+            | Self::FilesCopy
+            | Self::FilesRemoveCopy
+            | Self::FilesMove
+            | Self::FilesMoveBack
+            | Self::FilesMakeFolder => false,
         }
     }
 
@@ -681,7 +743,49 @@ impl BuiltinAction {
                     ],
                 )
             },
+            // Gives back `answer`, which comes from outside like the text it is about:
+            // it can fill in words and never names a place.
+            Self::AiAnswer => ActionSpec {
+                output: shapes([("answer", Shape::Text)]),
+                ..ask_the_ai(self, words("ask the AI"))
+            },
+            // An answer that is neither is "did not happen": nothing is guessed.
+            Self::AiYesNo => ActionSpec {
+                output: shapes([("yes", Shape::YesNo)]),
+                ..ask_the_ai(self, words("ask the AI for a yes or no to"))
+            },
         }
+    }
+}
+
+/// A question to the AI about a text.
+fn ask_the_ai(action: BuiltinAction, asks: Phrase) -> ActionSpec {
+    ActionSpec {
+        sends_to: Some(YOUR_AI.to_owned()),
+        inputs: inputs([
+            (
+                "question",
+                text(
+                    "Question",
+                    "What you want to know from the text, such as which tasks are due this week.",
+                )
+                .with_several_lines(),
+            ),
+            (
+                "text",
+                text(
+                    "Text to read",
+                    "What the AI reads to answer it. Pick what an earlier step gave.",
+                )
+                .with_several_lines(),
+            ),
+        ]),
+        ..local(
+            action,
+            EffectClass::Reads,
+            GIVEN_TO_THE_AI,
+            vec![asks, input("question"), words("about"), input("text")],
+        )
     }
 }
 
@@ -715,8 +819,7 @@ pub fn pickable_actions() -> Vec<PickableAction> {
         .collect()
 }
 
-/// An action that stays on this computer and needs no connection, which is
-/// every action in this file.
+/// An action that needs no connection and, unless it says so, stays on this computer.
 fn local(
     action: BuiltinAction,
     class: EffectClass,
@@ -939,6 +1042,13 @@ mod tests {
                 ("fingerprint", "c0ffee"),
             ],
             BuiltinAction::FilesMakeFolder => &[("name", "2026"), ("folder", "Paid")],
+            BuiltinAction::AiAnswer => {
+                &[("question", "Which are due?"), ("text", "Rent, on Monday")]
+            }
+            BuiltinAction::AiYesNo => &[
+                ("question", "Is anything due?"),
+                ("text", "Rent, on Monday"),
+            ],
         };
         given.to_vec()
     }
@@ -980,6 +1090,8 @@ mod tests {
                 ("made", Value::YesNo(true)),
                 ("folder", Value::text(place_under("Paid", "2026"))),
             ]),
+            BuiltinAction::AiAnswer => Value::record([("answer", Value::text("The rent."))]),
+            BuiltinAction::AiYesNo => Value::record([("yes", Value::YesNo(true))]),
         }
     }
 
@@ -1125,6 +1237,8 @@ mod tests {
                 "files.move",
                 "files.move_back",
                 "files.make_folder",
+                "ai.answer",
+                "ai.yes_no",
             ]
         );
         let catalogue = builtin_actions();
@@ -1312,6 +1426,15 @@ mod tests {
                 BuiltinAction::FilesMakeFolder,
                 "Do: make a folder called \"2026\" in \"Paid\".",
             ),
+            (
+                BuiltinAction::AiAnswer,
+                "Do: ask the AI \"Which are due?\" about \"Rent, on Monday\".",
+            ),
+            (
+                BuiltinAction::AiYesNo,
+                "Do: ask the AI for a yes or no to \"Is anything due?\" about \"Rent, on \
+                 Monday\".",
+            ),
         ];
         assert_eq!(cases.map(|(action, _)| action), BuiltinAction::ALL);
         for (action, expected) in cases {
@@ -1428,6 +1551,8 @@ mod tests {
                 "the mark of the file from step 1",
                 "the folder from step 1",
                 "whether the folder from step 1 was new",
+                "the AI's answer from step 1",
+                "whether the AI's answer from step 1 was yes",
             ]
         );
     }
@@ -1797,18 +1922,20 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_this_computer_or_needs_a_connection() {
+    fn only_a_question_to_the_ai_leaves_this_computer_and_nothing_needs_a_connection() {
         for action in BuiltinAction::ALL {
             let spec = action.spec();
             let name = action.name();
-            assert_eq!(spec.sends_to, None, "{name}");
+            let asks = action.asks_the_ai();
+            assert_eq!(spec.sends_to.as_deref(), asks.then_some(YOUR_AI), "{name}");
             assert_eq!(spec.connection, None, "{name}");
             assert!(spec.declared_class.is_some(), "{name}");
-            assert!(!spec.leaves_computer(), "{name}");
-            assert!(!spec.facts().leaves_computer, "{name}");
+            assert_eq!(spec.leaves_computer(), asks, "{name}");
+            assert_eq!(spec.facts().leaves_computer, asks, "{name}");
             assert!(!spec.touches.is_empty(), "{name}");
         }
-        // The card for a workflow that uses all of them sends nowhere.
+        // The card for a workflow that uses all of them names the one place that
+        // anything goes to.
         let steps = BuiltinAction::ALL
             .into_iter()
             .filter(|action| action.pick().is_some())
@@ -1821,11 +1948,14 @@ mod tests {
             })
             .collect();
         let card = can_do_card(&workflow(steps), &builtin_actions(), &LocalZone::utc());
-        assert_eq!(card.sends, [] as [&str; 0]);
+        assert_eq!(card.sends, ["The AI you chose for your chats"]);
         // Every folder is listed in full, under what is done there. A copy
         // reads the folder it copies from and changes the one it copies into.
         let at = |name: &str| format!("Files in a folder: \"{}\"", place(name));
-        assert_eq!(card.reads, [at("Inbox")]);
+        assert_eq!(
+            card.reads,
+            [at("Inbox"), "What you give the AI to read".to_owned()]
+        );
         assert_eq!(
             card.changes,
             [
@@ -1865,6 +1995,8 @@ mod tests {
             (BuiltinAction::FilesMove, CanBeUndone),
             (BuiltinAction::FilesMoveBack, RepeatSafe),
             (BuiltinAction::FilesMakeFolder, RepeatSafe),
+            (BuiltinAction::AiAnswer, Reads),
+            (BuiltinAction::AiYesNo, Reads),
         ];
         assert_eq!(cases.map(|(action, _)| action), BuiltinAction::ALL);
         for (action, class) in cases {
@@ -1951,7 +2083,7 @@ mod tests {
             let planned = run.run_step();
             assert_eq!(planned.action, action.action_name(), "{name}");
             assert_eq!(Some(planned.class), spec.declared_class, "{name}");
-            assert!(!planned.leaves_computer, "{name}");
+            assert_eq!(planned.leaves_computer, action.asks_the_ai(), "{name}");
             assert_eq!(planned.connection, None, "{name}");
             assert_eq!(planned.approved_by, None, "{name}");
             // The way back is written down before the action is called.
@@ -2301,7 +2433,7 @@ mod tests {
     fn a_file_is_one_name_and_a_folder_is_a_full_location() {
         let folders = ["folder", "from", "into", "out_of", "back_into"];
         // Text that is read as it is.
-        let free_text = ["title", "text", "note", "fingerprint"];
+        let free_text = ["title", "text", "note", "fingerprint", "question"];
         for action in BuiltinAction::ALL {
             for (name, input) in &action.spec().inputs {
                 let name = name.as_str();
@@ -3148,6 +3280,8 @@ mod tests {
                 "files.copy",
                 "files.move",
                 "files.make_folder",
+                "ai.answer",
+                "ai.yes_no",
             ]
         );
         let titles: Vec<&str> = offered.iter().map(|pick| pick.title).collect();
@@ -3162,6 +3296,8 @@ mod tests {
                 "Copy a file",
                 "Move a file",
                 "Make a folder",
+                "Ask the AI about a text",
+                "Ask the AI yes or no",
             ]
         );
         for pick in &offered {

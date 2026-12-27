@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
+use super::builtin::BuiltinAction;
 use super::check::looks_like_a_secret_name;
 use super::definition::{Shape, Value};
 use super::effects::TextRule;
@@ -56,11 +57,15 @@ pub fn connected_tool(name: &ActionName) -> Option<(&str, &str)> {
     (!service.is_empty() && !tool.is_empty()).then_some((service, tool))
 }
 
-/// Whether a call of `action` only looks, here or in a connected app: the one kind of
-/// call a trial run carries out. A look at any other place on another computer is not
-/// one, because nothing says where that goes.
+/// Whether a call of `action` only looks: here, in a connected app, or by asking the AI
+/// the person chose. It is the one kind of call a trial run carries out. A look at any
+/// other place on another computer is not one, because nothing says where that goes.
 pub(super) fn only_looks(action: &ActionName, class: EffectClass, leaves_computer: bool) -> bool {
-    class == EffectClass::Reads && (!leaves_computer || connected_tool(action).is_some())
+    let known = || {
+        connected_tool(action).is_some()
+            || BuiltinAction::named(action).is_some_and(BuiltinAction::asks_the_ai)
+    };
+    class == EffectClass::Reads && (!leaves_computer || known())
 }
 
 /// `tool` as an action a step can use. `Err` when a step cannot give it something it

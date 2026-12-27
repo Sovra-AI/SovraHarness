@@ -136,7 +136,9 @@ impl FileAction {
             BuiltinAction::NotifyShow
             | BuiltinAction::ChatSay
             | BuiltinAction::NoteSave
-            | BuiltinAction::NoteRemove => None,
+            | BuiltinAction::NoteRemove
+            | BuiltinAction::AiAnswer
+            | BuiltinAction::AiYesNo => None,
         }
     }
 }

@@ -3,3 +3,6 @@
   there (look things up, change things), and uses it as a step. A look-up runs by
   itself. A change, or anything one app would be told about another, waits for your
   yes with exactly what would go out. See [Workflows](docs/workflows.md).
+- **A workflow can ask the AI about a text.** Two new steps: one answers a question in
+  words, the other with yes or no, so that an **If** can go on from it. The AI reads what
+  an app or a file gave and can do nothing else, whatever the text says.

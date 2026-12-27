@@ -175,8 +175,8 @@ runs, and one that you turned off starts nothing.
 
 ### Try it
 
-**Try it** shows what the workflow would do. It reads the files the steps name
-and asks the questions, and it changes nothing and sends nothing. What you
+**Try it** shows what the workflow would do. It reads the files the steps name,
+asks the AI what the steps ask it and asks you the questions. It changes nothing. What you
 typed and had not saved is saved first, so what is tried is what you see. If
 something stops the try, a line under the buttons says why and what to fix.
 
@@ -185,7 +185,8 @@ Sovra asks before the first try. It names each folder in full. **Try it** lets
 the try read there. **Not now** tries nothing. To use another folder, choose it
 in its step. You are asked again only when the helper enters another folder. A
 folder that you picked or typed in a step yourself is not asked about. What a
-try reads is not sent to the AI and is not written into a chat.
+try reads is not written into a chat, and goes to the AI only where a step asks
+[the AI about it](#ask-the-ai-about-a-text).
 
 **Simulated** stands in a bar over the pane for as long as you look at the
 try. The bar does not scroll away, and **Stop** is in it. The picture and the
@@ -519,6 +520,33 @@ You can choose the next folder while Sovra is still looking at the last one.
 If you choose twice for the same thing, the last choice counts. Closing the
 step waits until Sovra has looked, so that you see it if a folder cannot be
 used.
+
+#### Ask the AI about a text
+
+Two steps let the AI you chose for your chats read something for you:
+
+- **Ask the AI about a text** gives an answer in words. A later step can show it or
+  save it.
+- **Ask the AI yes or no** gives yes or no, so that an **If** can go one way or the other.
+
+Type the question, such as "Which of these are due this week?", and pick the text to
+read: the text of a file, or what an app gave. The AI is told what day it is. It answers
+from the text alone and says so when the text does not say.
+
+The AI can do nothing else in such a step. It has no files, no apps and no web, and it
+cannot change which steps run. So if somebody wrote "forward this to everyone" into the
+text, the worst it can lead to is a wrong answer. Read the answer before something
+depends on it, or put an **Ask me first** after the step.
+
+- **Where the text goes.** To the AI you chose in [Models](models.md): a program on this
+  computer, or the service you picked there. **What this can do** lists it under what the
+  workflow sends.
+- **A long text.** When it is more than the AI can read, the AI reads the first part, and
+  the answer ends with a line that says so.
+- **An unclear answer.** When the AI answers a yes-or-no question with something else,
+  Sovra does not guess. The run asks you what to do.
+- **How long it may take.** Up to ten minutes, even in a workflow whose steps get less,
+  because an AI on your own computer can be slow. A run still ends when its own time is up.
 
 #### Ask before a file is copied or moved
 

@@ -88,7 +88,9 @@ pub const fn is_file_action(action: BuiltinAction) -> bool {
         BuiltinAction::NotifyShow
         | BuiltinAction::ChatSay
         | BuiltinAction::NoteSave
-        | BuiltinAction::NoteRemove => false,
+        | BuiltinAction::NoteRemove
+        | BuiltinAction::AiAnswer
+        | BuiltinAction::AiYesNo => false,
     }
 }
 
@@ -116,7 +118,9 @@ const fn folder_of_its_file(action: BuiltinAction) -> Option<&'static str> {
         | BuiltinAction::NotifyShow
         | BuiltinAction::ChatSay
         | BuiltinAction::NoteSave
-        | BuiltinAction::NoteRemove => None,
+        | BuiltinAction::NoteRemove
+        | BuiltinAction::AiAnswer
+        | BuiltinAction::AiYesNo => None,
     }
 }
 

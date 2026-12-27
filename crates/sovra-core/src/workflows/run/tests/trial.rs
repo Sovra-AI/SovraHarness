@@ -1905,16 +1905,22 @@ fn one_step_on(spec: &ActionSpec, dice: &mut Dice) -> Definition {
     })])
 }
 
-/// Whether `actions` says a call of `action` with these inputs only reads
-/// and stays on this computer: the one kind of call a trial may carry out.
+/// Whether `actions` says a call of `action` with these inputs only reads, and either
+/// stays on this computer or asks the AI: the calls a trial may carry out. Written out
+/// here again, so that the rule in the journal is held to something.
 fn only_looks(
     actions: &ActionCatalogue,
     action: &ActionName,
     inputs: &BTreeMap<String, Value>,
 ) -> bool {
     actions.get(action).is_some_and(|spec| {
-        spec.facts().class_of_call(inputs) == EffectClass::Reads && !spec.leaves_computer()
+        spec.facts().class_of_call(inputs) == EffectClass::Reads
+            && (!spec.leaves_computer() || asks_the_ai(action))
     })
+}
+
+fn asks_the_ai(action: &ActionName) -> bool {
+    ["ai.answer", "ai.yes_no"].contains(&action.as_str())
 }
 
 const CLASSES: [EffectClass; 4] = [
@@ -1926,7 +1932,7 @@ const CLASSES: [EffectClass; 4] = [
 
 /// The guarantee, action by action and class by class: whatever a driver
 /// writes into a trial's journal as the start of a step, the journal takes
-/// it only when the action reads and stays on this computer.
+/// it only when the action reads and stays on this computer, or is a question to the AI.
 #[test]
 fn the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action_and_class() {
     let mut dice = Dice::seeded(7);
@@ -1958,7 +1964,7 @@ fn the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action
                     assert!(reads_here, "{} was asked for", spec.name);
                     assert_eq!(
                         (planned.class, planned.leaves_computer),
-                        (EffectClass::Reads, false)
+                        (EffectClass::Reads, asks_the_ai(&spec.name))
                     );
                 }
                 [Effect::WouldDo { .. }] => {
@@ -1996,7 +2002,11 @@ fn the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action
                     let taken = state
                         .check(&sim.entry(RunEvent::StepPlanned(planned.clone())))
                         .is_ok();
-                    let may = reads_here && class == EffectClass::Reads && !leaves_computer;
+                    // A question to the AI that says it stays here is not taken either:
+                    // where a call goes is never understated.
+                    let may = reads_here
+                        && class == EffectClass::Reads
+                        && leaves_computer == asks_the_ai(&spec.name);
                     assert_eq!(
                         taken, may,
                         "{} written as {class:?}, leaving this computer: {leaves_computer}",
@@ -2004,7 +2014,8 @@ fn the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action
                     );
                     // And no call is made for one that was not taken.
                     let asked = ActionCall::for_step(&state, &planned);
-                    if class != EffectClass::Reads || leaves_computer {
+                    if class != EffectClass::Reads || (leaves_computer && !asks_the_ai(&spec.name))
+                    {
                         assert_eq!(asked, Err(WorkflowError::TrialChangesNothing));
                     }
                     if taken {
@@ -2037,9 +2048,13 @@ fn the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action
             );
         }
     }
-    // Only the two actions that read on this computer ever got in.
+    // Only the two actions that read on this computer and the two questions to the AI
+    // ever got in.
     let looked: Vec<&str> = looked.iter().map(ActionName::as_str).collect();
-    assert_eq!(looked, ["files.list", "files.read_text"]);
+    assert_eq!(
+        looked,
+        ["ai.answer", "ai.yes_no", "files.list", "files.read_text"]
+    );
     assert!(refused > 100, "only {refused} refusals tried");
 }
 
@@ -2055,8 +2070,8 @@ fn now_or_panic<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
-/// A runner that panics when it is asked to carry out anything but a read
-/// that stays on this computer.
+/// A runner that panics when it is asked to carry out anything but a read that stays on
+/// this computer or a question to the AI.
 struct OnlyLooks {
     actions: ActionCatalogue,
     carried_out: Mutex<Vec<ActionName>>,
@@ -2089,7 +2104,7 @@ impl ActionRunner for OnlyLooks {
         );
         assert_eq!(
             (call.class, call.leaves_computer),
-            (EffectClass::Reads, false),
+            (EffectClass::Reads, asks_the_ai(&call.action)),
             "{}",
             call.action
         );
@@ -2542,7 +2557,7 @@ fn assert_changed_nothing(
             RunEvent::StepPlanned(planned) => assert!(
                 only_looks(actions, &planned.action, &planned.inputs)
                     && planned.class == EffectClass::Reads
-                    && !planned.leaves_computer,
+                    && planned.leaves_computer == asks_the_ai(&planned.action),
                 "{context}: the journal took in the start of {planned:?}"
             ),
             RunEvent::UndoStarted(_)

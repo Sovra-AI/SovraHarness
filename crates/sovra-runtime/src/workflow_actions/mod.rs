@@ -1,4 +1,4 @@
-//! Carries out the eleven built-in workflow actions behind the core
+//! Carries out the thirteen built-in workflow actions behind the core
 //! [`ActionRunner`] port.
 //!
 //! A workflow step that says "move this file into that folder" is, through
@@ -9,7 +9,8 @@
 //! - a line to the one ordered owner of saved chats ([`crate::chat_history`]);
 //! - a note to the artifact library ([`crate::artifacts`]);
 //! - the seven file actions to the [`WorkflowFiles`] port, on a thread that
-//!   may block.
+//!   may block;
+//! - the two questions to the AI to the one chosen for chats (`ask_ai.rs`).
 //!
 //! Every call ends in one of three answers and never in an error: it
 //! happened, it did not happen, or nobody can tell. No call outlasts its
@@ -20,6 +21,7 @@
 //! what carries out the file actions, and gives it to the workflow driver as
 //! an `Arc<dyn ActionRunner>` (`crate::workflow_runs`).
 
+mod ask_ai;
 #[cfg(test)]
 mod tests;
 
@@ -37,9 +39,11 @@ use sovra_core::workflow_files::{
     CallWatch, StoppedWhen, WorkflowFiles, inputs_refused, is_held_to_its_file,
 };
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, BuiltinAction, Covered,
-    FilesSeen, RepeatKey, RunId, Value, WorkflowId, in_quotes,
+    ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, AiAnswers, BuiltinAction,
+    Covered, FilesSeen, RepeatKey, RunId, Value, WorkflowId, in_quotes,
 };
+
+pub(crate) use ask_ai::{ChosenForChats, QuestionsToAi};
 
 use crate::artifacts::{ArtifactRuntime, NotKept};
 use crate::chat_history::{ChatLines, NotSaid, Said};
@@ -53,17 +57,20 @@ const ONLY_TRIED: &str = "This was only being tried, so Sovra did not change any
 const ONLY_TRIED_NOTHING_TO_FIND: &str =
     "This was only being tried, so Sovra changed nothing and has nothing to look for.";
 
-/// Whether an action only reads, and stays on this computer: the only kind a
-/// trial run may have carried out.
+/// Whether an action only looks: it reads on this computer, or asks the AI, which has
+/// nothing to act with. The only kind a trial run may have carried out.
 ///
 /// This is the runner's own knowledge of each action it carries out, written
 /// out one by one. It does not go by what a call says of itself, so a call
 /// that claims to be a read and names an action that changes something is
 /// still refused. A new built-in action does not compile until it is placed
 /// here.
-const fn only_reads_here(action: BuiltinAction) -> bool {
+const fn only_looks(action: BuiltinAction) -> bool {
     match action {
-        BuiltinAction::FilesList | BuiltinAction::FilesReadText => true,
+        BuiltinAction::FilesList
+        | BuiltinAction::FilesReadText
+        | BuiltinAction::AiAnswer
+        | BuiltinAction::AiYesNo => true,
         BuiltinAction::NotifyShow
         | BuiltinAction::ChatSay
         | BuiltinAction::NoteSave
@@ -82,8 +89,8 @@ type Titles = Arc<dyn Fn(&WorkflowId) -> Option<String> + Send + Sync>;
 
 /// The runner of every built-in action.
 ///
-/// One is shared by every run. It holds no secret and no connection: every
-/// built-in action stays on this computer.
+/// One is shared by every run. It holds no secret and no connection. Every built-in
+/// action stays on this computer, except that a question to the AI goes where the AI is.
 ///
 /// It is built only inside this crate, from the inbox, the saved chats and
 /// the artifact library the runtime already owns, and handed on as an
@@ -93,6 +100,7 @@ pub struct BuiltinActionRunner {
     chats: ChatLines,
     notes: ArtifactRuntime,
     files: Arc<dyn WorkflowFiles>,
+    ai: Arc<dyn QuestionsToAi>,
     titles: Titles,
     now: fn() -> Timestamp,
 }
@@ -119,9 +127,18 @@ impl BuiltinActionRunner {
             chats,
             notes,
             files,
+            ai: Arc::new(ask_ai::NoAi),
             titles: Arc::new(|_| None),
             now: crate::now,
         }
+    }
+
+    /// Gives it the AI that a workflow's questions go to. Without this, a step that asks
+    /// the AI says that there is none.
+    #[must_use]
+    pub(crate) fn with_ai(mut self, ai: Arc<dyn QuestionsToAi>) -> Self {
+        self.ai = ai;
+        self
     }
 
     /// Lets a workflow's own chat, and the notices it posts, be called what
@@ -209,7 +226,7 @@ impl BuiltinActionRunner {
         // itself knows of the action, before anything else is looked at, so
         // nothing a trial hands over can reach the inbox, a chat, a note or
         // a file that is written.
-        if call.trial && !only_reads_here(action) {
+        if call.trial && !only_looks(action) {
             return did_not_happen(ONLY_TRIED);
         }
         let spec = action.spec();
@@ -233,6 +250,14 @@ impl BuiltinActionRunner {
             | BuiltinAction::FilesMove
             | BuiltinAction::FilesMoveBack
             | BuiltinAction::FilesMakeFolder => self.in_files(call, time_left).await,
+            BuiltinAction::AiAnswer => {
+                self.ask_the_ai(call, &spec, AiAnswers::InWords, time_left)
+                    .await
+            }
+            BuiltinAction::AiYesNo => {
+                self.ask_the_ai(call, &spec, AiAnswers::WithYesOrNo, time_left)
+                    .await
+            }
         }
     }
 
@@ -536,7 +561,9 @@ impl ActionRunner for BuiltinActionRunner {
                 | BuiltinAction::FilesList
                 | BuiltinAction::FilesReadText
                 | BuiltinAction::FilesRemoveCopy
-                | BuiltinAction::FilesMakeFolder,
+                | BuiltinAction::FilesMakeFolder
+                | BuiltinAction::AiAnswer
+                | BuiltinAction::AiYesNo,
             ) => return,
         }
         let clearing = tokio::task::spawn_blocking({
@@ -562,11 +589,15 @@ impl ActionRunner for BuiltinActionRunner {
                 self.note_saved(call, &BuiltinAction::NoteSave.spec()).await
             }
             // An action nobody has described cannot be asked about. Each of
-            // the three named here is safe to do again under the same key,
+            // those named here is safe to do again under the same key,
             // so a driver does that and never needs to ask.
             None
             | Some(
-                BuiltinAction::NotifyShow | BuiltinAction::ChatSay | BuiltinAction::NoteRemove,
+                BuiltinAction::NotifyShow
+                | BuiltinAction::ChatSay
+                | BuiltinAction::NoteRemove
+                | BuiltinAction::AiAnswer
+                | BuiltinAction::AiYesNo,
             ) => cannot_tell(CANNOT_ASK),
             Some(
                 BuiltinAction::FilesList

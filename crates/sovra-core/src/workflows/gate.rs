@@ -9,6 +9,7 @@
 //! letter says is read as a reason, and what cannot be decided is refused.
 
 use super::actions::ActionCall;
+use super::builtin::BuiltinAction;
 use super::connected::connected_tool;
 use super::definition::{Definition, Step, StepId, carried_out};
 use super::effects::{ActionCatalogue, EffectClass};
@@ -43,6 +44,11 @@ pub fn decide(
     let refuse = |why: &str| GateAnswer::Refuse(why.to_owned());
     let now = catalogue.get(&call.action);
     if !call.leaves_computer && now.is_none_or(|spec| !spec.leaves_computer()) {
+        return GateAnswer::Allow;
+    }
+    // The AI the person chose for their chats has nothing to act with, and is told on the
+    // card as the place this step sends to.
+    if BuiltinAction::named(&call.action).is_some_and(BuiltinAction::asks_the_ai) {
         return GateAnswer::Allow;
     }
     if connected_tool(&call.action).is_none() {

@@ -1061,6 +1061,10 @@ async fn serve(
                             artifact_library.clone(),
                             files,
                         )
+                        .with_ai(Arc::new(workflow_actions::ChosenForChats {
+                            chosen: models.as_ref().map(|models| models.execution.clone()),
+                            otherwise: harness.clone(),
+                        }))
                         .with_titles(move |workflow| titles.of(workflow)),
                     )
                 }

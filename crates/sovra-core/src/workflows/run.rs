@@ -35,6 +35,7 @@ pub use trial::{
 
 use super::WorkflowError;
 use super::acted_from::ActedFrom;
+use super::builtin::{AI_ANSWER_MS, BuiltinAction};
 use super::check::{check, place_noun};
 use super::connected::only_looks;
 use super::definition::{
@@ -3561,6 +3562,17 @@ pub fn next(
     )
 }
 
+/// How long one step may take: what the workflow says, and never less than
+/// [`AI_ANSWER_MS`] for a question to the AI.
+fn time_for(action: &ActionName, limits: &Limits) -> u64 {
+    let asks_the_ai = BuiltinAction::named(action).is_some_and(BuiltinAction::asks_the_ai);
+    if asks_the_ai {
+        limits.step_time_ms.max(AI_ANSWER_MS)
+    } else {
+        limits.step_time_ms
+    }
+}
+
 /// The version of a workflow a run keeps to, with its identity worked out
 /// once.
 ///
@@ -4076,7 +4088,7 @@ impl<'a> Walk<'a> {
             leaves_computer: prepared.leaves_computer,
             undo: facts.undo_of_call(class),
             approved_by: None,
-            deadline: later(self.now, limits.step_time_ms).min(self.head.deadline),
+            deadline: later(self.now, time_for(&step.action, limits)).min(self.head.deadline),
         };
         match self.approval(step, before, &Covered::of(&planned), prepared.class) {
             Ok(approved_by) => planned.approved_by = approved_by,

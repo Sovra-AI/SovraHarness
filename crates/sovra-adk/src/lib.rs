@@ -30,6 +30,7 @@ mod local_time;
 mod memory;
 mod native_components;
 mod native_ui;
+mod one_question;
 mod opencode;
 mod orchestrator;
 mod pool_cards;
@@ -65,6 +66,7 @@ pub use github::GitHubTools;
 pub use google::GoogleTools;
 pub use group_work::{GroupLlm, HarnessWork, job_from_request};
 pub use microsoft::MicrosoftTools;
+pub use one_question::NoAnswer;
 pub use opencode::{OpenCodeTurn, new_opencode_run_id};
 pub use schedules::ScheduleTools;
 pub use storage::StorageTools;
@@ -1454,37 +1456,15 @@ impl AdkHarness {
     ) {
         let user_snippet: String = prompt.chars().take(240).collect();
         let reply_snippet: String = reply.chars().take(240).collect();
-        let request = adk_core::LlmRequest::new(
-            self.llm.name(),
-            vec![
-                Content::new("system").with_text(TITLE_INSTRUCTION),
-                Content::new("user")
-                    .with_text(format!("User: {user_snippet}\nAssistant: {reply_snippet}")),
-            ],
-        );
-        let Ok(mut responses) = self.llm.generate_content(request, false).await else {
+        let Ok(collected) = one_question::ask(
+            self.llm.as_ref(),
+            TITLE_INSTRUCTION,
+            &format!("User: {user_snippet}\nAssistant: {reply_snippet}"),
+        )
+        .await
+        else {
             return;
         };
-        let mut collected = String::new();
-        let mut streamed = false;
-        while let Some(Ok(response)) = responses.next().await {
-            let text: String = response
-                .content
-                .iter()
-                .flat_map(|content| &content.parts)
-                .filter_map(|part| match part {
-                    Part::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
-            // A closing whole-reply item repeats what the pieces already said.
-            if response.partial {
-                streamed = true;
-                collected.push_str(&text);
-            } else if !streamed {
-                collected.push_str(&text);
-            }
-        }
         let cleaned = sovra_core::sanitize_generated_title(&collected);
         let final_title = if cleaned.is_empty() {
             sovra_core::derive_chat_title(prompt)

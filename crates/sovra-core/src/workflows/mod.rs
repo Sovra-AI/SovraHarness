@@ -23,6 +23,8 @@
 //!   catalogue of actions ([`ActionCatalogue`]);
 //! - `builtin.rs`: the first actions a **Do** step can use, declared as data
 //!   ([`builtin_actions`]), and which of them a person may pick;
+//! - `ask_ai.rs`: what the AI is told when a step asks it about a text, and
+//!   what its answer means ([`AiQuestion`]);
 //! - `connected.rs`: what a connected app can do, as actions a step can use
 //!   ([`connected_action`], [`with_connected`]), and what a step gives turned
 //!   back into what the app is asked ([`arguments_from`]);
@@ -76,6 +78,7 @@
 mod acted_from;
 mod actions;
 mod address;
+mod ask_ai;
 mod builtin;
 mod check;
 mod connected;
@@ -114,6 +117,7 @@ pub use crate::schedules::clock;
 pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
+pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
 pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
     builtin_actions, pickable_actions, shared_builtin_actions,
