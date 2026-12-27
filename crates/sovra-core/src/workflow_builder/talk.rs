@@ -219,8 +219,9 @@ pub fn answers_the_plan(message: &str, chat: &[ChatMessage]) -> bool {
             .any(|line| !is_workflow_line(line) && asks_something(&line.text))
 }
 
-fn asks_something(reply: &str) -> bool {
-    reply.contains(['?', '？', '؟'])
+/// Whether there is a question in `words`.
+pub fn asks_something(words: &str) -> bool {
+    words.contains(['?', '？', '؟'])
 }
 
 /// The longest reply that is only a question.

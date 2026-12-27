@@ -2565,15 +2565,21 @@ So the helper writes a workflow in a flat form that reads like the plan:
 - **An If that only asks for the yes once more is left out** (`goes_on_after`). A no
   ends a workflow by itself, so what stands under such an If right after a yes-or-no
   question simply comes next. A yes that is looked for in a number is that answer too,
-  because a number holds no text. An If with an `id` of its own, or with more than a
-  **Stop** under its "otherwise", stays.
+  because a number holds no text. So is "correct" there, after "Is this correct?". An If
+  with an `id` of its own, or with more than a **Stop** under its "otherwise", stays.
+- **So is a second If for the no** (`never_comes`), when it asks the same and only stops.
+  The no has ended the workflow by then.
+- **A step that says when it is done is an If around it** (`with_its_condition`):
+  `{"do": "chat.say", "text": "Milk.", "if": "{read.text}", "contains": "milk"}`. With
+  steps of its own beside that, it is refused as two things at once.
 - **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
   `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
 - **Steps that are there already are not added twice.** `steps` that hold a copy of a
   step of the workflow, or only its name, are read as the steps it is to have: with an
   edit for each that is new, different or somewhere else. One that is left out is taken
-  out only when the helper was told so for this turn (`On::steps_are_all`). Otherwise
-  the call is refused.
+  out only when the helper was told so for this turn (`On::steps_are_all`) and the call
+  says nothing new of the name or the start. Otherwise the call is refused. When every
+  step is as it was, the answer says that they are all there.
 - **At most two mistakes are named at once**, each with the place ("Step 2, in
   "then"") and a step to copy. An If that looks at a step with a mistake of its own is
   not named as well. What is shown can be sent as it is: a result is only offered for a
@@ -2611,9 +2617,10 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   (`Given::ToChangeOne`), with that workflow in front of the helper. One of up to about
   ten steps is written again as it is to be, because a small AI copies what it sees and
   changes it on the way. Of a longer one only the changes are asked for, and one that is
-  too long to send is read first. Steps that come back under new names, in a list that
-  begins as the workflow does and is no shorter, are taken for the steps they are copies
-  of. A list that changes something and leaves a step out is refused once in a reply, with
+  too long to send is read first. Steps that come back under new names, in a list that is
+  no shorter, are taken for the steps they are copies of. Such a list begins as the
+  workflow does. Where it was asked for as all of the steps and holds each one there is,
+  a new step may also stand in front. A list that changes something and leaves a step out is refused once in a reply, with
   the step named (`ChatPort::is_forgotten`), because a small AI forgets a step as easily
   as it takes one out. The same list a second time takes it out, a list that does nothing
   else takes it out at once, and the answer says what is gone
@@ -2656,6 +2663,23 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   indexed folders are not added.
 - **What still reaches the model.** The person's standing instruction, the
   earlier chat, saved details, the date and the description of the chat's project.
+- **What stays and what changes are told apart** (`TurnFacts::told`). An AI goes on from
+  what it has read, up to the first difference. So what a kind of turn is there for stands
+  in the instruction and reads the same in every chat: the task, and how steps are
+  written. The plan, the workflow as it is and which one is meant are new on each message.
+  They go into the one note that holds everything of that kind (`FactsNote`,
+  `admission::lead`), marked as text to read and not to obey. Only the helper that talks
+  to the person is told them, and no specialist.
+- **How a step looks is not sent where there is only a plan to make**
+  (`TurnFacts::ends_with_a_plan`). It is most of what the six tools say of themselves. A
+  helper that changes a workflow after all asks for it with `workflow_actions`.
+- **Sovra ends the reply itself where nothing is left to say** (`SaidBySovra`). A plan is
+  on its card. Or one call put a step for every line of the plan into the empty workflow,
+  with nothing to mend and nothing to compare (`BuilderAnswer::Applied::filled`). The
+  tool's answer then holds the closing words, and the AI is not asked again. A helper
+  whose steps come one call at a time is asked after each, as ever. The words are English,
+  so this is only done while the person has replies in English. What a change did is for
+  the AI to say, because it may have something to ask.
 - **What a turn that plans is told** (`TurnFacts::task`). What a workflow can do stands
   in front of the helper, in plain words made from the catalogue (`EasyGuide::can_do`),
   with what its reply is to be and one example of it. It is not told to look anything
@@ -2669,7 +2693,19 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   at that, and for an answer the AI's own service could not read. It happens once in a
   turn. A question counts only when it is all the reply says (`only_asks`): "There are
   12 files. Is that right?" was never looked up. Nothing is planned, approved or built
-  by this. A second reply that holds no words for a person is replaced with a sentence.
+  by this. A second reply that holds no words for a person is replaced with a sentence. So
+  is one in words after a first that was a part of a call for a change: nothing was
+  changed, whatever it says.
+- **A change that was only claimed** (`Wanted::may_claim`). With replies like "The
+  workflow now starts at nine" before it in the chat, an AI on the person's computer
+  answers the next change with one more of them, and calls nothing. So where a message
+  with the mark on holds no question mark and brought no call, Sovra sends the same
+  request once more without the conversation (`admission::without_conversation`). The
+  question the helper asked last stays, because the message may be the answer to it. A
+  call that comes then is taken. Of two replies in words the second counts for a small AI,
+  because it does not see what it claimed before, and the first for a larger one. A large
+  AI of a provider is believed (`Claims::of`): none was seen to do this, and each request
+  costs money.
 - **Compared with the plan once.** After the first change on the turn that builds a plan,
   Sovra counts (`ComparePlan`): fewer steps than lines, or a step that reads something no
   other step uses. The answer then holds the lines of the plan and asks the helper to add
@@ -2679,9 +2715,10 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
 - **A call that is not quite one.** All tools of such a turn check the whole of a call
   before they do anything, so its text is read more forgivingly
   (`split_loose_tool_call`): a call without its last braces, one with more written after
-  it, and one that is only what goes into the call. It has to be the end the model gave
+  it, one that is only what goes into the call, and one that is the whole workflow in the
+  form Sovra told it in (`written_out`). It has to be the end the model gave
   it: a reply that ran out of room is not read so. A reply that goes on past 24,000
-  letters is stopped.
+  letters is stopped, and one that writes the same 400 for the third time.
 - **An end without a plan.** When a turn that plans ends well with no plan, no workflow
   made or changed and no question mark in the reply, `stream_content` adds the line of
   `note_without_a_plan` to it, as it adds the list of sources elsewhere. A reply that

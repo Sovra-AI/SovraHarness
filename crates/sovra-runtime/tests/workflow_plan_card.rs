@@ -177,11 +177,21 @@ impl Window {
         chat: &Chat,
         words: &str,
     ) -> Result<(), String> {
+        self.watched(chat, words, &mut |_| {}).await
+    }
+
+    /// The same, with every event shown to `sees` the moment it comes.
+    pub(crate) async fn watched(
+        &mut self,
+        chat: &Chat,
+        words: &str,
+        sees: &mut dyn FnMut(&Event),
+    ) -> Result<(), String> {
         let prompt = self.state.submit_prompt(words).expect("it is sent");
         chat.client
             .send(self.state.prompt_command(&prompt))
             .unwrap();
-        self.until_a_real_ai_ends(chat).await
+        self.until_a_real_ai_ends(chat, sees).await
     }
 
     /// The person presses **Build it**, and an AI that has no script builds.
@@ -190,24 +200,35 @@ impl Window {
         chat: &Chat,
         answers: Vec<AssumptionAnswer>,
     ) -> Result<(), String> {
+        self.watched_building(chat, answers, &mut |_| {}).await
+    }
+
+    /// The same, with every event shown to `sees` the moment it comes.
+    pub(crate) async fn watched_building(
+        &mut self,
+        chat: &Chat,
+        answers: Vec<AssumptionAnswer>,
+        sees: &mut dyn FnMut(&Event),
+    ) -> Result<(), String> {
         self.presses_build(chat, answers, Vec::new());
-        let ended = self.until_a_real_ai_ends(chat).await;
+        let ended = self.until_a_real_ai_ends(chat, sees).await;
         self.until_the_building_ends(chat).await;
         ended
     }
 
-    async fn until_a_real_ai_ends(&mut self, chat: &Chat) -> Result<(), String> {
-        let ended = self
-            .until(chat, |event| {
-                matches!(
-                    event,
-                    Event::AgentCompleted { .. } | Event::AgentError { .. }
-                )
-            })
-            .await;
-        match ended {
-            Event::AgentError { message, .. } => Err(message),
-            _ => Ok(()),
+    async fn until_a_real_ai_ends(
+        &mut self,
+        chat: &Chat,
+        sees: &mut dyn FnMut(&Event),
+    ) -> Result<(), String> {
+        loop {
+            let event = self.folds_one(chat).await;
+            sees(&event);
+            match event {
+                Event::AgentError { message, .. } => return Err(message),
+                Event::AgentCompleted { .. } => return Ok(()),
+                _ => {}
+            }
         }
     }
 
@@ -297,11 +318,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     // words, told what they are for, and answers with a plan.
     let before = chat.requests().len();
     window
-        .says(
-            &chat,
-            &format!("/workflows {WORDS}"),
-            vec![plan(), Says::Words("The plan is on the card.")],
-        )
+        .says(&chat, &format!("/workflows {WORDS}"), vec![plan()])
         .await;
     let asked = read_by_the_model(&chat.requests()[before]);
     assert!(asked.contains(WORDS) && !asked.contains("/workflows"));
@@ -999,7 +1016,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .await;
     let requests = chat.requests();
     let told = read_by_the_model(&requests[before]);
-    assert!(told.contains("The person's message is about the workflow below"));
+    assert!(told.contains("The workflow the person's message is about, as it is now:"));
     assert!(
         told.contains(id.as_str()) && told.contains("\"id\":\"tell\""),
         "{told}"

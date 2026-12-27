@@ -10,12 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adk_core::{
-    Content, FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part, SchemaAdapter,
+    Content, FinishReason, FunctionResponseData, Llm, LlmRequest, LlmResponse, LlmResponseStream,
+    Part, SchemaAdapter,
 };
 use futures::stream::{self, StreamExt as _};
 use sovra_core::code::retry::Failure;
-use sovra_core::workflow_builder::only_asks;
+use sovra_core::models::{Authentication, ModelConnection, ModelInfo};
+use sovra_core::workflow_builder::{asks_something, only_asks};
 
+use crate::admission::ModelSize;
 use crate::code_retry::classify;
 use crate::workflows::{CREATE, EDIT, PLAN, Went, went};
 
@@ -27,6 +30,10 @@ pub(crate) struct Wanted {
     pub not_called: Option<&'static str>,
     /// The last call was refused, and the model leaves it at that.
     pub refused: &'static str,
+    /// Whether a reply in words may claim that the call was made. An AI on the person's
+    /// own computer writes what its earlier replies said, "The workflow now …", and
+    /// calls nothing.
+    pub may_claim: bool,
     /// Whether a question for the person will do as well.
     pub may_ask: bool,
     /// What the person reads when the second reply is nothing to read either.
@@ -41,18 +48,45 @@ const NOT_READ: &str = "Sovra: that was no call, and the person cannot read it. 
 /// How much of the first reply the model is shown again.
 const MAX_SHOWN_CHARS: usize = 1_000;
 
+/// What is done about a reply in words that may claim a change it did not make.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Claims {
+    /// It is believed. An AI of a provider was not seen to claim one, and asking it again
+    /// costs money.
+    #[default]
+    Believed,
+    /// The AI is asked once more without its earlier replies, and a call is taken.
+    Checked,
+    /// Its words are taken as well: what a small AI says without its earlier replies in
+    /// front of it is nearer to the truth. A larger one may need them for its answer.
+    Replaced,
+}
+
+impl Claims {
+    pub(crate) fn of(connection: &ModelConnection, model: &ModelInfo) -> Self {
+        match ModelSize::of(connection, model) {
+            ModelSize::Small => Self::Replaced,
+            // A server that asks for no key is on this computer or beside it.
+            ModelSize::Large if connection.authentication == Authentication::None => Self::Checked,
+            ModelSize::Large => Self::Believed,
+        }
+    }
+}
+
 pub(crate) struct AskedAgain {
     inner: Arc<dyn Llm>,
     wanted: Wanted,
+    claims: Claims,
     /// Whether this turn was asked once more already.
     asked: AtomicBool,
 }
 
 impl AskedAgain {
-    pub(crate) fn wrap(inner: Arc<dyn Llm>, wanted: Wanted) -> Arc<dyn Llm> {
+    pub(crate) fn wrap(inner: Arc<dyn Llm>, wanted: Wanted, claims: Claims) -> Arc<dyn Llm> {
         Arc::new(Self {
             inner,
             wanted,
+            claims,
             asked: AtomicBool::new(false),
         })
     }
@@ -60,18 +94,7 @@ impl AskedAgain {
     /// What to say when this request brings no call, and whether words for the person
     /// will do instead of one. `None` when the call the turn is there for was made.
     fn due(&self, request: &LlmRequest) -> Option<(&'static str, bool)> {
-        let answers = || {
-            request
-                .contents
-                .iter()
-                .flat_map(|content| &content.parts)
-                .filter_map(|part| match part {
-                    Part::FunctionResponse {
-                        function_response, ..
-                    } => Some(function_response),
-                    _ => None,
-                })
-        };
+        let answers = || answers_in(request);
         if answers().next().is_none() {
             // A turn begins.
             self.asked.store(false, Ordering::Relaxed);
@@ -131,6 +154,7 @@ impl Llm for AskedAgain {
             return self.inner.generate_content(request, stream).await;
         };
         let mut again = request.clone();
+        let wants_a_change = self.wanted.may_claim && may_ask_for_a_change(&request);
         // The reply may not be the one that counts, so it is gathered before
         // anything of it is shown.
         let first = self.reply(request, stream).await;
@@ -144,7 +168,23 @@ impl Llm for AskedAgain {
                 _ => return first.map(given),
             },
         };
-        if (self.wanted.may_ask && only_asks(&words)) || (words_will_do && can_be_read(&words)) {
+        if self.wanted.may_ask && only_asks(&words) {
+            return first.map(given);
+        }
+        if words_will_do && can_be_read(&words) {
+            if wants_a_change && self.claims != Claims::Believed {
+                crate::admission::without_conversation(&mut again)?;
+                match self.reply(again, stream).await {
+                    Ok(second)
+                        if calls(&second)
+                            || (self.claims == Claims::Replaced
+                                && can_be_read(&text_of(&second))) =>
+                    {
+                        return Ok(given(second));
+                    }
+                    Ok(_) | Err(_) => {}
+                }
+            }
             return first.map(given);
         }
         if self.asked.swap(true, Ordering::Relaxed) {
@@ -160,11 +200,79 @@ impl Llm for AskedAgain {
         again.contents.push(Content::new("model").with_text(shown));
         again.contents.push(Content::new("user").with_text(say));
         let second = self.reply(again, stream).await?;
+        let tried = words_will_do && !words.trim().is_empty();
         Ok(given(if calls(&second) {
             second
+        } else if tried && wants_a_change && !asks_something(&text_of(&second)) {
+            // It wrote a part of a call and then, in words, that the change is made.
+            vec![in_words(self.wanted.instead)]
         } else {
             self.readable(second)
         }))
+    }
+}
+
+/// Under this name a tool's answer holds the words that end the reply, when nothing is
+/// left for the model to say or do.
+pub(crate) const CLOSING: &str = "closing";
+
+/// Ends a reply with Sovra's own words where a tool's answer holds them. A plan is on its
+/// card and a workflow stands beside the chat: one more question to the model would only
+/// have it say so.
+pub(crate) struct SaidBySovra(Arc<dyn Llm>);
+
+impl SaidBySovra {
+    pub(crate) fn wrap(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
+        Arc::new(Self(inner))
+    }
+}
+
+/// The words that end the reply, when the last thing in `request` is an answer that holds
+/// them.
+fn closing(request: &LlmRequest) -> Option<&str> {
+    match request.contents.last()?.parts.last()? {
+        Part::FunctionResponse {
+            function_response: answer,
+            ..
+        } if [PLAN, EDIT].contains(&answer.name.as_str()) => answer.response.get(CLOSING)?.as_str(),
+        _ => None,
+    }
+}
+
+#[async_trait::async_trait]
+impl Llm for SaidBySovra {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn schema_adapter(&self) -> &dyn SchemaAdapter {
+        self.0.schema_adapter()
+    }
+
+    fn uses_interactions_api(&self) -> bool {
+        self.0.uses_interactions_api()
+    }
+
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        match closing(&request) {
+            Some(words) => Ok(given(vec![in_words(words)])),
+            None => self.0.generate_content(request, stream).await,
+        }
+    }
+}
+
+/// A whole reply that is `words`.
+fn in_words(words: &str) -> LlmResponse {
+    LlmResponse {
+        content: Some(Content::new("model").with_text(words)),
+        finish_reason: Some(FinishReason::Stop),
+        partial: false,
+        turn_complete: true,
+        ..LlmResponse::default()
     }
 }
 
@@ -175,14 +283,38 @@ impl AskedAgain {
         if can_be_read(&text_of(&chunks)) {
             return chunks;
         }
-        vec![LlmResponse {
-            content: Some(Content::new("model").with_text(self.wanted.instead)),
-            finish_reason: Some(FinishReason::Stop),
-            partial: false,
-            turn_complete: true,
-            ..LlmResponse::default()
-        }]
+        vec![in_words(self.wanted.instead)]
     }
+}
+
+/// What the tools answered in this turn.
+fn answers_in(request: &LlmRequest) -> impl Iterator<Item = &FunctionResponseData> {
+    request
+        .contents
+        .iter()
+        .flat_map(|content| &content.parts)
+        .filter_map(|part| match part {
+            Part::FunctionResponse {
+                function_response, ..
+            } => Some(function_response),
+            _ => None,
+        })
+}
+
+/// Whether a turn begins with `request` and the person's message holds no question. An
+/// answer to a question has nothing to call, and may need the whole conversation.
+fn may_ask_for_a_change(request: &LlmRequest) -> bool {
+    let message = request
+        .contents
+        .last()
+        .filter(|content| content.role == "user");
+    message.is_some_and(|message| {
+        message.parts.iter().all(|part| match part {
+            Part::Text { text } => !asks_something(text),
+            Part::FunctionResponse { .. } => false,
+            _ => true,
+        })
+    })
 }
 
 /// Whether `words` are for a person: not nothing, and not what was meant for a tool.

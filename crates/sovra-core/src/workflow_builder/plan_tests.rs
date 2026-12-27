@@ -272,6 +272,7 @@ fn a_helper_that_fills_a_workflow_is_handed_all_it_needs() {
         made_here: Some(NamedWorkflow {
             id: workflow("art-1"),
             title: "Mine".into(),
+            on: false,
             is: None,
         }),
         to_fill: Some(EasyWorkflow {
@@ -358,6 +359,7 @@ fn a_build_that_broke_off_can_be_carried_on_and_the_plan_is_told_again() {
         made_here: Some(NamedWorkflow {
             id: workflow("art-1"),
             title: "Mine".into(),
+            on: false,
             is: None,
         }),
         ..TurnFacts::default()
@@ -768,6 +770,110 @@ fn what_a_model_wrote_is_shown_plain_with_nothing_hidden_and_never_too_long() {
 // What the helper is told
 // ---------------------------------------------------------------------------
 
+impl TurnFacts {
+    /// Everything the helper is told.
+    fn words(&self) -> Option<String> {
+        let told = self.told();
+        let said: Vec<String> = [told.now, told.standing].into_iter().flatten().collect();
+        (!said.is_empty()).then(|| said.join("\n\n"))
+    }
+}
+
+/// What a turn of one kind is told in a chat whose workflow has this name.
+type OfAChat<'a> = &'a dyn Fn(&str) -> TurnFacts;
+
+/// An AI goes on from what it has read, up to the first difference. So what stands in
+/// front reads the same for every chat, plan and workflow, and holds nothing of them.
+#[test]
+fn what_a_kind_of_turn_is_there_for_reads_the_same_in_every_chat() {
+    let guide = || {
+        Some(easy_guide(
+            &crate::workflows::builtin_actions(),
+            &crate::workflows::pickable_actions(),
+            None,
+        ))
+    };
+    let is = |step: &str| EasyWorkflow {
+        when: serde_json::json!("by hand"),
+        steps: vec![serde_json::json!({ "id": step, "stop": step })],
+    };
+    let named = |name: &str| NamedWorkflow {
+        id: workflow(name),
+        title: format!("Workflow {name}"),
+        on: false,
+        is: Some(is(name)),
+    };
+    let built = |name: &str, line: &str| PlanFact::Built {
+        workflow: workflow(name),
+        approved: ApprovedPlan::of(&plan(&[line]), &[AssumptionAnswer::AsItWas]).unwrap(),
+        reply: BuildReply::Going,
+    };
+    let plans = |name: &str| TurnFacts {
+        plans: Some(PlanAsk::New),
+        made_here: None,
+        plan: Some(PlanFact::Declined(plan(&[name]))),
+        guide: guide(),
+        ..TurnFacts::default()
+    };
+    let fills = |name: &str| TurnFacts {
+        build_now: true,
+        plan: Some(built(name, name)),
+        to_fill: Some(EasyWorkflow {
+            steps: Vec::new(),
+            ..is(name)
+        }),
+        made_here: Some(named(name)),
+        guide: guide(),
+        ..TurnFacts::default()
+    };
+    let changes = |name: &str| TurnFacts {
+        about_it: true,
+        open: Some(named(name)),
+        guide: guide(),
+        ..TurnFacts::default()
+    };
+    let its_own = |name: &str| TurnFacts {
+        belongs_to: Some(named(name)),
+        guide: guide(),
+        ..TurnFacts::default()
+    };
+    let kinds: [(&str, OfAChat); 4] = [
+        ("a plan", &plans),
+        ("an empty workflow", &fills),
+        ("a change", &changes),
+        ("a workflow's own chat", &its_own),
+    ];
+    for (kind, facts) in kinds {
+        let (one, other) = (facts("letters").told(), facts("photos").told());
+        let standing = one.standing.expect(kind);
+        assert_eq!(Some(&standing), other.standing.as_ref(), "{kind}");
+        assert_eq!(quoted_lines(&standing), Vec::<serde_json::Value>::new());
+        for name in ["letters", "photos"] {
+            assert!(!standing.contains(&format!("Workflow {name}")), "{kind}");
+        }
+        let now = one.now.expect(kind);
+        assert!(now.contains("letters") && now.contains(QUOTED_NOTICE));
+        assert!(!quoted_lines(&now).is_empty(), "{kind}: {now}");
+    }
+
+    // On any other message everything about a workflow is new, and nothing stands in front.
+    for plan in [
+        PlanFact::Waiting(plan(&["One"])),
+        PlanFact::Declined(plan(&["One"])),
+        built("letters", "One"),
+    ] {
+        let told = TurnFacts {
+            plan: Some(plan),
+            made_here: Some(named("letters")),
+            ..TurnFacts::default()
+        }
+        .told();
+        assert_eq!(told.standing, None);
+        assert!(told.now.unwrap().contains("letters"));
+    }
+    assert_eq!(TurnFacts::default().told(), Told::default());
+}
+
 /// The part of the facts that a model, a workflow or a person wrote: every
 /// line that is JSON, and that it is under `quoted`.
 fn quoted_lines(words: &str) -> Vec<serde_json::Value> {
@@ -841,6 +947,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
     let named = |id: &str| NamedWorkflow {
         id: workflow(id),
         title: hostile.into(),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "stop": hostile })],
@@ -895,6 +1002,7 @@ fn the_workflow_on_the_screen_is_told_with_its_steps_and_once() {
     let known = |name: &str, step: &str| NamedWorkflow {
         id: workflow(name),
         title: format!("Workflow {name}"),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps: vec![serde_json::json!({ "id": step, "wait": "1 minute" })],
@@ -930,6 +1038,8 @@ fn the_workflow_on_the_screen_is_told_with_its_steps_and_once() {
     let quoted = quoted_lines(&words);
     assert_eq!(quoted.len(), 1, "it is told once");
     assert_eq!(quoted[0]["workflow"], "w1");
+    // Seen live with qwen2.5-coder:7b: a draft with a time was said to be on.
+    assert_eq!(quoted[0]["on"], false);
     assert_eq!(quoted[0]["quoted"]["as_it_is"]["steps"][0]["id"], "pause");
 
     // Another one was made here: both are told, the one on the screen first.
@@ -1064,6 +1174,7 @@ fn only_a_message_that_asks_for_a_workflow_or_builds_one_is_for_workflows_alone(
     let named = NamedWorkflow {
         id: workflow("art-1-0"),
         title: "Count my invoices".into(),
+        on: false,
         is: None,
     };
     let later = TurnFacts {
@@ -1154,6 +1265,7 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     let open = |steps: Vec<serde_json::Value>| NamedWorkflow {
         id: workflow("w1"),
         title: "Count my invoices".into(),
+        on: false,
         is: Some(EasyWorkflow {
             when: serde_json::json!("by hand"),
             steps,

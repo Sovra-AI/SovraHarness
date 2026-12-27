@@ -169,6 +169,40 @@ pub(super) fn listed(value: &Json) -> Vec<Json> {
     }
 }
 
+/// A step that says beside itself when it is done, `{"do":…,"if":…,"contains":…}`, as the
+/// If it means around that step. `None` when its parts can be read in another way too.
+fn with_its_condition(parts: &Map<String, Json>, named: &[&str]) -> Option<Json> {
+    let is_a_test = |name: &str| {
+        TESTS
+            .iter()
+            .any(|(word, others)| *word == name || others.contains(&name))
+    };
+    let is_one = matches!(named, ["do" | "stop", "if"] | ["if", "do" | "stop"]);
+    let has_steps = ["then", "otherwise"]
+        .iter()
+        .any(|branch| parts.contains_key(*branch));
+    if !is_one || has_steps || !parts.keys().any(|name| is_a_test(name)) {
+        return None;
+    }
+    let (mut asks, step): (Map<String, Json>, Map<String, Json>) = parts
+        .clone()
+        .into_iter()
+        .partition(|(name, _)| name == "if" || is_a_test(name));
+    asks.insert("then".to_owned(), json!([step]));
+    Some(Json::Object(asks))
+}
+
+/// The number that is all `value` says.
+fn as_a_number(value: &Json) -> Option<String> {
+    let said = match value {
+        Json::Number(number) => number.to_string(),
+        Json::String(text) => text.trim().to_owned(),
+        Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => return None,
+    };
+    let digits = !said.is_empty() && said.chars().all(|letter| letter.is_ascii_digit());
+    digits.then_some(said)
+}
+
 /// `text` as a name Sovra can use for a step, without looking whether it is
 /// taken.
 pub(super) fn as_name(text: &str) -> StepId {
@@ -284,6 +318,29 @@ fn goes_on_after(before: Option<&Step>, asks: &IfStep, item: &Json) -> bool {
             .all(|step| matches!(step, Step::Stop(_)))
 }
 
+/// Whether `item` is an **If** that ends the workflow after a no, where `yes`, the
+/// **If** before it, asked the same thing for the yes and was left out
+/// ([`goes_on_after`]). A no has ended the workflow by then.
+fn never_comes(yes: &Json, item: &Json) -> bool {
+    let (yes, item) = (opened(yes), opened(item));
+    let is_no = |value: &Json| match value {
+        Json::Bool(yes) => !yes,
+        Json::String(text) => fixed(&Shape::YesNo, text) == Some(Value::YesNo(false)),
+        Json::Null | Json::Number(_) | Json::Array(_) | Json::Object(_) => false,
+    };
+    yes.get("if").is_some_and(Json::is_string)
+        && yes.get("if") == item.get("if")
+        && ["contains", "equals"]
+            .iter()
+            .any(|test| item.get(*test).is_some_and(is_no))
+        && ["id", "otherwise", "else"]
+            .iter()
+            .all(|part| item.get(*part).is_none())
+        && item.get("then").map(listed).is_some_and(|then| {
+            !then.is_empty() && then.iter().all(|step| opened(step).get("stop").is_some())
+        })
+}
+
 /// Whether nothing was written where something is looked for.
 fn says_nothing(value: &Json) -> bool {
     match value {
@@ -293,11 +350,13 @@ fn says_nothing(value: &Json) -> bool {
     }
 }
 
-/// Whether a value says yes.
+/// Whether a value says yes to a question: also "correct", after "Is this correct?".
 fn is_yes(value: &Json) -> bool {
     match value {
         Json::Bool(yes) => *yes,
-        Json::String(text) => fixed(&Shape::YesNo, text) == Some(Value::YesNo(true)),
+        Json::String(text) => {
+            ["yes", "true", "correct", "right"].contains(&text.trim().to_lowercase().as_str())
+        }
         Json::Null | Json::Number(_) | Json::Array(_) | Json::Object(_) => false,
     }
 }
@@ -385,7 +444,12 @@ impl<'a> Reader<'a> {
             }
         }
         let mut read = Vec::new();
+        // The If that was left out just before, because it only asked for a yes.
+        let mut yes = None;
         for (index, item) in items.iter().enumerate() {
+            if yes.take().is_some_and(|yes| never_comes(yes, item)) {
+                continue;
+            }
             let mistakes = self.wrong.len();
             let Some(step) = self.step(item, &at(index + 1), depth) else {
                 if let Some(id) = item.get("id").and_then(Json::as_str)
@@ -396,7 +460,10 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let steps = match step {
-                Step::If(asks) if goes_on_after(read.last(), &asks, item) => asks.then,
+                Step::If(asks) if goes_on_after(read.last(), &asks, item) => {
+                    yes = Some(item);
+                    asks.then
+                }
                 step => vec![step],
             };
             for step in steps {
@@ -441,6 +508,9 @@ impl<'a> Reader<'a> {
             .into_iter()
             .filter(|kind| parts.contains_key(*kind))
             .collect();
+        if let Some(asks) = with_its_condition(&parts, &named) {
+            return self.step(&asks, at, depth);
+        }
         let kind = match named.as_slice() {
             [kind] => *kind,
             [] => {
@@ -1304,6 +1374,7 @@ impl<'a> Reader<'a> {
             && let Some(answer) = self.yes_or_no_before()
         {
             if is_yes(&parts[*test]) {
+                parts.insert((*test).to_owned(), json!("yes"));
                 (left, shape) = (answer, Shape::YesNo);
             } else if says_nothing(&parts[*test]) {
                 let mut next = parts.get("then").map(listed).unwrap_or_default();
@@ -1325,6 +1396,19 @@ impl<'a> Reader<'a> {
             Shape::List(of) => matches!(**of, Shape::Record(_)),
             Shape::Text | Shape::Number | Shape::YesNo | Shape::Record(_) => false,
         };
+        if shape == Shape::Number
+            && tests == ["contains"]
+            && let Some(number) = as_a_number(&parts["contains"])
+        {
+            let why = format!(
+                "looks for a text in {{{}}}, which is a number. Compare it: \
+                 \"is_more_than\":{number} for more than {number}, or \"equals\":{number} for \
+                 {number} and no other number. Take the one the person means.",
+                name_of(&left)
+            );
+            self.no(at, why, None);
+            return None;
+        }
         if (is_a_list || shape == Shape::Number)
             && tests == ["contains"]
             && let Some(write) = self.read_first(&left.step, &parts)

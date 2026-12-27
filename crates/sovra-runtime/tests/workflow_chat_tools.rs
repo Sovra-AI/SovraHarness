@@ -230,16 +230,12 @@ impl Chat {
         Self::start_at(ai, script, remote_control, workflows, terminal).await
     }
 
-    /// A chat with a real AI on this computer. `answer` hands every request on
-    /// to it, and its answer back.
-    pub(crate) async fn start_with_a_real_ai(
-        model: &str,
-        wait: Duration,
-        answer: impl Fn(&Request) -> Reply + Send + 'static,
-    ) -> Self {
-        let server = Server::new(answer);
+    /// A chat with a real AI on this computer, which answers at `url`.
+    pub(crate) async fn start_with_a_real_ai(model: &str, wait: Duration, url: String) -> Self {
+        // Nobody asks this one anything.
+        let server = Server::new(|_| Reply::disconnect());
         let mut connection = ModelConnection::new("scripted", ProviderKind::Ollama);
-        connection.base_url = server.url();
+        connection.base_url = url;
         let ai = Ai {
             server,
             connection,

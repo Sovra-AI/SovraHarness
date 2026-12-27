@@ -14,6 +14,10 @@
 //! `SOVRA_LIVE_ROUNDS` is how many times each is done. `SOVRA_LIVE_KEEP` is a
 //! folder that every exchange is written into.
 //!
+//! `workflow_live::a_whole_building_is_timed` times one chat instead, from a question before
+//! the workflow to one after it: what the person waits for in each turn, and for each request
+//! how many tokens the model still had and how many it read.
+//!
 //! Nothing leaves this computer: every request goes to 127.0.0.1, whatever
 //! else is set. The folders it names do not exist, and nothing looks.
 
@@ -23,19 +27,21 @@
 )]
 
 use std::fmt::Write as _;
-use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sovra_core::workflow_builder::{AssumptionAnswer, PlanFace};
+use sovra_core::Event;
+use sovra_core::workflow_builder::{AssumptionAnswer, PlanFace, PlanStanding};
+use sovra_core::workflow_desk::DeskEvent;
 use sovra_core::workflows::{
     AskKind, Comparison, Definition, DoStep, Input, Part, Reference, StartDay, StartTime, Step,
     Template, Value as Data, WaitFor, When,
 };
 
-use crate::http::{Reply, Request};
 use crate::workflow_chat_tools::Chat;
 use crate::workflow_plan_card::Window;
 
@@ -49,106 +55,185 @@ struct Exchange {
     asked: Value,
     answered: String,
     tokens_in: u64,
+    /// How many of those the model still had from an earlier request.
+    tokens_kept: u64,
     tokens_out: u64,
+    /// Until the first word or the first of a call. Ollama gives a call whole.
+    first: Duration,
     took: Duration,
+    /// When it was asked.
+    begun: Option<Instant>,
+    /// Whether the model said that its reply is over.
+    ended: bool,
 }
 
-/// Hands a request on to Ollama and waits for the whole answer.
-fn hand_on(request: &Request) -> std::io::Result<Reply> {
-    let method = request.headers.split_whitespace().next().unwrap_or("GET");
-    let body = if request.body.is_null() {
-        String::new()
-    } else {
-        request.body.to_string()
-    };
-    let mut ollama = TcpStream::connect(OLLAMA)?;
-    ollama.set_read_timeout(Some(PATIENCE))?;
-    // The older protocol, so the answer comes in one piece and then ends.
-    write!(
-        ollama,
-        "{method} {} HTTP/1.0\r\nHost: {OLLAMA}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        request.path,
-        body.len()
-    )?;
-    let mut answer = Vec::new();
-    ollama.read_to_end(&mut answer)?;
-    let answer = String::from_utf8_lossy(&answer);
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|status| status.parse().ok())
-        .unwrap_or(502);
-    let content_type = if head.contains("event-stream") {
-        "text/event-stream"
-    } else {
-        "application/json"
-    };
-    Ok(Reply {
-        status,
-        content_type,
-        tail: None,
-        body: body.to_owned(),
-    })
+/// Stands between Sovra and Ollama, hands every byte on as it comes, and keeps what was
+/// asked and what it cost.
+struct Relay {
+    address: std::net::SocketAddr,
+    kept: Arc<Mutex<Vec<Exchange>>>,
+    /// Requests whose answer has not been read to its end.
+    open: Arc<AtomicUsize>,
 }
 
-fn relay(kept: &Mutex<Vec<Exchange>>, request: &Request) -> Reply {
-    let mut request = request.clone();
-    let chat = request.path == "/v1/chat/completions";
-    if chat && request.body["stream"] == true {
-        request.body["stream_options"] = serde_json::json!({ "include_usage": true });
+/// One request more is open for as long as this is kept.
+struct Open(Arc<AtomicUsize>);
+
+impl Open {
+    fn one_more(open: &Arc<AtomicUsize>) -> Self {
+        open.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(open))
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Relay {
+    /// It listens until the test's process ends.
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let kept: Arc<Mutex<Vec<Exchange>>> = Arc::default();
+        let open: Arc<AtomicUsize> = Arc::default();
+        let (keeps, opens) = (Arc::clone(&kept), Arc::clone(&open));
+        std::thread::spawn(move || {
+            for socket in listener.incoming().flatten() {
+                let kept = Arc::clone(&keeps);
+                let one = Open::one_more(&opens);
+                std::thread::spawn(move || {
+                    let _one = one;
+                    // Sovra stopped listening, or Ollama did: the test sees that itself.
+                    let _ = hand_on(socket, &kept);
+                });
+            }
+        });
+        Self {
+            address,
+            kept,
+            open,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.address)
+    }
+
+    /// What went to and fro. Sovra has its reply a moment before Ollama has said what it
+    /// cost, so this waits for that.
+    async fn so_far(&self) -> Vec<Exchange> {
+        for _ in 0..100 {
+            if self.open.load(Ordering::SeqCst) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.kept.lock().unwrap().clone()
+    }
+}
+
+fn hand_on(socket: TcpStream, kept: &Mutex<Vec<Exchange>>) -> std::io::Result<()> {
+    let mut asks = BufReader::new(socket.try_clone()?);
+    let mut answers = socket;
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        if asks.read_line(&mut head)? == 0 {
+            return Ok(());
+        }
+    }
+    let length = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, length)| length.trim().parse().ok())
+        .unwrap_or(0);
+    let mut body = vec![0; length];
+    asks.read_exact(&mut body)?;
+    let mut words = head.split_whitespace();
+    let method = words.next().unwrap_or("GET");
+    let path = words.next().unwrap_or("/");
+    let is_chat = path == "/v1/chat/completions";
+    let mut asked: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if is_chat && asked["stream"] == true {
+        asked["stream_options"] = serde_json::json!({ "include_usage": true });
+        body = asked.to_string().into_bytes();
     }
     let begun = Instant::now();
-    let reply = hand_on(&request).unwrap_or_else(|error| Reply {
-        status: 502,
-        content_type: "application/json",
-        tail: None,
-        body: serde_json::json!({"error": {"message": error.to_string()}}).to_string(),
-    });
-    if chat {
-        let pieces: Vec<Value> = reply
-            .body
-            .lines()
-            .map(|line| line.strip_prefix("data: ").unwrap_or(line))
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
-        let tokens = |name: &str| {
-            pieces
-                .iter()
-                .filter_map(|piece| piece["usage"][name].as_u64())
-                .max()
-                .unwrap_or(0)
-        };
-        let said: String = pieces
-            .iter()
-            .flat_map(|piece| {
-                let choice = &piece["choices"][0];
-                let part = if choice["delta"].is_null() {
-                    &choice["message"]
-                } else {
-                    &choice["delta"]
-                };
-                let words = part["content"].as_str().unwrap_or_default().to_owned();
-                let calls = part["tool_calls"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .fold(String::new(), |calls, call| {
-                        calls + "\n[call] " + &call["function"].to_string()
-                    });
-                [words, calls]
-            })
-            .collect();
-        kept.lock().unwrap().push(Exchange {
-            tokens_in: tokens("prompt_tokens"),
-            tokens_out: tokens("completion_tokens"),
-            asked: request.body,
-            answered: said,
-            took: begun.elapsed(),
-        });
+    let mut ollama = TcpStream::connect(OLLAMA)?;
+    ollama.set_read_timeout(Some(PATIENCE))?;
+    // The older protocol, so the answer ends where the connection does.
+    write!(
+        ollama,
+        "{method} {path} HTTP/1.0\r\nHost: {OLLAMA}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n",
+        body.len()
+    )?;
+    ollama.write_all(&body)?;
+    let mut exchange = Exchange {
+        asked,
+        begun: Some(begun),
+        ..Exchange::default()
+    };
+    let mut lines = BufReader::new(ollama);
+    let mut line = Vec::new();
+    let mut listens = true;
+    while lines.read_until(b'\n', &mut line)? > 0 {
+        if is_chat {
+            exchange.reads(&String::from_utf8_lossy(&line));
+        }
+        // Sovra hangs up where the reply ends. What it cost is told after that.
+        listens = listens
+            && answers
+                .write_all(&line)
+                .and_then(|()| answers.flush())
+                .is_ok();
+        if !listens && !exchange.ended {
+            break;
+        }
+        line.clear();
     }
-    reply
+    if is_chat {
+        exchange.took = begun.elapsed();
+        kept.lock().unwrap().push(exchange);
+    }
+    Ok(())
+}
+
+impl Exchange {
+    /// One line of an answer.
+    fn reads(&mut self, line: &str) {
+        let Ok(piece) = serde_json::from_str::<Value>(line.strip_prefix("data: ").unwrap_or(line))
+        else {
+            return;
+        };
+        let usage = &piece["usage"];
+        let count = |value: &Value, so_far: u64| value.as_u64().unwrap_or(0).max(so_far);
+        self.tokens_in = count(&usage["prompt_tokens"], self.tokens_in);
+        self.tokens_out = count(&usage["completion_tokens"], self.tokens_out);
+        self.tokens_kept = count(
+            &usage["prompt_tokens_details"]["cached_tokens"],
+            self.tokens_kept,
+        );
+        let choice = &piece["choices"][0];
+        self.ended |= choice["finish_reason"].is_string();
+        let part = if choice["delta"].is_null() {
+            &choice["message"]
+        } else {
+            &choice["delta"]
+        };
+        let before = self.answered.len();
+        self.answered += part["content"].as_str().unwrap_or_default();
+        for call in part["tool_calls"].as_array().into_iter().flatten() {
+            self.answered += "\n[call] ";
+            self.answered += &call["function"].to_string();
+        }
+        if before == 0 && !self.answered.is_empty() {
+            self.first = self.begun.map(|begun| begun.elapsed()).unwrap_or_default();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -732,8 +817,9 @@ fn written(exchanges: &[Exchange], before: usize) -> String {
         }
         let _ = writeln!(
             text,
-            "======== answered {at} ({} in, {} out, {:.1} s)\n{}",
+            "======== answered {at} ({} in, {} of them kept, {} out, {:.1} s)\n{}",
             exchange.tokens_in,
+            exchange.tokens_kept,
             exchange.tokens_out,
             exchange.took.as_secs_f64(),
             exchange.answered
@@ -743,10 +829,8 @@ fn written(exchanges: &[Exchange], before: usize) -> String {
 }
 
 async fn does(task: &Task, model: &str, round: u128) -> Row {
-    let kept: Arc<Mutex<Vec<Exchange>>> = Arc::default();
-    let relayed = Arc::clone(&kept);
-    let chat =
-        Chat::start_with_a_real_ai(model, PATIENCE, move |request| relay(&relayed, request)).await;
+    let relay = Relay::start();
+    let chat = Chat::start_with_a_real_ai(model, PATIENCE, relay.url()).await;
     let mut window = Window::new(900 + round);
     let mut before = 0;
     let (planned, came, made) = if let Some(open) = task.beside {
@@ -767,7 +851,7 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
                 )
                 .await;
         }
-        before = kept.lock().unwrap().len();
+        before = relay.so_far().await.len();
         let planned = window.cards().pop();
         if let Some(card) = &planned {
             let answers = vec![AssumptionAnswer::AsItWas; card.assumptions.len()];
@@ -781,10 +865,8 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
         };
         (if planned.is_some() { "yes" } else { "no" }, came, made)
     };
-    let (planning, asked) = {
-        let kept = kept.lock().unwrap();
-        (kept[..before].to_vec(), kept[before..].to_vec())
-    };
+    let mut planning = relay.so_far().await;
+    let asked = planning.split_off(before);
     let told = answers_in(&asked);
     let came = came.and_then(|()| match (planned, &made) {
         ("no", _) => Err("there was no plan".to_owned()),
@@ -798,7 +880,7 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
         }
     });
     if let Some(folder) = set("SOVRA_LIVE_KEEP") {
-        let mut text = written(&kept.lock().unwrap(), before);
+        let mut text = written(&relay.so_far().await, before);
         if let Some(view) = &made {
             let _ = writeln!(text, "######## made\n{}", view.definition.canonical_json());
         }
@@ -890,4 +972,170 @@ async fn a_real_ai_plans_and_builds() {
             ));
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// One whole building, message by message
+// ---------------------------------------------------------------------------
+
+/// What the person does next in the building that is timed.
+enum Does {
+    Says(&'static str),
+    /// The same with the workflow open beside the chat, and the mark on.
+    SaysAboutIt(&'static str),
+    BuildsIt,
+}
+
+const WHOLE_BUILDING: &[(&str, Does)] = &[
+    (
+        "a question first",
+        Does::Says("In one short sentence, what is an invoice?"),
+    ),
+    (
+        "ask for it",
+        Does::Says(
+            "/workflows Count the files in /home/sam/invoices, ask me whether the number is \
+             right, and then show me a notification with the number.",
+        ),
+    ),
+    ("Build it", Does::BuildsIt),
+    ("when", Does::SaysAboutIt("Start it every Monday at ten.")),
+    (
+        "one more step",
+        Does::SaysAboutIt("At the end, save the number in a note called Invoices as well."),
+    ),
+    (
+        "a question between",
+        Does::Says("In one short sentence, what is a receipt?"),
+    ),
+    (
+        "take it out",
+        Does::SaysAboutIt("I do not need the note any more, so take it out."),
+    ),
+    (
+        "a question after",
+        Does::Says("In one short sentence, what is a budget?"),
+    ),
+];
+
+/// What the person waits for in a turn, from when they pressed the key.
+#[derive(Default)]
+struct Waits {
+    word: Option<Duration>,
+    /// The plan's card, or the first change of a workflow.
+    thing: Option<Duration>,
+    over: Duration,
+}
+
+impl Waits {
+    fn sees(&mut self, event: &Event, at: Duration) {
+        match event {
+            Event::AgentChunk { text, .. } if !text.trim().is_empty() => {
+                self.word.get_or_insert(at);
+            }
+            Event::WorkflowPlan(told) if told.standing == PlanStanding::Waiting => {
+                self.thing.get_or_insert(at);
+            }
+            Event::WorkflowDesk(DeskEvent::Changed { .. }) => {
+                self.thing.get_or_insert(at);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Times one chat from a question before the workflow to one after it, and prints what
+/// each request to the AI cost.
+#[tokio::test]
+#[ignore = "asks a real AI on this computer, which takes minutes and answers differently each time"]
+async fn a_whole_building_is_timed() {
+    let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen2.5-coder:7b".to_owned());
+    let relay = Relay::start();
+    let chat = Chat::start_with_a_real_ai(&model, PATIENCE, relay.url()).await;
+    let mut window = Window::new(990);
+    let mut made = None;
+    line(&format!(
+        "\n{model}, seconds from the person's key to what they see:\n\n\
+         | The person | First word | Card or change | Over | Requests | Tokens in | Kept | Read | Out |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    ));
+    let mut turns = Vec::new();
+    for (name, does) in WHOLE_BUILDING {
+        let before = relay.so_far().await.len();
+        let begun = Instant::now();
+        let mut waits = Waits::default();
+        let mut sees = |event: &Event| waits.sees(event, begun.elapsed());
+        window.state.workflow_beside = None;
+        let came = match does {
+            Does::Says(words) => window.watched(&chat, words, &mut sees).await,
+            Does::SaysAboutIt(words) => {
+                let Some(id) = made.clone() else { continue };
+                window.state.workflow_beside = Some((window.session(), id));
+                window.watched(&chat, words, &mut sees).await
+            }
+            Does::BuildsIt => {
+                let Some(card) = window.cards().pop() else {
+                    continue;
+                };
+                let answers = vec![AssumptionAnswer::AsItWas; card.assumptions.len()];
+                let came = window.watched_building(&chat, answers, &mut sees).await;
+                if let Some(
+                    PlanFace::Built { workflow, .. } | PlanFace::StoppedShort { workflow, .. },
+                ) = window.faces().pop()
+                {
+                    made = Some(workflow);
+                }
+                came
+            }
+        };
+        waits.over = begun.elapsed();
+        let asked = relay.so_far().await.split_off(before);
+        let sum = |count: fn(&Exchange) -> u64| asked.iter().map(count).sum::<u64>();
+        let shown = |at: Option<Duration>| {
+            at.map_or("-".to_owned(), |at| format!("{:.1}", at.as_secs_f64()))
+        };
+        let (tokens, kept) = (sum(|asked| asked.tokens_in), sum(|asked| asked.tokens_kept));
+        line(&format!(
+            "| {name}{} | {} | {} | {:.1} | {} | {tokens} | {kept} | {} | {} |",
+            came.err().map_or(String::new(), |why| format!(" ({why})")),
+            shown(waits.word),
+            shown(waits.thing),
+            waits.over.as_secs_f64(),
+            asked.len(),
+            tokens.saturating_sub(kept),
+            sum(|asked| asked.tokens_out),
+        ));
+        turns.push((*name, asked));
+    }
+    line("\n| Turn | Request | Tokens in | Kept | Read | Out | First piece, s | All, s |");
+    line("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    let mut kept = Vec::new();
+    for (name, asked) in &turns {
+        for (at, asked) in asked.iter().enumerate() {
+            line(&format!(
+                "| {name} | {} | {} | {} | {} | {} | {:.2} | {:.2} |",
+                at + 1,
+                asked.tokens_in,
+                asked.tokens_kept,
+                asked.tokens_in.saturating_sub(asked.tokens_kept),
+                asked.tokens_out,
+                asked.first.as_secs_f64(),
+                asked.took.as_secs_f64(),
+            ));
+            kept.push(serde_json::json!({
+                "turn": name, "asked": asked.asked, "answered": asked.answered,
+                "in": asked.tokens_in, "kept": asked.tokens_kept, "out": asked.tokens_out,
+                "first": asked.first.as_secs_f64(), "took": asked.took.as_secs_f64(),
+            }));
+        }
+    }
+    if let Some(id) = made {
+        let view = chat.open(&id).await;
+        line(&format!("\n{}", view.definition.canonical_json()));
+    }
+    if let Some(folder) = set("SOVRA_LIVE_KEEP") {
+        let path = std::path::Path::new(&folder).join("whole-building.json");
+        std::fs::write(path, Value::from(kept).to_string()).unwrap();
+    }
+    chat.stop().await;
 }

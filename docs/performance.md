@@ -325,6 +325,86 @@ one Linux development machine, with far rows drawn and put away:
 | 300 answers | 108.6 ms | 4.3 ms |
 | 300 steps | 22.5 ms | 4.4 ms |
 
+## Building a workflow by chat
+
+`workflow_live::a_whole_building_is_timed` sends one chat through a real AI in Ollama: a
+question, the wish for a workflow, **Build it**, three changes, and two more questions in
+between. It prints what the person waits for in each turn, and for each request how many
+tokens the AI still had and how many it read. `workflow_live::a_real_ai_plans_and_builds`
+does 20 tasks and says how many workflows came out right. The first lines of
+[`workflow_live.rs`](../crates/sovra-runtime/tests/workflow_live.rs) say how to run them.
+
+qwen2.5-coder 7B on one development machine, the middle of three runs. "Before" is the
+same program with the changes below switched off:
+
+| Turn | Before | Requests, tokens read | After | Requests, tokens read |
+| --- | --- | --- | --- | --- |
+| "Count the files …, ask me …, show me …" | 1.9 s | 2, 402 | 1.4 s | 1, 133 |
+| **Build it** | 6.0 s | 2, 3,087 | 3.7 s | 1, 319 |
+| "Start it every Monday at ten." | 2.1 s, not done | 1, 2,642 | 6.2 s, done | 3, 1,285 |
+| "Save the number in a note as well." | 1.1 s, not done | 1, 26 | 8.7 s, done | 3, 1,346 |
+| "Take the note out." | 1.6 s, not done | 1, 71 | 11.0 s, done | 5, 1,792 |
+| A question between the changes | 6.3 s | 1, 9,341 | 1.6 s | 1, 633 |
+| A question after them | 1.1 s | 1, 88 | 1.5 s | 1, 438 |
+
+qwen3-coder 30B on the same machine, one run each. Other programs kept the processor busy,
+so look at the tokens before the seconds:
+
+| Turn | Before | Requests, tokens read | After | Requests, tokens read |
+| --- | --- | --- | --- | --- |
+| "Count the files …, ask me …, show me …" | 15.7 s | 3, 3,912 | 16.2 s | 2, 3,273 |
+| **Build it** | 20.8 s | 2, 3,389 | 16.7 s | 1, 2,856 |
+| "Start it every Monday at ten." | 15.5 s | 2, 3,450 | 24.7 s | 2, 3,526 |
+| "Save the number in a note as well." | 21.6 s | 2, 3,470 | 29.7 s | 2, 1,120 |
+| A question between the changes | 35.9 s | 1, 11,646 | 10.6 s | 1, 765 |
+| "Take the note out." | 27.4 s | 2, 3,883 | 12.1 s, not done | 1, 538 |
+| A question after them | 39.3 s | 1, 11,824 | 4.7 s | 1, 570 |
+
+What was changed for it:
+
+- **What changes stands in one note.** The plan and the workflow stood among the
+  instructions, before the tools and the whole chat, so an AI read everything again after
+  every change. Now the instructions of a kind of turn read the same in every chat
+  (`TurnFacts::told`), and the rest travels in the note that already carries the time and
+  saved details (`FactsNote`).
+- **Sovra says that the plan is on its card,** and that the workflow is made. An AI on the
+  person's computer needed another request to say so. This holds for replies in English,
+  and after **Build it** only when one call put in a step for every line of the plan.
+- **How a step is written is not sent while a plan is asked for.** It is most of what the
+  workflow tools say, and a plan holds no steps.
+- **A reply that goes round in circles is stopped** at its third time. One ran to 4,096
+  tokens and took 150 s.
+
+The note is read again with every message, about 400 tokens while a workflow is open. So a
+question after another question takes no less than before. A change takes the 7B longer
+than before, because now it is made. Before, the reply said so and nothing had changed,
+three times of three
+([a change that was only claimed](workflow-internals.md#a-turn-for-a-workflow-has-these-tools-and-no-others)).
+
+Right workflows, of 20 tasks done three times each with the 7B, and once each with the 30B:
+
+| | Before | After |
+| --- | --- | --- |
+| 7B, right of 60 | 39 | 42 |
+| 7B, calls that were refused | 11 | 4 |
+| 7B, tokens in | 386,339 | 286,759 |
+| 30B, right of 20 | 16 (an earlier run) | 16 |
+
+The replies of one AI to the same words hardly differ, so three right or wrong are often
+one task. Take 39 and 42 for the same.
+
+Tried and left out, each because fewer workflows came out right:
+
+- The note right before the message for a small AI too: 29 of 60.
+- One list of tools for every kind of turn: two of three presses of **Build it** made
+  nothing.
+- Fewer tools on the turn that fills a workflow: 21 and 23 of 48 replies right, with 25
+  of 48 as it is.
+- The change asked for without the conversation from the start, in place of only after a
+  claim: a first draft came out right in 6 of 24 replies. An answer to the AI's own
+  question brought a change in 6 of 12, and in 12 of 12 with that question kept, which is
+  how it is done.
+
 ## At rest
 
 What one Linux development machine used while Sovra stood open and nobody touched it.

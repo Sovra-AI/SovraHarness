@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::workflow_builder::steps_twice;
 use crate::workflows::{
     AskKind, AskStep, Comparison, DoStep, FieldKind, FormField, IfStep, Number, OnExpiry, Part,
     Reference, StartDay, StartTime, StopStep, Template, Value, WaitFor, WaitStep, WorkflowId,
@@ -414,6 +415,8 @@ fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
         // A number holds no text, so only the answer can be meant.
         json!({ "if": "{list.count}", "contains": "yes" }),
         json!({ "if": "{list.count}", "equals": "Yes", "otherwise": [{ "stop": "No." }] }),
+        json!({ "if": "{list.count}", "contains": "correct" }),
+        json!({ "if": "{ list.count }", "equals": "Right", "otherwise": [{ "stop": "No." }] }),
     ] {
         let mut asks = asks;
         asks["then"] = json!([tell, say]);
@@ -423,6 +426,35 @@ fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
         let read = json!([list, ask, asks, { "stop": "The end." }]);
         assert_eq!(kinds(&read), ["do", "ask", "do", "do", "stop"], "{asks}");
     }
+    // Seen live: one If for the yes, and another for the no. A no ends the workflow, so
+    // what is under the second never comes.
+    let no = json!([{ "stop": "The number is wrong." }]);
+    for (looks, yes, not) in [
+        ("{list.count}", "yes", json!("no")),
+        ("{ask.approved}", "yes", json!(false)),
+    ] {
+        let read = |then: &Json| {
+            json!([
+                list, ask,
+                { "if": looks, "equals": yes, "then": [tell] },
+                { "if": looks, "equals": not, "then": then },
+                say
+            ])
+        };
+        assert_eq!(kinds(&read(&no)), ["do", "ask", "do", "do"], "{looks}");
+    }
+    let approved = |then: &Json| {
+        json!([
+            list, ask,
+            { "if": "{ask.approved}", "equals": true, "then": [tell] },
+            { "if": "{ask.approved}", "equals": false, "then": then }
+        ])
+    };
+    assert_eq!(
+        kinds(&approved(&json!([say]))),
+        ["do", "ask", "do", "if"],
+        "one that does something stays, to be put right"
+    );
     // Anything that says more than that stays an If, and so does one that has a name,
     // because it may be there already.
     let two = json!([{ "do": "chat.say", "text": "Not moved." }]);
@@ -598,6 +630,59 @@ fn an_otherwise_that_stands_alone_goes_with_the_if_before_it() {
     // After anything else it says nothing.
     let refused = wrong(&json!([list_step(), { "otherwise": [{ "stop": "Few." }] }]));
     assert_eq!(refused.at, "Step 2");
+}
+
+/// Seen with a small AI: "say so if it contains milk", written as one step. It was refused
+/// for doing two things at once, and after two more calls nothing was built.
+#[test]
+fn a_step_that_says_when_it_is_done_is_an_if_around_it() {
+    let read = json!({ "do": "files.read_text", "id": "read", "file": "list.txt",
+        "folder": "/home/sam/Invoices" });
+    let around = |step: Json| {
+        steps(&json!([read, { "if": "{read.text}", "contains": "milk", "then": [step] }]))
+    };
+    assert_eq!(
+        steps(&json!([
+            read,
+            { "do": "chat.say", "text": "Milk.", "if": "{ read.text }", "contains": "milk" },
+        ])),
+        around(json!({ "do": "chat.say", "text": "Milk." }))
+    );
+    assert_eq!(
+        steps(&json!([read, { "stop": "Milk.", "if": "{read.text}", "contains": "milk" }])),
+        around(json!({ "stop": "Milk." }))
+    );
+    // With steps of its own, or with nothing to look for, it can mean more than one thing.
+    for more in [
+        json!({ "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] }),
+        json!({ "if": "{read.text}" }),
+    ] {
+        let mut both = more;
+        both["do"] = json!("chat.say");
+        both["text"] = json!("Milk.");
+        let refused = wrong(&json!([read, both]));
+        assert!(refused.why.contains("2 things at once"), "{refused:?}");
+    }
+}
+
+/// Seen with a small AI: "more than 20 files" became `contains` 20. It was told to read a
+/// file first, and asked the person which one.
+#[test]
+fn a_number_looked_for_in_a_number_is_told_how_numbers_are_compared() {
+    for twenty in [json!("20"), json!(20)] {
+        let refused = wrong(&json!([
+            list_step(),
+            { "if": "{list.count}", "contains": twenty, "then": [{ "stop": "Full." }] },
+        ]));
+        assert_eq!(refused.at, "Step 2");
+        assert_eq!(
+            refused.why,
+            "looks for a text in {list.count}, which is a number. Compare it: \
+             \"is_more_than\":20 for more than 20, or \"equals\":20 for 20 and no other number. \
+             Take the one the person means."
+        );
+        assert_eq!(refused.write, None);
+    }
 }
 
 /// Seen live with qwen2.5-coder:7b: a file was to be read, and its folder was
@@ -2112,6 +2197,63 @@ fn steps_that_are_written_again_under_other_names_are_still_those_steps() {
     assert_eq!(ids(&made), ["list", "tell", "list_mine"]);
 }
 
+/// Seen with a small AI: it put the new step first, and wrote what a step gives with a
+/// space on both sides. It was refused for a step that "is there already", twice.
+#[test]
+fn a_new_step_may_come_first_when_every_step_is_written_again() {
+    let was = counts();
+    let paid = json!({ "do": "files.list", "id": "list_paid", "folder": "/home/sam/Paid" });
+    let mine = json!({ "do": "files.list", "id": "list_mine", "folder": "/home/sam/Invoices" });
+    let tell_paid = json!({ "do": "notify.show", "id": "tell_paid", "title": "Paid",
+        "text": "{ list_paid.count }" });
+    let tell_mine = json!({ "do": "notify.show", "id": "tell_mine", "title": "Invoices",
+        "text": "{ list_mine.count }" });
+    let whole = json!({ "steps": [paid, mine, tell_paid, tell_mine] });
+    let made = rewritten(&was, &whole);
+    assert_eq!(ids(&made), ["list_paid", "list", "tell_paid", "tell"]);
+    assert_eq!(
+        [&made.steps[1], &made.steps[3]],
+        [&was.steps[0], &was.steps[1]]
+    );
+    assert_eq!(steps_twice(&was, &made), []);
+
+    // With one of the two missing, or from a helper that was not told that its steps are
+    // all of them, the same step may be meant once more. The person is asked.
+    let part = json!({ "steps": [paid, mine, tell_paid] });
+    let twice = steps_twice(&was, &rewritten(&was, &part));
+    assert_eq!(twice.len(), 1, "{twice:?}");
+    let twice = steps_twice(&was, &changed(&was, &whole));
+    assert_eq!(twice.len(), 2, "{twice:?}");
+}
+
+/// Seen with `qwen3-coder:30b`: it sent the same steps after they were made, with no name
+/// for the ones inside the If, was told that a step is there "once more", and tried three
+/// more calls.
+#[test]
+fn the_same_steps_once_more_are_told_to_be_there_already() {
+    let steps = json!([
+        list_step(),
+        { "if": "{list.count}", "is_more_than": 3,
+            "then": [{ "do": "chat.say", "text": "Many." }],
+            "otherwise": [{ "stop": "Only a few." }] },
+    ]);
+    let was = changed(&empty(), &json!({ "steps": steps }));
+    for all in [true, false] {
+        let refused = read_as(&was, &json!({ "steps": steps }), all).unwrap_err();
+        assert!(
+            refused.reasons[0].contains("is in the workflow already, as it is written here"),
+            "{refused:?}"
+        );
+    }
+    // With another step inside the If, that step is what changes.
+    let mut other = steps;
+    other[1]["then"][0]["text"] = json!("A lot.");
+    let made = rewritten(&was, &json!({ "steps": other }));
+    assert_eq!(made.steps.len(), 2);
+    assert_ne!(made.steps[1], was.steps[1]);
+    assert_eq!(made.steps[0], was.steps[0]);
+}
+
 /// "What is left out is taken out" is said where a change is asked for, and it
 /// holds for a call about the steps. A call for something else that copies half of them is
 /// asked what it means.
@@ -2133,6 +2275,12 @@ fn steps_that_are_only_half_copied_are_not_taken_for_a_removal() {
           \"edits\". To keep everything as it is, leave \"steps\" out of the call."
         ]
     );
+    // Seen with a small AI: it sent the start along as it was, was refused three times
+    // and took nothing out. What is as it was does not say what the call is for.
+    let monday = changed(&was, &json!({ "when": "every Monday at 10:00" }));
+    let call = json!({ "name": "Count my invoices", "when": "every Monday at 10:00",
+        "steps": [list] });
+    assert_eq!(ids(&rewritten(&monday, &call)), ["list"]);
     // Copied whole, they change nothing beside it.
     let edits = read_as(
         &was,

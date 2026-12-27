@@ -245,6 +245,9 @@ pub struct AdkHarness {
     documents_only: bool,
     /// Whether this turn has every tool it was given, or the workflow tools alone.
     given: workflows::Given,
+    /// What Sovra knows of this chat's plan and workflows as the turn begins. It is told
+    /// to the helper that talks to the person, and to no specialist.
+    facts: Option<Arc<str>>,
     references: Option<document_references::References>,
     citation_reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     file_reader: Option<Arc<files::ReadAttachment>>,
@@ -257,6 +260,7 @@ pub struct AdkHarness {
     tools_enabled: bool,
     memory_output: memory::OutputMode,
     model_size: admission::ModelSize,
+    claims: asked_again::Claims,
     /// The thinking level this harness was built with; `ModelDefault` lets a Code
     /// session ask for light reasoning on whatever service and model this is.
     thinking: sovra_core::ai_tiers::ThinkingLevel,
@@ -322,6 +326,7 @@ impl AdkHarness {
             .standing_instruction
             .clone_from(&scoped.base_instruction);
         scoped.base_tools.clear();
+        scoped.facts = None;
         scoped.references = None;
         scoped.citation_reader = None;
         scoped.file_reader = None;
@@ -630,6 +635,7 @@ impl AdkHarness {
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
         harness.model_size = admission::ModelSize::of(connection, model);
+        harness.claims = asked_again::Claims::of(connection, model);
         harness.thinking = thinking;
         harness.provider_kind = connection.kind;
         harness.model_info = model.clone();
@@ -1000,6 +1006,7 @@ impl AdkHarness {
         built.page_viewer.clone_from(&self.page_viewer);
         built.memory_output = self.memory_output;
         built.model_size = self.model_size;
+        built.claims = self.claims;
         // What the model is does not change when its tools or instruction do. Left
         // at the defaults, a later Code session would treat (say) a Claude model as
         // OpenAI-compatible, and the work log would show raw tool aliases.
@@ -1071,6 +1078,8 @@ impl AdkHarness {
             // be available to answer a documents-only question.
             delegates_enabled: tools_enabled && !documents_only && given.is_everything(),
             given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
+            claims: parent.map_or_else(Default::default, |parent| parent.claims),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
@@ -1100,12 +1109,14 @@ impl AdkHarness {
             standing_instruction,
             documents_only,
             given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
             references: parent.and_then(|parent| parent.references.clone()),
             citation_reader: parent.and_then(|parent| parent.citation_reader.clone()),
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
             model_size: admission::ModelSize::default(),
+            claims: asked_again::Claims::default(),
             thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
             provider_kind: ProviderKind::OpenAiCompatible,
             model_info: ModelInfo::default(),

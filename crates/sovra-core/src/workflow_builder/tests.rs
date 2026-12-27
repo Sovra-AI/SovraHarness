@@ -964,6 +964,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             widened: Vec::new(),
             compare: None,
             taken_out: Vec::new(),
+            filled: false,
         }
     );
     assert_eq!(
