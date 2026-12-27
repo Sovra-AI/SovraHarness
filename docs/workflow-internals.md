@@ -2822,6 +2822,12 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   up first: a small AI then reads the answer out to the person and never plans. The
   general advice is left out on this turn and on the one that fills a workflow
   (`TurnFacts::say_it_all`).
+- **Plain words that are certain** (`asks_in_plain_words`). "Every Monday at nine, count
+  the files in my Invoices folder" makes a turn that ends with a plan, as `/workflows`
+  does. The words have to say when, give an order and name files, or ask for a workflow to
+  be made. Not beside an open workflow, and not while a plan waits: then the words may be
+  for that. Everything else is an ordinary message, and the AI decides. The 30B model that
+  could choose offered to turn an older workflow on.
 - **Asked once more.** When the reply neither makes the call its turn is there for nor
   asks the person anything, Sovra asks the model once more, and shows nothing of the
   first reply (`AskedAgain`). That is `workflow_plan` for a plan and `workflow_edit` for
@@ -3741,8 +3747,9 @@ A call says whether it belongs to a trial run (`ActionCall::trial`; see
 nothing, and the runner holds that line by itself, after the journal and
 the driver have each held it:
 
-- **Only the two reads are carried out for a trial**: `files.list` and
-  `files.read_text`. Every other action is "it did not happen", with "This
+- **Only what looks is carried out for a trial**: `files.list`,
+  `files.read_text`, the two questions to the AI, and a look-up in a connected
+  app that the person allowed. Every other action is "it did not happen", with "This
   was only being tried, so Sovra did not change anything." It is refused
   before the call is looked at any further, so nothing reaches the inbox, a
   chat, the notes or the files port.
@@ -3750,7 +3757,8 @@ the driver have each held it:
   one (`only_reads_here`), and not by what the call says of itself. A call
   that claims to be a read and names an action that changes something is
   refused. A test holds that list to the catalogue: it is exactly the
-  actions declared as reads that stay on this computer.
+  actions declared as reads. In a connected app, what the app offers now says
+  whether the call looks or changes.
 - **The file actions refuse it a second time.** `LocalWorkflowFiles` is
   handed the whole call, and for a trial it carries out a list or a read and
   refuses every change, where the change would be made.

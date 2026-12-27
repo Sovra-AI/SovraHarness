@@ -860,6 +860,9 @@ time of its own.
 4. Press **Build it**. Sovra makes a draft, a pane opens, and you watch the helper
    fill in its steps. You type nothing more.
 
+Plain words are enough for work with files that says when: "Every Monday at nine,
+count the files in my Invoices folder and tell me". So is "make me a workflow that …".
+
 Typing `/workflows count the files in my Invoices folder every weekday at nine` in
 any chat does the same in one step, and so does sending the example from **Skills**. You can also ask in an ordinary
 chat, without the shortcut.

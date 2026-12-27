@@ -272,7 +272,7 @@ mod tests {
         let read = saved_text(&saved(content), 0, &actions, &zone).unwrap();
         let words = read["text"].as_str().unwrap();
         assert!(words.contains("1. "), "{words}");
-        assert!(words.contains("in Pages: Find pages"), "{words}");
+        assert!(words.contains("use \"Find pages\" in Pages"), "{words}");
         assert!(!words.contains("svc-1"), "{words}");
         assert!(!words.contains('{'), "{words}");
         assert!(words.ends_with("change it."), "{words}");

@@ -442,3 +442,46 @@ fn a_task_for_every_time_is_told_from_one_for_now() {
         assert!(!sounds_like_every_time(once), "{once}");
     }
 }
+
+/// Regression, seen live with qwen3-coder:30b: "Every Monday at nine, count the files in my
+/// Invoices folder" brought no plan, but an offer to turn an older workflow on.
+#[test]
+fn a_workflow_asked_for_in_plain_words_is_told_from_everything_else() {
+    for asks in [
+        "Every Monday at nine, count the files in my Invoices folder and show me a \
+         notification with the number.",
+        "Every weekday at nine, count the files in my Invoices folder and tell me how many \
+         there are.",
+        "every second friday at half past 4 please copy report.pdf from the work folder",
+        "Can you count the files in /home/sam/orders every morning?",
+        "Please move new files into my Backup folder every night at 11",
+        "I want you to list my PDFs each week",
+        "Make me a workflow that tidies my downloads",
+        "I'd like to build a simple workflow for my invoices",
+        "Can you set up a workflow for that?",
+    ] {
+        assert!(asks_in_plain_words(asks), "{asks}");
+        // Nothing is certain without a time or the word itself.
+        assert!(asks_for_a_plan(asks, None).is_none(), "{asks}");
+    }
+    for other in [
+        "Count the files in my Invoices folder",
+        "How many files do I get every Monday?",
+        "What do I pay for the folder every month?",
+        "How do I make a workflow?",
+        "Every Monday I feel tired, and my files are a mess",
+        "Every morning, tell me the weather",
+        "Every day at eight, read me the news from my files",
+        "Remind me every Friday to back up my files",
+        "Is there a workflow for my files?",
+        "Turn the workflow on",
+        "Start the workflow every Monday at ten",
+        "Take the notification out of the workflow",
+        "/workflows every Monday, count the files",
+        "/schedule every Monday, count the files",
+        "Everything in this folder is each week the same",
+        "",
+    ] {
+        assert!(!asks_in_plain_words(other), "{other}");
+    }
+}

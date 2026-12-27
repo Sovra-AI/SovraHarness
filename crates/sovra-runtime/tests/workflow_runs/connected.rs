@@ -240,7 +240,7 @@ fn a_workflow_on_monday_morning_waits_for_its_app_and_signs_in_by_itself() {
     assert!(
         view.sentences
             .iter()
-            .any(|line| line.to_string().contains("in Pages: Find pages")),
+            .any(|line| line.to_string().contains("use \"Find pages\" in Pages")),
         "{:?}",
         view.sentences
     );

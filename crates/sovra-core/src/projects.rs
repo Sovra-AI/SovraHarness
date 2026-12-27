@@ -28,6 +28,7 @@ pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
 
 mod chat;
 mod code;
+pub(crate) use chat::asks_for_a_routine;
 pub use chat::{
     ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
     ProjectGuidance, ProjectRequest, ProjectSection, asks_to_change_board, documents_only,

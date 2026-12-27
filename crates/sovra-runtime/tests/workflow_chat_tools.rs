@@ -613,7 +613,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     let told = chat
         .person_says(
             CHAT,
-            "Every weekday morning, tell me how many invoices are in my invoices folder.",
+            "I would like to know how many invoices came in, every weekday morning.",
             vec![
                 Says::Call("workflow_actions", json!({})),
                 Says::Call(
@@ -753,6 +753,30 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     let expected: Vec<BTreeSet<String>> =
         [vec![these(&TOOLS); 4], vec![these(&FILLING); 3]].concat();
     assert_eq!(chat.offered(), expected);
+    chat.stop().await;
+}
+
+/// Regression, seen live with qwen3-coder:30b: asked in plain words, it looked at the
+/// workflows there are and offered to turn one of them on. With those tools alone, and told
+/// what its reply is, it plans.
+#[tokio::test]
+async fn what_is_asked_for_in_plain_words_is_planned_like_with_the_shortcut() {
+    let chat = Chat::start().await;
+    let plan = json!({"lines": ["Every Monday at 9:00", "Count the files", "Tell you"]});
+    let wish = "Every Monday at nine, count the files in my Invoices folder and tell me.";
+    let told = |at: usize| {
+        let request = chat.requests()[at].body.to_string();
+        request.contains("Your whole reply is one call of workflow_plan")
+    };
+    let planned = vec![Says::Call("workflow_plan", plan)];
+    chat.person_says(CHAT, wish, planned).await;
+    assert!(told(0));
+    assert_eq!(chat.requests().len(), 1, "the plan ends the turn");
+    // While that plan waits, the next words may be for it, and the helper decides.
+    let asked = chat.requests().len();
+    let decides = vec![Says::Words("Shall I change the plan on the card?")];
+    chat.person_says(CHAT, wish, decides).await;
+    assert!(!told(asked));
     chat.stop().await;
 }
 

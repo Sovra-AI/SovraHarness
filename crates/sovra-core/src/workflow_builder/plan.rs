@@ -599,6 +599,13 @@ impl Planning {
         }
     }
 
+    /// Whether the latest plan is on its card and the person has not answered it.
+    pub fn is_waiting(&self) -> bool {
+        self.latest
+            .as_ref()
+            .is_some_and(|latest| latest.at == At::Waiting)
+    }
+
     /// The apps the person named for the latest plan, while it can still be changed.
     pub fn apps_of_the_waiting(&self) -> Vec<String> {
         self.latest

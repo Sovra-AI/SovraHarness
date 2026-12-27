@@ -111,7 +111,7 @@ pub fn asks_to_change_board(prompt: &str) -> bool {
 ///
 /// Looked for only where such words say when: at the start, at the end, and in "make a
 /// workflow". A question about "the rent each month" stays a question.
-fn asks_for_a_routine(prompt: &str, words: &[&str]) -> bool {
+pub(crate) fn asks_for_a_routine(prompt: &str, words: &[&str]) -> bool {
     const ASKS: [&str; 9] = [
         "what", "which", "who", "how", "why", "where", "does", "is", "are",
     ];

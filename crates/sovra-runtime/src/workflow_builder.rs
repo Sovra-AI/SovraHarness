@@ -50,8 +50,8 @@ use sovra_core::workflow_builder::{
     ApprovedPlan, AskedFirst, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan,
     EasyWorkflow, EditsAsked, Gone, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan, PlanAsk,
     PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, TurnFacts,
-    WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan, connected_apps,
-    easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults,
+    WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan, asks_in_plain_words,
+    connected_apps, easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults,
     sounds_like_every_time, steps_gone, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
@@ -379,7 +379,16 @@ impl ChatBuilders {
                 .filter(|_| asks_for_a_plan(prompt, None).is_none());
             let beside = context.and_then(ConversationContext::open_workflow);
             let about_it = beside.is_some() && is_only_words(prompt);
-            let plans = asks_for_a_plan(prompt, open.map(|open| open.ask));
+            // A message about a workflow that is there, or while a plan waits, may be for
+            // that one.
+            let asks = || {
+                !about_it
+                    && !is_workflow_chat(session_id)
+                    && !self.has_a_plan_to_answer(session_id)
+                    && asks_in_plain_words(prompt)
+            };
+            let plans = asks_for_a_plan(prompt, open.map(|open| open.ask))
+                .or_else(|| asks().then_some(PlanAsk::New));
             let before = open.map(|open| open.said.clone());
             let apps = self.apps_named(session_id, plans, before.as_deref(), prompt);
             WorkflowTurn {
@@ -397,6 +406,12 @@ impl ChatBuilders {
                 message: prompt.to_owned(),
             }
         })
+    }
+
+    /// Whether a plan is on a card in this chat and the person has not answered it.
+    fn has_a_plan_to_answer(&self, session_id: &str) -> bool {
+        let plans = self.shared.plans();
+        plans.get(session_id).is_some_and(Planning::is_waiting)
     }
 
     /// The apps a plan made in this turn is about, as the person said it. A plan that is

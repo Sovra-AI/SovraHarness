@@ -10,6 +10,7 @@
 //! So it also holds when Sovra was closed between the question and the answer.
 
 use super::{ASK_AGAIN, CHANGE_THE_PLAN, PlanCard, PlanStanding};
+use crate::projects::asks_for_a_routine;
 use crate::skills::{leading_shortcut, research_words};
 use crate::workflow_chat::is_workflow_line;
 use crate::workspace::before_note;
@@ -178,6 +179,156 @@ pub fn sounds_like_every_time(message: &str) -> bool {
             .split(|letter: char| !letter.is_alphanumeric())
             .any(|word| OFTEN.contains(&word))
 }
+
+/// Whether `message` asks for a workflow in plain words, so that a plan is what is wanted
+/// and nothing is left to the helper's choice: "Every Monday at nine, count the files in my
+/// Invoices folder", or "make me a workflow that tidies my downloads".
+///
+/// A small AI that could choose offered to change another workflow instead. This is certain
+/// only where the words say all three: when, an order, and files, which is what a workflow
+/// always can work with. Something else for every day may be for the web or a reminder, and
+/// is an ordinary message.
+pub fn asks_in_plain_words(message: &str) -> bool {
+    if !is_only_words(message) {
+        return false;
+    }
+    let lower = message.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    if !asks_for_a_routine(&lower, &words) || words.iter().any(|word| ELSEWHERE.contains(word)) {
+        return false;
+    }
+    let mut to_do = words
+        .iter()
+        .skip_while(|word| POLITE.contains(word))
+        .peekable();
+    // "Make me a workflow that …"
+    if to_do.next_if(|word| MAKES.contains(word)).is_some() {
+        let mut named = to_do.clone().take(NEAR_THE_ORDER);
+        return named.any(|word| *word == "workflow");
+    }
+    let order = to_do.find(|word| !says_when(word));
+    order.is_some_and(|word| ORDERS.contains(word)) && words.iter().any(|word| FILES.contains(word))
+}
+
+/// Whether `word` can stand in "every second Monday at half past nine".
+fn says_when(word: &str) -> bool {
+    word.starts_with(|letter: char| letter.is_ascii_digit()) || WHEN.contains(&word)
+}
+
+const POLITE: [&str; 16] = [
+    "please", "can", "could", "will", "would", "you", "i", "id", "d", "want", "need", "like", "to",
+    "hi", "hey", "sovra",
+];
+const MAKES: [&str; 4] = ["make", "create", "build", "set"];
+/// "a", "me a new" and "up a simple" may come before "workflow".
+const NEAR_THE_ORDER: usize = 5;
+const FILES: [&str; 8] = [
+    "file",
+    "files",
+    "folder",
+    "folders",
+    "pdf",
+    "pdfs",
+    "document",
+    "documents",
+];
+const ORDERS: [&str; 24] = [
+    "ask",
+    "back",
+    "check",
+    "clean",
+    "copy",
+    "count",
+    "find",
+    "give",
+    "go",
+    "let",
+    "list",
+    "look",
+    "move",
+    "notify",
+    "put",
+    "read",
+    "rename",
+    "save",
+    "show",
+    "sort",
+    "summarise",
+    "summarize",
+    "take",
+    "tell",
+];
+/// What no workflow reaches by itself, but for an app that is connected.
+const ELSEWHERE: [&str; 9] = [
+    "web", "website", "internet", "online", "email", "emails", "mail", "news", "weather",
+];
+const WHEN: [&str; 62] = [
+    "every",
+    "each",
+    "whenever",
+    "automate",
+    "other",
+    "second",
+    "third",
+    "single",
+    "first",
+    "last",
+    "minute",
+    "minutes",
+    "hour",
+    "hours",
+    "day",
+    "days",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "week",
+    "weeks",
+    "weekday",
+    "weekdays",
+    "month",
+    "months",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "at",
+    "in",
+    "the",
+    "on",
+    "of",
+    "and",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirty",
+    "half",
+    "quarter",
+    "past",
+    "am",
+    "pm",
+    "o",
+    "clock",
+    "noon",
+    "midnight",
+    "please",
+];
 
 /// What `chat` is still to have a plan for. `chat` ends before the message that
 /// is about to be answered.

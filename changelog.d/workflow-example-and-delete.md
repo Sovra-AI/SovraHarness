@@ -34,4 +34,7 @@
   once more for the steps that are missing.
 - **A plan holds what you said, and nothing out of an example.** A job for one time was
   sometimes planned for every day at 8:00, and a folder nobody has could be on the card.
+- **Plain words always bring a plan.** "Every Monday at nine, count the files in my
+  Invoices folder" is planned as with `/workflows`. Before, an AI could answer with
+  something else.
 - **The AI no longer offers to turn a workflow on.** Only you can do that.

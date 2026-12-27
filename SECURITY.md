@@ -415,9 +415,16 @@ in an ordinary folder. A folder that holds a copy of a home folder deep inside i
 allowed, because a step reaches only what is directly in its folder. The copy itself is
 refused.
 
+**A step can ask the AI you chose for your chats about a text.** The question and the text
+go to that AI: a program on this computer, or the online service you picked in **Models**.
+It is not asked about each time, also not in a try or at a set time, so choose an AI you
+trust with that text. The AI can only answer. It has no tools there, and a text with orders
+in it can at worst lead to a wrong answer. Only such a step and one in an app you connected
+send anything off this computer.
+
 **A step can use an app you connected, and only as far as you allowed.** For each app under
 **Connections** you say whether workflows may look things up there, change things there,
-both or neither. No other step reaches the network. Right before each call Sovra checks
+both or neither. Right before each call Sovra checks
 again, by rules in its own code and not by asking an AI:
 
 - The app is connected and not paused, the tool is on, you allow workflows to use it, and

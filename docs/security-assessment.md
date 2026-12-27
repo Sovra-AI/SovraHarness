@@ -990,20 +990,23 @@ Turning one on waits for a trial of exactly that version that worked. A person's
 starts a run, and so does the time that is set in a workflow that is on, with nobody
 there.
 
-**What a step can do.** Eleven actions are Sovra's own and none leaves this computer: show a
-notice, write a line in the workflow's chat, save a note and remove it, list files, read
-text, copy a file and remove the copy, move a file and move it back, and make a folder.
-Three of these only put another back and cannot be steps. Beside them a step can use a
-tool of an app the person connected, when they allowed workflows to look things up or to
-change things there. This part was written and tested on 27 December 2026.
+**What a step can do.** Thirteen actions are Sovra's own. Eleven never leave this computer:
+show a notice, write a line in the workflow's chat, save a note and remove it, list files,
+read text, copy a file and remove the copy, move a file and move it back, and make a
+folder. Three of these only put another back and cannot be steps. The other two ask the AI
+the person chose for their chats about a text, which leaves this computer when that AI is
+an online one. Beside them a step can use a tool of an app the person connected, when they
+allowed workflows to look things up or to change things there. The steps that ask the AI
+and those in an app were written and tested on 27 December 2026.
 
 **Enforced in code:**
 
-- **Nothing leaves but through a connected app.** Every action of Sovra's own says it stays
-  on this computer ([`builtin.rs`](../crates/sovra-core/src/workflows/builtin.rs)), and the
-  driver refuses any other call that would leave, or one it does not know, before any runner
-  is asked ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)). Tests:
-  `nothing_leaves_this_computer_or_needs_a_connection`,
+- **Nothing leaves but to the person's own AI and through a connected app.** Every action of
+  Sovra's own says where it goes, and only the two questions to the AI go anywhere
+  ([`builtin.rs`](../crates/sovra-core/src/workflows/builtin.rs)). The card **What this can
+  do** names it. The driver refuses any other call that would leave, or one it does not
+  know, before any runner is asked ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)).
+  Tests: `only_a_question_to_the_ai_leaves_this_computer_and_nothing_needs_a_connection`,
   `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`.
 - **A call to an app is decided at the call.** A pure function
   ([`decide`](../crates/sovra-core/src/workflows/gate.rs)) gets the call, the workflow, whether
@@ -1015,6 +1018,12 @@ change things there. This part was written and tested on 27 December 2026.
   `what_a_person_takes_back_between_the_question_and_the_yes_is_not_done`,
   `a_tool_that_became_another_one_is_refused_when_it_is_called_and_when_it_is_checked`,
   `a_try_looks_and_changes_nothing_and_a_run_does_both`.
+- **An AI that is asked in a step can only answer.** It gets the question, the text and the
+  day, and no tools, files or other steps
+  ([`ask_ai.rs`](../crates/sovra-runtime/src/workflow_actions/ask_ai.rs)). For a yes-or-no
+  question anything but a yes or a no is no result, and the person is asked. Tests:
+  `the_ai_is_given_the_question_and_the_text_and_its_answer_is_the_result`,
+  `a_question_the_ai_does_not_answer_did_not_happen_and_nothing_is_guessed`.
 - **An answer is text.** Nothing an app answers is read as a step, an action or a yes. Test:
   `orders_in_an_answer_are_text_and_change_no_later_step`. A question the app asks back is
   declined.
@@ -1537,12 +1546,18 @@ online or shared folder is treated as an ordinary folder.
   has it called without a question, once the person allowed look-ups there. The words of a
   look-up that stand in the workflow go to the app without a question too, also in a try.
 - **A yes is to what is sent, and not to what the app does with it.** Sovra cannot see that.
+- **A text that is given to the AI in a step can lead it to a wrong answer**, and a yes or no
+  can choose a branch. It cannot add a step or change what one does. A step that changes
+  something in an app still asks the person. A file step after such an **If** does not, but
+  for one that replaces a file.
+- **No question is asked before a text goes to an online AI in a step**, also at a set time
+  and in a try. The card says that it goes there, and the person turns the workflow on.
 
 **Accepted and written down.** Putting the whole database back to an older copy, a power
 cut in the middle of a write, and a folder shared from another computer are listed in
 [Workflow internals](workflow-internals.md) as not detected or not judged.
 
-**Not built.** Web requests, model steps, code steps and devices in a workflow; marks that follow
+**Not built.** Web requests, helpers with tools, code steps and devices in a workflow; marks that follow
 text from outside, beyond the rule above; putting a step back; and deleting the history of one run. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
