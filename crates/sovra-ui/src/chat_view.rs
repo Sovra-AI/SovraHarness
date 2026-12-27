@@ -823,7 +823,10 @@ pub(crate) fn render_chat_column(
             }),
         )
         .children(welcome.then(|| render_welcome(state, cx)))
-        .children(help.is_none().then(|| transcript.clone().cached(area)))
+        .children(
+            help.is_none()
+                .then(|| crate::shell::drawn_when_told(transcript, area, shell.read_aloud)),
+        )
         // A question a workflow waits on stands over the message box of its
         // own chat. A long one scrolls, so the box is never pushed out. In a short
         // window it waits until the box's own question is answered.
