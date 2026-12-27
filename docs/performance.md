@@ -282,6 +282,13 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   drawn row said in the frames a phone or a testing tool reads. A row that changes by
   itself or can be answered from anywhere is always drawn. Whatever changes a row's
   looks belongs in its `Looks`, or the old row stays.
+- **What stands beside the chat keeps its looks.** The sidebar and the workflow pane are
+  drawn through `drawn_when_told` in `shell.rs`: they are built again when they or the
+  shell are told of a change, not for each letter typed or word that arrives beside them.
+  A pane that shows something another view holds has to observe that view
+  (`_workflow_pane_changes`). While a screen reader is connected they are built every
+  time, because what GPUI takes over from the last frame is not in what it tells the
+  screen reader.
 - **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
   many times a second and what they change. A new event of that kind belongs there.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
@@ -339,6 +346,41 @@ Two things remain. On X11 the window system wakes the program about every 8 ms, 
 in GPUI. After **Training** has been opened once, the graphics library keeps one thread
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
+
+## Workflow screens
+
+The pane beside the chat and the **Workflows** page, in headless tests of a development
+build on one Linux machine. The first four rows are how often something was built, which
+does not depend on the machine. The times are processor time, one after the other on the
+same machine.
+
+| While | Before | After |
+| --- | --- | --- |
+| A step runs in sight on **Flow**: windows built in a second | 44 | 13 |
+| A letter is typed in the message box: panes built | 1 | 0 |
+| A word of an answer arrives: panes built | 2 | 0 |
+| Nothing happens, on any tab, after a run, or with 500 workflows on the page: windows built | 0 | 0 |
+| A step runs in sight on **Flow**, for a second | 282 ms | 105 ms |
+| A letter in the message box | 10 to 16 ms | 3 to 5 ms |
+| A word of an answer | 16 to 20 ms | 8 to 10 ms |
+
+The edge that slides along a running step had a clock of its own beside that of the
+turning icons. It now moves with them (`design::sliding`). While a run waits for an answer
+nothing is built. The tests in `workflow_panel/redraws.rs` hold these numbers.
+
+What was measured and left as it is:
+
+- The picture and the steps build only what is in sight: 5, 50 and 200 steps take about
+  the same time for one frame of scrolling, zooming or dragging (9 to 14 ms). The layout
+  is worked out once for each change of the workflow (7 ms for 200 steps), never for a
+  frame.
+- Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
+- **Runs**, the **Workflows** page, **Skills** and the menu under `/` build every row, also
+  those out of sight, which a phone or a testing tool can read. One redraw of **Runs**
+  takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
+  page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
+  to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
+  be too slow, `code_view/rows.rs` shows the way.
 
 ## Follow-up messages
 

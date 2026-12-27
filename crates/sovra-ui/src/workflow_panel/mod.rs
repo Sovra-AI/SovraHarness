@@ -33,6 +33,8 @@ mod new_step;
 pub(crate) mod pane;
 pub(crate) mod parts;
 pub(crate) mod questions;
+#[cfg(test)]
+pub(crate) mod redraws;
 mod run_step;
 pub mod step_editor;
 mod step_words;

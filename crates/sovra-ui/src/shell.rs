@@ -9,8 +9,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    div, img,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, div, img,
 };
 use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
@@ -272,7 +272,7 @@ pub struct Shell {
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
-    models: Entity<crate::ModelsView>,
+    pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
@@ -303,6 +303,9 @@ pub struct Shell {
     /// redraws the conversation, not every conversation row beside it.
     pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
     _sidebar_changes: [Subscription; 2],
+    _workflow_pane_changes: [Subscription; 3],
+    /// A program that reads the screen out is connected, as of this frame.
+    pub(crate) read_aloud: bool,
     /// Redraws once a second while a turn runs, for the elapsed timer.
     turn_ticker: Option<Task<()>>,
     /// Last title handed to the OS, so it is only sent when the page changes.
@@ -384,8 +387,10 @@ impl Shell {
                         shell.get_local_ai_ready(cx);
                     }
                     shell.writing = writing;
+                    // The box draws the window again as it changes. What stands beside
+                    // the chat says nothing about the message being written, so it is
+                    // not told, and stays as it is for each letter.
                     shell.composer_changed(window, cx);
-                    cx.notify();
                 }
                 InputEvent::Focus | InputEvent::Blur => {
                     shell.chat.composer_focused = matches!(event, InputEvent::Focus);
@@ -1472,8 +1477,17 @@ impl Shell {
                         Redraw::Nothing => {}
                         // About a hundred of these arrive a second while a reply
                         // is written: the conversation is redrawn, the cached
-                        // sidebar beside it is not built again.
-                        Redraw::Conversation => shell.refresh_transcript(cx),
+                        // sidebar and workflow pane beside it are not built again.
+                        Redraw::Conversation => {
+                            shell.refresh_transcript(cx);
+                            // A pane over the chat has the last words of it.
+                            if shell.side.covers_chat()
+                                && shell.workflow_pane.read(cx).repeats_the_chat()
+                            {
+                                let pane = shell.workflow_pane.entity_id();
+                                design::redraw_with_spinners(pane, cx);
+                            }
+                        }
                         Redraw::Everything => shell.refresh(cx),
                     }
                 });
@@ -1682,6 +1696,22 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|_| crate::workflow_panel::questions::Questions::new(shell))
         };
+        // Like the sidebar, the pane is built when it is told of a change. It says how the
+        // chat, the workflow and its runs stand, which AI answers here, and what is asked.
+        let workflow_pane_changes = [
+            cx.observe_self({
+                let pane = workflow_pane.clone();
+                move |_, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&models, {
+                let pane = workflow_pane.clone();
+                move |_, _, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&workflow_questions, {
+                let pane = workflow_pane.clone();
+                move |_, _, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+        ];
         let decisions_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
@@ -1857,6 +1887,8 @@ impl Shell {
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
             sidebar,
             _sidebar_changes: sidebar_changes,
+            _workflow_pane_changes: workflow_pane_changes,
+            read_aloud: false,
             _events: task,
         }
     }
@@ -4415,6 +4447,8 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
         self.state.workflow_beside = self.workflow_beside(cx);
@@ -4456,6 +4490,7 @@ impl Render for Shell {
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
         self.short_window = design::is_short_window(window);
+        self.read_aloud = window.is_a11y_active();
         self.window_rems = design::window_room(window);
         self.before_message_box = self.composer_area.is_focused(window);
         if self.history_compact != compact {
@@ -5110,9 +5145,11 @@ impl Shell {
                 let drawer = uncovered && self.history_compact && self.history_overlay_open;
                 body = body
                     .children(uncovered.then(|| {
-                        self.sidebar
-                            .clone()
-                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx))
+                        drawn_when_told(
+                            &self.sidebar,
+                            crate::sidebar::Sidebar::area(sidebar_collapsed, cx),
+                            self.read_aloud,
+                        )
                     }))
                     .children(uncovered.then_some(center))
                     // Pressing anywhere beside the drawer puts it away. A plugin page
@@ -5166,6 +5203,25 @@ impl Shell {
                     .into_any_element()
             }
         }
+    }
+}
+
+/// `view`, which fills `area` and keeps its looks until it is told that it changed.
+///
+/// What is kept is only its picture. A program that reads the screen out is told in each
+/// frame what is there, and what was not drawn in that frame is not among it, so with one
+/// of those connected the view is drawn every time.
+pub(crate) fn drawn_when_told<V: Render>(
+    view: &Entity<V>,
+    area: StyleRefinement,
+    read_aloud: bool,
+) -> gpui_kit::AnyElement {
+    if read_aloud {
+        let mut around = div();
+        *around.style() = area;
+        around.child(view.clone()).into_any_element()
+    } else {
+        view.clone().cached(area).into_any_element()
     }
 }
 

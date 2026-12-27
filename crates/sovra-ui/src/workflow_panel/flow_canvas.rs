@@ -1616,6 +1616,8 @@ impl FlowCanvas {
 
 impl Render for FlowCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        super::redraws::note(super::redraws::Built::Picture);
         let t = design::tokens(cx);
         let building = self.looked_at_for == PictureFor::Building;
         v_flex()
