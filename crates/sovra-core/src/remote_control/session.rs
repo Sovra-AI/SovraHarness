@@ -47,6 +47,7 @@ impl SessionGuard {
             UiRequest::Drag { .. } => return Err(ErrorCode::InvalidRequest),
             UiRequest::Inspect {} | UiRequest::Screenshot {} => false,
             UiRequest::AttachPhoto { .. }
+            | UiRequest::OpenProjectChat { .. }
             | UiRequest::SendChat { .. }
             | UiRequest::SendCode { .. }
             | UiRequest::Click { .. }
@@ -195,8 +196,9 @@ mod tests {
     }
 
     #[test]
-    fn send_chat_and_send_code_require_observed_revision_and_consume_sequence() {
+    fn chat_and_code_actions_require_observed_revision_and_consume_sequence() {
         for raw in [
+            include_str!("fixtures/open-project-chat-request.json"),
             include_str!("fixtures/send-chat-request.json"),
             include_str!("fixtures/send-code-request.json"),
         ] {

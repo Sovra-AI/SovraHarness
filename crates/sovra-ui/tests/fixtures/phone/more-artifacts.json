@@ -78,14 +78,14 @@
     },
     {
       "target": "2dbac6c9f70069f3",
-      "label": "Saved work",
+      "label": "Library",
       "role": "Button",
       "visible": true,
       "checked": true,
       "bounds": {
         "x": 264.0,
         "y": 42.0,
-        "width": 119.0,
+        "width": 93.0,
         "height": 36.0
       }
     },
@@ -96,7 +96,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 391.0,
+        "x": 365.0,
         "y": 42.0,
         "width": 93.0,
         "height": 36.0
@@ -205,6 +205,16 @@
       }
     },
     {
+      "target": "57020ea7d2a162ca",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 165.5,
+        "width": 768.0,
+        "height": 188.5
+      }
+    },
+    {
       "target": "984577e514b74226",
       "label": "Code",
       "role": "Button",
@@ -215,16 +225,6 @@
         "y": 182.0,
         "width": 239.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "57020ea7d2a162ca",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 183.5,
-        "width": 768.0,
-        "height": 188.5
       }
     },
     {
@@ -347,6 +347,18 @@
       }
     },
     {
+      "target": "6d7266edf98e4b36",
+      "label": "Open chat",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 297.0,
+        "y": 293.0,
+        "width": 108.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "d0d53b608bd16508",
       "label": "Artifacts",
       "role": "Button",
@@ -377,18 +389,6 @@
         "y": 309.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "6d7266edf98e4b36",
-      "label": "Open chat",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 297.0,
-        "y": 311.0,
-        "width": 108.0,
-        "height": 36.0
       }
     },
     {
@@ -870,6 +870,6 @@
     }
   ],
   "code_session": null,
-  "revision": "1a8c925bdc1c0cef",
-  "view": "50a48b6a5ea9b895"
+  "revision": "e6fdec68c060f34a",
+  "view": "b539f89d9dab0fcd"
 }

@@ -1,0 +1,1 @@
+- **One library for project work.** Find recordings, documents, notes, meetings and saved work together in Artifacts. Filter by project, play local recordings and link a saved document to another project without copying it.

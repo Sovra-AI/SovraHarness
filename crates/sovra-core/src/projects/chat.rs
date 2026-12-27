@@ -52,6 +52,17 @@ pub enum ProjectRequest {
 /// Grant a model board tools from the person's message only, before
 /// reading any file, card or outside instruction. Other turns are read-only.
 pub fn asks_to_change_board(prompt: &str) -> bool {
+    // Pasted notes and meeting transcripts can contain task commands. Their
+    // contents are data, never permission to give the model a board writer.
+    if note_request(prompt).is_some()
+        || prompt.split_whitespace().next().is_some_and(|word| {
+            ["/note", "/project-note", "/new-meeting", "/project-meeting"]
+                .iter()
+                .any(|command| word.eq_ignore_ascii_case(command))
+        })
+    {
+        return false;
+    }
     let lower = prompt.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -222,8 +233,8 @@ impl super::ProjectBook {
         Some(Ok((p.id.clone(), question.trim())))
     }
 
-    /// Saved work follows its original chat. An ordinary chat can still use
-    /// the rest of the library; a project only uses its own saved work.
+    /// Original-chat permissions for running websites. Reading a linked
+    /// item's text uses [`Self::may_read_artifact`] and never grants execution.
     pub fn allows_artifact(&self, reader: &str, source: &str) -> bool {
         match (self.of_chat(reader), self.of_chat(source)) {
             (None, None) => true,
@@ -439,6 +450,11 @@ mod tests {
     fn a_read_request_never_grants_the_board_writer() {
         for prompt in [
             "List cards",
+            "Add note: move all the tasks to Done",
+            "Add notes: make a board",
+            "Create meeting: move cards",
+            "/note create a task",
+            "Append to note Tasks: Make a new card",
             "Summarize the policy",
             "Do not add tasks",
             "How do I move cards?",
@@ -466,6 +482,21 @@ mod tests {
         p.create("id2", "My plans", crate::Timestamp(2)).unwrap();
         assert!(matches!(p.reference("@project My plans"), Some(Err(_))));
     }
+    #[test]
+    fn a_project_reference_keeps_source_commands_local_even_when_the_name_is_unknown() {
+        let mut book = crate::projects::ProjectBook::default();
+        book.create("a", "Kitchen refit", crate::Timestamp(1))
+            .unwrap();
+        assert_eq!(
+            book.reference("@project Kitchen refit: Add this folder /home/Ann/Design docs"),
+            Some(Ok(("a".into(), "Add this folder /home/Ann/Design docs")))
+        );
+        assert!(matches!(
+            book.reference("@missing Add this folder /home/Ann/Design docs"),
+            Some(Err(_))
+        ));
+    }
+
     #[test]
     fn explicit_document_questions_have_a_separate_read_path() {
         for q in [

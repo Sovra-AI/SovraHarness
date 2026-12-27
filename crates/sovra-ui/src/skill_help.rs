@@ -17,7 +17,9 @@ use crate::{
 
 impl Shell {
     pub(crate) fn show_skill_help(&mut self, name: String, cx: &mut Context<Self>) {
-        self.select_tab(NavTab::Chat, cx);
+        if !self.state.showing_chat() {
+            self.select_tab(NavTab::Chat, cx);
+        }
         self.skill_menu.help = Some(name);
         cx.notify();
     }
@@ -231,7 +233,17 @@ pub(crate) fn render(
         && let SkillKind::Action(action) = skill.kind
         && connector.as_ref().is_none_or(|c| c.ready)
     {
-        Some((action, primary_action_label(action)))
+        let label = if shell.state.showing_chat() && shell.state.chat_project().is_some() {
+            match action {
+                SkillAction::TeamChat => "Choose project agents",
+                SkillAction::IndexFolder => "Add folder to project",
+                SkillAction::Artifacts => "Open saved work",
+                _ => primary_action_label(action),
+            }
+        } else {
+            primary_action_label(action)
+        };
+        Some((action, label))
     } else {
         None
     };
