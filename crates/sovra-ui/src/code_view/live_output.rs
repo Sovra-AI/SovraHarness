@@ -77,8 +77,8 @@ struct Pane {
     /// The page, and the start it belongs to.
     page: Option<(u64, Entity<LivePage>)>,
     looked: u64,
-    /// Run was pressed and nothing is heard yet: the start known then.
-    pressed: Option<Option<u64>>,
+    /// Run was pressed and nothing is heard yet: the start known then, 0 for none.
+    pressed: Option<u64>,
 }
 
 impl LivePanes {
@@ -139,7 +139,7 @@ impl CodeView {
         let Some(pane) = self.live.panes.get_mut(session_id) else {
             return;
         };
-        let number = live.run.as_ref().map(|run| run.number);
+        let number = live.run.as_ref().map_or(0, |run| run.number);
         if live.busy() || pane.pressed.is_some_and(|before| before != number) {
             pane.pressed = None;
         }
@@ -314,7 +314,7 @@ impl CodeView {
             return;
         }
         self.notice = None;
-        let known = self.live_of(session_id, cx).run.map(|run| run.number);
+        let known = self.live_of(session_id, cx).run.map_or(0, |run| run.number);
         self.show_live(session_id, cx);
         if let Some(pane) = self.live.panes.get_mut(session_id) {
             pane.pressed = Some(known);

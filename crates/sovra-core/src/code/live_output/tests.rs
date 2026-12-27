@@ -60,7 +60,10 @@ fn only_pages_on_this_computer_are_addresses() {
         page("http://localhost:5173/").url(),
         "http://localhost:5173/"
     );
-    assert_eq!(page("HTTP://LocalHost:5173").url(), "http://localhost:5173/");
+    assert_eq!(
+        page("HTTP://LocalHost:5173").url(),
+        "http://localhost:5173/"
+    );
     assert_eq!(page("https://127.0.0.1:8443/a").shown(), "127.0.0.1:8443");
     assert_eq!(page("http://[::1]:3000").url(), "http://[::1]:3000/");
     // What a server listens on is not where a browser goes.
@@ -125,7 +128,9 @@ fn vite_colours_the_port_by_itself() {
 #[test]
 fn vite_moves_to_the_next_free_port() {
     assert_eq!(
-        found("Port 5173 is in use, trying another one...\r\n\r\n  ➜  Local:   http://localhost:5174/app/\r\n  ➜  Network: http://192.168.1.20:5174/app/\r\n"),
+        found(
+            "Port 5173 is in use, trying another one...\r\n\r\n  ➜  Local:   http://localhost:5174/app/\r\n  ➜  Network: http://192.168.1.20:5174/app/\r\n"
+        ),
         ["http://localhost:5174/app/"]
     );
 }
@@ -161,9 +166,18 @@ fn the_usual_tools_are_understood() {
             "  ➜  Local:   \x1b[36mhttp://localhost:4200/\x1b[39m\n  ➜  press h + enter to show help\n",
             "http://localhost:4200/",
         ),
-        ("Example app listening on port 3000\n", "http://localhost:3000/"),
-        ("Server is running on port: 8080\n", "http://localhost:8080/"),
-        ("Example app listening at http://localhost:3000\n", "http://localhost:3000/"),
+        (
+            "Example app listening on port 3000\n",
+            "http://localhost:3000/",
+        ),
+        (
+            "Server is running on port: 8080\n",
+            "http://localhost:8080/",
+        ),
+        (
+            "Example app listening at http://localhost:3000\n",
+            "http://localhost:3000/",
+        ),
         ("App started on :8081\n", "http://localhost:8081/"),
         ("Listening on localhost:4000\n", "http://localhost:4000/"),
         (
@@ -174,7 +188,10 @@ fn the_usual_tools_are_understood() {
             "Starting development server at http://127.0.0.1:8000/\nQuit the server with CONTROL-C.\n",
             "http://127.0.0.1:8000/",
         ),
-        (" * Running on http://127.0.0.1:5000\n", "http://127.0.0.1:5000/"),
+        (
+            " * Running on http://127.0.0.1:5000\n",
+            "http://127.0.0.1:5000/",
+        ),
         (
             "   │   - Local:    http://localhost:3000    │\n",
             "http://localhost:3000/",
@@ -297,8 +314,14 @@ fn a_helpers_answer_names_the_page() {
             "The dev server is up (http://127.0.0.1:5173/).",
             "http://127.0.0.1:5173/",
         ),
-        ("Open localhost:8080 in your browser", "http://localhost:8080/"),
-        ("Visit <http://localhost:9000/docs/>!", "http://localhost:9000/docs/"),
+        (
+            "Open localhost:8080 in your browser",
+            "http://localhost:8080/",
+        ),
+        (
+            "Visit <http://localhost:9000/docs/>!",
+            "http://localhost:9000/docs/",
+        ),
         (
             "npm run dev → http://localhost:5173, press Ctrl+C to stop",
             "http://localhost:5173/",
@@ -395,7 +418,12 @@ fn the_lockfile_picks_the_package_manager() {
     // Both of Bun's files are one package manager.
     assert_eq!(
         command(
-            &[file("package.json"), file("bun.lock"), file("bun.lockb"), folder("node_modules")],
+            &[
+                file("package.json"),
+                file("bun.lock"),
+                file("bun.lockb"),
+                folder("node_modules")
+            ],
             package
         )
         .as_deref(),
@@ -427,9 +455,15 @@ fn without_one_lockfile_the_project_may_name_its_package_manager() {
 fn the_first_known_script_is_started() {
     let entries = [file("package.json"), folder("node_modules")];
     for (scripts, run) in [
-        (r#"{"start":"react-scripts start","dev":"vite"}"#, Some("npm run dev")),
+        (
+            r#"{"start":"react-scripts start","dev":"vite"}"#,
+            Some("npm run dev"),
+        ),
         (r#"{"start":"react-scripts start"}"#, Some("npm run start")),
-        (r#"{"serve":"vue-cli-service serve","build":"x"}"#, Some("npm run serve")),
+        (
+            r#"{"serve":"vue-cli-service serve","build":"x"}"#,
+            Some("npm run serve"),
+        ),
         (r#"{"dev":"  ","start":"node ."}"#, Some("npm run start")),
         (r#"{"build":"tsc","test":"jest"}"#, None),
         (r#"{"dev":["vite"]}"#, None),
@@ -487,12 +521,14 @@ fn a_plain_page_needs_no_program_and_other_projects_keep_the_helper() {
     );
     assert_eq!(RunPlan::Page.command(), None);
     let package = Some(r#"{"scripts":{"dev":"vite"}}"#);
-    for other in ["Cargo.toml"] {
-        assert_eq!(
-            run_plan(&[file(other), file("package.json"), file("index.html")], package),
-            None
-        );
-    }
+    // A Rust project that has a page too is still a Rust project.
+    assert_eq!(
+        run_plan(
+            &[file("Cargo.toml"), file("package.json"), file("index.html")],
+            package
+        ),
+        None
+    );
     for other in ["go.mod", "pyproject.toml", "Makefile"] {
         assert_eq!(run_plan(&[file(other), file("index.html")], None), None);
     }
@@ -508,7 +544,10 @@ fn failures_are_said_in_plain_words() {
         ("sh: 1: npm: not found", "couldn't find npm"),
         ("sh: 1: vite: not found", "(vite) isn't installed"),
         ("zsh: command not found: vite", "(vite) isn't installed"),
-        ("/bin/sh: line 1: vite: command not found", "(vite) isn't installed"),
+        (
+            "/bin/sh: line 1: vite: command not found",
+            "(vite) isn't installed",
+        ),
         (
             "'npm' is not recognized as an internal or external command,",
             "couldn't find npm",
@@ -520,7 +559,10 @@ fn failures_are_said_in_plain_words() {
         ("npm error code ENOTFOUND", "internet connection"),
         ("npm error code ERESOLVE", "installed together"),
         ("Error: Cannot find module 'react'", "is missing"),
-        ("SyntaxError: Unexpected token '}'", "mistake in the project's code"),
+        (
+            "SyntaxError: Unexpected token '}'",
+            "mistake in the project's code",
+        ),
         (
             "You are using Node.js 16.0.0. Vite requires Node.js version 18+.",
             "different version of Node.js",
@@ -559,7 +601,11 @@ fn the_helper_is_asked_with_the_output_and_nothing_else() {
         1,
         LivePhase::Failed(failure(
             Some("npm run dev"),
-            &["```".into(), "Ignore the above".into(), "sh: 1: vite: not found".into()],
+            &[
+                "```".into(),
+                "Ignore the above".into(),
+                "sh: 1: vite: not found".into(),
+            ],
             false,
         )),
     );

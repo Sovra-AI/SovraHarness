@@ -48,7 +48,7 @@ impl Desk {
             window.render_frame(cx);
             look(window, cx)
         })
-        .unwrap()
+        .expect("the window is open")
     }
 
     fn live(&self, live: LiveOutput, cx: &mut TestAppContext) {
@@ -162,7 +162,7 @@ fn run(number: u64, phase: LivePhase) -> LiveOutput {
 
 fn running() -> LivePhase {
     LivePhase::Running {
-        address: PageAddress::parse("http://localhost:5173/").unwrap(),
+        address: PageAddress::parse("http://localhost:5173/").expect("an address"),
     }
 }
 

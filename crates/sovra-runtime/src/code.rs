@@ -711,8 +711,7 @@ impl CodeRuntime {
             .map_err(|error| tracing::warn!(%error, "engine tool server unavailable"))
             .ok();
             let spawner_records = spawner.spawn(events.clone().keep_records());
-            let pages =
-                live_output::Keeper::start(events.pages.clone(), events.clone(), &spawner);
+            let pages = live_output::Keeper::start(events.pages.clone(), events.clone(), &spawner);
             let (terminal, terminal_news) = terminal_agents::Monitor::new(config.as_ref());
             let mut actor = Actor {
                 terminal,
@@ -2871,6 +2870,7 @@ impl Actor {
         let number = pages.begin(&session_id, plan.command());
         let environment = self.reach().environment;
         let reports = self.reports.clone();
+        let spawner = self.spawner.clone();
         self.spawner.spawn(async move {
             let root = folder.clone();
             let now = tokio::task::spawn_blocking(move || {
@@ -2882,7 +2882,7 @@ impl Actor {
             let folder = PathBuf::from(folder);
             let ready = if now.as_ref() == Some(&plan) {
                 match plan {
-                    RunPlan::Page => live_output::Served::start(&folder)
+                    RunPlan::Page => live_output::Served::start(&folder, &spawner)
                         .await
                         .map(ReadyPage::Served),
                     RunPlan::Script(script) => {
