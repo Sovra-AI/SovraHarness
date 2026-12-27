@@ -1,0 +1,1 @@
+- **Known D-Bus limit kept on record.** `zbus` 5.19.0 can stop reading a connection when a message header contains a field it does not know. The patched release is 6.9.0, and the portal crate Sovra pins still requires the 5.x line, which is already the version on main. A local program that can talk on that bus can freeze the connection. It does not unlock local encryption.

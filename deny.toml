@@ -31,6 +31,10 @@ ignore = [
   # 5.x copy (iroh) is already on 5.1.0; 4.1.3 arrives through jsonwebtoken in surrealdb
   # 3.3.5, whose fix exists only in curve25519-dalek 5.x.
   { id = "RUSTSEC-2026-0620", reason = "Approved exception: curve25519-dalek 4.1.3 via jsonwebtoken in surrealdb 3.3.5; the AVX-512 backend is never compiled (stable toolchain, no backend cfg, no AVX-512 target features). Remove when surrealdb's jsonwebtoken chain uses curve25519-dalek >= 5.1.0." },
+  # Same zbus 5.19.0 is already on main. ashpd 0.13.13 requires zbus ^5.13, and
+  # the fix exists only in zbus >= 6.9.0. The host macOS graph does not link zbus;
+  # the all-targets graph does, through the Linux portal and secret-service crates.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.0 stops reading a D-Bus connection when a message header has an unknown field. ashpd 0.13.13 requires zbus ^5.13, so 6.9.0 cannot be selected. A local D-Bus peer can freeze that connection; it cannot read the vault. Remove when ashpd allows zbus >= 6.9.0." },
 ]
 
 [licenses]
