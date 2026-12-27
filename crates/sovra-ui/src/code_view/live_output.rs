@@ -805,6 +805,7 @@ impl CodeView {
                 .min_w(t.layout.compact_control_height)
                 .items_center()
                 .gap(t.space.small)
+                .pl(t.space.small)
                 .child(
                     div()
                         .id("live-heading")
@@ -955,7 +956,6 @@ impl CodeView {
             let session_id = session_id.to_owned();
             choices.push(
                 design::bar_button(id, label, icon, short, cx)
-                    .ghost()
                     .accessibility_label(name)
                     .selected(now == width)
                     .toggled(now == width)

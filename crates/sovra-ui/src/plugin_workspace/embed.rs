@@ -112,7 +112,9 @@ impl Page {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use gtk::{gdk, prelude::*};
+    use std::{cell::Cell, time::Duration};
+
+    use gtk::{gdk, glib, prelude::*};
     use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::{Placement, Window};
@@ -122,7 +124,11 @@ mod linux {
         window: gtk::Window,
         contents: gtk::Box,
         style: gtk::CssProvider,
+        size: Cell<(u32, u32)>,
     }
+
+    /// Long enough for Sovra to have drawn the frame the page was moved in.
+    const FRAME_DRAWN: Duration = Duration::from_millis(100);
 
     impl Frame {
         pub(super) fn inside(parent: &Window, place: Placement) -> Result<Self, String> {
@@ -155,6 +161,7 @@ mod linux {
                 window,
                 contents,
                 style,
+                size: Cell::default(),
             };
             frame
                 .window
@@ -186,6 +193,18 @@ mod linux {
             self.window.move_(place.x / scale, place.y / scale);
             self.window
                 .resize(size(place.width).max(1), size(place.height).max(1));
+            if self.size.replace((place.width, place.height)) == (place.width, place.height) {
+                // A page of a new size draws itself again. One that only moved does not,
+                // and the frame Sovra is drawing meanwhile covers the part of its new
+                // place that was not under it before.
+                self.window.queue_draw();
+                let page = self.window.downgrade();
+                glib::timeout_add_local_once(FRAME_DRAWN, move || {
+                    if let Some(page) = page.upgrade() {
+                        page.queue_draw();
+                    }
+                });
+            }
         }
 
         pub(super) fn show(&self, visible: bool) {

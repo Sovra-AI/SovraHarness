@@ -542,6 +542,33 @@ fn parts_that_are_already_there_are_not_installed_again() {
 }
 
 #[test]
+fn reading_a_start_that_installs_covers_the_same_one_without() {
+    let plan = |command: &str, script: &str, installs| {
+        RunPlan::Script(ScriptPlan {
+            command: command.into(),
+            script: script.into(),
+            installs,
+        })
+    };
+    let first = plan("pnpm install && pnpm run dev", "vite", true);
+    let later = plan("pnpm run dev", "vite", false);
+    assert_eq!(first.installed().as_ref(), Some(&later));
+    assert!(first.covers(&first) && first.covers(&later));
+    assert!(!later.covers(&first), "installing was not on the button");
+    for other in [
+        plan("pnpm run dev", "vite --host", false),
+        plan("npm run dev", "vite", false),
+        plan("pnpm run start", "vite", false),
+        RunPlan::Page,
+    ] {
+        assert!(!first.covers(&other), "{other:?}");
+    }
+    assert_eq!(later.installed(), None);
+    assert_eq!(RunPlan::Page.installed(), None);
+    assert!(RunPlan::Page.covers(&RunPlan::Page));
+}
+
+#[test]
 fn what_the_script_runs_can_be_read_and_hides_nothing() {
     let entries = [file("package.json"), folder("node_modules")];
     let package = "{\"scripts\":{\"dev\":\"vite \\u202e--open\\n && node api.js\"}}";

@@ -249,7 +249,32 @@ pub struct ScriptPlan {
     pub installs: bool,
 }
 
+/// Between getting the project's parts and running its script.
+const INSTALL_FIRST: &str = " install && ";
+
 impl RunPlan {
+    /// The same start once the project's parts are there. `None` when it gets none.
+    pub fn installed(&self) -> Option<Self> {
+        let Self::Script(script) = self else {
+            return None;
+        };
+        let (_, run) = script
+            .command
+            .split_once(INSTALL_FIRST)
+            .filter(|_| script.installs)?;
+        Some(Self::Script(ScriptPlan {
+            command: run.to_owned(),
+            script: script.script.clone(),
+            installs: false,
+        }))
+    }
+
+    /// Whether somebody who read this has read all that `now` does: it is the same, or
+    /// what is left of it because the parts are there already.
+    pub fn covers(&self, now: &Self) -> bool {
+        self == now || self.installed().as_ref() == Some(now)
+    }
+
     /// What a person reads before they press Run, and in the terminal.
     pub fn command(&self) -> Option<&str> {
         match self {
@@ -323,7 +348,7 @@ pub fn run_plan(entries: &[FolderEntry], package_json: Option<&str>) -> Option<R
             let run = format!("{manager} run {name}");
             Some(ScriptPlan {
                 command: if installs {
-                    format!("{manager} install && {run}")
+                    format!("{manager}{INSTALL_FIRST}{run}")
                 } else {
                     run
                 },
@@ -357,8 +382,9 @@ fn one_line(text: &str, max: usize) -> String {
 /// Commands for a session's live page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveCommand {
-    /// Starts what the person just read. `plan` is what was on the button: when the
-    /// project has changed since, nothing starts and the new command is shown first.
+    /// Starts what the person just read. `plan` is what was on the button: when it does
+    /// not cover what the project would start now ([`RunPlan::covers`]), nothing starts
+    /// and the new command is shown first.
     /// Answers with [`super::CodeEvent::LiveOutput`].
     Start {
         session_id: String,

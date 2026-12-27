@@ -211,6 +211,13 @@ impl CodeView {
     pub(super) fn room_for_heading(&self, cx: &App) -> bool {
         /// The conversation, the message box and the name, at their least.
         const ENOUGH: u16 = 304;
+        self.session_height(cx)
+            .is_none_or(|height| height >= ENOUGH)
+    }
+
+    /// What the terminal under it leaves the session, in points. `None` until the page
+    /// has been measured.
+    pub(super) fn session_height(&self, cx: &App) -> Option<u16> {
         let terminal = if self.terminal_docked(cx) {
             self.columns.shown(Pane::Terminal)
         } else {
@@ -218,7 +225,7 @@ impl CodeView {
         };
         self.columns
             .room
-            .is_none_or(|(_, down)| down.saturating_sub(terminal) >= ENOUGH)
+            .map(|(_, down)| down.saturating_sub(terminal).max(panes::MAIN_HEIGHT))
     }
 
     /// Whether the terminal under the session leaves it little more than its message

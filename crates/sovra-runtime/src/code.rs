@@ -2842,7 +2842,7 @@ impl Actor {
     }
 
     /// Starts a web project after the person read `plan` on the button. It is worked
-    /// out again first: what is started is what was read, or nothing.
+    /// out again first: nothing is started that was not read.
     fn start_page(
         &mut self,
         session_id: String,
@@ -2880,8 +2880,9 @@ impl Actor {
             .unwrap_or_default();
             pages.plan(&session_id, now.clone());
             let folder = PathBuf::from(folder);
-            let ready = if now.as_ref() == Some(&plan) {
-                match plan {
+            let ready = if let Some(now) = now.filter(|now| plan.covers(now)) {
+                pages.runs(&session_id, number, now.command());
+                match now {
                     RunPlan::Page => live_output::Served::start(&folder, &spawner)
                         .await
                         .map(ReadyPage::Served),

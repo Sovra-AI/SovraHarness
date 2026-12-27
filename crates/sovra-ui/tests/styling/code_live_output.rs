@@ -492,6 +492,72 @@ fn what_is_opened_next_is_never_behind_the_pane(cx: &mut TestAppContext) {
     }
 }
 
+/// Run, and what takes its place, is never left on a row of its own.
+#[gpui_kit::test]
+fn the_top_bar_keeps_the_projects_buttons_together(cx: &mut TestAppContext) {
+    let mut apart = Vec::new();
+    for width in [
+        640., 760., 890., 1000., 1070., 1130., 1180., 1220., 1240., 1280., 1340., 1420., 1460.,
+        1500., 1580., 1640., 1700., 1800., 2560.,
+    ] {
+        for started in [false, true] {
+            let desk = desk(cx, (width, 800., 100), ThemeMode::Dark);
+            if started {
+                desk.live(run(1, running()), cx);
+                deliver(
+                    &desk.events,
+                    CodeEvent::Opened(CodeSessionSummary {
+                        folder: "/projects/the-allotment-society-membership-and-seed-swap".into(),
+                        ..session()
+                    }),
+                    cx,
+                );
+            }
+            desk.frame(cx, |window, _| {
+                let at = |id: &'static str| window.find(id).bounds().center().y;
+                let name = window.find("code-project-path").label().map(str::to_owned);
+                assert_eq!(
+                    name.is_some_and(|name| name.contains("allotment")),
+                    started,
+                    "the long name is on show"
+                );
+                let run = at(if started {
+                    "code-live-open"
+                } else {
+                    "code-run"
+                });
+                let first = at("code-toggle-sessions");
+                for (id, row) in [
+                    ("code-toggle-files", run),
+                    ("code-project-path", run),
+                    ("code-more", run),
+                    ("code-agents-open", first),
+                    ("code-git-map", first),
+                    ("code-terminal-tab", first),
+                ] {
+                    if (at(id) - row).abs() > px(1.) {
+                        let wide = |id: &'static str| window.find(id).bounds().size.width;
+                        apart.push(format!(
+                            "{width}, started {started}: {id}, {:?} wide beside {:?}",
+                            wide(id),
+                            wide(if started {
+                                "code-live-open"
+                            } else {
+                                "code-run"
+                            }),
+                        ));
+                    }
+                }
+                // Two rows only where one does not hold them.
+                if width >= 1280. && (run - first).abs() > px(1.) {
+                    apart.push(format!("{width}, started {started}: two rows"));
+                }
+            });
+        }
+    }
+    assert!(apart.is_empty(), "{apart:#?}");
+}
+
 /// Beside the conversation the page has half of the room, and an edge to change that.
 #[gpui_kit::test]
 fn the_pages_edge_is_dragged_and_its_size_is_kept(cx: &mut TestAppContext) {

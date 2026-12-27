@@ -508,6 +508,34 @@ async fn a_start_moves_from_its_last_line_to_its_page_and_back() {
     assert_eq!(live.run.unwrap().number, number);
 }
 
+/// After the first start the button names what the next one runs.
+#[tokio::test]
+async fn once_its_page_answers_the_parts_are_there() {
+    let told = Told::new();
+    let first = RunPlan::Script(ScriptPlan {
+        command: "npm install && npm run dev".into(),
+        script: "vite".into(),
+        installs: true,
+    });
+    told.pages().plan("a", Some(first.clone()));
+    let number = told.pages().begin("a", first.command());
+    let live = told.until("a", LiveOutput::busy).await;
+    assert_eq!(live.plan.as_ref(), Some(&first), "it is still getting them");
+    let server = Server::answering("text/html").await;
+    let listener = told.pages().listen("a", number);
+    listener.hear(format!("Local: {}\r\n", server.url()).as_bytes());
+    let live = told.until("a", running).await;
+    assert_eq!(
+        live.plan
+            .and_then(|plan| plan.command().map(str::to_owned))
+            .as_deref(),
+        Some("npm run dev")
+    );
+    told.pages().stop("a");
+    let live = told.until("a", |live| !live.busy()).await;
+    assert_eq!(live.plan, first.installed());
+}
+
 #[tokio::test]
 async fn how_a_start_ends_is_told_apart() {
     let told = Told::new();
@@ -812,6 +840,27 @@ async fn the_terminal_shows_the_command_above_what_it_prints() {
     .expect("the terminal shows its output");
     assert_eq!(screen.rows[0], "$ npm run dev");
     assert_eq!(screen.rows[1], "planting");
+    stage.close().await;
+}
+
+/// The parts are there already, perhaps from a helper: less than what was read runs.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_that_was_to_install_runs_without_when_that_is_done() {
+    let stage = Stage::new(PYTHON).await;
+    std::fs::write(stage.project().join("index.html"), "<h1>Garden</h1>").unwrap();
+    stage.press(RunPlan::Script(ScriptPlan {
+        command: "npm install && npm run dev".into(),
+        script: "serve the garden".into(),
+        installs: true,
+    }));
+    let live = stage.until(running).await;
+    assert_eq!(live.run.unwrap().command.as_deref(), Some("npm run dev"));
+    assert_eq!(
+        std::fs::read_to_string(stage.project().join("pressed")).unwrap(),
+        "run dev in none\n",
+        "nothing is installed again"
+    );
     stage.close().await;
 }
 

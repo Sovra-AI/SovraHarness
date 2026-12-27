@@ -945,6 +945,7 @@ your computer. You can use it without starting a coding session.
 - **In a session** the terminal opens at the bottom, under the conversation and the
   files, in that session's folder (its own worktree, when it has one). The conversation
   and the message box stay in view. Drag the terminal's top edge for more or fewer lines.
+  A long message scrolls inside its box, so the button that sends it is always there.
   **Terminal** or the cross hides it and the shell keeps running; it is there again when
   you come back to the session. **Give the terminal the whole page** opens the same shell
   over the whole page, and **Back to the session** returns. In a window too short for
@@ -1000,14 +1001,15 @@ open the same pane without starting anything.
 
 | Your project has | What Run does |
 | --- | --- |
-| A `package.json` with a `dev`, `start` or `serve` script | Runs that script in a terminal of this session, with npm, pnpm, Yarn or Bun, whichever the project's lock file names. When its parts are missing it installs them first |
+| A `package.json` with a `dev`, `start` or `serve` script | Runs that script in a terminal of this session, with npm, pnpm, Yarn or Bun, whichever the project's lock file names. When its parts are missing it installs them first, and leaves that out once they are there |
 | An `index.html` and no such script | Shows that page. Sovra opens the project's files itself, only on this computer |
 | Something else, such as Rust, Python, Go or a Makefile | Asks the helper to start it |
 | A board | Asks the helper, as before. **Deploy** puts it on the board |
 
 **Pressing Run is your go-ahead for the command.** The helper's approval cards are not
 asked, because no helper is involved. Point at **Run** to read the exact command first;
-the pane and the terminal show it too. It runs with your own access to this computer, like
+the pane and the terminal show it too. If the project has changed since, nothing starts
+until you have seen the new command. It runs with your own access to this computer, like
 a command you type yourself, so run only projects you trust.
 
 The page also comes up when a helper starts the project, whichever helper you use, or when

@@ -18,6 +18,8 @@ const MAX_LINES: usize = 40;
 /// draft as the conversation's box but never its dragged height: a pane has to keep
 /// room for what its agent writes and for its buttons.
 const PANE_LINES: (usize, usize) = (1, 4);
+/// What the box has besides its lines, in points: its edges and the row with **Send**.
+const AROUND_LINES: u16 = 96;
 
 /// A drag in progress.
 #[derive(Clone, Copy)]
@@ -28,13 +30,32 @@ pub(super) struct BoxDrag {
     most: usize,
 }
 
-/// The least and most lines the box shows for a chosen height.
-pub(super) fn lines_shown(chosen: Option<u8>, short: bool) -> (usize, usize) {
+/// The least and most lines the box shows for a chosen height, where `fits` leave
+/// **Send** in view.
+pub(super) fn lines_shown(chosen: Option<u8>, short: bool, fits: usize) -> (usize, usize) {
     let auto = if short { SHORT_LINES } else { AUTO_LINES };
-    chosen.map_or(auto, |lines| {
+    let (least, most) = chosen.map_or(auto, |lines| {
         let lines = usize::from(lines).clamp(MIN_LINES, MAX_LINES);
         (lines, lines)
-    })
+    });
+    (least.min(fits), most.min(fits))
+}
+
+/// How many of `line` a box as tall as `most` holds above its buttons. Where not even
+/// one fits, as in the smallest window at the largest text size, the whole box scrolls
+/// and its text has no limit of its own: two scrolls in one another are hard to use.
+fn lines_in(most: f32, line: f32) -> usize {
+    let mut spare = most - design::from_points(AROUND_LINES).0 - line;
+    if spare < 0. {
+        return MAX_LINES;
+    }
+    let mut lines = 1;
+    // Counted up: no float is ever turned into a count.
+    while lines < MAX_LINES && line <= spare {
+        spare -= line;
+        lines += 1;
+    }
+    lines
 }
 
 impl CodeView {
@@ -61,12 +82,36 @@ impl CodeView {
         cx.notify();
     }
 
+    /// The share of the session's height its message box may have. The conversation
+    /// keeps at least half. Someone who dragged the box taller asked for more than
+    /// that, and with the terminal open in a short window half would hide **Send**.
+    pub(super) fn box_share(&self, cx: &App) -> f32 {
+        if self.box_lines.is_some() {
+            0.8
+        } else if self.cut_short(cx) {
+            0.7
+        } else {
+            0.5
+        }
+    }
+
+    /// The least and most lines the conversation's box shows now.
+    fn session_lines(&self, cx: &App) -> (usize, usize) {
+        let fits = self.session_height(cx).map_or(MAX_LINES, |height| {
+            lines_in(
+                design::from_points(height).0 * self.box_share(cx),
+                design::tokens(cx).chat.composer_line.0,
+            )
+        });
+        lines_shown(self.box_lines, self.cut_short(cx), fits)
+    }
+
     /// The least and most lines a message box shows on the page in front.
     pub(super) fn draft_lines(&self, cx: &App) -> (usize, usize) {
         match self.page {
             Page::Agents => PANE_LINES,
             Page::Start | Page::New | Page::Git | Page::Terminal | Page::Session => {
-                lines_shown(self.box_lines, self.cut_short(cx))
+                self.session_lines(cx)
             }
         }
     }
@@ -95,12 +140,9 @@ impl CodeView {
         }
     }
 
-    /// Lines on show now, for a box that still follows its text.
+    /// Lines on show now, also for a box that still follows its text.
     fn lines_now(&self, cx: &App) -> usize {
-        if let Some(lines) = self.box_lines {
-            return usize::from(lines);
-        }
-        let (least, most) = lines_shown(None, self.cut_short(cx));
+        let (least, most) = self.session_lines(cx);
         self.active(cx)
             .and_then(|session| self.drafts.get(&session.id))
             .map_or(least, |draft| draft.input.read(cx).value().lines().count())
@@ -167,7 +209,7 @@ impl CodeView {
                 lines.saturating_sub(1)
             };
         }
-        let lines = u8::try_from(lines.clamp(MIN_LINES, drag.most)).ok();
+        let lines = u8::try_from(lines.clamp(MIN_LINES, drag.most.max(MIN_LINES))).ok();
         if moved != 0. && lines != self.box_lines {
             self.apply_box_lines(lines, cx);
         }

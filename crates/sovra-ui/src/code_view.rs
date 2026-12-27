@@ -77,6 +77,19 @@ const BUILT_IN_HELPER: &str = "sovra";
 /// The least room, in points, for the eight buttons of a narrow top bar with a gap
 /// between them.
 const EIGHT_BUTTONS: u16 = 290;
+/// The least room, in points, for every button of a session's top bar on one row, most
+/// of them without words, and for all of them with words. Both hold with a name of
+/// `NAME_ROOM` and a count of waiting sessions.
+const ONE_ROW: u16 = 980;
+const EVERY_WORD: u16 = 1_420;
+/// The same with words on all but **New project** and **New session**.
+const MOST_WORDS: u16 = 1_260;
+/// What a project's name has at least on that row before it is cut.
+const NAME_ROOM: u16 = 150;
+/// What the project's buttons take beside its name on a row of their own.
+const BESIDE_NAME: u16 = 420;
+/// What a board adds: its own name and **Deploy**.
+const BOARD_ROOM: u16 = 330;
 const OPEN_AGENT_FIRST: &str =
     "Open a session in this project first, then choose who does the coding.";
 /// Ids for the chosen helper's own choices, in the order it offers them.
@@ -4605,16 +4618,8 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            // In a short window the conversation keeps at least half the height.
-            // Someone who dragged the box taller asked for more than that, and with the
-            // terminal open in one, half would hide the row that sends.
-            .max_h(gpui_kit::relative(if self.box_lines.is_some() {
-                0.8
-            } else if self.cut_short(cx) {
-                0.7
-            } else {
-                0.5
-            }))
+            // Its lines leave room for the row that sends; anything else in it scrolls.
+            .max_h(gpui_kit::relative(self.box_share(cx)))
             .overflow_y_scroll()
             .border_t_1()
             .border_color(cx.theme().border)
@@ -4860,7 +4865,6 @@ impl CodeView {
                     .is_some_and(|transcript| transcript.running)
             })
         });
-        let chip_width = t.layout.detail_width;
         let rail = self.rail_shown(snapshot, cx);
         let waiting = snapshot
             .rows
@@ -4869,7 +4873,9 @@ impl CodeView {
             .count()
             + terminal_agents::waiting(&snapshot.terminal);
         // Words beside the icons only where they don't crowd the project's name.
-        let wordless = self.width_class < design::WidthClass::Large;
+        let across = self.columns.room.map(|(across, _)| across);
+        let wordless = self.width_class < design::WidthClass::Large
+            || (session.is_some() && across.is_some_and(|across| across < MOST_WORDS));
         let badge = |cx: &App| {
             (waiting > 0).then(|| {
                 div()
@@ -4931,11 +4937,37 @@ impl CodeView {
             );
         // On smaller windows Projects already contains New project. Keep
         // the remaining tabs and New session together on one line.
+        let every_word = session.is_none() || across.is_some_and(|across| across >= EVERY_WORD);
+        // In a middling width the project's own buttons are a second row. Wrapping would
+        // break the first one wherever it ran out, and leave Run on its own.
+        let board = session.as_ref().is_some_and(|open| open.device.is_some());
+        let one_row = if board {
+            EVERY_WORD + BOARD_ROOM
+        } else {
+            ONE_ROW
+        };
+        let two_rows =
+            !compact && session.is_some() && across.is_some_and(|across| across < one_row);
+        // A name is cut before it pushes a button to the next row.
+        let across = across.unwrap_or(0);
+        let room = match (two_rows, board) {
+            (true, false) => across.saturating_sub(BESIDE_NAME),
+            (true, true) => across.saturating_sub(BESIDE_NAME + BOARD_ROOM - NAME_ROOM) / 2,
+            (false, _) => NAME_ROOM + across.saturating_sub(one_row.max(EVERY_WORD)) / 2,
+        };
+        let room = design::from_points(room);
+        let chip_width = if room.0 < t.layout.detail_width.0 {
+            room
+        } else {
+            t.layout.detail_width
+        };
         if self.width_class.fits_detail_pane() && self.page != Page::Start && !rail {
+            let label = if every_word { "New project" } else { "" };
             bar = bar.child(
-                design::button("code-new-project", "New project", cx)
+                design::button("code-new-project", label, cx)
                     .ghost()
                     .icon(IconName::FolderPlus)
+                    .accessibility_label("New project")
                     .tooltip("Choose a folder or create one for a new project")
                     .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
             );
@@ -5003,8 +5035,13 @@ impl CodeView {
             })),
         );
         if !compact && self.page != Page::Agents {
+            let label = if every_word || two_rows {
+                "New session"
+            } else {
+                ""
+            };
             bar = bar.child(
-                design::button("code-new-agent-open", "New session", cx)
+                design::button("code-new-agent-open", label, cx)
                     .ghost()
                     .icon(IconName::Plus)
                     .accessibility_label("New session")
@@ -5016,6 +5053,17 @@ impl CodeView {
         let Some(session) = session else {
             return bar.into_any_element();
         };
+        let first_row = two_rows.then(|| {
+            std::mem::replace(
+                &mut bar,
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small),
+            )
+        });
         let shown = self.files_shown();
         bar = bar.child(
             design::button("code-toggle-files", if wordless { "" } else { "Files" }, cx)
@@ -5148,7 +5196,11 @@ impl CodeView {
                     })),
             );
         }
-        bar.into_any_element()
+        match first_row {
+            Some(first) => first.child(bar),
+            None => bar,
+        }
+        .into_any_element()
     }
 
     /// Whether the list of projects shows: the person's choice, or on its own where it

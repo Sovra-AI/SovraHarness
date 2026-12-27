@@ -442,6 +442,14 @@ impl Desk {
         self.sessions
             .iter_mut()
             .filter_map(|(id, session)| {
+                // Its own start got the parts and its page answers: from now on Run
+                // does without that step, and says so.
+                if session.shown.as_ref().is_some_and(|shown| {
+                    shown.live.started_by == StartedBy::Sovra && shown.live.address().is_some()
+                }) && let Some(plan) = session.plan.as_ref().and_then(RunPlan::installed)
+                {
+                    session.plan = Some(plan);
+                }
                 let live = LiveOutput {
                     plan: session.plan.clone(),
                     run: session.shown.as_ref().map(|shown| shown.live.clone()),
@@ -655,6 +663,15 @@ impl Pages {
             ));
             number
         })
+    }
+
+    /// What start `number` runs, now that it was worked out again.
+    pub(super) fn runs(&self, session: &str, number: u64, command: Option<&str>) {
+        self.change(|desk| {
+            if let Some(shown) = desk.shown(session, number) {
+                shown.live.command = command.map(ToOwned::to_owned);
+            }
+        });
     }
 
     /// Whether start `number` is still the one wanted: Stop can come first.

@@ -812,6 +812,63 @@ fn the_terminal_stands_under_the_session_at_every_size(cx: &mut TestAppContext) 
     cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(100), cx));
 }
 
+/// However long the draft and however tall the terminal, **Send** is above it.
+#[gpui_kit::test]
+fn a_long_draft_keeps_send_above_a_tall_terminal(cx: &mut TestAppContext) {
+    for (width, height) in [(640., 420.), (1280., 820.), (1700., 1000.), (2560., 1440.)] {
+        let (window, _shell, _commands, _events) = desk_of(cx, false, (width, height));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("code-draft", cx);
+            for _ in 0..12 {
+                window.input("one more line of the request", cx);
+                window.press("shift-enter", cx);
+            }
+            window.click("code-terminal-tab", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        settle(cx);
+        for (moved, dragged) in [(0., false), (-120., false), (-900., false), (0., true)] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                if moved != 0. {
+                    let grip = window.find("code-edge-terminal").bounds().center();
+                    window.drag(grip, point(grip.x, grip.y + px(moved)), cx);
+                }
+                if dragged {
+                    let edge = window.find("code-composer-resize").bounds().center();
+                    window.drag(edge, point(edge.x, edge.y - px(400.)), cx);
+                }
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                // The box follows the room measured in the frame before.
+                window.render_frame(cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let at = format!("{width}x{height}, moved {moved}, box dragged {dragged}");
+                let box_ = window.find("code-composer").bounds();
+                let send = window.find("code-send").bounds();
+                let panel = window.find("code-console-panel").bounds();
+                assert!(
+                    send.top() >= box_.top() && send.bottom() <= box_.bottom(),
+                    "{at}: Send is in view: {send:?} in {box_:?}"
+                );
+                assert!(
+                    box_.bottom() <= panel.top() + px(1.),
+                    "{at}: above the terminal: {box_:?}, {panel:?}"
+                );
+            })
+            .unwrap();
+        }
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        settle(cx);
+    }
+}
+
 #[gpui_kit::test]
 fn dragging_the_terminals_edge_gives_the_shell_more_rows(cx: &mut TestAppContext) {
     let (window, _shell, commands, events) = desk(cx, false);
