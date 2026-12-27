@@ -20,7 +20,7 @@ use adk_core::{
     Content, FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part, SchemaAdapter,
 };
 use futures::stream::{self, StreamExt as _};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sovra_core::code::text_calls::{self, Given, OfferedTool};
 use sovra_core::{
     TextToolCall, may_be_text_tool_call, split_loose_tool_call, split_text_tool_call,
@@ -48,6 +48,36 @@ const BESIDE: [&str; 1] = ["when"];
 /// longer goes on without end: seen live with qwen2.5-coder:7b.
 const MAX_REPLY_BYTES: usize = 24_000;
 const WITHOUT_END: &str = "This reply went on without end, so Sovra stopped it.";
+/// A passage of this length, written three times over, is a reply that goes round in
+/// circles. It is stopped then: a small AI on the person's own computer needs minutes
+/// for the rest.
+const SAID_AGAIN_BYTES: usize = 400;
+
+/// Whether `text` ends with a passage that it has written twice before.
+fn goes_round(text: &str) -> bool {
+    let mut from = text.len().saturating_sub(SAID_AGAIN_BYTES);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    text.len() >= 3 * SAID_AGAIN_BYTES && text.matches(&text[from..]).count() >= 3
+}
+
+/// A reply that is one workflow and nothing else, in the form in which Sovra tells a model
+/// what is there, `{"name":…,"as_it_is":{"when":…,"steps":[…]}}`. A small AI that is to
+/// change a workflow copies that form too: it is the workflow as it is to be.
+fn written_out(reply: &str) -> Option<TextToolCall> {
+    let inner = reply.trim().trim_start_matches("```json").trim_matches('`');
+    let mut said: Map<String, Value> = serde_json::from_str(inner.trim()).ok()?;
+    let Some(Value::Object(is)) = said.remove("as_it_is") else {
+        return None;
+    };
+    said.retain(|part, _| ["workflow", "name"].contains(&part.as_str()));
+    said.extend(is);
+    said.contains_key("steps").then(|| TextToolCall {
+        name: crate::workflows::EDIT.to_owned(),
+        args: Value::Object(said),
+    })
+}
 
 /// Whether every tool offered checks the whole of a call before anything is done,
 /// so that a call can be read more forgivingly.
@@ -339,7 +369,7 @@ impl State {
                     }
                 }
                 Rule::Workflows => {
-                    if tail.len() > MAX_REPLY_BYTES {
+                    if tail.len() > MAX_REPLY_BYTES || goes_round(tail) {
                         self.stop();
                     } else {
                         self.still_writing();
@@ -408,6 +438,10 @@ impl State {
                 None
             }
             Rule::Workflows => split_loose_tool_call(&self.text, &offered, &KNOWN_BY, &BESIDE)
+                .or_else(|| {
+                    let call = written_out(&self.text)?;
+                    offered.contains(&call.name.as_str()).then_some((0, call))
+                })
                 .map(|(lead_in, call)| (lead_in, vec![call])),
             Rule::Chat => {
                 // The call may start a blank line earlier than the held text; only
@@ -551,6 +585,8 @@ mod tests {
     use adk_core::FinishReason;
     use serde_json::json;
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     struct Scripted {
@@ -584,6 +620,35 @@ mod tests {
                 })
                 .collect();
             Ok(Box::pin(stream::iter(chunks)))
+        }
+    }
+
+    /// Writes the same thing for ever, and counts how often it was read.
+    struct Circles {
+        piece: String,
+        written: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Llm for Circles {
+        fn name(&self) -> &'static str {
+            "circles"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let (piece, written) = (self.piece.clone(), Arc::clone(&self.written));
+            Ok(Box::pin(stream::repeat_with(move || {
+                written.fetch_add(1, Ordering::Relaxed);
+                Ok(LlmResponse {
+                    content: Some(Content::new("model").with_text(piece.clone())),
+                    partial: true,
+                    ..LlmResponse::default()
+                })
+            })))
         }
     }
 
@@ -682,6 +747,22 @@ mod tests {
         let out = drain(&llm, &["workflow_plan", "run_terminal_command"]);
         assert_eq!(calls(&out), []);
 
+        // The workflow in the form Sovra told it in is the workflow as it is to be.
+        let whole = "{\"name\":\"Count\",\"on\":false,\"as_it_is\":{\"when\":\"by hand\",\
+                     \"steps\":[{\"id\":\"list\"}]}}";
+        for reply in [whole.to_owned(), format!("```json\n{whole}\n```")] {
+            let llm = TextToolCalls::wrap(Arc::new(Ends {
+                text: reply,
+                finish: Some(FinishReason::Stop),
+            }));
+            let args = json!({ "name": "Count", "when": "by hand", "steps": [{ "id": "list" }] });
+            assert_eq!(
+                calls(&drain(&llm, &["workflow_edit", "workflow_read"])),
+                [("workflow_edit", &args)]
+            );
+            assert_eq!(calls(&drain(&llm, &["workflow_plan"])), []);
+        }
+
         // One that ran out of room may have lost some of its lines.
         let llm = TextToolCalls::wrap(Arc::new(Ends {
             text: plan.to_owned(),
@@ -708,6 +789,40 @@ mod tests {
         let out = drain(&llm, &["workflow_plan"]);
         assert_eq!(whole_text(&out), WITHOUT_END);
         assert!(out.last().unwrap().turn_complete);
+    }
+
+    /// Seen live with qwen2.5-coder:7b: the refusal of a call, written out again and
+    /// again until the service stopped it after 150 seconds.
+    #[test]
+    fn a_reply_that_goes_round_in_circles_is_stopped_after_the_third_time() {
+        let step = |n: usize| {
+            format!(
+                "{{\"do\":\"notify.show\",\"title\":\"Photos {n}\",\"text\":\"There are \
+                 {{list.count}} photos in the folder with the pictures of the year, and \
+                 that is one more than there were at the end of the last month.\"}},"
+            )
+        };
+        let echo = format!("<tool_response>{}é</tool_response>\n", step(1).repeat(3));
+        let written = Arc::new(AtomicUsize::new(0));
+        let llm = TextToolCalls::wrap(Arc::new(Circles {
+            piece: echo,
+            written: Arc::clone(&written),
+        }));
+        let out = drain(&llm, &["workflow_edit"]);
+        assert_eq!(whole_text(&out), WITHOUT_END);
+        let written = written.load(Ordering::Relaxed);
+        assert!(written <= 4, "the rest is never waited for: {written}");
+
+        // Steps that are alike are no circle.
+        let steps: String = (0..20).map(step).collect();
+        let call = format!(
+            "{{\"name\":\"workflow_edit\",\"arguments\":{{\"steps\":[{}]}}}}",
+            steps.trim_end_matches(',')
+        );
+        let llm = TextToolCalls::wrap(Arc::new(Scripted {
+            chunks: vec![call.leak()],
+        }));
+        assert_eq!(calls(&drain(&llm, &["workflow_edit"])).len(), 1);
     }
 
     #[test]
