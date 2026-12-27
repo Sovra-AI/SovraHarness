@@ -1258,7 +1258,18 @@ impl sovra_core::file_index::IndexedFiles for Elsewhere {
     async fn folders(
         &self,
     ) -> Result<Vec<sovra_core::file_index::IndexedRoot>, sovra_core::file_index::IndexError> {
-        Ok(Vec::new())
+        // With no folder connected the tools for files are left out.
+        Ok(vec![sovra_core::file_index::IndexedRoot {
+            id: "root".into(),
+            path: "/chosen/invoices".into(),
+            status: sovra_core::file_index::IndexStatus::Ready,
+            progress: sovra_core::file_index::IndexProgress::default(),
+            issues: Vec::new(),
+            completed_at: Some(1),
+            auto_refresh: true,
+            scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
+        }])
     }
     async fn catalogue(
         &self,
