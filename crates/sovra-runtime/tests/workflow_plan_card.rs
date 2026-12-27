@@ -1064,9 +1064,45 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     let requests = chat.requests();
     let told = read_by_the_model(&requests[requests.len() - 2]);
     assert!(told.contains("so it would be gone"), "{told}");
+    assert!(told.contains("The person wrote: "), "{told}");
     let now = chat.open(&id).await.definition;
     let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
     assert_eq!(steps, ["list", "paid", "say"]);
+
+    // No step at all is asked about the same way, and then it is made.
+    window
+        .says(
+            &chat,
+            "Take every step out.",
+            vec![
+                change(json!({ "steps": [] })),
+                change(json!({ "steps": [] })),
+                Says::Words("Done."),
+            ],
+        )
+        .await;
+    let requests = chat.requests();
+    let told = read_by_the_model(&requests[requests.len() - 2]);
+    assert!(
+        told.contains("The person wrote: ") && told.contains("Take every step out."),
+        "{told}"
+    );
+    assert_eq!(chat.open(&id).await.definition.steps, Vec::new());
+    window
+        .says(
+            &chat,
+            "Put them back.",
+            vec![
+                change(json!({ "steps": [
+                    { "do": "files.list", "id": "list", "folder": folder("Invoices") },
+                    { "do": "files.list", "id": "paid", "folder": folder("Paid") },
+                    { "do": "chat.say", "id": "say", "text": "{paid.count}" },
+                ] })),
+                Says::Words("Done."),
+            ],
+        )
+        .await;
+    assert_eq!(chat.open(&id).await.definition.steps.len(), 3);
 
     // With the mark off, "this workflow" is nobody's guess: nothing is changed.
     window.state.workflow_beside = None;

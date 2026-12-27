@@ -15,6 +15,9 @@ use serde_json::Value as Json;
 use super::Refused;
 use crate::workflows::{Definition, Sentence, Step, StepId, in_quotes};
 
+/// How much of the person's message is said back to the helper.
+const MAX_SAID_CHARS: usize = 300;
+
 /// One step that would be there twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Twice {
@@ -138,8 +141,9 @@ impl Refused {
     }
 
     /// Every step was to be written again, and `gone` are not among them. `lines` is
-    /// the workflow as it is.
-    pub fn for_gone(gone: &[StepId], lines: &[Sentence]) -> Self {
+    /// the workflow as it is, and `said` is the message this answers: a small AI that is
+    /// only asked whether the person wanted it puts back what they wanted gone.
+    pub fn for_gone(gone: &[StepId], lines: &[Sentence], said: &str) -> Self {
         let reasons = gone.iter().map(|step| {
             format!(
                 "\"steps\" leaves out the step {}, so it would be gone: {}",
@@ -147,10 +151,19 @@ impl Refused {
                 line_of(step, lines)
             )
         });
-        let mut refused = Self::plain("Nothing was changed.").with_fix(
-            "Did the person ask for that? If so, send the same call again, and it is made. If \
-             not, send every step once more, with that one in its place and with its \"id\".",
-        );
+        let said: String = said.trim().chars().take(MAX_SAID_CHARS).collect();
+        let asks = if said.is_empty() {
+            "Did the person ask for that?".to_owned()
+        } else {
+            format!(
+                "The person wrote: {} Do they ask for that?",
+                in_quotes(&said)
+            )
+        };
+        let mut refused = Self::plain("Nothing was changed.").with_fix(format!(
+            "{asks} If so, send the same call again, and it is made. If not, send every step \
+             once more, with that one in its place and with its \"id\"."
+        ));
         refused.reasons.splice(0..0, reasons);
         refused.steps = gone.to_vec();
         refused
@@ -343,7 +356,7 @@ mod tests {
             &crate::workflows::builtin_actions(),
             &crate::time_zone::LocalZone::utc(),
         );
-        let refused = Refused::for_gone(&["list".into()], &lines);
+        let refused = Refused::for_gone(&["list".into()], &lines, " Take the list out. ");
         assert_eq!(
             refused.reasons,
             [
@@ -352,7 +365,18 @@ mod tests {
                 "Nothing was changed."
             ]
         );
-        assert!(refused.fix.unwrap().contains("send the same call again"));
+        let fix = refused.fix.unwrap();
+        assert!(
+            fix.starts_with("The person wrote: \"Take the list out.\" Do they ask for that?"),
+            "{fix}"
+        );
+        assert!(fix.contains("send the same call again"));
         assert_eq!(refused.steps, [StepId::from("list")]);
+        // Nothing they said is made up when there is nothing to say back.
+        let silent = Refused::for_gone(&["list".into()], &lines, "").fix.unwrap();
+        assert!(
+            silent.starts_with("Did the person ask for that?"),
+            "{silent}"
+        );
     }
 }

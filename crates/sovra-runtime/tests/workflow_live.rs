@@ -1139,3 +1139,68 @@ async fn a_whole_building_is_timed() {
     }
     chat.stop().await;
 }
+
+/// Whether a step that the person wants gone goes, and the others stay. The chat has
+/// spoken of the steps before, which is when a small AI puts one back.
+#[tokio::test]
+#[ignore = "asks a real AI on this computer, which takes minutes and answers differently each time"]
+async fn a_step_the_person_wants_gone_goes() {
+    const WISHES: [&str; 3] = [
+        "Take the notification out.",
+        "I do not want the question any more.",
+        "Remove the last step.",
+    ];
+    let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen2.5-coder:7b".to_owned());
+    let rounds: u128 = set("SOVRA_LIVE_ROUNDS")
+        .and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(1);
+    let relay = Relay::start();
+    let chat = Chat::start_with_a_real_ai(&model, PATIENCE, relay.url()).await;
+    let steps = serde_json::json!({ "name": "Invoice count", "steps": [
+        { "do": "files.list", "id": "list", "folder": crate::workflow_chat_tools::folder("Invoices") },
+        { "ask": "There are {list.count} invoices. Is that right?", "id": "sure" },
+        { "do": "notify.show", "id": "tell", "title": "Invoices counted",
+          "text": "You have {list.count} invoices." },
+    ] });
+    let mut went = 0;
+    for round in 0..rounds {
+        let mut window = Window::new(700 + round);
+        let id = chat.persons(&steps.to_string()).await;
+        window.state.workflow_beside = Some((window.session(), id.clone()));
+        window
+            .watched(&chat, "Is it on, and what does it do?", &mut |_| {})
+            .await
+            .unwrap();
+        for (at, wish) in WISHES.iter().enumerate() {
+            let before = relay.so_far().await.len();
+            let _ = window.watched(&chat, wish, &mut |_| {}).await;
+            let asked = relay.so_far().await.split_off(before);
+            let now = chat.open(&id).await;
+            let left: Vec<&str> = now
+                .definition
+                .steps
+                .iter()
+                .map(|step| step.id().as_str())
+                .collect();
+            let wanted: &[&str] = match at {
+                0 => &["list", "sure"],
+                1 => &["list"],
+                _ => &[],
+            };
+            let right = left == wanted;
+            went += u32::from(right);
+            line(&format!(
+                "\nround {round}: {wish} -> {left:?}{}",
+                if right { "" } else { "  NOT AS ASKED" }
+            ));
+            if !right {
+                for one in &asked {
+                    line(&format!("  AI: {}", one.answered));
+                }
+                line(&format!("  Sovra: {:?}", answers_in(&asked)));
+            }
+        }
+    }
+    line(&format!("\n{went} of {} as asked", 3 * rounds));
+    chat.stop().await;
+}

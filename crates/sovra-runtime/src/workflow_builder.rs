@@ -360,11 +360,10 @@ impl ChatBuilders {
             let open = context
                 .and_then(ConversationContext::open_ask)
                 .filter(|_| asks_for_a_plan(prompt, None).is_none());
-            let goes_on = prompt.trim() == BUILD_IT;
             let beside = context.and_then(ConversationContext::open_workflow);
             let about_it = beside.is_some() && is_only_words(prompt);
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, goes_on, beside.cloned(), about_it)),
+                builder: Arc::new(self.port(session_id, prompt, beside.cloned(), about_it)),
                 words: asked_for(skills, prompt),
                 plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
                 before: open.map(|open| open.said.clone()),
@@ -463,7 +462,7 @@ impl ChatBuilders {
     fn port(
         &self,
         session_id: &str,
-        goes_on: bool,
+        prompt: &str,
         beside: Option<WorkflowId>,
         about_it: bool,
     ) -> ChatPort {
@@ -473,7 +472,8 @@ impl ChatBuilders {
             turn: Arc::new(Turn {
                 number: self.shared.next(),
                 over: AtomicBool::new(false),
-                goes_on,
+                goes_on: prompt.trim() == BUILD_IT,
+                said: prompt.to_owned(),
                 beside,
                 about_it,
                 compared: AtomicBool::new(false),
@@ -492,6 +492,8 @@ struct Turn {
     /// Whether this is the message a press on **Build it** or **Carry on**
     /// sends. It approves nothing: it says which message an approval is for.
     goes_on: bool,
+    /// The message this answers.
+    said: String,
     /// The workflow that was on the screen beside the chat when the message
     /// was sent, with the mark on that says the message is about it.
     beside: Option<WorkflowId>,
@@ -964,12 +966,14 @@ impl ChatPort {
         if let Some(refused) = self.is_there_already(&view, &edits, &catalogue, &zone) {
             return BuilderAnswer::Refused(refused);
         }
-        // A call that does nothing but take a step out is made for that.
+        // A call that does nothing but take a step out is made for that. An empty list
+        // can also be a list that was forgotten.
         let is_a_list = on.steps_are_all
             && !says_something(&asked.edits)
-            && edits
-                .iter()
-                .any(|edit| !matches!(edit, Edit::RemoveStep { .. }));
+            && (asked.steps.as_array().is_some_and(Vec::is_empty)
+                || edits
+                    .iter()
+                    .any(|edit| !matches!(edit, Edit::RemoveStep { .. })));
         if is_a_list && let Some(refused) = self.is_forgotten(&view, &edits, &catalogue, &zone) {
             return BuilderAnswer::Refused(refused);
         }
@@ -1060,6 +1064,7 @@ impl ChatPort {
         Some(Refused::for_gone(
             &gone,
             &sentences(working, catalogue, zone),
+            &self.turn.said,
         ))
     }
 

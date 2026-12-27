@@ -15,3 +15,7 @@
 - **The AI says where to accept its suggestion.** When a change you ask for lets a
   workflow in use do more, it tells you to press **Accept** beside the chat. Before,
   it could say that some other suggestion was in the way.
+- **"Take that step out" takes it out.** When the AI leaves a step out of a workflow,
+  Sovra asks it once whether you want that, and now shows it your own words. Before, a
+  small AI often put the step back and said that it was gone. It can take out the
+  last step too.

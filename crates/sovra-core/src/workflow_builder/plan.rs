@@ -1484,7 +1484,8 @@ impl TurnFacts {
     fn how_to_change(is_told: bool, short: bool) -> String {
         const AGAIN: &str = "- For its steps, \"steps\": every step as the workflow is to be, in \
              order. Copy the steps that stay, each with its \"id\" and everything in it. A step \
-             that you leave out is taken out.";
+             that you leave out is taken out: when the person wants one gone, leave it out and \
+             put nothing in its place.";
         const APART: &str = "- For new steps, \"steps\", with \"after\" or \"before\" and the id of \
              a step that is there.\n\
              - For the steps that are there, \"edits\".";

@@ -175,6 +175,17 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
     }
     work.add_steps(&asked.steps, &asked.after, &asked.before);
     work.start(&asked.when);
+    // Every step as it is to be, and there is to be none.
+    if on.steps_are_all && work.edits.is_empty() && work.wrong.is_empty() {
+        let none = asked.steps.as_array().is_some_and(Vec::is_empty);
+        if none && listed(&edits).is_empty() {
+            // The last first, so that no step loses what it is given before it goes.
+            for step in on.workflow.steps.iter().rev() {
+                let step = step.id().clone();
+                work.make("\"steps\"", Edit::RemoveStep { step });
+            }
+        }
+    }
     work.done()
 }
 

@@ -2425,3 +2425,26 @@ fn a_question_that_also_says_it_speaks_in_the_chat_is_a_question() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_list_of_no_steps_takes_out_every_one_only_when_it_is_the_whole_workflow() {
+    let full = changed(
+        &empty(),
+        &json!({ "steps": [
+            { "do": "files.list", "id": "list", "folder": if cfg!(windows) { "C:\\In" } else { "/home/sam/In" } },
+            { "do": "chat.say", "id": "say", "text": "{list.count}" },
+        ] }),
+    );
+    let none = json!({ "steps": [] });
+    let edits = read_as(&full, &none, true).unwrap();
+    let left = apply_edits(&full, &edits, &builtin_actions()).unwrap();
+    assert_eq!(left.definition.steps, Vec::new());
+    // Told apart from a call that says nothing, and from one that is about another thing.
+    assert!(read_as(&full, &none, false).is_err());
+    assert!(read_as(&full, &json!({}), true).is_err());
+    let named = read_as(&full, &json!({ "name": "Count", "steps": [] }), true).unwrap();
+    assert!(
+        matches!(named.as_slice(), [Edit::Rename { .. }]),
+        "{named:?}"
+    );
+}
