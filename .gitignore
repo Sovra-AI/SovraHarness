@@ -9,3 +9,6 @@
 /google-client.env
 /github-client.env
 /microsoft-client.env
+# Local Python bytecode from scripts/ tests.
+__pycache__/
+*.pyc
