@@ -2695,7 +2695,14 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   12 files. Is that right?" was never looked up. Nothing is planned, approved or built
   by this. A second reply that holds no words for a person is replaced with a sentence. So
   is one in words after a first that was a part of a call for a change: nothing was
-  changed, whatever it says.
+  changed, whatever it says. Only a reply that is nothing but a question is kept.
+- **A step that comes alone** (`Wanted::a_step_alone`). Asked to put a question before the
+  notification, a small AI wrote the question and nothing around it. Told only that this is
+  no call, it said that the change is made. Sovra now asks for every step in order, with
+  this one in its place. That holds for a workflow short enough to be written again, and
+  for a message without a question mark. The text is the best of four that were tried on
+  replies of qwen2.5-coder 7B: 8 of 11 were put right. Naming only the place put most steps
+  in the wrong one. Showing the call in the instruction itself cost another change its steps.
 - **A change that was only claimed** (`Wanted::may_claim`). With replies like "The
   workflow now starts at nine" before it in the chat, an AI on the person's computer
   answers the next change with one more of them, and calls nothing. So where a message

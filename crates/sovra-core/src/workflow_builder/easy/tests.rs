@@ -2377,3 +2377,26 @@ fn what_an_if_asks_can_be_written_as_a_program_does() {
     let looks = json!({ "if": "{read.text}.startsWith('milk')", "then": [{ "stop": "Milk." }] });
     assert!(read_on(&empty(), &json!({ "steps": [read, looks] })).is_err());
 }
+
+/// The replies of `qwen2.5-coder:7b` to "Ask me if the number is right before it shows the
+/// notification.", and what is near to them.
+#[test]
+fn one_step_and_nothing_around_it_is_told_from_a_call() {
+    for step in [
+        "{\"ask\":\"Is the number of invoices correct?\"}",
+        "```json\n{\"do\":\"chat.say\",\"text\":\"Hello!\"}\n```",
+        " {\"wait\":\"10 minutes\"} ",
+    ] {
+        assert!(is_one_step(step), "{step}");
+    }
+    for other in [
+        "",
+        "Is the number of invoices correct?",
+        "Sure. {\"ask\":\"Is the number right?\"}",
+        "[{\"ask\":\"Is the number right?\"}]",
+        "{\"steps\":[{\"ask\":\"Is the number right?\"}]}",
+        "{\"name\":\"workflow_edit\",\"arguments\":{\"when\":\"by hand\"}}",
+    ] {
+        assert!(!is_one_step(other), "{other}");
+    }
+}

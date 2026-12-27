@@ -1057,5 +1057,13 @@ fn refused(mut wrong: Vec<Wrong>) -> Refused {
         .because_of(wrong)
 }
 
+/// Whether `reply` is one step and nothing else: no call around it, and no word on where
+/// it goes.
+pub fn is_one_step(reply: &str) -> bool {
+    let inner = reply.trim().trim_start_matches("```json").trim_matches('`');
+    serde_json::from_str::<Map<String, Json>>(inner.trim())
+        .is_ok_and(|said| KINDS.iter().any(|kind| said.contains_key(*kind)))
+}
+
 #[cfg(test)]
 mod tests;

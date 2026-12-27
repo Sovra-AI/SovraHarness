@@ -16,7 +16,7 @@ use adk_core::{
 use futures::stream::{self, StreamExt as _};
 use sovra_core::code::retry::Failure;
 use sovra_core::models::{Authentication, ModelConnection, ModelInfo};
-use sovra_core::workflow_builder::{asks_something, only_asks};
+use sovra_core::workflow_builder::{asks_something, is_one_step, only_asks};
 
 use crate::admission::ModelSize;
 use crate::code_retry::classify;
@@ -28,6 +28,9 @@ pub(crate) struct Wanted {
     pub tool: &'static str,
     /// No call was made. `None` when the turn can be right without one.
     pub not_called: Option<&'static str>,
+    /// Said in place of [`NOT_READ`] when the person asked for a change and the reply was
+    /// one step with nothing around it. `None` where no step can be put in its place so.
+    pub a_step_alone: Option<&'static str>,
     /// The last call was refused, and the model leaves it at that.
     pub refused: &'static str,
     /// Whether a reply in words may claim that the call was made. An AI on the person's
@@ -191,6 +194,11 @@ impl Llm for AskedAgain {
             return first.map(|chunks| given(self.readable(chunks)));
         }
         tracing::info!(tool = %self.wanted.tool, "no call came; asking once more");
+        let say = self
+            .wanted
+            .a_step_alone
+            .filter(|_| words_will_do && wants_a_change && is_one_step(&words))
+            .unwrap_or(say);
         let shown: String = words.trim().chars().take(MAX_SHOWN_CHARS).collect();
         let shown = if shown.is_empty() {
             "…".to_owned()
@@ -203,8 +211,9 @@ impl Llm for AskedAgain {
         let tried = words_will_do && !words.trim().is_empty();
         Ok(given(if calls(&second) {
             second
-        } else if tried && wants_a_change && !asks_something(&text_of(&second)) {
-            // It wrote a part of a call and then, in words, that the change is made.
+        } else if tried && wants_a_change && !only_asks(&text_of(&second)) {
+            // It wrote a part of a call and then, in words, that the change is made. "Is
+            // this correct?" after that makes no question of it.
             vec![in_words(self.wanted.instead)]
         } else {
             self.readable(second)

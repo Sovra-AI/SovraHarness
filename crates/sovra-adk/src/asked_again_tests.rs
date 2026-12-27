@@ -87,6 +87,9 @@ fn answer(tool: &str, response: Value) -> Content {
     }
 }
 
+/// A message about a workflow that is short enough to be written again.
+const CHANGES: Given = Given::ToChangeOne { short: true };
+
 fn person() -> Vec<Content> {
     vec![Content::new("user").with_text("Count the files and tell me.")]
 }
@@ -285,20 +288,57 @@ fn what_was_meant_for_a_tool_is_never_shown_to_the_person() {
 fn a_step_alone_changes_nothing_and_the_person_is_not_told_that_it_did() {
     let last = |said: &str, second: &str| {
         let step = "{\"ask\":\"Is the number right?\"}";
-        let turn = Turn::new(Given::ToChangeOne, vec![says(step), says(second)]);
+        let turn = Turn::new(CHANGES, vec![says(step), says(second)]);
         turn.next(vec![Content::new("user").with_text(said)])
     };
-    let claims = "Understood. The workflow now asks you first.";
-    assert_eq!(
-        last("Ask me first.", claims),
-        "I could not make this change to the workflow."
-    );
+    for claims in [
+        "Understood. The workflow now asks you first.",
+        "I'll make the requested change now. The workflow will:\n\n- Ask you if the number is \
+         right.\n- Show a notification.\n\nIs this correct?",
+    ] {
+        assert_eq!(
+            last("Ask me first.", claims),
+            "I could not make this change to the workflow."
+        );
+    }
     // A question of its own is for the person, and so is the answer to theirs.
     for (said, second) in [
         ("Ask me first.", "Which number do you mean?"),
         ("Does it ask me first?", "No, it does not."),
     ] {
         assert_eq!(last(said, second), second);
+    }
+}
+
+/// Seen live with `qwen2.5-coder:7b`: "Ask me if the number is right before it shows the
+/// notification" was answered with the question alone. Being asked first is what a workflow
+/// promises, so the step is asked for once more, in its place among the others.
+#[test]
+fn a_step_that_comes_alone_is_asked_for_in_its_place() {
+    let step = "{\"ask\":\"Is the number of invoices correct?\"}";
+    let told = |given: Given, said: &str, first: &str| {
+        let turn = Turn::new(given, vec![says(first), call(EDIT)]);
+        let message = vec![Content::new("user").with_text(said)];
+        assert_eq!(turn.next(message), "call workflow_edit");
+        let asked = turn.model.asked.lock().unwrap();
+        json!(asked[1].last()).to_string()
+    };
+    let wish = "Ask me if the number is right before it shows the notification.";
+    let in_place = "with every step of the workflow in it";
+    assert!(told(CHANGES, wish, step).contains(in_place));
+    // Of a long workflow only the changes are sent, a question may need no change, and
+    // half a call is no step.
+    let long = Given::ToChangeOne { short: false };
+    for (given, said, first) in [
+        (long, wish, step),
+        (CHANGES, "Does it ask me first?", step),
+        (CHANGES, wish, "{\"steps\":[{\"ask\":"),
+    ] {
+        let said = told(given, said, first);
+        assert!(
+            said.contains("that was no call") && !said.contains(in_place),
+            "{said}"
+        );
     }
 }
 
@@ -311,7 +351,7 @@ fn a_change_an_ai_only_says_it_made_is_asked_for_by_itself() {
     let asks = |said: &str| vec![Content::new("user").with_text(said)];
     let monday = "Start it every Monday at ten.";
     for checks in [Claims::Replaced, Claims::Checked] {
-        let turn = |replies: Vec<Reply>| Turn::with(Given::ToChangeOne, replies, checks);
+        let turn = |replies: Vec<Reply>| Turn::with(CHANGES, replies, checks);
         let asked = turn(vec![says(claims), call(EDIT)]);
         assert_eq!(asked.next(asks(monday)), "call workflow_edit");
         // It is the same request without the conversation, and nothing is added to it.
@@ -368,7 +408,7 @@ fn only_an_ai_on_the_persons_computer_or_a_small_one_is_asked_whether_it_changed
     assert_eq!(of(Authentication::Bearer, "480B"), Claims::Believed);
 
     let claims = "The workflow now starts every Monday at 10:00.";
-    let turn = Turn::new(Given::ToChangeOne, vec![says(claims)]);
+    let turn = Turn::new(CHANGES, vec![says(claims)]);
     let monday = Content::new("user").with_text("Start it every Monday at ten.");
     assert_eq!(turn.next(vec![monday]), claims);
     assert_eq!(turn.times_asked(), 1);
@@ -405,23 +445,20 @@ fn words_of_sovras_own_end_a_reply_without_another_question_to_the_ai() {
 #[test]
 fn a_step_that_is_no_call_is_asked_for_once_more_where_words_would_do() {
     let step = "{\"ask\":\"Is the number { list.count} correct?\"}";
-    let turn = Turn::new(Given::ToChangeOne, vec![says(step), call(EDIT)]);
+    let turn = Turn::new(CHANGES, vec![says(step), call(EDIT)]);
     assert_eq!(turn.next(person()), "call workflow_edit");
     let asked = turn.model.asked.lock().unwrap();
     assert!(json!(asked[1].last()).to_string().contains(EDIT));
     drop(asked);
     // It was only asked something, and says so on the second ask.
-    let turn = Turn::new(
-        Given::ToChangeOne,
-        vec![says(step), says("It counts your invoices.")],
-    );
+    let turn = Turn::new(CHANGES, vec![says(step), says("It counts your invoices.")]);
     let question = || vec![Content::new("user").with_text("What does it do?")];
     assert_eq!(turn.next(question()), "It counts your invoices.");
     // Words that answer a question are never asked about.
-    let turn = Turn::new(Given::ToChangeOne, vec![says("It counts your invoices.")]);
+    let turn = Turn::new(CHANGES, vec![says("It counts your invoices.")]);
     assert_eq!(turn.next(question()), "It counts your invoices.");
     assert_eq!(turn.times_asked(), 1);
-    let turn = Turn::new(Given::ToChangeOne, vec![says(step), says(step)]);
+    let turn = Turn::new(CHANGES, vec![says(step), says(step)]);
     assert_eq!(
         turn.next(person()),
         "I could not make this change to the workflow."
