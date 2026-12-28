@@ -1232,8 +1232,8 @@ fn a_build_that_broke_off_says_so_and_can_be_gone_on_with(cx: &mut TestAppContex
         assert_eq!(
             label(window, whole("workflow-plan-standing")),
             "You pressed Build it, and Sovra's helper stopped before the workflow was finished. \
-             Sovra does not check whether it matches the plan, so read its steps before you turn \
-             it on."
+             Sovra does not check whether it matches the plan, so read its steps before you use \
+             it."
         );
     });
     assert_eq!(lists(desk.sent()), 1, "asked once");
