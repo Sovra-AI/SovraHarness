@@ -19,7 +19,7 @@ use sovra_core::notifications::{
 };
 use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line, workflow_chat_thread};
 use sovra_core::workflows::{
-    EffectClass, FileSeen, Occurrence, StepId, builtin_actions, runner_gaps,
+    AiAsk, EffectClass, FileSeen, Occurrence, PersonSaid, StepId, builtin_actions, runner_gaps,
 };
 use sovra_core::{
     ChatMessage, ChatThread, ConversationKind, Episode, EpisodeId, Event, FactId, MemoryCandidate,
@@ -325,6 +325,8 @@ struct Bench {
 struct StandInAi {
     says: Mutex<Result<ask_ai::Said, String>>,
     asked: Mutex<Vec<(String, String, AiAnswers)>>,
+    /// What it was last told that the person said.
+    theirs: Mutex<Vec<PersonSaid>>,
     never_answers: AtomicBool,
 }
 
@@ -343,16 +345,13 @@ impl StandInAi {
 
 #[async_trait]
 impl QuestionsToAi for StandInAi {
-    async fn ask(
-        &self,
-        question: &str,
-        text: &str,
-        answers: AiAnswers,
-    ) -> Result<ask_ai::Said, String> {
-        self.asked
-            .lock()
-            .unwrap()
-            .push((question.to_owned(), text.to_owned(), answers));
+    async fn ask(&self, ask: AiAsk<'_>) -> Result<ask_ai::Said, String> {
+        self.asked.lock().unwrap().push((
+            ask.question.to_owned(),
+            ask.text.to_owned(),
+            ask.answers,
+        ));
+        *self.theirs.lock().unwrap() = ask.said.to_vec();
         if self.never_answers.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -386,6 +385,7 @@ impl Bench {
                 cut: false,
             })),
             asked: Mutex::default(),
+            theirs: Mutex::default(),
             never_answers: AtomicBool::new(false),
         });
         let runner = BuiltinActionRunner::new(
@@ -454,6 +454,7 @@ fn call_by(run: &str, action: BuiltinAction, number: u8, given: &[(&str, Value)]
         trial: false,
         asked_about: None,
         chat: None,
+        said: Vec::new(),
     }
 }
 
@@ -2040,6 +2041,15 @@ async fn the_ai_is_given_the_question_and_the_text_and_its_answer_is_the_result(
             asked(AiAnswers::WithYesOrNo),
         ]
     );
+    // What the person said themselves goes along as that.
+    assert_eq!(*bench.ai.theirs.lock().unwrap(), []);
+    let mut theirs = in_words.clone();
+    theirs.said = vec![PersonSaid {
+        asked: Some("What is due?".to_owned()),
+        answered: "Rent, on Monday".to_owned(),
+    }];
+    happened(bench.runner.carry_out(&theirs).await);
+    assert_eq!(*bench.ai.theirs.lock().unwrap(), theirs.said);
     // Whoever reads the answer is told when the AI did not read everything.
     bench.ai.says_after_reading("Nothing is due.", true);
     let answer = format!("{:?}", happened(bench.runner.carry_out(&in_words).await));
@@ -2077,14 +2087,17 @@ async fn a_question_the_ai_does_not_answer_did_not_happen_and_nothing_is_guessed
 
 #[tokio::test]
 async fn without_an_ai_a_question_says_where_to_choose_one() {
+    let is_rent_due = AiAsk {
+        question: "Is anything due?",
+        text: "Rent",
+        said: &[],
+        answers: AiAnswers::InWords,
+    };
     let nobody = ChosenForChats {
         chosen: None,
         otherwise: None,
     };
-    let why = nobody
-        .ask("Is anything due?", "Rent", AiAnswers::InWords)
-        .await
-        .unwrap_err();
+    let why = nobody.ask(is_rent_due).await.unwrap_err();
     assert_eq!(
         why,
         "No AI is ready to answer. Choose one in Models, then try again."
@@ -2095,9 +2108,7 @@ async fn without_an_ai_a_question_says_where_to_choose_one() {
         ))),
         otherwise: None,
     };
-    let said = not_ready
-        .ask("Is anything due?", "Rent", AiAnswers::InWords)
-        .await;
+    let said = not_ready.ask(is_rent_due).await;
     assert_eq!(said, Err(why));
 }
 

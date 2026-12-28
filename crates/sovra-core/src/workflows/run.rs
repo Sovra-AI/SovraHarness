@@ -25,9 +25,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 mod answered;
+mod said;
 // What only a trial run has: see `trial.rs`.
 mod trial;
 
+pub use said::PersonSaid;
 pub(super) use trial::WouldRecord;
 pub use trial::{
     Assumed, Assumption, NotDone, StandIn, TrialAction, TrialFacts, Would, WouldAsk, WouldDo,

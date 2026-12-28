@@ -661,7 +661,10 @@ impl Carrier {
                 .write(RunEvent::failed(&planned, STOPPED_BEFORE_THE_CALL))
                 .await;
         }
-        let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
+        let definition = self.definition.as_ref().map(KnownVersion::definition);
+        let call = ActionCall::for_step(&self.state, &planned)
+            .map_err(Halt::fault)?
+            .with_what_was_said(&self.state, definition, &planned.step);
         if let Some(reason) = self.refusal(&call, &planned) {
             tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, trial = call.trial, "workflow step refused before any runner was called");
             return self

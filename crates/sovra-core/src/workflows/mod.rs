@@ -124,7 +124,7 @@ pub use crate::schedules::clock;
 pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
-pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
+pub use ask_ai::{AiAnswers, AiAsk, AiQuestion, answer_in_words, answer_yes_or_no};
 pub use board::{
     AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, Start, YES,
     board, line_words, start_words, two_paths,
@@ -177,11 +177,11 @@ pub use newest::{Came, Newest, newest};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, KnownVersion, LimitHit, Lost, NotDone, NotRunReason, Occurrence,
-    Outcome, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision,
-    StartLoad, StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet,
-    TrialAction, TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId,
-    WaitOpened, WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load,
-    may_start, next, next_in, repeat_key, start, start_trial, undo_key, wake_at,
+    Outcome, PersonSaid, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn,
+    StartDecision, StartLoad, StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef,
+    TimerSet, TrialAction, TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout,
+    WaitId, WaitOpened, WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait,
+    fold, load, may_start, next, next_in, repeat_key, start, start_trial, undo_key, wake_at,
 };
 pub use seen::{FileSeen, FilesSeen};
 pub use shown::in_quotes;

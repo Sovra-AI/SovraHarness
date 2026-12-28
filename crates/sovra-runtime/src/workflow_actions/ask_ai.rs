@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_adk::AdkHarness;
 use sovra_core::workflows::{
-    ActionCall, ActionOutcome, ActionSpec, AiAnswers, AiQuestion, Value, answer_in_words,
+    ActionCall, ActionOutcome, ActionSpec, AiAnswers, AiAsk, AiQuestion, Value, answer_in_words,
     answer_yes_or_no,
 };
 use tokio::sync::RwLock;
@@ -35,9 +35,8 @@ pub(crate) struct Said {
 /// The AI a workflow's questions go to.
 #[async_trait]
 pub(crate) trait QuestionsToAi: Send + Sync {
-    /// Asks `question` about `text`. `Err` says in plain words why there is no answer.
-    /// Dropping the future stops the AI.
-    async fn ask(&self, question: &str, text: &str, answers: AiAnswers) -> Result<Said, String>;
+    /// `Err` says in plain words why there is no answer. Dropping the future stops the AI.
+    async fn ask(&self, ask: AiAsk<'_>) -> Result<Said, String>;
 }
 
 /// Nobody to ask: a runner is made without one, and is then given one.
@@ -45,7 +44,7 @@ pub(super) struct NoAi;
 
 #[async_trait]
 impl QuestionsToAi for NoAi {
-    async fn ask(&self, _: &str, _: &str, _: AiAnswers) -> Result<Said, String> {
+    async fn ask(&self, _: AiAsk<'_>) -> Result<Said, String> {
         Err(NO_AI.to_owned())
     }
 }
@@ -60,7 +59,7 @@ pub(crate) struct ChosenForChats {
 
 #[async_trait]
 impl QuestionsToAi for ChosenForChats {
-    async fn ask(&self, question: &str, text: &str, answers: AiAnswers) -> Result<Said, String> {
+    async fn ask(&self, ask: AiAsk<'_>) -> Result<Said, String> {
         let chosen = match &self.chosen {
             Some(chosen) => match chosen.read().await.clone() {
                 ModelExecution::Selected { harness, .. } => Some(*harness),
@@ -72,14 +71,7 @@ impl QuestionsToAi for ChosenForChats {
         let ai = chosen.ok_or(NO_AI)?;
         // Work that can wait, such as noting down what to remember, waits for this.
         let _first = crate::model_priority::interactive();
-        let asked = AiQuestion::new(
-            question,
-            text,
-            answers,
-            crate::now(),
-            &crate::user_zone(),
-            ai.reads_tokens(),
-        );
+        let asked = AiQuestion::new(ask, crate::now(), &crate::user_zone(), ai.reads_tokens());
         let answer = ai
             .answer_once(&asked.told, &asked.asked)
             .await
@@ -101,9 +93,12 @@ impl BuiltinActionRunner {
         answers: AiAnswers,
         time_left: Duration,
     ) -> ActionOutcome {
-        let asking = self
-            .ai
-            .ask(text(call, "question"), text(call, "text"), answers);
+        let asking = self.ai.ask(AiAsk {
+            question: text(call, "question"),
+            text: text(call, "text"),
+            said: &call.said,
+            answers,
+        });
         let said = match tokio::time::timeout(time_left, asking).await {
             Ok(Ok(said)) => said,
             Ok(Err(why)) => return did_not_happen(why),
