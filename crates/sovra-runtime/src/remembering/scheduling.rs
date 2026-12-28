@@ -209,7 +209,7 @@ impl Fixture {
             "fixture-unused".into(),
         )))
         .unwrap();
-        control.publish(true, Some(harness));
+        control.publish(true, Some(harness), true);
         let worker = Worker {
             store: store.clone(),
             events,
@@ -289,6 +289,32 @@ async fn background_dispatch_wakes_when_the_interactive_turn_finishes() {
         "interactive completion must wake queued work without a timer delay"
     );
     fixture.stop().await;
+}
+
+/// The AI on a person's own computer answers one request after the other.
+#[tokio::test(start_paused = true)]
+async fn what_is_asked_of_the_ai_is_broken_off_when_a_chat_begins() {
+    let asks = |gives_way| {
+        let answer = async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok::<_, String>("noted")
+        };
+        tokio::runtime::Handle::current().spawn(answer_of(answer, gives_way))
+    };
+    let (own, online) = (asks(true), asks(false));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let began = Instant::now();
+    let turn = crate::model_priority::interactive();
+    assert_eq!(own.await.unwrap(), Err(WAITED_FOR_CHAT.to_owned()));
+    assert_eq!(
+        began.elapsed(),
+        Duration::ZERO,
+        "the chat waits for nothing"
+    );
+    // One online answers both at once, and is paid for what it was asked.
+    assert_eq!(online.await.unwrap(), Ok("noted"));
+    drop(turn);
+    assert_eq!(asks(true).await.unwrap(), Ok("noted"));
 }
 
 #[tokio::test(start_paused = true)]

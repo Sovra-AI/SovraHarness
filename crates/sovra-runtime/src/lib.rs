@@ -810,7 +810,7 @@ async fn serve(
     let memory_repository = models.as_ref().map(|config| config.repository.clone());
     let mcp_repository = models.as_ref().map(|config| config.repository.clone());
     if models.is_none() {
-        memory_control.publish(true, harness.clone());
+        memory_control.publish(true, harness.clone(), false);
     }
     let models = models.map(|config| {
         models::ModelsRuntime::start(
