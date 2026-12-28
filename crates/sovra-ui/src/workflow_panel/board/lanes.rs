@@ -1,0 +1,703 @@
+//! The cards under each other: what starts the workflow, the line between two
+//! cards with its **+**, the two paths under a card, and the empty places
+//! where a step can come.
+//!
+//! Two paths stand side by side where there is room for a card in each, and
+//! one under the other where there is not. That is decided for every fork by
+//! the room it has itself.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, relative,
+};
+use sovra_core::workflows::{Card, Fork, Hue, Lane, NO, Slot, StepState, YES};
+
+use super::keys::Stop;
+use super::{BoardView, place_key};
+use crate::design::{self, SovraStyled as _, TextRole};
+use crate::workflow_panel::look::{self, Face, TileSize};
+
+/// The least room a card needs to be read beside another, in rems.
+const LEAST_CARD: f32 = 15.;
+
+/// Which piece of the line it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wire {
+    /// Between two cards.
+    Whole,
+    /// Before an empty place.
+    Short,
+    /// Down to where two paths meet again, as long as the other path is.
+    Rest,
+}
+
+/// Which of two paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Yes,
+    No,
+}
+
+/// Whether a fork of `room` rems has its paths side by side.
+fn beside(room: f32, gap: f32) -> bool {
+    (room - gap) / 2. >= LEAST_CARD
+}
+
+impl BoardView {
+    /// A card with the line that leads to it, and its paths. `followed` is
+    /// whether something comes after both of them, and `room` how wide the
+    /// place is, in rems.
+    pub(super) fn step(
+        &self,
+        card: &Card,
+        followed: bool,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let done = self.state_of(&card.step) == Some(StepState::Done);
+        let mut parts = vec![
+            self.wire(Wire::Whole, Some(&card.slot), done, cx),
+            self.card(card, window, cx),
+        ];
+        if let Some(fork) = &card.fork {
+            parts.push(self.fork(card, fork, followed, room, window, cx));
+        }
+        parts
+    }
+
+    /// A piece of the line, with the **+** of the place it leads through.
+    fn wire(
+        &self,
+        wire: Wire,
+        slot: Option<&Slot>,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let plus = slot.and_then(|slot| self.plus(slot, cx));
+        let lit = slot.is_some_and(|slot| self.is_target(slot));
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w(b.plus_hit)
+            .map(|line| match wire {
+                Wire::Whole => line.h(b.wire_height),
+                Wire::Short => line.h(b.wire_short),
+                Wire::Rest => line.flex_1().min_h(b.wire_height),
+            })
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(div().h_full().w(b.wire).bg(if lit {
+                        b.accent
+                    } else if done {
+                        b.wire_done
+                    } else {
+                        b.wire_ink
+                    })),
+            )
+            .children(plus)
+            .into_any_element()
+    }
+
+    /// The **+** at a place. It is drawn whenever the workflow can be changed,
+    /// whatever else is open, and then it always works. While a card is moved
+    /// it stands for a place the card can go to.
+    fn plus(&self, slot: &Slot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.may_change() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let place = place_key(slot);
+        let probe = self.place_probe(slot);
+        if self.is_moving() {
+            if !self.is_offered(slot) {
+                return None;
+            }
+            let lit = self.is_target(slot);
+            return Some(
+                div()
+                    .id(SharedString::from(format!("workflow-place-{place}")))
+                    .test_support()
+                    .role(Role::ListBoxOption)
+                    .aria_label(SharedString::from(format!(
+                        "Put it {}",
+                        self.board.place_words(slot)
+                    )))
+                    .aria_selected(lit)
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(b.plus_hit)
+                    .child(probe)
+                    .child(
+                        div()
+                            .size(if lit { b.plus } else { t.space.medium })
+                            .rounded_full()
+                            .map(|dot| {
+                                if lit {
+                                    dot.bg(b.accent_fill).shadow(b.plus_glow.clone())
+                                } else {
+                                    dot.bg(b.surface).border_1().border_color(b.accent)
+                                }
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let open = self.open_place(cx).as_ref() == Some(slot);
+        let group = SharedString::from(format!("workflow-plus-{place}"));
+        let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
+        let pressed = slot.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("workflow-add-{place}")))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(name)
+                .aria_expanded(open)
+                .group(group.clone())
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(b.plus_hit)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.press_place(&pressed, cx);
+                }))
+                .child(probe)
+                .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(b.plus)
+                        .rounded_full()
+                        .border_1()
+                        .map(|circle| {
+                            if open {
+                                circle
+                                    .border_color(cx.theme().transparent)
+                                    .bg(b.accent_fill)
+                                    .text_color(b.action_ink)
+                                    .shadow(b.plus_glow.clone())
+                            } else {
+                                circle
+                                    .border_color(b.wire_ink)
+                                    .bg(b.surface)
+                                    .text_color(t.text_secondary)
+                            }
+                        })
+                        .group_hover(group, |circle| {
+                            circle
+                                .bg(b.accent_fill)
+                                .text_color(b.action_ink)
+                                .shadow(b.plus_glow.clone())
+                        })
+                        .children(open.then(|| self.pressed.probe()))
+                        .child(Icon::new(IconName::Plus).size(b.icon_small)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// An empty place that says in words that a step can come there.
+    fn ghost(
+        &self,
+        slot: &Slot,
+        words: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.may_change() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let place = place_key(slot);
+        if self.is_moving() && !self.is_offered(slot) {
+            return None;
+        }
+        let open = self.open_place(cx).as_ref() == Some(slot);
+        let lit = self.is_target(slot);
+        let on = self.cursor_shows(&Stop::Place(slot.clone()));
+        let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
+        let pressed = slot.clone();
+        Some(
+            h_flex()
+                .id(SharedString::from(format!("workflow-add-{place}")))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(name)
+                .aria_expanded(open)
+                .relative()
+                .max_w_full()
+                .items_center()
+                .gap(t.space.small)
+                .px(t.space.large)
+                .py(t.space.small)
+                .rounded(b.field_radius)
+                .border_1()
+                .border_dashed()
+                .cursor_pointer()
+                .sovra_text(TextRole::Detail, cx)
+                .map(|ghost| {
+                    if open || lit || on {
+                        ghost
+                            .border_color(b.accent)
+                            .text_color(cx.theme().foreground)
+                            .bg(b.accent_soft)
+                    } else {
+                        ghost
+                            .border_color(b.wire_ink)
+                            .text_color(t.text_secondary)
+                            .hover(|ghost| {
+                                ghost
+                                    .border_color(b.accent)
+                                    .text_color(cx.theme().foreground)
+                            })
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.press_place(&pressed, cx);
+                }))
+                .child(self.place_probe(slot))
+                .children(open.then(|| self.pressed.probe()))
+                .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
+                .children(self.keyboard_mark(&Stop::Place(slot.clone())))
+                .child(Icon::new(IconName::Plus).size(b.icon_small).flex_shrink_0())
+                .child(div().min_w_0().truncate().child(words))
+                .into_any_element(),
+        )
+    }
+
+    /// The end of the board.
+    pub(super) fn last(&self, _: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let top = &self.board.top;
+        let Some(end) = &top.end else {
+            return Vec::new();
+        };
+        let words = match top.cards.last() {
+            None => "Add the first step",
+            Some(card) if card.fork.is_some() => "Add a step after both",
+            Some(_) => "Add a step",
+        };
+        let Some(ghost) = self.ghost(end, words, cx) else {
+            return Vec::new();
+        };
+        // After two paths there is no line: each of them has an end of its own.
+        let after_a_fork = top.cards.last().is_some_and(|card| card.fork.is_some());
+        let t = design::tokens(cx);
+        vec![
+            if after_a_fork {
+                div().h(t.board.wire_height).into_any_element()
+            } else {
+                self.wire(Wire::Short, None, false, cx)
+            },
+            ghost,
+        ]
+    }
+
+    // -----------------------------------------------------------------------
+    // Two paths
+    // -----------------------------------------------------------------------
+
+    fn fork(
+        &self,
+        card: &Card,
+        fork: &Fork,
+        followed: bool,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let b = design::tokens(cx).board;
+        let wide = room.min(b.page_width.0);
+        if !beside(wide, b.fork_gap.0) {
+            return self.stacked(card, fork, followed, room, window, cx);
+        }
+        let each = (wide - b.fork_gap.0) / 2.;
+        let mut side = |way: Way, lane: &Lane| {
+            let faded = self.faded.contains(&lane.sequence);
+            v_flex()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .pt(b.fork_drop)
+                .when(faded, |lane| lane.opacity(b.faded))
+                .child(Self::arm(way, false, cx))
+                .child(Self::sign(card, way, cx))
+                .children(self.lane(card, lane, followed, each, window, cx))
+                .when(followed && lane.goes_on(), |side| {
+                    side.pb(b.fork_corner).child(Self::arm(way, true, cx))
+                })
+        };
+        let (yes, no) = (side(Way::Yes, &fork.yes), side(Way::No, &fork.no));
+        v_flex()
+            .id(SharedString::from(format!("workflow-fork-{}", fork.of)))
+            .test_support()
+            .w_full()
+            .max_w(b.page_width)
+            .items_center()
+            .child(div().w(b.wire).h(b.wire_fork).bg(b.wire_ink))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_stretch()
+                    .gap(b.fork_gap)
+                    .child(yes)
+                    .child(no),
+            )
+            .into_any_element()
+    }
+
+    /// The piece of the line that turns into a path at its top, or out of it
+    /// at its foot.
+    fn arm(way: Way, foot: bool, cx: &App) -> AnyElement {
+        let b = design::tokens(cx).board;
+        let half = b.fork_gap * 0.5;
+        div()
+            .absolute()
+            .map(|arm| {
+                if foot {
+                    arm.bottom_0().h(b.fork_corner).border_b(b.wire)
+                } else {
+                    arm.top_0().h(b.fork_drop).border_t(b.wire)
+                }
+            })
+            .border_color(b.wire_ink)
+            .map(|arm| match (way, foot) {
+                (Way::Yes, false) => arm
+                    .left(relative(0.5))
+                    .right(-half)
+                    .ml(-b.wire_half)
+                    .border_l(b.wire)
+                    .rounded_tl(b.fork_corner),
+                (Way::Yes, true) => arm
+                    .left(relative(0.5))
+                    .right(-half)
+                    .ml(-b.wire_half)
+                    .border_l(b.wire)
+                    .rounded_bl(b.fork_corner),
+                (Way::No, false) => arm
+                    .right(relative(0.5))
+                    .left(-half)
+                    .mr(-b.wire_half)
+                    .border_r(b.wire)
+                    .rounded_tr(b.fork_corner),
+                (Way::No, true) => arm
+                    .right(relative(0.5))
+                    .left(-half)
+                    .mr(-b.wire_half)
+                    .border_r(b.wire)
+                    .rounded_br(b.fork_corner),
+            })
+            .into_any_element()
+    }
+
+    /// "Yes" or "No" over a path.
+    fn sign(card: &Card, way: Way, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let (word, key) = match way {
+            Way::Yes => (YES, "yes"),
+            Way::No => (NO, "no"),
+        };
+        div()
+            .id(SharedString::from(format!(
+                "workflow-path-{}-{key}",
+                card.step
+            )))
+            .test_support()
+            .role(Role::Label)
+            .aria_label(SharedString::from(format!("{word}: {}", card.title)))
+            .relative()
+            .flex_shrink_0()
+            .px(t.space.medium)
+            .py(t.space.hair)
+            .rounded_full()
+            .sovra_text(TextRole::Caption, cx)
+            .font_weight(FontWeight::MEDIUM)
+            .map(|sign| match way {
+                Way::Yes => sign.bg(b.kinds.start.tile).text_color(b.kinds.start.ink),
+                Way::No => sign.bg(b.hover).text_color(t.text_secondary),
+            })
+            .child(word)
+            .into_any_element()
+    }
+
+    /// The cards of a path and its end.
+    fn lane(
+        &self,
+        card: &Card,
+        lane: &Lane,
+        followed: bool,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let count = lane.cards.len();
+        let mut parts: Vec<AnyElement> = Vec::with_capacity(count * 3 + 2);
+        for (at, inside) in lane.cards.iter().enumerate() {
+            // What comes after a fork further in comes after both of its paths.
+            let followed = followed || at + 1 < count;
+            parts.extend(self.step(inside, followed, room, window, cx));
+        }
+        let Some(end) = &lane.end else {
+            return parts;
+        };
+        if followed {
+            parts.push(self.wire(Wire::Rest, Some(end), false, cx));
+            return parts;
+        }
+        let after_a_fork = lane.cards.last().is_some_and(|last| last.fork.is_some());
+        let words = if after_a_fork {
+            "Add a step after both"
+        } else {
+            "Add a step"
+        };
+        if let Some(ghost) = self.ghost(end, words, cx) {
+            let b = design::tokens(cx).board;
+            parts.push(if after_a_fork {
+                div().h(b.wire_height).into_any_element()
+            } else {
+                self.wire(Wire::Short, None, false, cx)
+            });
+            parts.push(ghost);
+        } else if lane.cards.is_empty() {
+            parts.push(Self::nothing_there(card, cx));
+        }
+        parts
+    }
+
+    /// A path with no step in it, where none can be added.
+    fn nothing_there(card: &Card, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        div()
+            .id(SharedString::from(format!(
+                "workflow-path-empty-{}",
+                card.step
+            )))
+            .test_support()
+            .role(Role::Note)
+            .aria_label("Nothing more happens")
+            .pt(t.space.small)
+            .sovra_text(TextRole::Detail, cx)
+            .text_color(t.text_secondary)
+            .child("Nothing more happens")
+            .into_any_element()
+    }
+
+    /// The two paths one under the other, on a line down their left side.
+    fn stacked(
+        &self,
+        card: &Card,
+        fork: &Fork,
+        followed: bool,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let b = t.board.clone();
+        let inside = (room - b.fork_indent.0).max(0.);
+        let mut path = |way: Way, lane: &Lane| {
+            let faded = self.faded.contains(&lane.sequence);
+            let last = way == Way::No;
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .pl(b.fork_indent)
+                .pt(t.space.medium)
+                // The line down to this path, and past it to the next.
+                .child(
+                    div()
+                        .absolute()
+                        .left(b.fork_rail)
+                        .top_0()
+                        .w(b.fork_indent - b.fork_rail)
+                        .h(b.fork_elbow)
+                        .border_l(b.wire)
+                        .border_b(b.wire)
+                        .border_color(b.wire_ink)
+                        .rounded_bl(b.chip_radius),
+                )
+                .children((!last).then(|| {
+                    div()
+                        .absolute()
+                        .left(b.fork_rail)
+                        .top_0()
+                        .bottom_0()
+                        .w(b.wire)
+                        .bg(b.wire_ink)
+                }))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .when(faded, |path| path.opacity(b.faded))
+                        .child(h_flex().w_full().min_w_0().child(Self::sign(card, way, cx)))
+                        .children(self.lane(card, lane, followed, inside, window, cx)),
+                )
+        };
+        let (yes, no) = (path(Way::Yes, &fork.yes), path(Way::No, &fork.no));
+        v_flex()
+            .id(SharedString::from(format!("workflow-fork-{}", fork.of)))
+            .test_support()
+            .w_full()
+            .max_w(b.card_width + b.fork_indent)
+            .child(yes)
+            .child(no)
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------------
+    // What starts it
+    // -----------------------------------------------------------------------
+
+    pub(super) fn start(&self, _: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let start = &self.board.start;
+        let open = self.start_is_open(cx);
+        let on = self.cursor_shows(&Stop::Start);
+        let words = SharedString::from(start.words.clone());
+        let tile = look::tile(
+            &Face::Icon(look::start_icon(start.by_hand)),
+            Hue::Start,
+            TileSize::Small,
+            cx,
+        )
+        .rounded_full();
+        let pill = h_flex()
+            .id("workflow-start")
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(words.clone())
+            .aria_selected(open)
+            .aria_expanded(open)
+            .relative()
+            .max_w_full()
+            .min_w_0()
+            .items_center()
+            .gap(t.space.small)
+            .p(t.space.compact)
+            .pr(t.space.medium)
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.press_start(window, cx);
+            }))
+            .child(tile)
+            .child(
+                div()
+                    .min_w_0()
+                    .sovra_text(TextRole::Item, cx)
+                    .font_weight(if open {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .child(words),
+            );
+        if !open {
+            return pill
+                .rounded_full()
+                .border_1()
+                .border_color(b.line)
+                .bg(b.surface)
+                .shadow(if on {
+                    b.ringed(b.accent, None)
+                } else {
+                    b.card_shadow.clone()
+                })
+                .hover(|pill| pill.bg(b.raise))
+                .children(self.comes_into_sight(&Stop::Start, cx))
+                .children(self.keyboard_mark(&Stop::Start))
+                .into_any_element();
+        }
+        v_flex()
+            .id("workflow-start-card")
+            .test_support()
+            .relative()
+            .w_full()
+            .max_w(b.card_open_width)
+            .min_w_0()
+            .rounded(b.card_radius)
+            .bg(b.surface)
+            .shadow(b.open_shadow.clone())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(self.comes_into_sight(&Stop::Start, cx))
+            .child(Self::head_of_an_open_card(
+                pill.w_full().p(t.space.small).into_any_element(),
+                cx,
+            ))
+            .child(self.editor.clone())
+            .into_any_element()
+    }
+
+    /// The first line of what is open, with the way to close it.
+    pub(super) fn head_of_an_open_card(head: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .pr(t.space.compact)
+            .child(div().flex_1().min_w_0().child(head))
+            .child(
+                design::quiet_icon_button("workflow-step-close", IconName::X, "Close", cx)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(super::BoardEvent::Close);
+                    }))
+                    .map(design::in_sight),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::beside;
+
+    #[test]
+    fn two_paths_stand_side_by_side_where_each_has_room_for_a_card() {
+        // The pane of the design, and the widest a fork gets.
+        assert!(beside(680. / 16., 22. / 16.));
+        assert!(beside(760. / 16., 22. / 16.));
+        // A fork inside one of those paths, and the least window.
+        assert!(!beside(330. / 16., 22. / 16.));
+        assert!(!beside(400. / 16., 22. / 16.));
+    }
+}

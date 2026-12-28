@@ -122,6 +122,7 @@ pub(super) fn watch(model: &Model, run: &str, trial: bool) -> RunWatch {
                 would: None,
                 why: None,
                 exchange: None,
+                gave: None,
             })
             .collect(),
         entries: 1,

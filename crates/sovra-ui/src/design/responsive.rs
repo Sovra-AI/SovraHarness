@@ -120,6 +120,33 @@ pub fn width_probe<V: 'static>(
     })
 }
 
+/// How wide the element it is placed in is, in whole rems, for what lays its
+/// parts out by the room there is and not by a class of width.
+pub(crate) fn room_probe<V: 'static>(
+    view: &Context<V>,
+    room: fn(&mut V) -> &mut u16,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, room, |size, window| {
+        let rems = (size.width / window.rem_size()).floor().clamp(0., 1_000.);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a whole number from 0 to 1000"
+        )]
+        let rems = rems as u16;
+        rems
+    })
+}
+
+/// Tells where the element it is placed in is drawn, each time it is.
+pub(crate) fn drawn_probe(drawn: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(move |at, _, _| drawn(at), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 /// Below 30rem the history minimum (12.5rem), header, profile and spacing
 /// leave too little space for several complete navigation rows.
 pub(crate) fn sidebar_height_probe<V: 'static>(

@@ -6,6 +6,7 @@
 mod moments;
 mod palette;
 mod paragraph;
+mod popup;
 mod responsive;
 pub(crate) mod scan_code;
 mod sight;
@@ -26,11 +27,14 @@ use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
+pub use popup::{PopupSide, Spot, popup};
 pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
-pub(crate) use responsive::{has_room_beside_a_whole_chat, low_pane_probe, sidebar_height_probe};
+pub(crate) use responsive::{
+    drawn_probe, has_room_beside_a_whole_chat, low_pane_probe, room_probe, sidebar_height_probe,
+};
 pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
     list_state, mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key,
@@ -40,14 +44,14 @@ pub(crate) use spinner::{redraw_with_spinners, sliding};
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
-    primary_button, round_icon_button, title_button,
+    primary_button, quiet_icon_button, round_icon_button, text_button, title_button,
 };
 pub(crate) use styles::{announced, slash_pill, text_with_slash_pills};
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
     SpaceTokens, TileTokens, TileTone, tokens,
 };
-pub use workflow::WorkflowTokens;
+pub use workflow::{BoardTokens, KindTone, KindTones, WorkflowTokens, dots};
 
 /// "help" typed after the skills pill a few times, and then the whole word for good. The
 /// `/` itself is never drawn as text.

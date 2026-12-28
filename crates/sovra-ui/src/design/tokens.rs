@@ -330,6 +330,7 @@ pub struct SovraTokens {
     pub graph: GraphTokens,
     pub training: TrainingTokens,
     pub workflow: super::workflow::WorkflowTokens,
+    pub board: std::rc::Rc<super::workflow::BoardTokens>,
     pub text_secondary: Hsla,
     pub canvas: Hsla,
     pub chrome: Hsla,
@@ -666,6 +667,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             legend_mark_height: rem(3.),
         },
         workflow: super::workflow::build(cx.theme().mode),
+        board: std::rc::Rc::new(super::workflow::board(cx.theme().mode)),
         text_secondary: colour(p.secondary_text),
         canvas,
         // Precompose glass on the canvas: stable contrast, no backdrop sampling

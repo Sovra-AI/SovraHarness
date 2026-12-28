@@ -2,17 +2,15 @@
 //! every workflow has.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::ButtonVariants as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
+use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Role, Window};
 use sovra_core::workflows::{
     Edit, Limits, Overlap, StartDay, StartTime, When, clock, time_on_the_clock,
 };
 
 use super::super::step_words::{SpanUnit, join_span, split_span};
+use super::kinds::Fields;
 use super::parts::{Option2, pick};
 use super::{FieldId, FieldNames, StepEditor};
-use crate::design;
 
 /// One limit a workflow has that is a number or a length of time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -254,17 +252,18 @@ impl StepEditor {
         })
     }
 
-    pub(super) fn start_parts(
+    pub(super) fn start_fields(
         &mut self,
+        more: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Fields {
         let mut parts = self.top_notes(&FieldNames::new(), cx);
         let when = self.definition.when;
         let mut start =
-            Self::section("workflow-step-start-part", "When it starts", cx).child(Self::choices(
+            Self::group("workflow-step-start-part", "When it starts", cx).child(Self::choices(
                 "workflow-step-start",
-                "",
+                "It starts",
                 vec![
                     ("by-hand", "When I press Run".to_owned()),
                     ("at-a-time", "At a time".to_owned()),
@@ -375,7 +374,7 @@ impl StepEditor {
                     start = start.child(self.text_field(
                         &FieldId::Every,
                         "Every how many hours",
-                        "A whole number, counted from when the workflow is turned on.",
+                        "A whole number, counted from when the workflow goes live.",
                         &hours.to_string(),
                         "",
                         window,
@@ -386,7 +385,7 @@ impl StepEditor {
                     start = start.child(self.text_field(
                         &FieldId::Every,
                         "Every how many minutes",
-                        "A whole number, counted from when the workflow is turned on.",
+                        "A whole number, counted from when the workflow goes live.",
                         &minutes.to_string(),
                         "",
                         window,
@@ -399,8 +398,8 @@ impl StepEditor {
                 StartTime::EveryFor { .. } | StartTime::Once { .. } => {
                     start = start.child(Self::help(
                         "workflow-step-start-other".to_owned(),
-                        "This start time was set up another way, which is read out above. \
-                         Choosing one of these replaces it.",
+                        "This start time was set up another way. Choosing one of these replaces \
+                         it.",
                         cx,
                     ));
                 }
@@ -422,49 +421,21 @@ impl StepEditor {
                 .into_any_element(),
         );
 
-        let more = self.more;
-        parts.push(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .child(
-                    design::button(
-                        "workflow-step-more",
-                        if more {
-                            "Hide the limits"
-                        } else {
-                            "More: limits"
-                        },
-                        cx,
-                    )
-                    .ghost()
-                    .icon(if more {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.more = !this.more;
-                        cx.notify();
-                    }))
-                    .map(design::in_sight),
-                )
-                .into_any_element(),
-        );
-        if more {
-            parts.push(self.limits_part(window, cx));
+        Fields {
+            main: parts,
+            more: more
+                .then(|| self.limits_part(window, cx))
+                .into_iter()
+                .collect(),
         }
-        parts
     }
 
     fn limits_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let limits = self.definition.limits;
-        let mut section = Self::section("workflow-step-limits", "Limits", cx).child(Self::help(
+        let mut section = Self::group("workflow-step-limits", "Limits", cx).child(Self::help(
             "workflow-step-limits-help".to_owned(),
-            "Every workflow has limits. A run that reaches one stops and says which. \
-                 Raising a limit lets this workflow do more, so Sovra shows it to you as a \
-                 change of its own before the workflow is turned on.",
+            "Every workflow has limits. A run that reaches one stops and says which. Raising one \
+             lets this workflow do more, so Sovra asks you before it does.",
             cx,
         ));
         for limit in Limit::ALL {

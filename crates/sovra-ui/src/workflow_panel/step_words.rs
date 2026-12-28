@@ -369,6 +369,21 @@ pub(super) fn guards_final(
     }
 }
 
+/// Whether the step that stands at `slot` now cannot be undone, so that a
+/// question put there is what lets it go on.
+pub(super) fn is_final_at(definition: &Definition, catalogue: &ActionCatalogue, slot: &Slot) -> bool {
+    match definition
+        .sequence(&slot.sequence)
+        .and_then(|steps| steps.get(slot.index))
+    {
+        Some(Step::Do(step)) => {
+            catalogue.facts(&step.action).strictest_class(&step.inputs)
+                == sovra_core::workflows::EffectClass::Final
+        }
+        Some(Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => false,
+    }
+}
+
 /// The inputs of an action in the order its sentence names them, then any
 /// its sentence does not name. Where one of them is a file, the folder it is in
 /// stands before it: that is how a person looks for one.

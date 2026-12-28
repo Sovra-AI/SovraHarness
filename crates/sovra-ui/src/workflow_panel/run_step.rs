@@ -36,7 +36,7 @@ pub(super) struct Around<'a> {
 
 /// The state of a step in a word or two. In a connected app a try says which of the two
 /// it was: it looks there for real, and only shows what would change anything.
-fn state_words(step: &StepView, around: Around<'_>) -> String {
+pub(super) fn state_words(step: &StepView, around: Around<'_>) -> String {
     let state = StepState::from(step.state);
     match (state, around.app) {
         (StepState::Done, Some(app)) if around.trial => format!("Really looked in {app}"),

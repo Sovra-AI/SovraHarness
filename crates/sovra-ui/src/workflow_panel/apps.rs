@@ -266,7 +266,7 @@ impl WorkflowApps {
     }
 
     /// Every action there is, those of the connected apps included.
-    pub(crate) const fn actions(&self) -> &Rc<ActionCatalogue> {
+    pub const fn actions(&self) -> &Rc<ActionCatalogue> {
         &self.actions
     }
 

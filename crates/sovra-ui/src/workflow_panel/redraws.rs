@@ -16,6 +16,8 @@ pub(crate) enum Built {
     Pane,
     /// Its picture.
     Picture,
+    /// The board its steps are on.
+    Board,
 }
 
 thread_local! {
@@ -186,6 +188,7 @@ mod tests {
                     would: None,
                     why: None,
                     exchange: None,
+                    gave: None,
                 })
                 .collect(),
             entries: u64::try_from(done).expect("a small number"),

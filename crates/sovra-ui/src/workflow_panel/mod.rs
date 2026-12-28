@@ -34,9 +34,11 @@
 mod about;
 pub(crate) mod access;
 pub(crate) mod apps;
+pub mod board;
 pub(crate) mod builds;
 mod fixes;
 pub mod flow_canvas;
+pub(crate) mod look;
 mod new_step;
 pub(crate) mod pane;
 pub(crate) mod parts;
@@ -52,6 +54,7 @@ pub(crate) mod words;
 
 pub(crate) use about::about_strip;
 pub use apps::WorkflowApps;
+pub use board::{BoardEvent, BoardView, Changes, Fresh, RunOnBoard};
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
 
 /// Where the person who is pressing something is: at this computer, or at the

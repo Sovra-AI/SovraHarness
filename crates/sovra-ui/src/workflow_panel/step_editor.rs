@@ -1,5 +1,5 @@
-//! The step editor: where a person fills in one step of a workflow, what
-//! starts it, or its limits.
+//! What is inside an open card: the fields of one step, or of what starts the
+//! workflow, and the list a new step is chosen from.
 //!
 //! It is given a workflow and shows one part of it. It keeps only what a
 //! person is in the middle of: text typed and not yet saved, a list that is
@@ -8,64 +8,71 @@
 //! edits, and the page that owns the editor makes them and hands back the new
 //! workflow, or the reason they were refused.
 //!
-//! One event is one deliberate change: leaving a field or pressing Enter in
-//! it, pressing a choice, picking from a list. Typing alone reports nothing.
-//! Text that is typed and not saved is kept for each field until the editor
-//! is closed, so opening another step and coming back loses nothing. Only a
-//! choice that takes a box away takes along what was typed in it ([`boxes`]).
+//! Everything is saved as it is typed: a moment after the last letter, when
+//! what is there can be used, and on leaving the field. What cannot be used is
+//! said on leaving it and is kept as typed. Text that is not saved is kept for
+//! each field until the editor is closed, so opening another card and coming
+//! back loses nothing. Only a choice that takes a box away takes along what was
+//! typed in it ([`boxes`]).
+//!
+//! - `kinds`, `start`, `moments`: the fields of each kind of step, and of what
+//!   starts a workflow.
+//! - `parts`: what those are drawn with. `written`: text with chips in it.
+//! - `chooser`: the list of steps, and what connected apps can do.
+//! - `frame`: what stands round the fields, whatever they are.
 
 mod boxes;
+mod chooser;
 mod edits;
-mod in_apps;
+mod frame;
 mod kinds;
 mod moments;
 mod parts;
 mod start;
+mod written;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon,
-    button::ButtonVariants as _,
-    h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    v_flex,
-};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window, div,
+    InteractiveElement as _, IntoElement as _, ListState, ParentElement as _, Pixels, SharedString,
+    Styled as _, Subscription, Task, TestSupportExt as _, Window, div,
 };
 use sovra_core::mcp::McpCommand;
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
-    Definition, Edit, EffectClass, Finding, FindingKind, Part, RefusalKind, Report, Shape, Slot,
-    Step, StepId, TextRule, Value, apply_edits, connected_tool, sentences,
+    AskKind, Definition, Edit, EffectClass, NO, Names, Part, RefusalKind, Report, Shape, Slot,
+    Step, StepId, TextRule, Value, YES, apply_edits, connected_tool, two_paths,
 };
 use sovra_core::{LocalZone, Timestamp};
 
 use super::apps::WorkflowApps;
-use super::fixes::{Clock, Fix, asks_the_app, the_question, with_a_question};
-use super::parts::shown;
-use super::step_words::{
-    NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
-};
-use super::words::{has_hidden, visible};
-use crate::design::{self, Sight, SovraStyled as _, Surface, TextRole, WidthClass};
+use super::fixes::{the_question, with_a_question};
+use super::step_words::{NewStep, SpanUnit, is_final_at, new_step};
+use super::words::has_hidden;
+use crate::design::Sight;
+use chooser::Chooser;
 pub(super) use edits::typed_value;
-use in_apps::InOther;
 use parts::Owner;
+
+/// How long after the last letter what was typed is saved.
+const SAVES_AFTER: Duration = Duration::from_millis(900);
 
 /// What the person did in the editor. The editor has changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepEditorEvent {
     /// Make these edits, as one change.
     Edits(Vec<Edit>),
+    /// Take the step that is shown away. The board does it, as for its own
+    /// key: it knows what goes with the card.
+    Remove(StepId),
+    /// Ask Sovra's helper for a step at the place the list is open at, in the
+    /// person's own words.
+    AskSovra(String),
     /// The person is done here.
     Close,
     /// The person is done with the whole workflow, and nothing they typed is
@@ -136,10 +143,8 @@ pub(super) enum FieldId {
     Folder(String),
     /// The question of an input left for later.
     Ask(String),
-    /// One run of words in text that holds earlier results.
-    Words(Owner, usize),
-    /// The earlier results in such text.
-    Pieces(Owner),
+    /// Text that can hold values from earlier steps.
+    Text(Owner),
     SourceSearch,
     AnswerKind,
     Choice(usize),
@@ -169,7 +174,6 @@ pub(super) enum FieldId {
     Overlap,
     Label,
     Note,
-    Remove,
 }
 
 impl FieldId {
@@ -182,8 +186,7 @@ impl FieldId {
             Self::Typed(input) => format!("workflow-step-input-{input}"),
             Self::Folder(input) => format!("workflow-step-folder-input-{input}"),
             Self::Ask(input) => format!("workflow-step-ask-{input}"),
-            Self::Words(owner, at) => format!("workflow-step-{}-words-{at}", owner.dom()),
-            Self::Pieces(owner) => format!("workflow-step-{}-pieces", owner.dom()),
+            Self::Text(owner) => format!("workflow-step-{}", owner.dom()),
             Self::SourceSearch => "workflow-step-source-search".to_owned(),
             Self::AnswerKind => "workflow-step-answer".to_owned(),
             Self::Choice(at) => format!("workflow-step-choice-{at}"),
@@ -211,7 +214,6 @@ impl FieldId {
             Self::Overlap => "workflow-step-overlap".to_owned(),
             Self::Label => "workflow-step-label".to_owned(),
             Self::Note => "workflow-step-note".to_owned(),
-            Self::Remove => "workflow-step-remove".to_owned(),
         }
     }
 
@@ -220,7 +222,7 @@ impl FieldId {
     const fn is_numbered(&self) -> bool {
         matches!(
             self,
-            Self::Words(..) | Self::Choice(_) | Self::FormLabel(_) | Self::OneOf(_)
+            Self::Choice(_) | Self::FormLabel(_) | Self::OneOf(_)
         )
     }
 }
@@ -236,24 +238,15 @@ pub(super) enum Picker {
     LookAt,
 }
 
-/// How a person chose to give an input, before there is anything to save.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum How {
-    Type,
-    Earlier,
-    Text,
-    Later,
-}
-
-/// How tall the editor is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EditorHeight {
-    /// As tall as the room it is given: what does not fit scrolls inside it.
-    Fills,
-    /// As tall as what it shows: whatever holds it scrolls. For a place that
-    /// already scrolls as one, so that nothing scrolls inside something that
-    /// scrolls.
-    Grows,
+impl Picker {
+    /// The part of the name on screen that says what the list is for.
+    pub(super) fn dom(&self) -> String {
+        match self {
+            Self::Fill(input) => format!("fill-{input}"),
+            Self::Piece(owner) => owner.dom(),
+            Self::LookAt => "look-at".to_owned(),
+        }
+    }
 }
 
 /// Where the editor is with a press of Close.
@@ -275,6 +268,16 @@ enum Closes {
     Workflow,
 }
 
+/// What a text box is like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoxKind {
+    Line,
+    Lines,
+    /// Its text can hold values from earlier steps. `one_line` is one that
+    /// ends with Enter.
+    Rich { one_line: bool },
+}
+
 /// Whether the computer's own folder window is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderWindow {
@@ -282,39 +285,89 @@ pub enum FolderWindow {
     Closed,
 }
 
-/// A box to type in: of one line, or of several for a list and for what is written in an
-/// app's own form.
+/// A box to type in: of one line, of several for a list and for what is
+/// written in an app's own form, or for text with values from earlier steps.
 #[derive(Clone)]
 pub(super) enum TextBox {
     Line(Entity<InputState>),
     Lines(Entity<TextareaState>),
+    Rich(Entity<TextareaState>),
 }
 
 impl TextBox {
-    fn text(&self, cx: &App) -> String {
+    pub(super) fn text(&self, cx: &App) -> String {
         match self {
             Self::Line(input) => input.read(cx).value().to_string(),
             Self::Lines(input) => input.read(cx).value().to_string(),
+            Self::Rich(input) => written::text_of(input.read(cx)),
         }
     }
 
-    fn set(&self, text: String, window: &mut Window, cx: &mut App) {
+    fn set(&self, text: &str, chips: &written::Chips, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Line(input) => input.update(cx, |input, cx| input.set_value(text, window, cx)),
-            Self::Lines(input) => input.update(cx, |input, cx| input.set_value(text, window, cx)),
+            Self::Line(input) => input.update(cx, |input, cx| {
+                input.set_value(text.to_owned(), window, cx);
+            }),
+            Self::Lines(input) => input.update(cx, |input, cx| {
+                input.set_value(text.to_owned(), window, cx);
+            }),
+            Self::Rich(input) => input.update(cx, |input, cx| {
+                input.set_value(written::content(text, chips), window, cx);
+            }),
         }
     }
 
-    fn draw(&self, id: SharedString, name: SharedString) -> AnyElement {
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         match self {
-            Self::Line(input) => Input::new(input).id(id).aria_label(name).into_any_element(),
-            Self::Lines(input) => div()
-                .id(id)
+            Self::Line(input) => input.read(cx).focus_handle(cx),
+            Self::Lines(input) | Self::Rich(input) => input.read(cx).focus_handle(cx),
+        }
+        .is_focused(window)
+    }
+
+    /// Gives it the keyboard, with the writing mark after what is there.
+    fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(input) => input.update(cx, |input, cx| {
+                input.focus(window, cx);
+            }),
+            Self::Lines(input) | Self::Rich(input) => {
+                written::go_to_end(input, window, cx);
+            }
+        }
+    }
+
+    /// The box itself. What is round it is the field's.
+    pub(super) fn draw(
+        &self,
+        id: SharedString,
+        name: SharedString,
+        chips: written::Chips,
+    ) -> AnyElement {
+        let of_several = |area: AnyElement| {
+            div()
+                .id(id.clone())
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .child(Textarea::new(input).aria_label(name))
+                .child(area)
+                .into_any_element()
+        };
+        match self {
+            Self::Line(input) => Input::new(input)
+                .appearance(false)
+                .bordered(false)
+                .id(id)
+                .aria_label(name)
                 .into_any_element(),
+            Self::Lines(input) => of_several(
+                Textarea::new(input)
+                    .appearance(false)
+                    .bordered(false)
+                    .aria_label(name)
+                    .into_any_element(),
+            ),
+            Self::Rich(input) => of_several(written::draw(input, name, chips)),
         }
     }
 }
@@ -322,7 +375,10 @@ impl TextBox {
 /// One text box and what the workflow holds for it.
 struct Field {
     input: TextBox,
-    /// What the workflow holds, as this box writes it.
+    /// What the workflow holds, as this box is given it.
+    given: String,
+    /// What the box held when it last said the same as the workflow. A person
+    /// may write that another way: "9" for 9:00, or with a space at its end.
     accepted: String,
     /// The whole of what the workflow holds, when the box cannot show all of
     /// it as it is.
@@ -439,23 +495,22 @@ pub struct StepEditor {
     apps: Rc<WorkflowApps>,
     zone: LocalZone,
     now: Timestamp,
-    /// The sentence of each step and its number, and the **When** line.
-    words: HashMap<StepId, (String, String)>,
-    when_words: String,
+    /// What each step is called on its card.
+    titles: HashMap<StepId, String>,
     subject: Option<EditorSubject>,
     focus: FocusHandle,
-    scroll: ScrollHandle,
-    /// What scrolls around the editor: the pane.
-    around: ScrollHandle,
-    /// The list of actions and the list of earlier results scroll inside it.
-    actions_scroll: ScrollHandle,
-    sources_scroll: ScrollHandle,
-    width_class: WidthClass,
+    /// What the card is in: the board's own list.
+    around: Option<ListState>,
+    /// The list of values from earlier steps scrolls inside the card.
+    sources_scroll: gpui_kit::ScrollHandle,
     /// The text boxes of what is shown now.
     fields: HashMap<FieldId, Field>,
     /// Text typed and not saved, for every part the editor has shown since it
     /// was opened.
     drafts: HashMap<Key, Draft>,
+    /// Text that was refused as it was sent. It stays as typed, and is not
+    /// sent again until it is changed.
+    turned_down: HashMap<Key, String>,
     /// Why a field's text could not be used, found before anything was sent.
     problems: HashMap<Key, SharedString>,
     /// The changes reported and not answered yet, oldest first. The desk
@@ -472,21 +527,21 @@ pub struct StepEditor {
     notice: Option<SharedString>,
     picker: Option<Picker>,
     choosing_action: bool,
-    /// Where the person is among the things a step can do in another app.
-    in_other: InOther,
-    how: HashMap<Key, How>,
-    /// The inputs the person chose to leave for later, in this workflow. Any
-    /// other blank opens ready to be filled in.
-    left: HashSet<Key>,
+    /// Where the person is in the list of what a step can do.
+    chooser: Chooser,
     units: HashMap<Key, SpanUnit>,
+    /// What is behind **More** is shown.
     more: bool,
-    /// The step that is being removed, while the editor asks about the steps
-    /// under it.
-    removing: bool,
+    /// The chips of each text that is shown, by what they are called.
+    chips: HashMap<Owner, written::Chips>,
+    /// What was shown changed, so the keyboard goes to its first field.
+    wants_focus: bool,
+    /// The first field of what is being drawn.
+    first_box: Option<TextBox>,
+    /// Waits a moment after the last letter, then saves.
+    saving: Option<Task<()>>,
     /// The step a person just chose to add, until the workflow holds it.
     adding: Option<(Slot, StepId)>,
-    /// What each gap a step can go into is called, as the picture names it.
-    places: Vec<(Slot, String)>,
     /// What each text box is called, for saying which one is not saved.
     names: HashMap<Key, String>,
     /// The folders whose location is typed, because the folder window could
@@ -499,7 +554,6 @@ pub struct StepEditor {
     folder_window: FolderWindow,
     closing: Closing,
     closes: Closes,
-    height: EditorHeight,
     /// The calendar beside the box for a date.
     day_picker: Option<moments::DayPicker>,
 }
@@ -537,17 +591,14 @@ impl StepEditor {
             apps,
             zone: LocalZone::utc(),
             now: Timestamp(0),
-            words: HashMap::new(),
-            when_words: String::new(),
+            titles: HashMap::new(),
             subject: None,
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            around: ScrollHandle::new(),
-            actions_scroll: ScrollHandle::new(),
-            sources_scroll: ScrollHandle::new(),
-            width_class: WidthClass::Expanded,
+            around: None,
+            sources_scroll: gpui_kit::ScrollHandle::new(),
             fields: HashMap::new(),
             drafts: HashMap::new(),
+            turned_down: HashMap::new(),
             problems: HashMap::new(),
             sent: VecDeque::new(),
             resync: HashSet::new(),
@@ -555,21 +606,20 @@ impl StepEditor {
             notice: None,
             picker: None,
             choosing_action: false,
-            in_other: InOther::new(cx),
-            how: HashMap::new(),
-            left: HashSet::new(),
+            chooser: Chooser::new(cx),
             units: HashMap::new(),
             more: false,
-            removing: false,
+            chips: HashMap::new(),
+            wants_focus: false,
+            first_box: None,
+            saving: None,
             adding: None,
-            places: Vec::new(),
             names: HashMap::new(),
             typed_folders: HashSet::new(),
             looks: HashMap::new(),
             folder_window: FolderWindow::Closed,
             closing: Closing::No,
             closes: Closes::Part,
-            height: EditorHeight::Fills,
             day_picker: None,
         }
     }
@@ -588,18 +638,10 @@ impl StepEditor {
         }
     }
 
-    /// Tells the editor what scrolls around it.
-    pub(super) fn lies_in(&mut self, around: ScrollHandle) {
-        self.around = around;
-    }
-
-    /// How tall the editor is: as tall as its room, scrolling inside it
-    /// (which it is to begin with), or as tall as what it shows.
-    pub fn set_height(&mut self, height: EditorHeight, cx: &mut Context<Self>) {
-        if self.height != height {
-            self.height = height;
-            cx.notify();
-        }
+    /// Tells the editor what it is in, which is moved to show why a change was
+    /// refused.
+    pub(super) fn lies_in(&mut self, around: ListState) {
+        self.around = Some(around);
     }
 
     /// Shows the workflow as it is now: its working copy and what the checker
@@ -656,7 +698,6 @@ impl StepEditor {
     /// workflow holds, as the workflow writes it. Text the person has typed
     /// there since is newer than the answer, and is kept.
     fn answered(&mut self, from: Key, text: Option<&str>) {
-        self.how.remove(&from);
         match self.drafts.get_mut(&from) {
             Some(draft) if text.is_some_and(|sent| sent != draft.text) => draft.over = None,
             Some(_) | None => {
@@ -694,7 +735,7 @@ impl StepEditor {
             if text == known.accepted {
                 self.drafts.remove(&key);
             } else {
-                let over = known.accepted.clone();
+                let over = known.given.clone();
                 self.drafts
                     .entry(key)
                     .and_modify(|draft| draft.text.clone_from(&text))
@@ -703,15 +744,6 @@ impl StepEditor {
                         over: Some(over),
                     });
             }
-        }
-    }
-
-    /// What each gap a step can go into is called, as the picture names it
-    /// (`FlowScene::drop_targets`), so a new step says where it will go.
-    pub fn set_places(&mut self, places: Vec<(Slot, String)>, cx: &mut Context<Self>) {
-        if self.places != places {
-            self.places = places;
-            cx.notify();
         }
     }
 
@@ -726,17 +758,13 @@ impl StepEditor {
     }
 
     fn read_words(&mut self) {
-        self.words.clear();
-        self.when_words.clear();
-        for sentence in sentences(&self.definition, self.apps.actions(), &self.zone) {
-            match (sentence.step, sentence.number) {
-                (Some(step), Some(number)) => {
-                    self.words.entry(step).or_insert((number, sentence.text));
-                }
-                (None, None) if self.when_words.is_empty() => self.when_words = sentence.text,
-                (Some(_) | None, Some(_) | None) => {}
-            }
-        }
+        let names = Names::new(&self.definition, self.apps.actions(), &self.zone);
+        self.titles = self
+            .definition
+            .outline()
+            .into_iter()
+            .map(|row| (row.step.id().clone(), names.title(row.step)))
+            .collect();
     }
 
     /// Shows another part of the workflow. Text typed in the part shown
@@ -761,21 +789,20 @@ impl StepEditor {
         self.keep_typed(cx);
         self.fields.clear();
         self.more = subject == Some(EditorSubject::Limits);
+        self.wants_focus = subject.is_some();
         self.subject = subject;
         self.picker = None;
         self.close_the_list();
-        self.in_other.more_inputs = false;
-        self.removing = false;
         self.notice = None;
         self.stay();
-        self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
 
     /// Puts the list of what a step can do away, with whatever was open in it.
     fn close_the_list(&mut self) {
         self.choosing_action = false;
-        self.in_other.close();
+        self.fields.remove(&FieldId::ActionSearch);
+        self.chooser.close();
     }
 
     /// The editor is not closing, or no longer is.
@@ -826,14 +853,17 @@ impl StepEditor {
                 if was_new {
                     self.choose_again();
                 }
-                self.answered(sent.from.clone(), sent.text.as_deref());
+                match &sent.text {
+                    // What was typed stays there to be put right.
+                    Some(text) => {
+                        self.turned_down.insert(sent.from.clone(), text.clone());
+                    }
+                    None => self.answered(sent.from.clone(), None),
+                }
                 (sent.from.0, Some(sent.from.1))
             }
             None => (self.subject_key(), None),
         };
-        if subject != self.subject_key() {
-            self.scroll.set_offset(gpui_kit::Point::default());
-        }
         self.refused = Some(Refused {
             subject,
             field,
@@ -847,20 +877,21 @@ impl StepEditor {
     }
 
     /// Takes in where the reason of a refusal was drawn. It stands under the
-    /// field that was changed, which can be far down in a long step, so what
-    /// scrolls is moved by as little as shows it. Says whether it was.
+    /// field that was changed, which can be far down in a long card, so the
+    /// board is moved by as little as shows it. Says whether it was.
     fn refusal_drawn(&mut self, sight: Sight) -> bool {
         let Some(refused) = self.refused.as_mut().filter(|refused| !refused.seen) else {
             return false;
         };
         refused.seen = true;
         let far = sight.into_view();
-        let inside = match self.height {
-            EditorHeight::Fills => design::scroll_by(&self.scroll, far),
-            EditorHeight::Grows => Pixels::ZERO,
-        };
-        let outside = design::scroll_by(&self.around, far - inside);
-        inside != Pixels::ZERO || outside != Pixels::ZERO
+        if far == Pixels::ZERO {
+            return false;
+        }
+        if let Some(around) = &self.around {
+            around.scroll_by(-far);
+        }
+        true
     }
 
     /// Makes the change that was refused, with the question it needs before it.
@@ -892,8 +923,8 @@ impl StepEditor {
             }
         })?;
         Some(SharedString::from(format!(
-            "An Ask me first was added before this step. It asks \u{201c}{asks}\u{201d} Open it \
-             to write your own words."
+            "Sovra asks you before this step: \u{201c}{asks}\u{201d} Open that card to write your \
+             own words."
         )))
     }
 
@@ -1005,12 +1036,10 @@ impl StepEditor {
             Ok(edits) => {
                 if let Some((input, _)) = file {
                     // The name that was chosen takes the place of one that was
-                    // typed, or of another way to give it.
-                    let how = FieldId::How(input.to_owned());
-                    self.let_go(&key.0, &FieldId::Typed(input.to_owned()));
-                    self.let_go(&key.0, &how);
-                    self.how.remove(&(key.0.clone(), how.clone()));
-                    self.left.remove(&(key.0.clone(), how));
+                    // typed.
+                    let owner = Owner::Input(input.to_owned());
+                    self.let_go(&key.0, &FieldId::Text(owner));
+                    self.let_go(&key.0, &FieldId::How(input.to_owned()));
                 }
                 // A box the location was typed in shows what the workflow
                 // holds from here on, which may be written another way. One
@@ -1234,54 +1263,75 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> TextBox {
         let key = self.key(field);
-        let several = self.takes_lines(field);
+        let kind = self.box_kind(field);
         let again = self.resync.remove(&key);
         let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
-        // A box is one line, and takes the line breaks out of what it is
-        // given. What it is compared with is written the same way, or a step
-        // that was only looked at would seem to have been changed.
-        let unseen = if several {
-            accepted.lines().any(has_hidden)
-        } else {
-            has_hidden(accepted)
+        // A box of one line takes the line breaks out of what it is given.
+        // What it is compared with is written the same way, or a step that was
+        // only looked at would seem to have been changed.
+        let unseen = match kind {
+            BoxKind::Line => has_hidden(accepted),
+            BoxKind::Lines => accepted.lines().any(has_hidden),
+            // Its chips are written with marks of their own.
+            BoxKind::Rich { .. } => false,
         }
         .then(|| accepted.to_owned());
-        let one_line = if several {
-            Cow::Borrowed(accepted)
-        } else {
-            on_one_line(accepted)
+        let given: String = match kind {
+            BoxKind::Line => on_one_line(accepted).into_owned(),
+            BoxKind::Lines | BoxKind::Rich { .. } => accepted.to_owned(),
         };
-        let accepted: &str = &one_line;
+        let chips = match field {
+            FieldId::Text(owner) => self.chips.get(owner).cloned().unwrap_or_default(),
+            _ => written::Chips::default(),
+        };
         if let Some(known) = self.fields.get_mut(field) {
-            known.unseen.clone_from(&unseen);
-            let was = std::mem::replace(&mut known.accepted, accepted.to_owned());
+            known.unseen = unseen;
+            let was_given = std::mem::replace(&mut known.given, given.clone());
+            let held = known.accepted.clone();
             let input = known.input.clone();
             if searching {
                 return input;
             }
-            // What is typed and not saved is read from the box itself on
-            // every draw, so it never depends on when the box's own events
-            // arrive. The box follows the workflow when what it held was
-            // sent or refused, and when the workflow changed under a box
-            // nobody had typed in.
+            // What is typed and not saved is read from the box itself on every
+            // draw, so it never depends on when the box's own events arrive.
+            // The box follows the workflow when what it held was sent, and
+            // when the workflow changed under a box nobody had typed in.
             let shown = input.text(cx);
-            let untouched = shown == was && !self.drafts.contains_key(&key);
-            if again || untouched {
+            let untouched = shown == held && !self.drafts.contains_key(&key);
+            let mut now_accepted = None;
+            if shown == given {
                 self.drafts.remove(&key);
-                if shown != accepted {
-                    input.set(accepted.to_owned(), window, cx);
+                now_accepted = Some(shown);
+                if let TextBox::Rich(state) = &input
+                    && !input.has_keyboard(window, cx)
+                    && written::is_called_otherwise(state.read(cx), &chips)
+                {
+                    input.set(&given, &chips, window, cx);
                 }
-            } else if shown == accepted {
+            } else if again || untouched {
                 self.drafts.remove(&key);
+                let only_written_so = untouched && !again && was_given == given;
+                // While a person is writing, what they wrote is not written
+                // over by the same thing said another way.
+                let is_the_same = || matches!(self.edits_for(field, &shown), Ok(edits) if edits.is_empty());
+                if only_written_so || (input.has_keyboard(window, cx) && is_the_same()) {
+                    now_accepted = Some(shown);
+                } else {
+                    input.set(&given, &chips, window, cx);
+                    now_accepted = Some(input.text(cx));
+                }
             } else {
-                // What the workflow held when it was typed is kept, so that
-                // a change made under it meanwhile can be told.
+                // What the workflow held when it was typed is kept, so that a
+                // change made under it meanwhile can be told.
                 let draft = self.drafts.entry(key).or_insert(Draft {
                     text: String::new(),
-                    over: Some(was),
+                    over: Some(was_given),
                 });
                 draft.text = shown;
-                draft.over.get_or_insert_with(|| accepted.to_owned());
+                draft.over.get_or_insert(given);
+            }
+            if let (Some(text), Some(known)) = (now_accepted, self.fields.get_mut(field)) {
+                known.accepted = text;
             }
             return input;
         }
@@ -1289,7 +1339,7 @@ impl StepEditor {
             || self
                 .drafts
                 .get(&key)
-                .is_some_and(|draft| draft.text == accepted)
+                .is_some_and(|draft| draft.text == given)
         {
             self.drafts.remove(&key);
         }
@@ -1297,74 +1347,114 @@ impl StepEditor {
             None
         } else {
             self.drafts.get_mut(&key).map(|draft| {
-                draft.over.get_or_insert_with(|| accepted.to_owned());
+                draft.over.get_or_insert_with(|| given.clone());
                 draft.text.clone()
             })
         };
-        let start = draft.unwrap_or_else(|| accepted.to_owned());
-        let placeholder = placeholder.to_owned();
-        let (input, events) = if several {
-            let input = cx.new(|cx| {
-                let mut state = TextareaState::new(window, cx)
-                    .placeholder(placeholder)
-                    .auto_grow(2, 8);
-                state.set_value(start, window, cx);
-                state
-            });
-            let events = cx.subscribe_in(&input, window, {
-                let field = field.clone();
-                move |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::Change => this.typed(&field, cx),
-                    // Enter begins the next line here.
-                    InputEvent::PressEnter {
-                        secondary: true, ..
-                    }
-                    | InputEvent::Blur => {
-                        this.commit(&field, cx);
-                    }
-                    InputEvent::PressEnter { .. } | InputEvent::Focus => {}
-                }
-            });
-            (TextBox::Lines(input), events)
-        } else {
-            let input = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(placeholder);
-                state.set_value(start, window, cx);
-                state
-            });
-            let events = cx.subscribe_in(&input, window, {
-                let field = field.clone();
-                move |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::Change => this.typed(&field, cx),
-                    InputEvent::PressEnter { .. } => {
-                        // A folder that could not be used is looked for again:
-                        // the disk may be there now.
-                        if let FieldId::Folder(input) = &field {
-                            let of = this.key(&FieldId::How(input.clone()));
-                            if matches!(this.looks.get(&of), Some(Look::Refused { .. })) {
-                                this.looks.remove(&of);
-                            }
-                        }
-                        this.commit(&field, cx);
-                    }
-                    InputEvent::Blur => {
-                        this.commit(&field, cx);
-                    }
-                    InputEvent::Focus => {}
-                }
-            });
-            (TextBox::Line(input), events)
-        };
+        let input = Self::new_box(kind, placeholder.to_owned(), window, cx);
+        input.set(&given, &chips, window, cx);
+        // What the box makes of it is what it is compared with from now on.
+        let accepted = input.text(cx);
+        if let Some(draft) = draft {
+            input.set(&draft, &chips, window, cx);
+        }
+        let events = self.listen(field, &input, window, cx);
         self.fields.insert(
             field.clone(),
             Field {
                 input: input.clone(),
-                accepted: accepted.to_owned(),
+                given,
+                accepted,
                 unseen,
                 _events: events,
             },
         );
         input
+    }
+
+    fn new_box(
+        kind: BoxKind,
+        placeholder: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TextBox {
+        match kind {
+            BoxKind::Line => TextBox::Line(
+                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
+            ),
+            BoxKind::Lines => TextBox::Lines(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(placeholder)
+                    .auto_grow(2, 8)
+            })),
+            BoxKind::Rich { one_line } => TextBox::Rich(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(placeholder)
+                    .auto_grow(1, 8)
+                    .submit_on_enter(one_line)
+            })),
+        }
+    }
+
+    fn listen(
+        &self,
+        field: &FieldId,
+        input: &TextBox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        // Enter begins the next line in a box of several.
+        let goes_on = match self.box_kind(field) {
+            BoxKind::Line => false,
+            BoxKind::Lines => true,
+            BoxKind::Rich { one_line } => !one_line,
+        };
+        let of = field.clone();
+        let heard = move |this: &mut Self,
+                          event: &InputEvent,
+                          window: &mut Window,
+                          cx: &mut Context<Self>| match event {
+            InputEvent::Change => this.typed(&of, cx),
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } if goes_on => {}
+            InputEvent::PressEnter { .. } => this.entered(&of, window, cx),
+            InputEvent::Blur => {
+                this.commit(&of, cx);
+                cx.notify();
+            }
+            // The edge round the box says where the keyboard is.
+            InputEvent::Focus => cx.notify(),
+        };
+        match input {
+            TextBox::Line(input) => cx
+                .subscribe_in(input, window, move |this, _, event, window, cx| {
+                    heard(this, event, window, cx);
+                }),
+            TextBox::Lines(input) | TextBox::Rich(input) => cx
+                .subscribe_in(input, window, move |this, _, event, window, cx| {
+                    heard(this, event, window, cx);
+                }),
+        }
+    }
+
+    /// Enter in a box that ends with it.
+    fn entered(&mut self, field: &FieldId, window: &mut Window, cx: &mut Context<Self>) {
+        if *field == FieldId::ActionSearch {
+            self.take_marked(window, cx);
+            return;
+        }
+        // What was refused is tried again: something else may have changed.
+        self.turned_down.remove(&self.key(field));
+        // A folder that could not be used is looked for again: the disk may be
+        // there now.
+        if let FieldId::Folder(input) = field {
+            let of = self.key(&FieldId::How(input.clone()));
+            if matches!(self.looks.get(&of), Some(Look::Refused { .. })) {
+                self.looks.remove(&of);
+            }
+        }
+        self.commit(field, cx);
     }
 
     /// What a text box holds now: `None` when it is not on screen.
@@ -1374,7 +1464,7 @@ impl StepEditor {
 
     /// What the step shown takes for the input a box is typed for.
     fn typed_for_input(&self, field: &FieldId) -> Option<&sovra_core::workflows::InputSpec> {
-        let FieldId::Typed(name) = field else {
+        let (FieldId::Typed(name) | FieldId::Text(Owner::Input(name))) = field else {
             return None;
         };
         let Step::Do(step) = self.definition.find(self.step_id()?)? else {
@@ -1383,21 +1473,61 @@ impl StepEditor {
         self.apps.actions().get(&step.action)?.inputs.get(name)
     }
 
-    /// Whether a box holds several lines: a list has one thing on each, and an app's own
-    /// form is written with line breaks.
-    fn takes_lines(&self, field: &FieldId) -> bool {
-        self.typed_for_input(field).is_some_and(|wanted| {
-            matches!(wanted.shape, Shape::List(_)) || wanted.rule == Some(TextRule::OwnForm)
-        })
+    /// What kind of box `field` is typed in. A list has one thing on each
+    /// line, and an app's own form is written with line breaks.
+    fn box_kind(&self, field: &FieldId) -> BoxKind {
+        match field {
+            FieldId::Text(owner) => BoxKind::Rich {
+                one_line: match owner {
+                    // A name, an address or a title is one line, and Enter is
+                    // the end of it. So is a question.
+                    Owner::Question | Owner::Message => true,
+                    Owner::Input(name) => {
+                        name == "title"
+                            || self
+                                .typed_for_input(field)
+                                .is_some_and(|wanted| wanted.rule.is_some())
+                    }
+                },
+            },
+            _ if self.typed_for_input(field).is_some_and(|wanted| {
+                matches!(wanted.shape, Shape::List(_)) || wanted.rule == Some(TextRule::OwnForm)
+            }) =>
+            {
+                BoxKind::Lines
+            }
+            _ => BoxKind::Line,
+        }
     }
 
+    /// Something was typed: it is saved a moment after the last letter.
     fn typed(&mut self, field: &FieldId, cx: &mut Context<Self>) {
         if !self.fields.contains_key(field) {
             return;
         }
-        // Whether the text is saved is read from the box when it is drawn.
-        // What was said about the old text no longer holds.
-        self.problems.remove(&self.key(field));
+        match field {
+            FieldId::ActionSearch => self.chooser.looked_for(),
+            FieldId::SourceSearch => {}
+            _ => {
+                // What was said about the old text no longer holds.
+                let key = self.key(field);
+                self.problems.remove(&key);
+                let text = self.text_of(field, cx);
+                if self.turned_down.get(&key) != text.as_ref()
+                    && self.turned_down.remove(&key).is_some()
+                    && self.refused.as_ref().is_some_and(|refused| {
+                        refused.subject == key.0 && refused.field.as_ref() == Some(field)
+                    })
+                {
+                    self.refused = None;
+                }
+                self.saving = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SAVES_AFTER).await;
+                    // The editor may be gone, and then there is nothing to save.
+                    let _ = this.update(cx, |this, cx| this.save_what_is_typed(cx));
+                }));
+            }
+        }
         // Nobody writes an app's own form by heart, so it is looked at with every letter.
         let own_form = self
             .typed_for_input(field)
@@ -1416,6 +1546,39 @@ impl StepEditor {
         cx.notify();
     }
 
+    /// Saves what is typed in the boxes on screen, where it can be used as it
+    /// is. A person may be in the middle of a word, so what cannot be used is
+    /// not spoken of before they leave the box.
+    fn save_what_is_typed(&mut self, cx: &mut Context<Self>) {
+        self.keep_typed(cx);
+        let mut shown: Vec<FieldId> = self.fields.keys().cloned().collect();
+        shown.sort_by_key(FieldId::dom);
+        for field in shown {
+            // A folder is looked for on the disk, which waits for its end.
+            if matches!(
+                field,
+                FieldId::ActionSearch | FieldId::SourceSearch | FieldId::Folder(_)
+            ) {
+                continue;
+            }
+            let key = self.key(&field);
+            let Some(text) = self.drafts.get(&key).map(|draft| draft.text.clone()) else {
+                continue;
+            };
+            if self.is_on_its_way(&key, &text)
+                || self.turned_down.get(&key) == Some(&text)
+                || !self.has_box(&self.ahead, &key)
+            {
+                continue;
+            }
+            if let Ok(edits) = self.edits_for(&field, &text)
+                && !edits.is_empty()
+            {
+                self.send_from(key, Some(text), edits, cx);
+            }
+        }
+    }
+
     /// The person left a text box or pressed Enter in it: what it holds is
     /// turned into edits and reported, or the reason it cannot be used is
     /// shown beside it. Returns whether what it holds is saved or on its way.
@@ -1425,8 +1588,19 @@ impl StepEditor {
         };
         let text = known.input.text(cx);
         let key = self.key(field);
-        if text == known.accepted || self.is_on_its_way(&key, &text) {
+        if text == known.accepted {
+            // Written another way than the workflow writes it: it is written
+            // that way once the person is done here.
+            if known.accepted != known.given {
+                self.resync.insert(key);
+            }
             return true;
+        }
+        if self.is_on_its_way(&key, &text) {
+            return true;
+        }
+        if self.turned_down.get(&key) == Some(&text) {
+            return false;
         }
         // A choice that is on its way has no such box any more: what is in it
         // is not wanted, and saving it could take the choice back.
@@ -1619,18 +1793,36 @@ impl StepEditor {
             }
         };
         let id = step.id().clone();
-        let alone = vec![Edit::AddStep {
+        let mut edits = vec![Edit::AddStep {
             at: slot.clone(),
             step,
         }];
-        let edits = self.with_its_question(&id, alone);
-        let says = Self::question_added(&edits).filter(|_| edits.len() > 1);
+        // A question with a yes and a no comes with its two paths, except
+        // where its yes is what lets the next step go on.
+        if *picked == NewStep::AskMeFirst
+            && !is_final_at(&self.ahead, self.apps.actions(), &slot)
+            && let Some(Edit::AddStep {
+                step: Step::AskMeFirst(ask),
+                ..
+            }) = edits.first_mut()
+        {
+            ask.answer = AskKind::Choice {
+                options: vec![YES.to_owned(), NO.to_owned()],
+            };
+            edits.push(Edit::AddStep {
+                at: Slot::new(slot.sequence.clone(), slot.index + 1),
+                step: Step::If(two_paths(&id, self.ahead.new_step_id("paths"))),
+            });
+        }
+        let edits = self.with_its_question(&id, edits);
+        let says = Self::question_added(&edits).filter(|_| *picked != NewStep::AskMeFirst);
         self.send(&FieldId::Action, edits, cx);
         self.notice = says;
         self.adding = Some((slot, id.clone()));
         self.subject = Some(EditorSubject::Step(id));
         self.fields.clear();
         self.close_the_list();
+        self.wants_focus = true;
         cx.notify();
     }
 
@@ -1641,11 +1833,13 @@ impl StepEditor {
         self.subject = None;
         self.fields.clear();
         self.drafts.clear();
+        self.turned_down.clear();
         self.problems.clear();
-        self.how.clear();
-        self.left.clear();
         self.units.clear();
         self.names.clear();
+        self.chips.clear();
+        self.saving = None;
+        self.wants_focus = false;
         self.typed_folders.clear();
         self.sent.clear();
         self.ahead = self.definition.clone();
@@ -1655,9 +1849,7 @@ impl StepEditor {
         self.notice = None;
         self.picker = None;
         self.adding = None;
-        self.removing = false;
         self.close_the_list();
-        self.in_other.more_inputs = false;
         self.stay();
         cx.notify();
     }
@@ -1795,7 +1987,6 @@ impl StepEditor {
             .any(|look| matches!(look, Look::Looking { .. }));
         if !self.unsaved().is_empty() {
             self.closing = Closing::Asking;
-            self.scroll.set_offset(gpui_kit::Point::default());
             cx.emit(StepEditorEvent::Asks);
             cx.notify();
             false
@@ -1810,760 +2001,33 @@ impl StepEditor {
         }
     }
 
-    /// Escape: closes the innermost thing that is open, and the editor itself
-    /// when nothing inside it is.
-    pub fn back_out(&mut self, cx: &mut Context<Self>) {
+    /// Escape: closes the innermost thing that is open inside the card.
+    /// Returns whether there was one; when there was not, the card itself is
+    /// what is to close.
+    pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
         if self.closing == Closing::Asking {
             self.stay();
         } else if self.picker.take().is_some() {
-        } else if self.choosing_action {
-            self.choosing_action = false;
-        } else if self.removing {
-            self.removing = false;
+            self.fields.remove(&FieldId::SourceSearch);
+        } else if self.choosing_action || matches!(self.subject, Some(EditorSubject::NewStep(_))) {
+            if self.turn_back(cx) {
+                return true;
+            }
+            if !self.choosing_action {
+                return false;
+            }
+            self.close_the_list();
         } else {
-            self.request_close(cx);
-            return;
+            return false;
         }
         cx.notify();
+        true
     }
 
-    /// The question asked once when Close would drop text that is not saved.
-    fn leaving_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let unsaved = self.unsaved();
-        let first = unsaved
-            .first()
-            .filter(|_| self.closing == Closing::Asking)?;
-        let named = self.names.get(*first).map_or_else(
-            || "a box".to_owned(),
-            |name| format!("\u{201c}{name}\u{201d}"),
-        );
-        let of = match first.0.strip_prefix("step:") {
-            Some(step) => self
-                .words
-                .get(&StepId::from(step))
-                .map(|(number, _)| format!(" (step {number})")),
-            None if first.0 == "when" => Some(" (what starts this workflow)".to_owned()),
-            None => None,
-        }
-        .unwrap_or_default();
-        let others = match unsaved.len() - 1 {
-            0 => String::new(),
-            1 => " and 1 other box".to_owned(),
-            more => format!(" and {more} other boxes"),
-        };
-        let asked = SharedString::from(format!(
-            "You have not saved what you typed in {named}{of}{others}."
-        ));
-        let t = design::tokens(cx);
-        Some(
-            design::announced(
-                v_flex()
-                    .id("workflow-step-leave")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(asked.clone()),
-            )
-            .w_full()
-            .min_w_0()
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .rounded(t.radius.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(asked),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .child(
-                        design::primary_button("workflow-step-leave-no", "Keep editing", cx)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.stay();
-                                cx.notify();
-                            }))
-                            .map(design::in_sight),
-                    )
-                    .child(
-                        design::button("workflow-step-leave-yes", "Leave it", cx)
-                            .accessibility_label("Leave it. What you typed is not saved")
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                            .map(design::in_sight),
-                    ),
-            )
-            .into_any_element(),
-        )
-    }
-
-    // -----------------------------------------------------------------------
-    // Drawing what every part shares
-    // -----------------------------------------------------------------------
-
-    /// What the checker found about the step shown, without the blanks: a
-    /// blank is said by the field that is blank.
-    fn findings(&self) -> Vec<&Finding> {
-        let step = self.step_id();
-        self.report
-            .findings
-            .iter()
-            .filter(|finding| match (&self.subject, step) {
-                (Some(EditorSubject::Step(_)), Some(step)) => {
-                    finding.step.as_ref() == Some(step) && finding.kind != FindingKind::Blank
-                }
-                (Some(EditorSubject::When | EditorSubject::Limits), _) => {
-                    finding.step.is_none()
-                        && matches!(
-                            finding.kind,
-                            FindingKind::StartTime | FindingKind::Limits | FindingKind::Waiting
-                        )
-                }
-                (Some(EditorSubject::Step(_) | EditorSubject::NewStep(_)) | None, _) => false,
-            })
-            .collect()
-    }
-
-    /// The input of a **Do** step a finding is about, when it has a field. The
-    /// finding names it; its words may quote a file or a step that is called
-    /// like another field.
-    fn input_named<'a>(finding: &'a Finding, inputs: &FieldNames) -> Option<&'a str> {
-        finding
-            .input
-            .as_deref()
-            .filter(|name| inputs.contains(*name))
-    }
-
-    /// The findings to show beside the input called `input`.
-    pub(super) fn findings_beside(&self, input: &str, all: &FieldNames) -> Vec<&Finding> {
-        self.findings()
-            .into_iter()
-            .filter(|finding| Self::input_named(finding, all) == Some(input))
-            .collect()
-    }
-
-    /// Gives a run the time to reach the date `step` waits for.
-    fn give_time(&mut self, step: &StepId, cx: &mut Context<Self>) {
-        let edits = self.ahead.give_time_to_reach(step, self.now, &self.zone);
-        if let Some(edits) = edits {
-            self.send(&FieldId::WaitKind, edits, cx);
-        }
-    }
-
-    /// A finding as a line, with a button to each part it can be put right
-    /// in that is not the one on screen.
-    pub(super) fn finding_line(
-        &self,
-        id: &str,
-        finding: &Finding,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let (icon, word) = finding_look(finding.severity);
-        let ink = match finding.severity {
-            sovra_core::workflows::Severity::Error => cx.theme().danger,
-            sovra_core::workflows::Severity::Warning => cx.theme().warning,
-        };
-        let line = Self::line(
-            id.to_owned(),
-            icon,
-            Some(ink),
-            format!("{word}: {}", finding.message),
-            Role::Note,
-            cx,
-        );
-        let clock = Clock {
-            now: self.now,
-            zone: &self.zone,
-        };
-        let ways = Fix::all(finding, &self.definition, &self.apps, clock)
-            .into_iter()
-            .filter(|fix| match fix {
-                Fix::Open(subject) => self.subject.as_ref() != Some(subject),
-                // The step shown has what its app changed further down.
-                Fix::LookAgain { step, .. } => self.step_id() != Some(step),
-                Fix::MoreTime { .. }
-                | Fix::AddQuestion { .. }
-                | Fix::Allow { .. }
-                | Fix::UseAgain { .. }
-                | Fix::Connect { .. } => true,
-                Fix::Rename => false,
-            })
-            .map(|fix| {
-                let words = fix.words(&self.definition);
-                (fix, words)
-            });
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .child(line)
-            .children(ways.enumerate().map(|(at, (fix, words))| {
-                wrapping_button(
-                    SharedString::from(format!("{id}-go-{at}")),
-                    IconName::ArrowRight,
-                    words,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| match &fix {
-                    Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
-                    Fix::LookAgain { step, .. } => {
-                        cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
-                    }
-                    Fix::MoreTime { step, .. } => this.give_time(step, cx),
-                    Fix::AddQuestion { step } => this.ask_before(step, cx),
-                    Fix::Allow { .. } | Fix::UseAgain { .. } => {
-                        if let Some(command) = asks_the_app(&fix, &this.apps) {
-                            this.ask_app(command, cx);
-                        }
-                    }
-                    Fix::Connect { app, .. } => this.connect(app, cx),
-                    Fix::Rename => {}
-                }))
-                .map(design::in_sight)
-            }))
-            .into_any_element()
-    }
-
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let (icon, over, sentence) = match &self.subject {
-            Some(EditorSubject::Step(step)) => match self.definition.find(step) {
-                Some(found) => {
-                    let (number, text) = self.words.get(step).cloned().unwrap_or_default();
-                    (kind_icon(kind_of(found)), format!("Step {number}"), text)
-                }
-                None => (
-                    IconName::CircleDashed,
-                    "Step".to_owned(),
-                    if self.adding.is_some() {
-                        "Adding the step…".to_owned()
-                    } else {
-                        "This step is no longer in the workflow.".to_owned()
-                    },
-                ),
-            },
-            Some(EditorSubject::When | EditorSubject::Limits) => (
-                kind_icon(sovra_core::workflows::BoxKind::When),
-                "What starts this workflow".to_owned(),
-                self.when_words.clone(),
-            ),
-            Some(EditorSubject::NewStep(slot)) => (
-                IconName::Plus,
-                match self.places.iter().find(|(gap, _)| gap == slot) {
-                    Some((_, place)) if !place.is_empty() => format!("New step. {place}"),
-                    Some(_) | None => "New step".to_owned(),
-                },
-                "What should this step do?".to_owned(),
-            ),
-            None => (IconName::CircleDashed, String::new(), String::new()),
-        };
-        let sentence = shown(sentence);
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(t.space.small)
-            .child(
-                Icon::new(icon)
-                    .size(t.layout.icon_medium)
-                    .flex_shrink_0()
-                    .text_color(t.text_secondary),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(t.space.hair)
-                    .child(
-                        div()
-                            .id("workflow-step-title")
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_label(SharedString::from(over.clone()))
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(over),
-                    )
-                    .child(
-                        div()
-                            .id("workflow-step-sentence")
-                            .test_support()
-                            .role(Role::Heading)
-                            .aria_label(sentence.clone())
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(sentence),
-                    ),
-            )
-            .child(
-                design::button("workflow-step-close", "Close", cx)
-                    .ghost()
-                    .flex_shrink_0()
-                    .accessibility_label("Close this step")
-                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
-                    .map(design::in_sight),
-            )
-            .into_any_element()
-    }
-
-    /// What stands over the fields: a refusal that belongs to no field, what
-    /// the last change did, and what the checker found that belongs to no
-    /// field.
-    fn top_notes(&self, beside_fields: &FieldNames, cx: &Context<Self>) -> Vec<AnyElement> {
-        let mut notes = Vec::new();
-        if let Some(refused) = &self.refused
-            && refused.subject == self.subject_key()
-            && refused.field.is_none()
-        {
-            notes.push(Self::refusal_card(
-                "workflow-step-refused".to_owned(),
-                "Not changed.",
-                refused,
-                cx,
-            ));
-        }
-        if let Some(notice) = &self.notice {
-            notes.push(Self::line(
-                "workflow-step-notice".to_owned(),
-                IconName::Info,
-                None,
-                notice.to_string(),
-                Role::Status,
-                cx,
-            ));
-        }
-        let mut shown = 0;
-        for finding in self.findings() {
-            if Self::input_named(finding, beside_fields).is_some() {
-                continue;
-            }
-            notes.push(self.finding_line(&format!("workflow-step-finding-{shown}"), finding, cx));
-            shown += 1;
-        }
-        notes
-    }
-
-    /// Why a change made in another part was refused, said over the part the
-    /// person has gone on to, with what it is about.
-    fn refused_elsewhere(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let refused = self
-            .refused
+    /// Where a refusal is said, when it belongs to a field.
+    fn refused_at(&self) -> Option<Key> {
+        self.refused
             .as_ref()
-            .filter(|refused| refused.subject != self.subject_key())?;
-        let step = refused.subject.strip_prefix("step:").map(StepId::from);
-        let lead = match step.and_then(|step| self.words.get(&step)) {
-            Some((number, _)) => format!("Your change to step {number} was not made."),
-            None if refused.subject == "when" => {
-                "Your change to what starts this workflow was not made.".to_owned()
-            }
-            None if refused.subject == NEW => "The new step was not added.".to_owned(),
-            None => "Your last change was not made.".to_owned(),
-        };
-        Some(Self::refusal_card(
-            "workflow-step-refused-elsewhere".to_owned(),
-            &lead,
-            refused,
-            cx,
-        ))
-    }
-
-    /// `lead` says what was not done, before the reason.
-    fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let editor = cx.weak_entity();
-        // A reason can repeat the words that were refused.
-        let said = shown(match &refused.fix {
-            Some(fix) => format!("{lead} {} {fix}", refused.reason),
-            None => format!("{lead} {}", refused.reason),
-        });
-        let card = design::announced(
-            h_flex()
-                .id(SharedString::from(id))
-                .test_support()
-                .role(Role::Alert)
-                .aria_label(said.clone()),
-        )
-        .w_full()
-        .min_w_0()
-        .items_start()
-        .gap(t.space.compact)
-        .p(t.space.small)
-        .rounded(t.radius.small)
-        .sovra_surface(Surface::Subtle, cx)
-        .sovra_text(TextRole::Caption, cx)
-        .child(
-            Icon::new(IconName::Ban)
-                .size(t.layout.icon_small)
-                .flex_shrink_0()
-                .text_color(cx.theme().danger),
-        )
-        .child(div().flex_1().min_w_0().whitespace_normal().child(said));
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(t.space.compact)
-            .relative()
-            .child(design::sight_probe(move |sight, window, cx| {
-                let moved = editor
-                    .update(cx, |editor, _| editor.refusal_drawn(sight))
-                    .unwrap_or(false);
-                if moved {
-                    // What scrolls was placed already, so it moves in the next frame.
-                    window.on_next_frame(|window, _| window.refresh());
-                }
-            }))
-            .child(card)
-            .children(refused.with_a_question.is_some().then(|| {
-                design::button("workflow-step-add-question", "Add the question", cx)
-                    .outline()
-                    .accessibility_label("Add the question before this step, and make the change")
-                    .on_click(cx.listener(|this, _, _, cx| this.add_the_question(cx)))
-                    .map(design::in_sight)
-            }))
-            .into_any_element()
-    }
-
-    /// What is said under one field: why its text cannot be used, that it is
-    /// not saved yet, and why the last change made from it was refused.
-    pub(super) fn field_notes(&self, field: &FieldId, cx: &Context<Self>) -> Vec<AnyElement> {
-        let key = self.key(field);
-        let dom = field.dom();
-        let mut notes = Vec::new();
-        if let Some(refused) = &self.refused
-            && refused.subject == key.0
-            && refused.field.as_ref() == Some(field)
-        {
-            notes.push(Self::refusal_card(
-                format!("{dom}-refused"),
-                "Not changed.",
-                refused,
-                cx,
-            ));
-        }
-        if let Some(why) = self.problems.get(&key) {
-            notes.push(Self::line(
-                format!("{dom}-problem"),
-                IconName::CircleX,
-                Some(cx.theme().danger),
-                why.to_string(),
-                Role::Alert,
-                cx,
-            ));
-        }
-        if let Some(draft) = self.drafts.get(&key) {
-            // Sovra's helper, or Undo, may change the workflow under a box a
-            // person is typing in. Their words stay, and are said to replace
-            // what is there now.
-            let known = self.fields.get(field);
-            let now = known.map(|known| known.accepted.as_str());
-            // Enter begins a new line in a box of several.
-            let several = known.is_some_and(|known| matches!(known.input, TextBox::Lines(_)));
-            let (saves, begins) = if several {
-                ("leave this box", "Leave this box")
-            } else {
-                (
-                    "press Enter or leave this box",
-                    "Press Enter or leave this box",
-                )
-            };
-            let words = match (draft.over.as_deref(), now) {
-                // What cannot be used is not saved by pressing Enter again.
-                (Some(_) | None, Some(_) | None) if self.problems.contains_key(&key) => {
-                    format!("Not saved. Change it, then {saves} to save it.")
-                }
-                (Some(over), Some("")) if !over.is_empty() => format!(
-                    "Not saved yet. This was emptied while you were typing. {begins} to save \
-                     what you typed."
-                ),
-                (Some(over), Some(now)) if over != now => format!(
-                    "Not saved yet. This was changed to \u{201c}{}\u{201d} while you were \
-                     typing. What you typed replaces that when you {saves}.",
-                    shortened(now)
-                ),
-                (Some(_) | None, Some(_) | None) => {
-                    format!("Not saved yet. {begins} to save it.")
-                }
-            };
-            notes.push(Self::line(
-                format!("{dom}-unsaved"),
-                IconName::PenLine,
-                None,
-                words,
-                Role::Note,
-                cx,
-            ));
-        }
-        if let Some(unseen) = self
-            .fields
-            .get(field)
-            .and_then(|known| known.unseen.as_deref())
-        {
-            let one_line = matches!(
-                self.fields.get(field).map(|known| &known.input),
-                Some(TextBox::Line(_))
-            );
-            let words = if one_line && unseen.contains(['\n', '\r']) {
-                format!(
-                    "This box cannot show the line breaks in \u{201c}{}\u{201d}. If you change \
-                     it here, they become spaces.",
-                    visible(unseen)
-                )
-            } else {
-                format!(
-                    "This holds something that does not show in the box: \u{201c}{}\u{201d}.",
-                    visible(unseen)
-                )
-            };
-            notes.push(Self::line(
-                format!("{dom}-unseen"),
-                IconName::Info,
-                None,
-                words,
-                Role::Note,
-                cx,
-            ));
-        }
-        notes
-    }
-
-    /// A step's own name and note, and the way to remove it.
-    fn name_and_note(
-        &mut self,
-        step: &Step,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let id = step.id().clone();
-        let label = self
-            .definition
-            .editor
-            .labels
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        let note = self
-            .definition
-            .editor
-            .notes
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        let inside = super::step_words::steps_inside(step);
-        let asked = match inside {
-            0 => String::new(),
-            1 => "Remove this step and the 1 step inside it?".to_owned(),
-            count => format!("Remove this step and the {count} steps inside it?"),
-        };
-        let name = self.text_field(
-            &FieldId::Label,
-            "Your name for this step",
-            "A few words of your own, shown under the step in Steps. Leave it empty to have none.",
-            &label,
-            "",
-            window,
-            cx,
-        );
-        let note = self.text_field(
-            &FieldId::Note,
-            "Your note",
-            "Anything you want to remember about this step. It changes nothing the step does.",
-            &note,
-            "",
-            window,
-            cx,
-        );
-        let remove_id = id.clone();
-        Self::section("workflow-step-about", "Name and note", cx)
-            .child(name)
-            .child(note)
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    // Close is at the top, which a long step has scrolled away.
-                    .child(
-                        design::button("workflow-step-done", "Done", cx)
-                            .accessibility_label("Done with this step")
-                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
-                            .map(design::in_sight),
-                    )
-                    .child(
-                        design::button("workflow-step-remove", "Remove this step", cx)
-                            .ghost()
-                            .icon(IconName::Trash)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if inside > 0 && !this.removing {
-                                    this.removing = true;
-                                    cx.notify();
-                                    return;
-                                }
-                                let step = remove_id.clone();
-                                this.send(&FieldId::Remove, vec![Edit::RemoveStep { step }], cx);
-                            }))
-                            .map(design::in_sight),
-                    ),
-            )
-            .when(self.removing && inside > 0, |section| {
-                let confirm = id.clone();
-                section.child(
-                    v_flex()
-                        .id("workflow-step-remove-question")
-                        .test_support()
-                        .role(Role::Alert)
-                        .aria_label(SharedString::from(asked.clone()))
-                        .w_full()
-                        .min_w_0()
-                        .gap(t.space.compact)
-                        .p(t.space.small)
-                        .rounded(t.radius.small)
-                        .sovra_surface(Surface::Subtle, cx)
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Body, cx)
-                                .child(asked.clone()),
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .flex_wrap()
-                                .gap(t.space.compact)
-                                .child(
-                                    design::button(
-                                        "workflow-step-remove-yes",
-                                        if inside == 1 {
-                                            "Remove both"
-                                        } else {
-                                            "Remove them all"
-                                        },
-                                        cx,
-                                    )
-                                    .danger()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let step = confirm.clone();
-                                        this.removing = false;
-                                        this.send(
-                                            &FieldId::Remove,
-                                            vec![Edit::RemoveStep { step }],
-                                            cx,
-                                        );
-                                    }))
-                                    .map(design::in_sight),
-                                )
-                                .child(
-                                    design::button("workflow-step-remove-no", "Keep them", cx)
-                                        .ghost()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.removing = false;
-                                            cx.notify();
-                                        }))
-                                        .map(design::in_sight),
-                                ),
-                        ),
-                )
-            })
-            .children(self.field_notes(&FieldId::Remove, cx))
-            .into_any_element()
-    }
-
-    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let definition = self.definition.clone();
-        match self.subject.clone() {
-            Some(EditorSubject::Step(id)) => match definition.find(&id) {
-                Some(step) => {
-                    let mut parts = self.step_parts(step, window, cx);
-                    parts.push(self.name_and_note(step, window, cx));
-                    parts
-                }
-                None => Vec::new(),
-            },
-            Some(EditorSubject::When | EditorSubject::Limits) => self.start_parts(window, cx),
-            Some(EditorSubject::NewStep(_)) => vec![self.new_step_chooser(window, cx)],
-            None => Vec::new(),
-        }
-    }
-}
-
-impl Render for StepEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = design::tokens(cx);
-        let header = self.header(cx);
-        let body = self.body(window, cx);
-        // After the body, which is where each box says what it holds.
-        let leaving = self.leaving_question(cx);
-        if leaving.is_none() && self.closing == Closing::Asking {
-            // What was asked about has been saved, or typed back.
-            self.stay();
-        }
-        let closing = (self.closing == Closing::Saving).then(|| {
-            Self::line(
-                "workflow-step-closing".to_owned(),
-                IconName::LoaderCircle,
-                None,
-                if self.sent.is_empty() {
-                    "Looking at the folder you chose, then closing…".to_owned()
-                } else {
-                    "Saving what you typed, then closing…".to_owned()
-                },
-                Role::Status,
-                cx,
-            )
-        });
-        let elsewhere = self.refused_elsewhere(cx);
-        let form = v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(t.layout.reading_width)
-            .mx_auto()
-            .p(t.space.small)
-            .gap(t.space.medium)
-            .child(header)
-            .children(leaving)
-            .children(closing)
-            .children(elsewhere)
-            .children(body);
-        let editor = v_flex()
-            .id("workflow-step-editor")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Step editor")
-            .track_focus(&self.focus)
-            .relative()
-            .w_full()
-            .min_w_0()
-            .child(design::width_probe(cx, |view: &mut Self| {
-                &mut view.width_class
-            }));
-        match self.height {
-            EditorHeight::Grows => editor.child(form),
-            EditorHeight::Fills => editor.h_full().min_h_0().child(
-                div()
-                    .id("workflow-step-scroll")
-                    .test_support()
-                    // A phone reaches the fields below the edge by scrolling this.
-                    .role(Role::ScrollView)
-                    .aria_label("This step, top to bottom")
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(form)
-                    .map(|area| design::follows_keyboard(&self.scroll, area)),
-            ),
-        }
+            .and_then(|refused| Some((refused.subject.clone(), refused.field.clone()?)))
     }
 }

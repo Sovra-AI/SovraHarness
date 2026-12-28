@@ -36,6 +36,12 @@ pub enum TextRole {
     /// Assistant replies: `SovraSRX`'s 16px / 1.75 chat paragraphs.
     Reading,
     Caption,
+    /// What a page is about, over its one field.
+    Hero,
+    /// The name of a step, of a workflow in a list and of a choice.
+    Item,
+    /// The line under a name.
+    Detail,
 }
 
 /// Shared appearance only: does not install click/focus handlers on a plain div.
@@ -84,6 +90,9 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Body => (0.875, 1.5, FontWeight::NORMAL),
             TextRole::Reading => (1.0, 1.7, FontWeight::NORMAL),
             TextRole::Caption => (0.75, 1.5, FontWeight::NORMAL),
+            TextRole::Hero => (2.0625, 1.2, FontWeight::SEMIBOLD),
+            TextRole::Item => (0.9375, 1.4, FontWeight::MEDIUM),
+            TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
         };
         self.font_family(cx.theme().font_family.clone())
             .text_size(rems(size))
@@ -246,6 +255,48 @@ pub fn round_icon_button(id: impl Into<ElementId>, size: gpui_kit::Rems) -> Butt
         .size(size)
         .min_h(size)
         .p_0()
+}
+
+/// A small button of one icon that stays out of the way until it is wanted.
+/// `name` is what it does, for its tooltip and a screen reader.
+pub fn quiet_icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    name: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let b = tokens(cx).board;
+    let name = name.into();
+    Button::new(id)
+        .ghost()
+        .cursor_pointer()
+        .icon(icon)
+        .size(b.action)
+        .min_h(b.action)
+        .p_0()
+        .rounded(b.action_radius)
+        .text_color(tokens(cx).text_secondary)
+        .accessibility_label(name.clone())
+        .tooltip(name)
+}
+
+/// A press among small words: "See all 5", "Details". It has no box of its own.
+pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> Button {
+    let t = tokens(cx);
+    // The button's own `rounded` takes pixels alone, and these are to follow
+    // the text size.
+    Styled::rounded(Button::new(id), t.board.chip_radius)
+        .ghost()
+        .cursor_pointer()
+        .label(words)
+        .h_auto()
+        .max_w_full()
+        .min_w_0()
+        .py(t.space.hair)
+        .px(t.space.compact)
+        .mx(-t.space.compact)
+        .sovra_text(TextRole::Detail, cx)
+        .text_color(t.board.accent)
 }
 
 /// `SovraSRX` chat Markdown: 16px reading text with roomy paragraphs, compact

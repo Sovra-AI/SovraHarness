@@ -1,30 +1,34 @@
-//! The pieces every part of the step editor is built from: a labelled text
-//! box, a row of choices, text that holds earlier results, and the lists a
-//! person picks an earlier result or an action from.
+//! The pieces an open card is built from: a labelled field, a row of choices
+//! of which one is chosen, text with values from earlier steps in it, and the
+//! list such a value is picked from.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, button::ButtonVariants as _, h_flex, v_flex,
+    ActiveTheme as _, Icon,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div,
 };
 use sovra_core::workflows::{
-    EarlierStep, Part, Reference, Template, Wanted, earlier_results, pickable_actions, result_words,
+    CardKind, EarlierResult, Input, Names, Piece, Reference, Shape, Step, StepId, Template, Wanted,
+    earlier_results,
 };
 
+use super::super::look::{self, Face, TileSize};
 use super::super::parts::shown;
-use super::super::step_words::{NewStep, wrapping_button};
-use super::in_apps::pick_row;
-use super::{FieldId, Picker, StepEditor};
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use super::{FieldId, Picker, StepEditor, TextBox, written};
+use crate::design::{self, SovraStyled as _, TextRole};
 
-/// Which text that holds earlier results: an input of an action, a question,
-/// or the message of a **Stop**.
+/// Which text that can hold values from earlier steps: an input of an action,
+/// a question, or what a **Stop here** says.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in super::super) enum Owner {
     Input(String),
@@ -35,90 +39,11 @@ pub(in super::super) enum Owner {
 impl Owner {
     pub(super) fn dom(&self) -> String {
         match self {
-            Self::Input(input) => format!("text-{input}"),
+            Self::Input(input) => format!("input-{input}"),
             Self::Question => "question".to_owned(),
             Self::Message => "message".to_owned(),
         }
     }
-}
-
-/// One piece of text that holds earlier results, as the editor shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Piece {
-    /// Words a person types. There is one before, between and after the
-    /// earlier results, empty or not, so there is always somewhere to type.
-    Words(String),
-    /// An earlier result, shown as a chip.
-    From(Reference),
-}
-
-/// `template` as the editor shows it: words, then an earlier result, then
-/// words, and so on, starting and ending with words.
-pub(super) fn pieces_of(template: &Template) -> Vec<Piece> {
-    let mut pieces = vec![Piece::Words(String::new())];
-    for part in &template.0 {
-        match (part, pieces.last_mut()) {
-            (Part::Text(text), Some(Piece::Words(words))) => words.push_str(text),
-            (Part::Text(text), _) => pieces.push(Piece::Words(text.clone())),
-            (Part::From(reference), _) => {
-                pieces.push(Piece::From(reference.clone()));
-                pieces.push(Piece::Words(String::new()));
-            }
-        }
-    }
-    pieces
-}
-
-/// The stored form of what the editor shows: empty words are left out.
-pub(super) fn template_of(pieces: &[Piece]) -> Template {
-    let mut parts: Vec<Part> = Vec::new();
-    for piece in pieces {
-        match (piece, parts.last_mut()) {
-            (Piece::Words(words), _) if words.is_empty() => {}
-            (Piece::Words(words), Some(Part::Text(text))) => text.push_str(words),
-            (Piece::Words(words), _) => parts.push(Part::Text(words.clone())),
-            (Piece::From(reference), _) => parts.push(Part::From(reference.clone())),
-        }
-    }
-    Template(parts)
-}
-
-/// `template` with the earlier result at `chip` (counting results only) moved
-/// one piece towards the start or the end, past the words or the result next
-/// to it. `None` when it is already at that end.
-pub(super) fn moved(template: &Template, chip: usize, earlier: bool) -> Option<Template> {
-    let mut parts = template_of(&pieces_of(template)).0;
-    let at = parts
-        .iter()
-        .enumerate()
-        .filter(|(_, part)| matches!(part, Part::From(_)))
-        .nth(chip)?
-        .0;
-    let to = if earlier {
-        at.checked_sub(1)?
-    } else {
-        (at + 1 < parts.len()).then_some(at + 1)?
-    };
-    parts.swap(at, to);
-    Some(template_of(&pieces_of(&Template(parts))))
-}
-
-/// `template` without the earlier result at `chip`.
-pub(super) fn without(template: &Template, chip: usize) -> Template {
-    let mut seen = 0;
-    let parts = template
-        .0
-        .iter()
-        .filter(|part| match part {
-            Part::Text(_) => true,
-            Part::From(_) => {
-                seen += 1;
-                seen - 1 != chip
-            }
-        })
-        .cloned()
-        .collect();
-    template_of(&pieces_of(&Template(parts)))
 }
 
 /// One option of a row of choices: the end of its name on screen, and its
@@ -132,6 +57,16 @@ pub(super) fn pick(
     run: impl Fn(&mut StepEditor, usize, &mut Window, &mut Context<StepEditor>) + 'static,
 ) -> Pick {
     Rc::new(run)
+}
+
+/// The values one earlier step gives that fit, for the list they are picked
+/// from.
+struct Gives {
+    step: StepId,
+    kind: CardKind,
+    app: Option<String>,
+    title: String,
+    values: Vec<(Reference, Piece)>,
 }
 
 impl StepEditor {
@@ -157,22 +92,27 @@ impl StepEditor {
         } else {
             line
         };
+        let ink = ink.unwrap_or(t.text_secondary);
         line.w_full()
             .min_w_0()
             .items_start()
-            .gap(t.space.compact)
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary)
-            .child(design::status_icon(icon, |icon| {
-                icon.size(t.layout.icon_small)
+            .gap(t.space.small)
+            .sovra_text(TextRole::Detail, cx)
+            .text_color(ink)
+            .child(
+                div()
                     .flex_shrink_0()
-                    .text_color(ink.unwrap_or(t.text_secondary))
-            }))
+                    .pt(t.space.hair)
+                    .child(design::status_icon(icon, |icon| {
+                        icon.size(t.board.icon_small).text_color(ink)
+                    })),
+            )
             .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
 
-    /// A group of fields under a heading.
+    /// Fields that belong together. `title` is the name over them, and what a
+    /// screen reader calls the group.
     pub(super) fn section(
         id: &str,
         title: &str,
@@ -188,32 +128,62 @@ impl StepEditor {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .p(t.space.small)
-            .rounded(t.radius.card)
-            .sovra_surface(Surface::Matte, cx)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(title),
-            )
+            .child(Self::label(&title, cx))
+    }
+
+    /// The same with nothing written over it.
+    pub(super) fn group(
+        id: &str,
+        name: &str,
+        cx: &App,
+    ) -> impl IntoElement + ParentElement + use<> {
+        let t = design::tokens(cx);
+        v_flex()
+            .id(SharedString::from(id.to_owned()))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(shown(name.to_owned()))
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
     }
 
     /// The words over a field.
     pub(super) fn label(text: &str, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
         div()
             .w_full()
             .min_w_0()
             .whitespace_normal()
-            .sovra_text(TextRole::Body, cx)
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .sovra_text(TextRole::Detail, cx)
+            .text_color(t.text_secondary)
             .child(shown(text.to_owned()))
             .into_any_element()
     }
 
-    /// One line on what to give, under a field's label.
+    /// The words over a field that has to be filled in, with that said in
+    /// amber at their end while it is not.
+    pub(super) fn label_of_a_need(text: &str, is_empty: bool, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.small)
+            .child(div().flex_1().min_w_0().child(Self::label(text, cx)))
+            .when(is_empty, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .sovra_text(TextRole::Detail, cx)
+                        .text_color(t.board.you)
+                        .child("To fill in"),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// One quiet line under a field or over a few of them.
     pub(super) fn help(id: String, text: &str, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         let text = shown(text.to_owned());
@@ -225,9 +195,90 @@ impl StepEditor {
             .w_full()
             .min_w_0()
             .whitespace_normal()
-            .sovra_text(TextRole::Caption, cx)
+            .sovra_text(TextRole::Detail, cx)
             .text_color(t.text_secondary)
             .child(text)
+            .into_any_element()
+    }
+
+    /// A press among the fields: an icon and a few words, with no box round
+    /// them. The words go on to a second line where one has no room.
+    pub(super) fn quiet(
+        id: impl Into<SharedString>,
+        icon: IconName,
+        words: impl Into<SharedString>,
+        cx: &App,
+    ) -> Button {
+        let t = design::tokens(cx);
+        let words = words.into();
+        design::text_button(id.into(), "", cx)
+            .icon(
+                Icon::new(icon)
+                    .size(t.board.icon_small)
+                    .text_color(t.text_secondary),
+            )
+            .justify_start()
+            .text_color(t.text_secondary)
+            .accessibility_label(words.clone())
+            .child(div().min_w_0().whitespace_normal().text_left().child(words))
+    }
+
+    /// What a value is put in: the box round something to type, and round
+    /// something to press that looks like one. `asks` marks one that has to
+    /// be filled in.
+    pub(super) fn frame(asks: bool, is_on: bool, cx: &App) -> gpui_kit::Div {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .min_h(b.field_height)
+            .items_center()
+            .rounded(b.field_radius)
+            .border_1()
+            .border_color(if is_on {
+                b.accent
+            } else if asks {
+                b.you
+            } else {
+                b.wire_ink
+            })
+            .bg(b.canvas)
+            .sovra_text(TextRole::Item, cx)
+            .font_weight(FontWeight::NORMAL)
+            .text_color(cx.theme().foreground)
+    }
+
+    /// The box for `field`, with `after` at its end.
+    pub(super) fn boxed(
+        &mut self,
+        field: &FieldId,
+        name: &str,
+        input: &TextBox,
+        asks: bool,
+        after: Option<AnyElement>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        self.names.insert(self.key(field), name.to_owned());
+        if self.first_box.is_none() {
+            self.first_box = Some(input.clone());
+        }
+        let chips = match field {
+            FieldId::Text(owner) => self.chips.get(owner).cloned().unwrap_or_default(),
+            _ => written::Chips::default(),
+        };
+        Self::frame(asks, input.has_keyboard(window, cx), cx)
+            .px(t.space.hair)
+            .child(
+                div().flex_1().min_w_0().child(input.draw(
+                    SharedString::from(field.dom()),
+                    SharedString::from(name.to_owned()),
+                    chips,
+                )),
+            )
+            .children(after)
             .into_any_element()
     }
 
@@ -242,15 +293,11 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.field(field, accepted, placeholder, window, cx);
-        self.names.insert(self.key(field), name.to_owned());
-        input.draw(
-            SharedString::from(field.dom()),
-            SharedString::from(name.to_owned()),
-        )
+        self.boxed(field, name, &input, false, None, window, cx)
     }
 
     /// A text box with its label, one line of help, and what is said about
-    /// it: a reason, a refusal, that it is not saved yet.
+    /// it: a reason or a refusal.
     #[expect(
         clippy::too_many_arguments,
         reason = "one field: which, its three lines of words, and the two handles every draw has"
@@ -270,19 +317,20 @@ impl StepEditor {
         v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.hair)
+            .gap(t.space.compact)
             .child(Self::label(label, cx))
+            .child(input)
+            .child(design::label_in_sight())
             .when(!help.is_empty(), |block| {
                 block.child(Self::help(format!("{}-help", field.dom()), help, cx))
             })
-            .child(input)
-            .child(design::label_in_sight())
             .children(self.field_notes(field, cx))
             .into_any_element()
     }
 
-    /// A row of choices of which one is chosen. The chosen one has a tick as
-    /// well as its look, and each is a button the Tab key reaches.
+    /// A row of choices of which one is chosen, as one control. Each is a
+    /// button the Tab key reaches, and where they do not fit beside each
+    /// other they go on in the next line.
     pub(super) fn choices<K: std::fmt::Display>(
         group: &str,
         label: &str,
@@ -292,40 +340,72 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let b = &t.board;
         let label = SharedString::from(label.to_owned());
+        let name = if label.is_empty() {
+            SharedString::from("Choose one")
+        } else {
+            label.clone()
+        };
         v_flex()
             .id(SharedString::from(group.to_owned()))
             .test_support()
             .role(Role::RadioGroup)
-            .aria_label(label.clone())
+            .aria_label(name)
             .w_full()
             .min_w_0()
-            .gap(t.space.hair)
+            .gap(t.space.compact)
             .when(!label.is_empty(), |row| row.child(Self::label(&label, cx)))
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .gap(t.space.compact)
+                    .gap(t.space.hair)
+                    .p(t.space.hair)
+                    .rounded(b.field_radius)
+                    .bg(b.canvas)
+                    .border_1()
+                    .border_color(b.line)
                     .children(options.into_iter().enumerate().map(|(at, (key, words))| {
                         let current = chosen == Some(at);
                         let pick = pick.clone();
                         let words = SharedString::from(words);
-                        design::button(SharedString::from(format!("{group}-{key}")), "", cx)
-                            .ghost()
-                            .h_auto()
-                            .justify_start()
-                            .py(t.space.compact)
-                            .when(current, |button| button.icon(IconName::Check))
-                            .selected(current)
-                            .toggled(current)
-                            .accessibility_label(words.clone())
-                            .child(div().min_w_0().whitespace_normal().child(words))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                pick(this, at, window, cx);
-                            }))
-                            .map(design::in_sight)
+                        gpui_kit::Styled::rounded(
+                            design::button(SharedString::from(format!("{group}-{key}")), "", cx),
+                            b.tile_small_radius,
+                        )
+                        .ghost()
+                        .h_auto()
+                        .min_h(b.tile_small)
+                        .flex_grow_1()
+                        .px(t.space.small)
+                        .py(t.space.compact)
+                        .sovra_text(TextRole::Detail, cx)
+                        .font_weight(if current {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if current {
+                            cx.theme().foreground
+                        } else {
+                            t.text_secondary
+                        })
+                        .when(current, |button| {
+                            button
+                                .bg(b.hover)
+                                .border_1()
+                                .border_color(b.wire_ink)
+                                .shadow(b.card_shadow.clone())
+                        })
+                        .toggled(current)
+                        .accessibility_label(words.clone())
+                        .child(div().min_w_0().whitespace_normal().text_center().child(words))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            pick(this, at, window, cx);
+                        }))
+                        .map(design::in_sight)
                     })),
             )
             .child(design::label_in_sight())
@@ -333,520 +413,343 @@ impl StepEditor {
     }
 
     // -----------------------------------------------------------------------
-    // Text that holds earlier results
+    // Text with values from earlier steps in it
     // -----------------------------------------------------------------------
 
-    /// Text with earlier results in it: a box for each run of words, and each
-    /// earlier result as a chip that can be moved and taken out. `step` is
-    /// the step the text belongs to.
-    pub(super) fn text_with_results(
+    /// What things are called on the board of this workflow.
+    pub(super) fn names(&self) -> Names<'_> {
+        Names::new(&self.definition, self.apps.actions(), &self.zone)
+    }
+
+    /// The box for text that can hold values from earlier steps, and under it
+    /// the way to put one in. `asks` marks one that has to be filled in.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one text: whose, its words and what it holds, and the two handles every draw has"
+    )]
+    pub(super) fn rich_text(
         &mut self,
         owner: &Owner,
         label: &str,
         template: &Template,
+        placeholder: &str,
+        asks: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let w = t.workflow;
-        let definition = self.definition.clone();
-        let pieces = pieces_of(template);
-        let chips = pieces
-            .iter()
-            .filter(|piece| matches!(piece, Piece::From(_)))
-            .count();
-        let mut rows = Vec::new();
-        let (mut box_at, mut chip_at) = (0, 0);
-        let own = own_ids(
-            "piece",
-            pieces.iter().filter_map(|piece| match piece {
-                Piece::Words(_) => None,
-                Piece::From(reference) => Some(shown(result_words(&definition, reference))),
-            }),
-        );
-        for piece in &pieces {
-            match piece {
-                Piece::Words(words) => {
-                    let field = FieldId::Words(owner.clone(), box_at);
-                    let name = if chips == 0 {
-                        label.to_owned()
-                    } else {
-                        format!("{label}: words, part {}", box_at + 1)
-                    };
-                    rows.push(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(t.space.hair)
-                            .child(self.text_box(&field, &name, words, "", window, cx))
-                            .children(self.field_notes(&field, cx))
-                            .into_any_element(),
-                    );
-                    box_at += 1;
-                }
-                Piece::From(reference) => {
-                    let words = shown(result_words(&definition, reference));
-                    let dom = format!("workflow-step-{}-piece-{chip_at}", owner.dom());
-                    let at = chip_at;
-                    let mover = |earlier: bool| {
-                        let owner = owner.clone();
-                        move |this: &mut Self,
-                              _: &gpui_kit::ClickEvent,
-                              _: &mut Window,
-                              cx: &mut Context<Self>| {
-                            let build = |this: &Self| this.piece_moved(&owner, at, earlier);
-                            let field = FieldId::Pieces(owner.clone());
-                            this.send_reshaping(&field, None, build, cx);
-                        }
-                    };
-                    let remove_from = owner.clone();
-                    let row = h_flex()
-                        .id(SharedString::from(dom.clone()))
-                        .test_support()
-                        .role(Role::Group)
-                        .aria_label(words.clone())
-                        .w_full()
-                        .min_w_0()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.compact)
-                        .child(
-                            h_flex()
-                                .max_w_full()
-                                .min_w_0()
-                                .items_center()
-                                .gap(t.space.hair)
-                                .px(t.space.small)
-                                .py(t.space.hair)
-                                .rounded(t.radius.pill)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .sovra_surface(Surface::Subtle, cx)
-                                .sovra_text(TextRole::Caption, cx)
-                                .child(
-                                    Icon::new(IconName::Link)
-                                        .size(t.layout.icon_small)
-                                        .flex_shrink_0(),
-                                )
-                                .child(div().min_w_0().whitespace_normal().child(words.clone())),
-                        )
-                        .child(
-                            design::round_icon_button(
-                                SharedString::from(format!("{dom}-earlier")),
-                                w.plus,
-                            )
-                            .icon(IconName::ArrowUp)
-                            .ghost()
-                            .accessibility_label(SharedString::from(format!(
-                                "Move {words} earlier in the text"
-                            )))
-                            .tooltip("Move earlier in the text")
-                            .on_click(cx.listener(mover(true)))
-                            .map(design::in_sight),
-                        )
-                        .child(
-                            design::round_icon_button(
-                                SharedString::from(format!("{dom}-later")),
-                                w.plus,
-                            )
-                            .icon(IconName::ArrowDown)
-                            .ghost()
-                            .accessibility_label(SharedString::from(format!(
-                                "Move {words} later in the text"
-                            )))
-                            .tooltip("Move later in the text")
-                            .on_click(cx.listener(mover(false)))
-                            .map(design::in_sight),
-                        )
-                        .child(
-                            design::round_icon_button(
-                                SharedString::from(format!("{dom}-remove")),
-                                w.plus,
-                            )
-                            .icon(IconName::X)
-                            .ghost()
-                            .accessibility_label(SharedString::from(format!(
-                                "Take {words} out of the text"
-                            )))
-                            .tooltip("Take out of the text")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let build = |this: &Self| this.piece_removed(&remove_from, at);
-                                let field = FieldId::Pieces(remove_from.clone());
-                                this.send_reshaping(&field, None, build, cx);
-                            }))
-                            .map(design::in_sight),
-                        );
-                    rows.push(
-                        div()
-                            .id(own[chip_at].clone())
-                            .w_full()
-                            .min_w_0()
-                            .child(row)
-                            .into_any_element(),
-                    );
-                    chip_at += 1;
-                }
-            }
-        }
-        let open = self.picker == Some(Picker::Piece(owner.clone()));
-        let toggle = owner.clone();
+        let field = FieldId::Text(owner.clone());
+        let accepted = written::written(template);
+        // A chip can be in the box and not saved yet, or be typed back by Undo.
+        let held = [
+            Some(accepted.clone()),
+            self.drafts
+                .get(&self.key(&field))
+                .map(|draft| draft.text.clone()),
+            self.text_of(&field, cx),
+        ];
+        let all: String = held.into_iter().flatten().collect();
+        let chips = {
+            let names = self.names();
+            written::chips_of(&written::read(&all), |reference| names.chip(reference))
+        };
+        self.chips.insert(owner.clone(), chips);
+        let input = self.field(&field, &accepted, placeholder, window, cx);
+        let empty = asks && input.text(cx).trim().is_empty();
+        let framed = self.boxed(&field, label, &input, empty, None, window, cx);
         v_flex()
-            .id(SharedString::from(format!("workflow-step-{}", owner.dom())))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(SharedString::from(label.to_owned()))
             .w_full()
             .min_w_0()
+            .items_start()
             .gap(t.space.compact)
-            .children(rows)
-            .child(
-                h_flex().w_full().min_w_0().flex_wrap().child(
-                    wrapping_button(
-                        SharedString::from(format!("workflow-step-{}-add", owner.dom())),
-                        IconName::Plus,
-                        "Put in something from an earlier step",
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let picker = Picker::Piece(toggle.clone());
-                        this.picker = (this.picker.as_ref() != Some(&picker)).then_some(picker);
-                        cx.notify();
-                    }))
-                    .map(design::in_sight),
-                ),
-            )
-            .when(open, |block| {
-                block.child(self.source_list(Wanted::InText, None, window, cx))
-            })
-            .children(self.field_notes(&FieldId::Pieces(owner.clone()), cx))
+            .child(Self::label_of_a_need(label, empty, cx))
+            .child(framed)
+            .child(design::label_in_sight())
+            .children(self.earlier_link(&Picker::Piece(owner.clone()), window, cx))
+            .children(self.field_notes(&field, cx))
             .into_any_element()
     }
 
+    /// **Use something from an earlier step**, and the list once it is
+    /// pressed. `None` when no step before this one gives anything that fits.
+    pub(super) fn earlier_link(
+        &mut self,
+        picker: &Picker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let gives = self.earlier_values(picker);
+        if gives.is_empty() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let open = self.picker.as_ref() == Some(picker);
+        let toggles = picker.clone();
+        Some(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.compact)
+                .child(
+                    Self::quiet(
+                        format!("workflow-step-{}-add", picker.dom()),
+                        if open { IconName::Minus } else { IconName::Plus },
+                        "Use something from an earlier step",
+                        cx,
+                    )
+                    .toggled(open)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.picker = (this.picker.as_ref() != Some(&toggles))
+                            .then(|| toggles.clone());
+                        cx.notify();
+                    }))
+                    .map(design::in_sight),
+                )
+                .children(open.then(|| self.source_list(&gives, window, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// What earlier steps give that `picker` can use, step by step.
+    fn earlier_values(&self, picker: &Picker) -> Vec<Gives> {
+        let Some(user) = self.step_id() else {
+            return Vec::new();
+        };
+        let shape;
+        let (wanted, input) = match picker {
+            Picker::Piece(Owner::Input(input)) => (Wanted::InText, Some(input.as_str())),
+            Picker::Piece(Owner::Question | Owner::Message) => (Wanted::InText, None),
+            Picker::Fill(input) => {
+                shape = self
+                    .the_do()
+                    .ok()
+                    .and_then(|step| self.spec_of(step)?.inputs.get(input))
+                    .map_or(Shape::Text, |wanted| wanted.shape.clone());
+                (Wanted::Fill(&shape), Some(input.as_str()))
+            }
+            Picker::LookAt => (Wanted::LookAt, None),
+        };
+        let names = self.names();
+        earlier_results(&self.definition, self.apps.actions(), user, input, wanted)
+            .into_iter()
+            .filter_map(|earlier| {
+                let step = self.definition.find(&earlier.step)?;
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                let mut values: Vec<(Reference, Piece)> = Vec::new();
+                for EarlierResult {
+                    reference, words, ..
+                } in earlier.fields.into_iter().filter(|field| field.offered)
+                {
+                    let chip = names.chip(&reference);
+                    let Piece::Chip { words: called, hue } = chip else {
+                        continue;
+                    };
+                    // Two parts of one answer that a chip calls the same are
+                    // told apart by the longer words of the list.
+                    let called = match seen.insert(called.clone(), values.len()) {
+                        Some(_) => words,
+                        None => called,
+                    };
+                    values.push((reference, Piece::Chip { words: called, hue }));
+                }
+                (!values.is_empty()).then(|| Gives {
+                    step: earlier.step,
+                    kind: CardKind::of(step),
+                    app: match step {
+                        Step::Do(step) => self.apps.app_of(&step.action),
+                        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                    },
+                    title: names.title(step),
+                    values,
+                })
+            })
+            .collect()
+    }
+
     // -----------------------------------------------------------------------
-    // Choosing an earlier result
+    // Choosing a value from an earlier step
     // -----------------------------------------------------------------------
 
-    /// What earlier steps give back that fits, to pick one from. It belongs
-    /// to whichever list is open ([`Picker`]).
-    pub(super) fn source_list(
+    fn source_list(
         &mut self,
-        wanted: Wanted<'_>,
-        input: Option<&str>,
+        gives: &[Gives],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        /// Past this many, a list can be searched.
+        const MANY: usize = 8;
         let t = design::tokens(cx);
-        let Some(user) = self.step_id().cloned() else {
-            return div().into_any_element();
-        };
-        let mut steps: Vec<EarlierStep> =
-            earlier_results(&self.definition, self.apps.actions(), &user, input, wanted);
-        for step in &mut steps {
-            step.fields.retain(|field| field.offered);
-        }
-        steps.retain(|step| !step.fields.is_empty());
-        let count: usize = steps.iter().map(|step| step.fields.len()).sum();
-        let list = v_flex()
-            .id("workflow-step-sources")
-            .test_support()
-            .role(Role::ListBox)
-            .aria_label("Something from an earlier step")
-            .w_full()
-            .min_w_0()
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .rounded(t.radius.small)
-            .border_1()
-            .border_color(cx.theme().border);
-        if steps.is_empty() {
-            return list
-                .child(Self::help(
-                    "workflow-step-sources-none".to_owned(),
-                    "No earlier step gives back anything that fits here. Only a step that has \
-                     always run before this one can be used, so a step inside an If cannot.",
-                    cx,
-                ))
-                .into_any_element();
-        }
-        // A long list can be searched.
-        let search = (count > 8).then(|| {
-            self.text_box(
+        let b = &t.board;
+        let count: usize = gives.iter().map(|step| step.values.len()).sum();
+        let search = (count > MANY).then(|| {
+            let focused = self.first_box.take();
+            let search = self.text_box(
                 &FieldId::SourceSearch,
                 "Find something from an earlier step",
                 "",
                 "Type to find",
                 window,
                 cx,
-            )
+            );
+            self.first_box = focused;
+            search
         });
         let looked_for = self
             .text_of(&FieldId::SourceSearch, cx)
             .unwrap_or_default()
             .to_lowercase();
         let mut rows = Vec::new();
-        for step in steps {
-            let sentence = self
-                .words
-                .get(&step.step)
-                .map(|(_, text)| text.clone())
-                .unwrap_or_default();
-            let fields: Vec<_> = step
-                .fields
-                .into_iter()
-                .filter(|source| {
-                    looked_for
-                        .split_whitespace()
-                        .all(|word| source.words.to_lowercase().contains(word))
+        // The nearest step comes first: it is the one a person thinks of.
+        for step in gives.iter().rev() {
+            let hue = step.kind.hue();
+            let fits = |words: &str| {
+                let hay = format!("{words} {}", step.title).to_lowercase();
+                looked_for.split_whitespace().all(|word| hay.contains(word))
+            };
+            let values: Vec<AnyElement> = step
+                .values
+                .iter()
+                .filter_map(|(reference, piece)| {
+                    let Piece::Chip { words, .. } = piece else {
+                        return None;
+                    };
+                    fits(words).then(|| {
+                        let words = shown(words.clone());
+                        let picked = reference.clone();
+                        design::text_button(
+                            SharedString::from(format!(
+                                "workflow-step-source-{}-{}",
+                                reference.step,
+                                reference.field.join(".")
+                            )),
+                            "",
+                            cx,
+                        )
+                        .mx_0()
+                        .px_0()
+                        .accessibility_label(SharedString::from(format!(
+                            "{words}, from \u{201c}{}\u{201d}",
+                            step.title
+                        )))
+                        .child(look::chip(words, hue, cx).py(t.space.hair).px(t.space.small))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.source_picked(&picked, window, cx);
+                        }))
+                        .map(design::in_sight)
+                        .into_any_element()
+                    })
                 })
                 .collect();
-            if fields.is_empty() {
+            if values.is_empty() {
                 continue;
             }
+            rows.push(
+                h_flex()
+                    .id(SharedString::from(format!("workflow-step-source-step-{}", step.step)))
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(look::tile(
+                        &Face::of(step.kind, step.app.as_deref()),
+                        hue,
+                        TileSize::Small,
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(Self::label(&step.title, cx))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex_wrap()
+                                    .gap(t.space.compact)
+                                    .children(values),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if rows.is_empty() {
             rows.push(Self::help(
-                format!("workflow-step-source-step-{}", step.step),
-                &format!("Step {}. {sentence}", step.number),
+                "workflow-step-sources-none".to_owned(),
+                "Nothing matches. Try another word.",
                 cx,
             ));
-            for source in fields {
-                let words = shown(source.words.clone());
-                let reference = source.reference.clone();
-                rows.push(
-                    design::button(
-                        SharedString::from(format!(
-                            "workflow-step-source-{}-{}",
-                            source.reference.step,
-                            source.reference.field.join(".")
-                        )),
-                        "",
-                        cx,
-                    )
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .justify_start()
-                    .py(t.space.compact)
-                    .icon(IconName::Link)
-                    .accessibility_label(words.clone())
-                    .child(div().min_w_0().whitespace_normal().child(words))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.source_picked(&reference, cx);
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-                );
-            }
         }
-        list.children(search)
+        v_flex()
+            .id("workflow-step-sources")
+            .test_support()
+            .role(Role::ListBox)
+            .aria_label("Something from an earlier step")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.small)
+            .rounded(b.field_radius)
+            .border_1()
+            .border_color(b.line)
+            .bg(b.canvas)
+            .children(search)
             .child(
                 v_flex()
                     .id("workflow-step-sources-scroll")
                     .w_full()
                     .min_w_0()
-                    .max_h(t.workflow.picker_max_height)
+                    .max_h(b.sources_height)
                     .overflow_y_scroll()
-                    .gap(t.space.hair)
+                    .gap(t.space.small)
                     .children(rows)
                     .map(|area| design::scrolls_before_its_page(&self.sources_scroll, area)),
             )
             .into_any_element()
     }
 
-    /// A person picked an earlier result from the list that is open.
-    fn source_picked(&mut self, reference: &Reference, cx: &mut Context<Self>) {
+    /// A person picked a value from the list that is open.
+    fn source_picked(
+        &mut self,
+        reference: &Reference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(picker) = self.picker.take() else {
             return;
         };
-        // The words typed so far come first: the result goes in after them.
-        self.save_rows(None, cx);
-        let (field, built) = match &picker {
-            Picker::Fill(input) => (
-                FieldId::How(input.clone()),
-                self.input_from(input, reference),
-            ),
-            Picker::Piece(owner) => (
-                FieldId::Pieces(owner.clone()),
-                self.piece_added(owner, reference),
-            ),
-            Picker::LookAt => (FieldId::LookAt, self.look_at(reference)),
-        };
         self.fields.remove(&FieldId::SourceSearch);
-        self.send_or_say(&field, built, cx);
-    }
-
-    // -----------------------------------------------------------------------
-    // Choosing what a step does
-    // -----------------------------------------------------------------------
-
-    /// The actions a person may pick, to choose one from: Sovra's own, and what the
-    /// connected apps can do ([`Self::in_apps`]). `others` adds the kinds of step that
-    /// are not an action, for a new step.
-    pub(super) fn action_list(
-        &mut self,
-        others: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let catalogue = self.apps.actions().clone();
-        let offered: Vec<_> = pickable_actions()
-            .into_iter()
-            .filter(|pick| {
-                let name = pick.action.action_name();
-                catalogue.get(&name).is_some() && !catalogue.is_undo_only(&name)
-            })
-            .collect();
-        let search = self.text_box(
-            &FieldId::ActionSearch,
-            "Find what the step should do",
-            "",
-            "Type to find, such as file or note",
-            window,
-            cx,
-        );
-        let looked_for = self
-            .text_of(&FieldId::ActionSearch, cx)
-            .unwrap_or_default()
-            .to_lowercase();
-        let matches = |title: &str, description: &str| {
-            let hay = format!("{title} {description}").to_lowercase();
-            looked_for.split_whitespace().all(|word| hay.contains(word))
-        };
-        // What is called by the words that were typed comes before what only
-        // mentions them.
-        let mut mentions = Vec::new();
-        let row = |id: String,
-                   icon: IconName,
-                   title: &str,
-                   description: &str,
-                   picked: NewStep,
-                   cx: &mut Context<Self>| {
-            pick_row(id, icon, title, description, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.kind_picked(&picked, cx)))
-                .map(design::in_sight)
-                .into_any_element()
-        };
-        let mut rows = Vec::new();
-        for pick in offered {
-            if matches(pick.title, pick.description) {
-                let list = if matches(pick.title, "") {
-                    &mut rows
-                } else {
-                    &mut mentions
-                };
-                list.push(row(
-                    format!("workflow-step-action-{}", pick.action.name()),
-                    IconName::Play,
-                    pick.title,
-                    pick.description,
-                    NewStep::Do(pick.action.action_name()),
-                    cx,
-                ));
-            }
-        }
-        if others {
-            for picked in NewStep::OTHERS {
-                let kind = picked.kind();
-                if matches(kind.title(), kind.about()) {
-                    let list = if matches(kind.title(), "") {
-                        &mut rows
-                    } else {
-                        &mut mentions
-                    };
-                    list.push(row(
-                        format!("workflow-step-new-{}", kind.key()),
-                        picked.icon(),
-                        kind.title(),
-                        kind.about(),
-                        picked,
-                        cx,
-                    ));
+        match picker {
+            Picker::Piece(owner) => {
+                // It goes where the person was writing, and they go on after it.
+                let field = FieldId::Text(owner);
+                let chip = self.names().chip(reference);
+                if let Some(TextBox::Rich(input)) =
+                    self.fields.get(&field).map(|known| known.input.clone())
+                {
+                    written::put_in(&input, reference, &chip, window, cx);
+                    self.commit(&field, cx);
+                    input.update(cx, |input, cx| input.focus(window, cx));
                 }
             }
-        }
-        rows.append(&mut mentions);
-        let in_apps = self.in_apps(&looked_for, cx);
-        if rows.is_empty() && in_apps.is_none() {
-            rows.push(Self::help(
-                "workflow-step-actions-none".to_owned(),
-                "Nothing matches. Try another word.",
-                cx,
-            ));
-        }
-        // A step that is in an app already is changed to something else there first.
-        let apps_first = !others && self.is_in_an_app();
-        let (before, after) = if apps_first {
-            (in_apps, None)
-        } else {
-            (None, in_apps)
-        };
-        let own = (!rows.is_empty()).then(|| {
-            v_flex()
-                .id("workflow-step-actions-scroll")
-                .w_full()
-                .min_w_0()
-                .when(!others, |list| {
-                    list.max_h(t.workflow.picker_max_height).overflow_y_scroll()
-                })
-                .gap(t.space.hair)
-                .children(rows)
-                .map(|area| design::scrolls_before_its_page(&self.actions_scroll, area))
-        });
-        v_flex()
-            .id("workflow-step-actions")
-            .test_support()
-            .role(Role::ListBox)
-            .aria_label("What the step can do")
-            .w_full()
-            .min_w_0()
-            .gap(t.space.compact)
-            .child(search)
-            .children(before)
-            .when(apps_first && own.is_some(), |list| {
-                list.child(Self::label("Something Sovra does itself", cx))
-            })
-            .children(own)
-            .children(after)
-            .into_any_element()
-    }
-
-    /// A person picked what a step does: for a new step that adds it, and
-    /// for a step that is there it changes its action.
-    pub(super) fn kind_picked(&mut self, picked: &NewStep, cx: &mut Context<Self>) {
-        self.fields.remove(&FieldId::ActionSearch);
-        let Some(step) = self.step_id().cloned() else {
-            self.add(picked, cx);
-            return;
-        };
-        self.close_the_list();
-        if let NewStep::Do(action) = picked {
-            self.save_rows(None, cx);
-            let (built, notice) = self.action_changed(action);
-            let built = built.map(|edits| self.with_its_question(&step, edits));
-            let asks = built.as_ref().is_ok_and(|edits| edits.len() > 1);
-            self.send_or_say(&FieldId::Action, built, cx);
-            let also = asks.then(|| {
-                "An Ask me first was added before this step, because it changes something."
-                    .to_owned()
-            });
-            let words: Vec<String> = also.into_iter().chain(notice).collect();
-            self.notice = (!words.is_empty()).then(|| SharedString::from(words.join(" ")));
+            Picker::Fill(input) => {
+                let part = self.subject_key();
+                self.let_go(&part, &FieldId::Typed(input.clone()));
+                let built = self.set_input(&input, Input::From(reference.clone()));
+                self.send_or_say(&FieldId::How(input), built, cx);
+            }
+            Picker::LookAt => {
+                self.save_rows(None, cx);
+                let built = self.look_at(reference);
+                self.send_or_say(&FieldId::LookAt, built, cx);
+            }
         }
         cx.notify();
     }
-
-    /// The list a new step is chosen from.
-    pub(super) fn new_step_chooser(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let list = self.action_list(true, window, cx);
-        Self::section("workflow-step-new", "Choose what the new step does", cx)
-            .children(self.field_notes(&FieldId::Action, cx))
-            .child(list)
-            .into_any_element()
-    }
 }
+
 /// An `id` for each row of a list that says what the row is, which its place does
 /// not. The next row comes to the place of one that is taken out. By its place its
 /// button would be the one that was just pressed and would still have the keyboard,

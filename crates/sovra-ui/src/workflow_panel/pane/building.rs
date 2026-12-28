@@ -708,7 +708,7 @@ impl WorkflowPane {
                 let fix = Fix::all(finding, &view.definition, &self.apps, self.clock())
                     .into_iter()
                     .next()?;
-                let words = fix.words(&view.definition);
+                let words = fix.words();
                 let button = if finding.kind == FindingKind::Blank {
                     design::button("workflow-first", "Choose it now", cx)
                         .accessibility_label(format!("Choose it now. {words}"))

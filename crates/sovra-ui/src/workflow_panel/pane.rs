@@ -4,31 +4,32 @@
 //! the open workflow and keeps no copy of it. Everything a person does here
 //! is sent as a [`DeskCommand`], and the pane draws again from the event that
 //! answers. What it keeps is only what a person is looking at: which sheet is
-//! open, which step is picked, a name being typed.
+//! open, a name being typed, the run on screen.
 //!
-//! Its parts: a header (`header.rs`), bands for a suggestion that waits and
-//! for changes not in use yet (`bands.rs`), a row of tabs with the picture
-//! ([`FlowCanvas`]) under **Flow** and the step list ([`StepsList`]) under
-//! **Steps**, the step editor ([`StepEditor`]) that opens beside them or in
-//! their place (`editing.rs`), the sheets that open inside the pane
-//! (`sheets.rs`), trying, running and stopping the workflow (`running.rs`), and a run on
-//! screen, live or over (`run_view.rs`), and the list of its runs under
-//! **Runs** (`runs_tab.rs`). While Sovra's helper is still making the workflow
-//! the pane is only looked at, from the moment **Build it** is pressed
-//! (`building.rs`).
+//! From the top down: the header with the name, one line that says how it
+//! stands, **Run** and **⋯** (`header.rs`, `status.rs`, `menu.rs`); what has to
+//! be said before anything else (`notices.rs`); and the board ([`BoardView`]),
+//! where the workflow is read, changed and watched (`editing.rs`,
+//! `run_view.rs`). What is behind **⋯** opens in the board's place
+//! (`sheets.rs`, `past_runs.rs`). What **Run** does is in `running.rs`. While
+//! Sovra's helper is still making the workflow the same board fills in, card
+//! by card (`building.rs`).
 
-mod bands;
 mod building;
 mod editing;
 mod header;
+mod menu;
+mod notices;
+mod past_runs;
 mod run_view;
 pub(crate) mod running;
-mod runs_tab;
 mod sheets;
+mod status;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
@@ -47,21 +48,19 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{MadeFrom, RunsState};
 use sovra_core::workflows::{
-    Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits, date_findings,
-    layout, sentences,
+    Definition, DefinitionHash, Edit, StepId, WorkflowId, apply_edits, date_findings,
 };
 use sovra_core::{Command, LocalZone};
 
 use super::apps::uses_an_app;
-use super::flow_canvas::PictureFor;
 use super::parts::{self, Tone};
 use super::words::visible;
 use super::{
-    EditorSubject, FlowCanvas, FlowCanvasEvent, StepEditor, StepEditorEvent, StepsList,
-    StepsListEvent, Unfinished, WorkflowApps,
+    BoardEvent, BoardView, EditorSubject, Fresh, StepEditor, StepEditorEvent, Unfinished,
+    WorkflowApps,
 };
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::design::{self, Spot, WidthClass};
 use crate::shell::Shell;
 use crate::side_pane::SidePane;
 
@@ -77,12 +76,14 @@ enum Stage {
     Failed(String),
 }
 
-/// What is open inside the pane besides the workflow itself. One at a time.
+/// What is open in the place of the board. One at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Sheet {
     None,
-    /// The card: what this workflow can do.
+    /// What this workflow can do.
     CanDo,
+    /// Every run of it, the newest first.
+    PastRuns,
     /// The kept versions. `restore` is the one being asked about.
     Versions {
         restore: Option<u32>,
@@ -91,78 +92,50 @@ enum Sheet {
     Delete {
         sure: bool,
     },
-    /// This version can do more than the one in use: show that, and ask once.
-    /// `read` is the version that is shown, and a yes counts for it alone.
-    UseVersion {
-        read: DefinitionHash,
-    },
-    /// Sovra's helper built parts of a workflow that has never been on, and
-    /// nobody was asked about those changes one by one: show what it can do
-    /// before it is turned on for the first time, and ask once.
-    HelperBuilt {
-        read: DefinitionHash,
-    },
-    /// Sovra's helper chose folders that a try would really read, and nobody
-    /// was asked about them: name each, and ask once before the first try.
-    TryReads {
-        read: DefinitionHash,
-    },
 }
 
-impl Sheet {
-    /// Whether a yes on this sheet puts the workflow into use.
-    const fn asks_to_turn_on(&self) -> bool {
+/// The one question asked under **Run** before it goes on. Each is about the
+/// version that is shown with it, and a yes counts for that version alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// It can do more than when a person last said yes to it.
+    MoreThanBefore { read: DefinitionHash },
+    /// Sovra's helper built parts of it, and nobody has said yes to it yet.
+    HelperBuilt { read: DefinitionHash },
+    /// Sovra's helper chose folders that a test run would really read.
+    TryReads { read: DefinitionHash },
+}
+
+impl Asking {
+    const fn read(self) -> DefinitionHash {
         match self {
-            Self::UseVersion { .. } | Self::HelperBuilt { .. } => true,
-            Self::None
-            | Self::CanDo
-            | Self::Versions { .. }
-            | Self::Delete { .. }
-            | Self::TryReads { .. } => false,
-        }
-    }
-
-    /// Whether a yes on this sheet counts only for the version it was read
-    /// with.
-    const fn is_about_what_was_read(&self) -> bool {
-        self.asks_to_turn_on() || matches!(self, Self::TryReads { .. })
-    }
-}
-
-/// Which version of the workflow each band on screen was first shown with. A
-/// yes in a band counts for that version alone.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct BandsRead {
-    /// The suggestion that is shown, and the workflow it was shown beside.
-    suggestion: Option<(ProposalId, DefinitionHash)>,
-    /// The version the changes that are not in use yet were shown for.
-    changes: Option<DefinitionHash>,
-}
-
-impl BandsRead {
-    /// The person changed the workflow from `before` to `now` themselves, so
-    /// what they read of it still holds for them.
-    fn follow(&mut self, before: DefinitionHash, now: DefinitionHash) {
-        if let Some((_, read)) = &mut self.suggestion
-            && *read == before
-        {
-            *read = now;
-        }
-        if self.changes == Some(before) {
-            self.changes = Some(now);
+            Self::MoreThanBefore { read }
+            | Self::HelperBuilt { read }
+            | Self::TryReads { read } => read,
         }
     }
 }
 
 const LOOK_AGAIN: &str = "This workflow changed while you were reading. Look again.";
 
+/// How long a line over the foot of the board stays.
+const SAID_FOR: Duration = Duration::from_secs(8);
+
+/// Something that just happened, said over the foot of the board for a moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Said {
+    words: String,
+    /// Whether **Undo** beside it takes it back.
+    undo: bool,
+}
+
 /// Where the reason a change was refused is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refused {
-    /// In a line under the picture or the list, where the change was made.
-    UnderTheTab,
-    /// In the step editor, beside the field the change was made in.
-    InTheEditor,
+    /// In a line over the board.
+    OverTheBoard,
+    /// On the open card, beside the field the change was made in.
+    OnTheCard,
 }
 
 /// A folder the desk was asked to find the real location of, and the input
@@ -213,53 +186,31 @@ enum News {
     EditorsChange,
 }
 
-/// How a change ends when it took away what the step editor was showing.
+/// How a change ends when it took away the card that was open.
 const STEP_GONE: &str = "The step you had open is no longer in it.";
 const PLACE_GONE: &str = "The place you were adding a step to is no longer in it.";
-
-/// The two ways to look at a workflow, and the list of its runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    /// The picture.
-    Flow,
-    /// The step list.
-    Steps,
-    /// Its runs and its tries.
-    Runs,
-}
 
 /// Where the keyboard should go once the next frame is drawn. A listener
 /// cannot focus what is not on screen yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Keyboard {
     Sheet,
+    /// The question under **Run**.
+    Asking,
+    Menu,
     Pane,
-    Picture,
-    Steps,
-    Editor,
+    Board,
     Name,
 }
 
-/// A part of the pane that is scrolled into view when it appears, because
+/// A part over the board that is scrolled into view when it appears, because
 /// the person just did what makes it appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reveal {
-    /// The sheet that opened.
-    Sheet,
-    /// Why a change in the picture or the list was refused.
+    /// Why something was refused.
     Refusal,
-    /// The step editor, which just opened or just said why not.
-    Editor,
-    /// The change Sovra's helper suggests.
-    Suggestion,
-    /// The changes that are not in use yet.
-    Changes,
-    /// How the run that just started stands.
-    Run,
     /// A question the person came here to answer.
     Questions,
-    /// The step of a run that was just picked in the picture.
-    RunStep,
 }
 
 /// What the shell does after the pane has seen an event.
@@ -273,8 +224,7 @@ pub(crate) enum Seen {
 /// A workflow open beside the chat. See the module documentation.
 pub(crate) struct WorkflowPane {
     shell: WeakEntity<Shell>,
-    canvas: Entity<FlowCanvas>,
-    list: Entity<StepsList>,
+    board: Entity<BoardView>,
     editor: Entity<StepEditor>,
     /// Everything a step can use, Sovra's own and the connected apps'.
     apps: Rc<WorkflowApps>,
@@ -290,17 +240,12 @@ pub(crate) struct WorkflowPane {
     title: String,
     stage: Stage,
     sheet: Sheet,
+    asking: Option<Asking>,
     /// The version of the workflow the pane last took in.
     shown: Option<DefinitionHash>,
-    bands: BandsRead,
-    /// The tab the person chose. `None` until they choose: the pane then
-    /// shows the one that reads best at its width and text size. It is kept
-    /// for as long as Sovra is open, whichever workflow is shown.
-    tab: Option<Tab>,
-    /// The way to look at it that was chosen before **Runs** was, which an
-    /// opened run goes back to.
-    before_runs: Option<Tab>,
-    selected: Option<StepId>,
+    /// The suggestion that is on the board, and the workflow it was shown
+    /// beside. A yes counts for those alone.
+    suggested: Option<(ProposalId, DefinitionHash)>,
     /// Each change sent and not answered yet, oldest first. The desk answers
     /// them in that order, and a refusal is shown where its change was made.
     in_flight: VecDeque<InFlight>,
@@ -324,27 +269,36 @@ pub(crate) struct WorkflowPane {
     picking: bool,
     /// Held so the answer of the folder window is heard.
     picker: Option<Task<()>>,
-    more_open: bool,
+    menu_open: bool,
     renaming: bool,
-    /// Trying and running it: the press that waits, the run on screen.
+    /// Running it: the press that waits, the run on screen.
     running: running::Running,
-    /// What the picture and the list show now.
+    /// What the board shows now.
     drawn: run_view::Drawn,
+    /// The cards that were made or changed since the last press.
+    fresh: HashMap<StepId, Fresh>,
     name_input: Entity<InputState>,
-    /// What just happened, said quietly: "Saved".
-    happened: Option<String>,
+    /// What just happened.
+    happened: Option<Said>,
+    /// Held so that it goes again.
+    happened_for: Option<Task<()>>,
     /// Something that could not be done here, until the next thing that is.
     problem: Option<String>,
     width_class: WidthClass,
     focus: FocusHandle,
     sheet_focus: FocusHandle,
+    menu_focus: FocusHandle,
     keyboard: Option<Keyboard>,
+    asking_focus: FocusHandle,
+    /// Scrolls what stands over the board, and the sheet in its place.
     scroll: ScrollHandle,
     /// The part to scroll into view on the next frame. Read while drawing.
     reveal: Cell<Option<Reveal>>,
-    /// Held so the picture keeps reporting. Replaced with each new picture.
-    picture_events: Subscription,
-    _list_events: Subscription,
+    /// Where the pane, **Run** and **⋯** are drawn, for what opens there.
+    whole: Spot,
+    run_at: Spot,
+    menu_at: Spot,
+    _board_events: Subscription,
     _editor_events: Subscription,
     _name_events: Subscription,
 }
@@ -358,38 +312,29 @@ impl WorkflowPane {
     ) -> Self {
         // Empty until the shell says which apps there are.
         let apps = Rc::new(WorkflowApps::default());
-        let zone = LocalZone::utc();
-        let empty = Definition::draft(WorkflowId::from("none"), "");
-        let canvas = cx.new(|cx| FlowCanvas::new(layout(&empty, apps.actions(), &zone), cx));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
-        let picture_events = cx.subscribe(&canvas, |pane, _, event: &FlowCanvasEvent, cx| {
-            pane.picture_event(event, cx);
-        });
         let name_events = cx.subscribe(&name_input, |pane, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 pane.commit_name(cx);
             }
         });
-        let list = cx.new(|cx| StepsList::new(window, cx));
-        let list_events = cx.subscribe(&list, |pane, _, event: &StepsListEvent, cx| {
-            pane.list_event(event, cx);
-        });
-        let scroll = ScrollHandle::new();
-        let editor = cx.new(|cx| {
-            let mut editor = StepEditor::new(apps.clone(), cx);
-            editor.lies_in(scroll.clone());
-            editor
-        });
+        let editor = cx.new(|cx| StepEditor::new(apps.clone(), cx));
         let editor_events = cx.subscribe(&editor, |pane, _, event: &StepEditorEvent, cx| {
             pane.editor_event(event, cx);
         });
+        let board = {
+            let editor = editor.clone();
+            cx.new(|cx| BoardView::new(editor, window, cx))
+        };
+        let board_events = cx.subscribe(&board, |pane, _, event: &BoardEvent, cx| {
+            pane.board_event(event, cx);
+        });
         Self {
             shell,
-            canvas,
-            list,
+            board,
             editor,
             apps,
-            zone,
+            zone: LocalZone::utc(),
             wanted: None,
             beside: String::new(),
             watch: None,
@@ -397,13 +342,11 @@ impl WorkflowPane {
             title: String::new(),
             stage: Stage::Opening,
             sheet: Sheet::None,
+            asking: None,
             shown: None,
-            bands: BandsRead::default(),
-            tab: None,
-            before_runs: None,
-            selected: None,
+            suggested: None,
             in_flight: VecDeque::new(),
-            refused: Refused::UnderTheTab,
+            refused: Refused::OverTheBoard,
             part_gone: None,
             unfinished: HashMap::new(),
             first_try: FirstTry::AsPressed,
@@ -412,22 +355,28 @@ impl WorkflowPane {
             lookups: 0,
             picking: false,
             picker: None,
-            more_open: false,
+            menu_open: false,
             renaming: false,
             running: running::Running::new(launch),
             drawn: run_view::Drawn::default(),
+            fresh: HashMap::new(),
             name_input,
             happened: None,
+            happened_for: None,
             problem: None,
             // Smallest first: the probe widens it on the first frame.
             width_class: WidthClass::Compact,
             focus: cx.focus_handle(),
             sheet_focus: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
+            asking_focus: cx.focus_handle(),
             keyboard: None,
-            scroll,
+            scroll: ScrollHandle::new(),
             reveal: Cell::new(None),
-            picture_events,
-            _list_events: list_events,
+            whole: Spot::default(),
+            run_at: Spot::default(),
+            menu_at: Spot::default(),
+            _board_events: board_events,
             _editor_events: editor_events,
             _name_events: name_events,
         }
@@ -443,7 +392,7 @@ impl WorkflowPane {
         &self.beside
     }
 
-    /// What scrolls the pane, for a part of it that the keyboard moves through.
+    /// What scrolls the questions in the pane, which the keyboard moves through.
     pub(crate) fn scroll(&self) -> &ScrollHandle {
         &self.scroll
     }
@@ -487,30 +436,23 @@ impl WorkflowPane {
         if another {
             self.set_typed_aside(cx);
             self.reading.start_again();
-            // A new picture starts from the top, at a size its words read at.
-            let empty = Definition::draft(id.clone(), "");
-            let scene = layout(&empty, self.apps.actions(), zone);
-            let canvas = cx.new(|cx| FlowCanvas::new(scene, cx));
-            self.picture_events = cx.subscribe(&canvas, |pane, _, event: &FlowCanvasEvent, cx| {
-                pane.picture_event(event, cx);
-            });
-            self.canvas = canvas;
             self.sheet = Sheet::None;
-            self.selected = None;
+            self.asking = None;
             self.in_flight.clear();
-            self.refused = Refused::UnderTheTab;
+            self.refused = Refused::OverTheBoard;
             self.part_gone = None;
             self.shown = None;
-            self.bands = BandsRead::default();
+            self.suggested = None;
+            self.fresh.clear();
             self.looking.clear();
-            self.more_open = false;
+            self.menu_open = false;
             self.renaming = false;
             self.happened = None;
             self.reveal.set(None);
-            self.leave_runs_tab();
             self.running.start_over();
+            self.drawn = run_view::Drawn::default();
+            self.board.update(cx, BoardView::start_over);
             self.title.clear();
-            self.list.update(cx, |list, cx| list.set_selected(None, cx));
         }
         self.problem = None;
         self.wanted = Some(id);
@@ -544,7 +486,7 @@ impl WorkflowPane {
             return;
         }
         cx.notify();
-        if matches!(self.drawn, run_view::Drawn::Run { .. }) {
+        if matches!(self.drawn, run_view::Drawn::Past { .. }) {
             let shown = runs.made_from().and_then(MadeFrom::definition);
             if shown.is_some_and(uses_an_app) {
                 self.drawn = run_view::Drawn::Working;
@@ -574,13 +516,15 @@ impl WorkflowPane {
         self.watch = None;
         self.reading.start_again();
         self.sheet = Sheet::None;
-        self.selected = None;
+        self.asking = None;
+        self.suggested = None;
+        self.fresh.clear();
         self.in_flight.clear();
-        self.refused = Refused::UnderTheTab;
+        self.refused = Refused::OverTheBoard;
         self.part_gone = None;
         self.looking.clear();
         self.editor.update(cx, StepEditor::shut);
-        self.more_open = false;
+        self.menu_open = false;
         self.renaming = false;
         self.happened = None;
         self.problem = None;
@@ -619,10 +563,7 @@ impl WorkflowPane {
                 self.follow(desk, News::Changed, cx);
             }
             DeskEvent::Changed {
-                view,
-                change,
-                by,
-                widened,
+                view, change, by, ..
             } if about(&view.id) => {
                 self.problem = None;
                 // The person's own change is the answer to the oldest one
@@ -633,59 +574,47 @@ impl WorkflowPane {
                 } else {
                     None
                 };
-                self.refused = Refused::UnderTheTab;
+                self.refused = Refused::OverTheBoard;
                 let from_editor = answered.as_ref().is_some_and(|sent| sent.from_editor);
                 let news = if from_editor {
                     News::EditorsChange
                 } else {
                     News::Changed
                 };
-                let before = self.shown;
                 self.running.forget_refusal();
+                self.note_what_is_new(view, *by, cx);
                 self.follow(desk, news, cx);
-                if let (Proposer::Person, Some(before)) = (by, before) {
-                    self.bands.follow(before, view.hash);
-                }
+                // A person's own change is on the board as they make it, and what
+                // the helper changed is marked there.
                 let mut said = match (change, by) {
-                    (ChangeKind::Edited, Proposer::Person) => "Saved.".to_owned(),
-                    (ChangeKind::Edited, Proposer::Helper) => {
-                        "Sovra's helper changed this workflow. Saved.".to_owned()
-                    }
-                    (ChangeKind::Undone, _) => "Undone. Saved.".to_owned(),
-                    (ChangeKind::Redone, _) => "Done again. Saved.".to_owned(),
+                    (ChangeKind::Edited, _) => None,
+                    (ChangeKind::Undone, _) => Some("Undone.".to_owned()),
+                    (ChangeKind::Redone, _) => Some("Done again.".to_owned()),
                     (ChangeKind::VersionKept { version }, _) => {
-                        format!("Kept as version {}.", u64::from(*version) + 1)
+                        Some(format!("Kept as version {}.", u64::from(*version) + 1))
                     }
-                    (ChangeKind::Restored { version }, _) => format!(
-                        "Version {} is the working copy again. What is in use has not changed.",
+                    (ChangeKind::Restored { version }, _) => Some(format!(
+                        "Version {} is back. What you had before is kept as a version too.",
                         u64::from(*version) + 1
-                    ),
+                    )),
                 };
-                for more in widened {
-                    said.push(' ');
-                    said.push_str(&more.words);
-                }
                 // The person knows about the step they took out themselves.
                 if let Some(gone) = self.part_gone.take().filter(|_| !own) {
-                    said.push(' ');
-                    said.push_str(gone);
+                    said = Some(match said {
+                        Some(said) => format!("{said} {gone}"),
+                        None => format!("Sovra changed this workflow. {gone}"),
+                    });
                 }
-                // Whoever watches it being made sees every step as it comes. What
-                // was new in the last of them would be all that is left of it
-                // afterwards, and says nothing about the workflow.
-                let watched = *by == Proposer::Helper && self.is_being_built();
-                self.happened = (!watched).then_some(said);
+                if let Some(said) = said {
+                    self.say(said, false, cx);
+                }
                 if let Some(step) = answered.and_then(|sent| sent.adds)
                     && self.editor.read(cx).subject() == Some(&EditorSubject::Step(step.clone()))
                 {
-                    // The new step is picked in the picture and the list. The
-                    // editor already shows it, with what it still needs, and
-                    // keeps the keyboard: the list it was chosen from is
-                    // gone. A person who has gone on to another part since is
-                    // left where they are.
-                    self.select(Some(step), cx);
-                    self.keyboard = Some(Keyboard::Editor);
-                    self.reveal.set(Some(Reveal::Editor));
+                    // The new card is open already, with what it still needs. A
+                    // person who has gone on to another one since is left there.
+                    self.board
+                        .update(cx, |board, cx| board.show_step(&step, cx));
                 }
                 // A press that waited for this to be saved.
                 self.send_press(view.hash, cx);
@@ -695,14 +624,10 @@ impl WorkflowPane {
             }
             DeskEvent::ProposalSettled { view, outcome, .. } if about(&view.id) => {
                 self.problem = None;
-                let before = self.shown;
                 self.follow(desk, News::Changed, cx);
-                if let (Settled::Accepted, Some(before)) = (outcome, before) {
-                    self.bands.follow(before, view.hash);
-                }
                 let mut said = match outcome {
-                    Settled::Accepted => "Change accepted. Saved.".to_owned(),
-                    Settled::Declined => "Change declined. Nothing was changed.".to_owned(),
+                    Settled::Accepted => "Kept.".to_owned(),
+                    Settled::Declined => "The workflow is as it was.".to_owned(),
                     Settled::NoLongerFits { reason } => format!(
                         "A change Sovra's helper suggested no longer fits this workflow, so it \
                          was taken away. {reason}"
@@ -712,7 +637,7 @@ impl WorkflowPane {
                     said.push(' ');
                     said.push_str(gone);
                 }
-                self.happened = Some(said);
+                self.say(said, false, cx);
             }
             DeskEvent::Tried { view } | DeskEvent::CheckedAgain { view } if about(&view.id) => {
                 // What the workflow needs next follows from it. How the try went
@@ -730,23 +655,21 @@ impl WorkflowPane {
                 self.problem = None;
                 self.running.forget_refusal();
                 self.follow(desk, News::Same, cx);
-                self.happened = Some("On. This version is the one in use.".to_owned());
+                // The press that waited for it.
+                self.send_press(view.hash, cx);
             }
             DeskEvent::TurnedOff { view } if about(&view.id) => {
                 self.problem = None;
                 self.follow(desk, News::Same, cx);
-                self.happened = Some("Off.".to_owned());
             }
             DeskEvent::Refused {
                 id: Some(id),
                 refusal,
                 ..
             } if about(id) => {
-                // Whatever was tried is not so: the picture and the list
-                // show the workflow as it is.
-                if self.sheet.asks_to_turn_on() {
-                    self.sheet = Sheet::None;
-                }
+                // Whatever was tried is not so: the board shows the workflow as
+                // it is.
+                self.asking = None;
                 let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
                 if edit || refusal.asked == Asked::LetTryRead {
                     self.running.not_saved();
@@ -763,23 +686,16 @@ impl WorkflowPane {
                     self.editor
                         .update(cx, |editor, cx| editor.show_refusal(refusal, cx));
                     self.refused = if self.editing(cx) {
-                        Refused::InTheEditor
+                        Refused::OnTheCard
                     } else {
-                        Refused::UnderTheTab
+                        Refused::OverTheBoard
                     };
                 } else {
-                    self.refused = Refused::UnderTheTab;
+                    self.refused = Refused::OverTheBoard;
                 }
                 self.follow(desk, News::Same, cx);
-                if self.refused == Refused::InTheEditor {
-                    // The editor brings the reason itself into view. Where it
-                    // scrolls inside the pane, it has to be in view first.
-                    if self.has_room_beside() {
-                        self.reveal.set(Some(Reveal::Editor));
-                    }
-                } else if edit {
-                    // It is under the picture or the list, which a short pane
-                    // has to scroll to.
+                if self.refused == Refused::OverTheBoard {
+                    // The card brings the reason itself into view.
                     self.reveal.set(Some(Reveal::Refusal));
                 }
             }
@@ -1107,7 +1023,7 @@ impl WorkflowPane {
                 (applied, lines, scene)
             });
         self.problem = None;
-        self.refused = Refused::UnderTheTab;
+        self.refused = Refused::OverTheBoard;
         let from = self.person_at(cx);
         let sent = self.send(
             DeskCommand::ApplyEdits {
@@ -1509,7 +1425,7 @@ impl WorkflowPane {
         }
         // A refusal the editor shows beside its field is not said twice.
         if let Some(refusal) = refusal
-            .filter(|refusal| refusal.asked == Asked::Edit && self.refused == Refused::UnderTheTab)
+            .filter(|refusal| refusal.asked == Asked::Edit && self.refused == Refused::OverTheBoard)
         {
             parts.push((
                 Some(Reveal::Refusal),

@@ -160,8 +160,7 @@ impl Fix {
     }
 
     /// The words on the button.
-    pub(super) fn words(&self, definition: &Definition) -> String {
-        let number = |step: &StepId| definition.numbers().remove(step);
+    pub(super) fn words(&self) -> String {
         match self {
             Self::AddQuestion { .. } => "Add the question".to_owned(),
             Self::Allow { app, kind, .. } => let_words(*kind, app),
@@ -176,22 +175,11 @@ impl Fix {
                 1 => "Give a run 1 day".to_owned(),
                 days => format!("Give a run {days} days"),
             },
-            Self::Open(EditorSubject::When) => "Open When".to_owned(),
+            Self::Open(EditorSubject::When) => "Open what starts it".to_owned(),
             Self::Open(EditorSubject::Limits) => "Open its limits".to_owned(),
-            Self::Open(EditorSubject::Step(step)) => match number(step) {
-                Some(number) => format!("Open step {number}"),
-                None => "Open the step".to_owned(),
-            },
-            Self::Open(EditorSubject::NewStep(slot)) => {
-                let before = definition
-                    .sequence(&slot.sequence)
-                    .and_then(|steps| steps.get(slot.index))
-                    .and_then(|step| number(step.id()));
-                match before {
-                    Some(number) => format!("Add a step before step {number}"),
-                    None => "Add a step".to_owned(),
-                }
-            }
+            // The words over it say which one.
+            Self::Open(EditorSubject::Step(_)) => "Open the card".to_owned(),
+            Self::Open(EditorSubject::NewStep(_)) => "Add a step there".to_owned(),
         }
     }
 }
@@ -765,7 +753,7 @@ mod tests {
             .unwrap_or_else(|| panic!("something stops it: {:?}", report.findings));
         let ways = Fix::all(found, &definition, apps, clock());
         assert_eq!(ways.last(), Some(&open("one")), "or do something else");
-        (ways[0].words(&definition), asks_the_app(&ways[0], apps))
+        (ways[0].words(), asks_the_app(&ways[0], apps))
     }
 
     #[test]

@@ -8,16 +8,19 @@
 
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, ClockTime, Comparison, Definition,
-    DoStep, Edit, IfStep, Input, Number, OnExpiry, Reference, Shape, StartTime, Step, StepId,
-    StopStep, Template, Value, WaitFor, WaitStep, When, Who, typed_clock,
+    DoStep, Edit, IfStep, Input, Number, OnExpiry, Part, Reference, Shape, StartTime, Step, StepId,
+    StopStep, Template, Value, Wanted, WaitFor, WaitStep, When, Who, earlier_results, typed_clock,
 };
 
 use super::super::step_words::{SpanUnit, join_span, shape_of, starting_inputs};
-use super::parts::{Owner, Piece, moved, pieces_of, template_of, without};
+use super::parts::Owner;
+use super::written;
 use super::{FieldId, StepEditor};
 
 const NOT_HERE: &str = "This step is no longer in the workflow.";
 const WHOLE_NUMBER: &str = "Type a whole number, such as 10.";
+/// What an **If** that has nothing to compare with yet asks for.
+pub(super) const COMPARE_WITH: &str = "Compare it with what?";
 
 /// The edit that gives `input` of `step` the folder at `location`, or why
 /// that folder cannot be used.
@@ -107,7 +110,8 @@ pub(super) fn text_given(given: Option<&Input>) -> Template {
     match given {
         Some(Input::Template(template)) => template.clone(),
         Some(Input::Value(Value::Text(text))) => Template::plain(text.clone()),
-        Some(Input::Value(_) | Input::From(_) | Input::Blank { .. }) | None => Template::default(),
+        Some(Input::From(reference)) => Template(vec![Part::From(reference.clone())]),
+        Some(Input::Value(_) | Input::Blank { .. }) | None => Template::default(),
     }
 }
 
@@ -261,33 +265,15 @@ impl StepEditor {
         }])
     }
 
-    pub(super) fn input_from(
-        &self,
-        input: &str,
-        reference: &Reference,
-    ) -> Result<Vec<Edit>, String> {
-        self.set_input(input, Input::From(reference.clone()))
-    }
-
     // -----------------------------------------------------------------------
-    // Text that holds earlier results
+    // Text that holds values from earlier steps
     // -----------------------------------------------------------------------
 
-    /// The text `owner` names, for building an edit on.
-    pub(super) fn template_at(&self, owner: &Owner) -> Result<Template, String> {
-        Ok(match (owner, self.the_step()?) {
-            (Owner::Input(input), Step::Do(step)) => text_given(step.inputs.get(input)),
-            (Owner::Question, Step::AskMeFirst(step)) => step.question.clone(),
-            (Owner::Message, Step::Stop(step)) => step.message.clone(),
-            (Owner::Input(_) | Owner::Question | Owner::Message, _) => {
-                return Err(NOT_HERE.to_owned());
-            }
-        })
-    }
-
-    fn template_edit(&self, owner: &Owner, template: Template) -> Result<Vec<Edit>, String> {
+    /// What a person wrote in a text that can hold values from earlier steps.
+    fn text_edit(&self, owner: &Owner, text: &str) -> Result<Vec<Edit>, String> {
+        let template = written::read(text);
         match owner {
-            Owner::Input(input) => self.set_input(input, Input::Template(template)),
+            Owner::Input(input) => self.written_input(input, template),
             Owner::Question => self.with_ask(|ask| {
                 ask.question = template;
                 Ok(())
@@ -299,39 +285,50 @@ impl StepEditor {
         }
     }
 
-    pub(super) fn piece_added(
-        &self,
-        owner: &Owner,
-        reference: &Reference,
-    ) -> Result<Vec<Edit>, String> {
-        let mut pieces = pieces_of(&self.template_at(owner)?);
-        // Two results with nothing between them would run into one word.
-        if let [.., Piece::From(_), Piece::Words(words)] = pieces.as_mut_slice()
-            && words.is_empty()
-        {
-            words.push(' ');
+    /// An input that is written: plain words, words with values in them, or
+    /// one value and nothing else, which is then given whole.
+    fn written_input(&self, input: &str, template: Template) -> Result<Vec<Edit>, String> {
+        let step = self.the_do()?;
+        let wanted = self.spec_of(step).and_then(|spec| spec.inputs.get(input));
+        let has_values = template
+            .0
+            .iter()
+            .any(|part| matches!(part, Part::From(_)));
+        if !has_values {
+            let words: String = template
+                .0
+                .into_iter()
+                .map(|part| match part {
+                    Part::Text(words) => words,
+                    Part::From(_) => String::new(),
+                })
+                .collect();
+            if words.trim().is_empty() {
+                return self.emptied(input);
+            }
+            let value = Value::text(words);
+            if let Some(why) = wanted.and_then(|wanted| wanted.refuses(&value)) {
+                return Err(format!("This cannot be used, because {why}."));
+            }
+            return self.set_input(input, Input::Value(value));
         }
-        pieces.push(Piece::From(reference.clone()));
-        self.template_edit(owner, template_of(&pieces))
-    }
-
-    pub(super) fn piece_moved(
-        &self,
-        owner: &Owner,
-        chip: usize,
-        earlier: bool,
-    ) -> Result<Vec<Edit>, String> {
-        let template = self.template_at(owner)?;
-        match moved(&template, chip, earlier) {
-            Some(template) => self.template_edit(owner, template),
-            None if earlier => Err("It is already at the start of the text.".to_owned()),
-            None => Err("It is already at the end of the text.".to_owned()),
+        if let [Part::From(reference)] = template.0.as_slice() {
+            let shape = wanted.map_or(Shape::Text, |wanted| wanted.shape.clone());
+            let whole = earlier_results(
+                &self.ahead,
+                self.apps.actions(),
+                &step.id,
+                Some(input),
+                Wanted::Fill(&shape),
+            )
+            .into_iter()
+            .flat_map(|step| step.fields)
+            .any(|field| field.reference == *reference);
+            if whole || step.inputs.get(input) == Some(&Input::From(reference.clone())) {
+                return self.set_input(input, Input::From(reference.clone()));
+            }
         }
-    }
-
-    pub(super) fn piece_removed(&self, owner: &Owner, chip: usize) -> Result<Vec<Edit>, String> {
-        let template = self.template_at(owner)?;
-        self.template_edit(owner, without(&template, chip))
+        self.set_input(input, Input::Template(template))
     }
 
     // -----------------------------------------------------------------------
@@ -385,14 +382,8 @@ impl StepEditor {
     fn typed_input(&self, input: &str, text: &str) -> Result<Vec<Edit>, String> {
         let step = self.the_do()?;
         let wanted = self.spec_of(step).and_then(|spec| spec.inputs.get(input));
-        if text.is_empty() {
-            return match wanted {
-                Some(wanted) if wanted.required => Err(
-                    "This step needs this. To decide later, choose \"Leave it for later\"."
-                        .to_owned(),
-                ),
-                Some(_) | None => self.clear_input(input),
-            };
+        if text.trim().is_empty() {
+            return self.emptied(input);
         }
         let shape = wanted.map_or(Shape::Text, |wanted| wanted.shape.clone());
         let value = typed_value(&shape, text)?;
@@ -518,19 +509,7 @@ impl StepEditor {
                     ask: text.trim().to_owned(),
                 },
             ),
-            FieldId::Words(owner, at) => {
-                let mut pieces = pieces_of(&self.template_at(owner)?);
-                let slot = pieces
-                    .iter_mut()
-                    .filter_map(|piece| match piece {
-                        Piece::Words(words) => Some(words),
-                        Piece::From(_) => None,
-                    })
-                    .nth(*at)
-                    .ok_or_else(|| NOT_HERE.to_owned())?;
-                text.clone_into(slot);
-                self.template_edit(owner, template_of(&pieces))
-            }
+            FieldId::Text(owner) => self.text_edit(owner, text),
             FieldId::Choice(at) => self.with_ask(|ask| {
                 if let AskKind::Choice { options } = &mut ask.answer
                     && let Some(option) = options.get_mut(*at)
@@ -578,6 +557,19 @@ impl StepEditor {
                     Ok(())
                 })
             }
+            // With nothing to compare with, it is there to be filled in.
+            FieldId::CompareValue if text.trim().is_empty() => self.with_if(|step| {
+                let value = Input::Blank {
+                    ask: COMPARE_WITH.to_owned(),
+                };
+                step.test = match &step.test {
+                    Comparison::Equals { .. } => Comparison::Equals { value },
+                    Comparison::Contains { .. } => Comparison::Contains { value },
+                    Comparison::IsMoreThan { .. } => Comparison::IsMoreThan { value },
+                    Comparison::IsEmpty | Comparison::IsOneOf { .. } => return Ok(()),
+                };
+                Ok(())
+            }),
             FieldId::CompareValue => self.with_if(|step| {
                 let left = shape_of(&self.ahead, self.apps.actions(), &step.id, &step.left);
                 let value = Input::Value(typed_value(
@@ -674,7 +666,6 @@ impl StepEditor {
             | FieldId::ActionSearch
             | FieldId::How(_)
             | FieldId::Folder(_)
-            | FieldId::Pieces(_)
             | FieldId::SourceSearch
             | FieldId::AnswerKind
             | FieldId::Who
@@ -683,8 +674,7 @@ impl StepEditor {
             | FieldId::Compare
             | FieldId::WaitKind
             | FieldId::StartKind
-            | FieldId::Overlap
-            | FieldId::Remove => Ok(Vec::new()),
+            | FieldId::Overlap => Ok(Vec::new()),
         }
     }
 }
