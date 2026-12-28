@@ -99,15 +99,19 @@ pub(super) fn unknown_words(action: &ActionName) -> Option<String> {
     }))
 }
 
+/// Whether `action` is one that a workflow may reach another computer with at all: a
+/// tool of a connected app, or a question to the AI the person chose for their chats.
+/// Every rule about what leaves this computer asks this, so that they agree.
+pub fn may_leave(action: &ActionName) -> bool {
+    connected_tool(action).is_some()
+        || BuiltinAction::named(action).is_some_and(BuiltinAction::asks_the_ai)
+}
+
 /// Whether a call of `action` only looks: here, in a connected app, or by asking the AI
 /// the person chose. It is the one kind of call a trial run carries out. A look at any
 /// other place on another computer is not one, because nothing says where that goes.
 pub(super) fn only_looks(action: &ActionName, class: EffectClass, leaves_computer: bool) -> bool {
-    let known = || {
-        connected_tool(action).is_some()
-            || BuiltinAction::named(action).is_some_and(BuiltinAction::asks_the_ai)
-    };
-    class == EffectClass::Reads && (!leaves_computer || known())
+    class == EffectClass::Reads && (!leaves_computer || may_leave(action))
 }
 
 /// What Sovra calls the app `service` is, in every sentence and list: its name as the

@@ -2022,7 +2022,7 @@ fn marks_of(definition: &Definition, id: &str) -> Vec<Mark> {
 
 #[test]
 fn marks_say_what_a_person_should_know_before_a_step_runs() {
-    use Mark::{AsksYouFirst, CannotBeUndone, LeavesThisComputer};
+    use Mark::{AsksYouFirst, CannotBeUndone, LeavesThisComputer, ReadByYourAi};
     let morning = morning();
     assert_eq!(marks_of(&morning, "weather"), [LeavesThisComputer]);
     // The morning workflow asks with a choice, and only a yes covers a step
@@ -2045,6 +2045,16 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
     let unknown = workflow(vec![act("a", "nobody.knows"), act("b", "mystery.tool")]);
     for id in ["a", "b"] {
         assert_eq!(marks_of(&unknown, id), [CannotBeUndone, LeavesThisComputer]);
+    }
+
+    // The AI for chats can be a program on this computer, so nothing is said of leaving it.
+    for asks in ["ai.answer", "ai.yes_no"] {
+        let scene = layout(
+            &workflow(vec![act("only", asks)]),
+            &crate::workflows::builtin_actions(),
+            &LocalZone::utc(),
+        );
+        assert_eq!(box_of(&scene, "only").1.marks, [ReadByYourAi], "{asks}");
     }
 
     // The same action, written as the call that cannot be put back.
@@ -2078,6 +2088,7 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
 
     assert_eq!(CannotBeUndone.words(), "Cannot be undone");
     assert_eq!(LeavesThisComputer.words(), "Leaves this computer");
+    assert_eq!(ReadByYourAi.words(), "Read by your AI");
     assert_eq!(AsksYouFirst.words(), "Asks you first");
 }
 

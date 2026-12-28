@@ -1007,7 +1007,8 @@ and those in an app were written and tested on 27 December 2026.
   do** names it. The driver refuses any other call that would leave, or one it does not
   know, before any runner is asked ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)).
   Tests: `only_a_question_to_the_ai_leaves_this_computer_and_nothing_needs_a_connection`,
-  `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`.
+  `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`,
+  `the_ai_reads_what_an_app_gave_and_its_answer_goes_into_the_change`.
 - **A call to an app is decided at the call.** A pure function
   ([`decide`](../crates/sovra-core/src/workflows/gate.rs)) gets the call, the workflow, whether
   a person said yes to exactly this call, and what may be used at that moment. It refuses a

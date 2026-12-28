@@ -145,6 +145,7 @@ impl ActionRunner for Script {
                     ("shortened", Value::YesNo(false)),
                 ])
             }
+            "ai.answer" => Value::record([("answer", Value::text("Tea list"))]),
             _ => Value::record([]),
         };
         ActionOutcome::Happened { result }

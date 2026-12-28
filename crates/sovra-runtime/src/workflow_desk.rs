@@ -843,18 +843,6 @@ fn uses_an_app(workflow: &Definition) -> bool {
         .any(|action| connected_tool(action).is_some())
 }
 
-/// Whether the actions that are Sovra's own are the same in both lists.
-fn own_actions_are_the_same(one: &ActionCatalogue, other: &ActionCatalogue) -> bool {
-    let own = |list: &ActionCatalogue| {
-        list.names()
-            .filter(|name| connected_tool(name).is_none())
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let names = own(one);
-    names == own(other) && names.iter().all(|name| one.get(name) == other.get(name))
-}
-
 /// A change that has been saved.
 struct Committed {
     artifact: Artifact,
@@ -1123,9 +1111,9 @@ impl Worker {
     }
 
     /// Takes up the list of actions as it is now, and says whether it is
-    /// another one. The ways back that were made under the old one are then
-    /// forgotten, but for workflows that never used a connected app: what
-    /// changed is not in them.
+    /// another one. Every way back stays: it is made only in exactly the
+    /// workflow it was made for, and what comes of it is read, checked and
+    /// said with the list as it is then.
     fn follow_catalogue(&mut self) -> bool {
         let now = self.live.now();
         // The very same list, as it is at nearly every message, needs no
@@ -1133,16 +1121,10 @@ impl Worker {
         if Arc::ptr_eq(&now, &self.catalogue) || now == self.catalogue {
             return false;
         }
-        let only_apps = own_actions_are_the_same(&now, &self.catalogue);
         self.catalogue = now;
         self.shown_catalogue.put(Arc::clone(&self.catalogue));
         self.read.clear();
         self.names_in_doubt = true;
-        for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
-            if entry.uses_an_app || !only_apps {
-                entry.history.clear();
-            }
-        }
         true
     }
 
@@ -2973,7 +2955,7 @@ mod tests {
     /// worker under another list, as a later Sovra with more of them would find
     /// itself.
     #[test]
-    fn a_change_of_the_list_of_actions_forgets_every_way_back() {
+    fn a_change_of_the_list_of_actions_keeps_every_way_back() {
         // Nothing here waits: the worker is only built, and it is built with
         // somewhere to start work it never starts.
         let idle = tokio::runtime::Builder::new_current_thread()
@@ -3043,7 +3025,7 @@ mod tests {
         let shown = worker.shown_catalogue.clone();
         assert_eq!(*shown.now(), ActionCatalogue::default());
         worker.follow_catalogue();
-        assert!(!can_undo(&mut worker), "made under another list of actions");
+        assert!(can_undo(&mut worker));
         assert_eq!(*worker.catalogue, builtin_actions());
         assert_eq!(
             *shown.now(),
@@ -3051,15 +3033,10 @@ mod tests {
             "whoever reads the list reads the one the desk now decides with"
         );
 
-        // Under the same list, nothing is forgotten.
-        let (edits, applied) = one_change(&draft);
-        if let Ok(entry) = worker.entry(&id) {
-            entry.history.record(edits, applied.reverse);
-        }
-        worker.follow_catalogue();
-        assert!(can_undo(&mut worker));
+        // Under the same list there is nothing to take up.
+        assert!(!worker.follow_catalogue());
 
-        // An app was connected. This workflow uses none, so its way back stands.
+        // An app was connected.
         let mut app = sovra_core::mcp::McpService {
             id: "svc-1".into(),
             name: "Pages".into(),
@@ -3079,14 +3056,6 @@ mod tests {
         worker.live = LiveActions::fixed(with_app);
         assert!(worker.follow_catalogue(), "the list is another one");
         assert!(can_undo(&mut worker));
-
-        // Once it uses one, a change of the apps takes the way back with it.
-        if let Ok(entry) = worker.entry(&id) {
-            entry.uses_an_app = true;
-        }
-        worker.live = LiveActions::fixed(builtin_actions());
-        assert!(worker.follow_catalogue());
-        assert!(!can_undo(&mut worker));
     }
 
     /// Looking at the names reads every workflow there is, so what only reads

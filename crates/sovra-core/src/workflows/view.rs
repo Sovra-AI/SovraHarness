@@ -585,9 +585,8 @@ fn would_view(
             if call.class == EffectClass::Final {
                 view.marks.push(Mark::CannotBeUndone);
             }
-            if call.leaves_computer {
-                view.marks.push(Mark::LeavesThisComputer);
-            }
+            view.marks
+                .extend(Mark::of_where_it_goes(&call.action, call.leaves_computer));
             if call.approved_by.is_some() || call.would_ask.is_some() {
                 view.marks.push(Mark::AsksYouFirst);
             }

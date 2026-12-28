@@ -691,8 +691,10 @@ The invoice example, with `*` for each place a step can be dropped:
 - **Boxes.** The **When**, then one box per step in the order of the step
   list. Each carries its number, its kind, where it is (`slot`: the list it is
   in and its place there; none for the **When**), and its marks: "Cannot be
-  undone", "Leaves this computer", "Asks you first". A mark is judged as the
-  checker judges the step: by the worst it could do as it is written.
+  undone", "Leaves this computer", "Read by your AI", "Asks you first". A mark is
+  judged as the checker judges the step: by the worst it could do as it is written.
+  A question to the AI has "Read by your AI" and not "Leaves this computer": the AI
+  chosen for chats can be a program on this computer or an online one.
 - **Words in a box.** The sentence in a box is the one the step list shows
   without its leading kind word, because the box shows the kind once as its
   heading: under "3 Do", `Move the email called … to the label "Paid".` The
@@ -2175,9 +2177,12 @@ Each workflow has an `EditHistory` in the worker's memory. **Undo** gives its
 `Reverse` to `apply_reverse`; **Redo** gives the edits to `apply_edits`
 again. Both are the person's: a redo that widens is made and says so. The
 history is for one run of Sovra. It is never saved, and it is forgotten when
-a version is brought back. It is forgotten too when a connected app changed and
-a step of the workflow used one, because the ways back were made under another
-list of actions. A change that cannot be saved leaves the history as it was.
+a version is brought back. A change of what a connected app offers, or of what
+workflows may do in it, leaves the history as it is: a way back fits only
+exactly the workflow it was made for, and what comes of it is checked with the
+list of actions as it is then. So a step of an app that may not be used any more
+can come back, and the workflow then cannot be turned on until that is settled.
+A change that cannot be saved leaves the history as it was.
 
 ### On and off
 
@@ -3552,7 +3557,7 @@ the state `would_do` with a `WouldView`:
 | `given` | Each input: what the editor calls it, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
 | `put_back` | What would put it back. An action that changes something and declares no way back, such as making a folder, says "This cannot be put back.", as the card does. Nothing for one that only reads |
 | `covers` | For a question: the action a yes would let through |
-| `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
+| `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, read by your AI, asks you first |
 | `shortened` | Something was cut |
 
 It is bounded: each sentence to `MAX_WOULD_TEXT_BYTES` (2,000), each input's

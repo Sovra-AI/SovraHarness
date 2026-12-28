@@ -53,9 +53,10 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use super::address::{SequenceRef, Slot};
+use super::builtin::BuiltinAction;
 use super::connected::{connected_app, connected_tool};
 use super::definition::{AskKind, Branch, Definition, IfStep, OnExpiry, OutlineRow, Step, StepId};
-use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration};
+use super::effects::{ActionCatalogue, ActionName, EffectClass, UndoDeclaration};
 use super::summary::{Writer, when_without_kind};
 use crate::time_zone::LocalZone;
 
@@ -185,6 +186,9 @@ pub enum Mark {
     CannotBeUndone,
     /// The step hands something to another computer, even only to look it up.
     LeavesThisComputer,
+    /// The AI the person chose for their chats reads what the step gives it. That AI may
+    /// be a program on this computer or an online one, so this says who and not where.
+    ReadByYourAi,
     /// The step directly before it is a question that silence cannot get past.
     AsksYouFirst,
 }
@@ -194,7 +198,17 @@ impl Mark {
         match self {
             Self::CannotBeUndone => "Cannot be undone",
             Self::LeavesThisComputer => "Leaves this computer",
+            Self::ReadByYourAi => "Read by your AI",
             Self::AsksYouFirst => "Asks you first",
+        }
+    }
+
+    /// Where what `action` is given goes, when it goes anywhere.
+    pub(super) fn of_where_it_goes(action: &ActionName, leaves_computer: bool) -> Option<Self> {
+        if BuiltinAction::named(action).is_some_and(BuiltinAction::asks_the_ai) {
+            Some(Self::ReadByYourAi)
+        } else {
+            leaves_computer.then_some(Self::LeavesThisComputer)
         }
     }
 }
@@ -930,9 +944,7 @@ impl Care {
                 if class == EffectClass::Final {
                     marks.push(Mark::CannotBeUndone);
                 }
-                if facts.leaves_computer {
-                    marks.push(Mark::LeavesThisComputer);
-                }
+                marks.extend(Mark::of_where_it_goes(&step.action, facts.leaves_computer));
                 if asks_first(node.before.map(|before| nodes[before].step)) {
                     marks.push(Mark::AsksYouFirst);
                 }

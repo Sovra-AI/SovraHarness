@@ -9,6 +9,8 @@
 - **A workflow can ask the AI about a text.** Two new steps: one answers a question in
   words, the other with yes or no, so that an **If** can go on from it. The AI reads what
   an app or a file gave and can do nothing else, whatever the text says.
+- **Undo stays when you change what workflows may do in an app.** Before, allowing one more
+  thing while you were building took your way back away.
 - **The wheel works over the list of what a step can do**, and every app you can connect is
   in sight. Before, what was below the edge could only be reached by keyboard.
 - **Find the app you want to connect by its name.** Under **Connections**, typing "Notion"

@@ -109,7 +109,9 @@ pub(super) fn tone_ink(tone: Tone, cx: &App) -> Hsla {
 fn mark_ink(mark: Mark, cx: &App) -> Hsla {
     match mark {
         Mark::CannotBeUndone => cx.theme().warning,
-        Mark::LeavesThisComputer | Mark::AsksYouFirst => design::tokens(cx).text_secondary,
+        Mark::LeavesThisComputer | Mark::ReadByYourAi | Mark::AsksYouFirst => {
+            design::tokens(cx).text_secondary
+        }
     }
 }
 

@@ -126,7 +126,7 @@ pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
 pub use connected::{
     ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_app, connected_app_name,
     connected_name, connected_result, connected_tool, connected_tool_words, connected_words,
-    with_connected,
+    may_leave, with_connected,
 };
 pub use dates::date_findings;
 pub use definition::{
@@ -153,7 +153,7 @@ pub use flow::{
     FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
     Neighbours, StepApp, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
-pub use gate::{GateAnswer, decide};
+pub use gate::{GateAnswer, REACHES_SOMETHING_ELSE, decide};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use newest::{Came, Newest, newest};
 pub use run::{

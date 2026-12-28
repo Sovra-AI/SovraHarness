@@ -10,7 +10,7 @@
 
 use super::actions::ActionCall;
 use super::builtin::BuiltinAction;
-use super::connected::connected_tool;
+use super::connected::may_leave;
 use super::definition::{Definition, Step, StepId, carried_out};
 use super::effects::{ActionCatalogue, EffectClass};
 
@@ -21,6 +21,10 @@ pub enum GateAnswer {
     /// The call is not made, and this sentence stands beside the step.
     Refuse(String),
 }
+
+/// Said of a step that would leave this computer for a place nobody connected.
+pub const REACHES_SOMETHING_ELSE: &str = "Only an app that is connected under Connections can be \
+    reached from a workflow, and this step reaches something else.";
 
 /// Whether `call`, which carries out the step `step` of `definition`, may be made.
 ///
@@ -51,11 +55,8 @@ pub fn decide(
     if BuiltinAction::named(&call.action).is_some_and(BuiltinAction::asks_the_ai) {
         return GateAnswer::Allow;
     }
-    if connected_tool(&call.action).is_none() {
-        return refuse(
-            "Only an app that is connected under Connections can be reached from a workflow, and \
-             this step reaches something else.",
-        );
+    if !may_leave(&call.action) {
+        return refuse(REACHES_SOMETHING_ELSE);
     }
     let Some(spec) = now else {
         return refuse(

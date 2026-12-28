@@ -1083,7 +1083,7 @@ computer's clock, so never work it out on the phone.
 | `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth`. Sovra makes no workflow with more. A file that has more shows the first 200, and `notes` says how many it has |
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
 | `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
-| `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
+| `marks` | `cannot_be_undone`, `leaves_this_computer`, `read_by_your_ai` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
 | `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole. All of them together are at most 50, so that every kind of thing is said before one is said again |
 | `more_notes` | How many more there are. Above 0, write "4 more on your computer" under the steps |
 | `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut, because it is what the person allows. A step adds at most two lines to one list |

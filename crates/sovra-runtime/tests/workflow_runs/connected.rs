@@ -195,6 +195,101 @@ fn a_try_looks_and_changes_nothing_and_a_run_does_both() {
     screen.close();
 }
 
+/// Regression, seen live: the driver let nothing leave this computer but calls of a
+/// connected app, so a question to the AI was refused in every try and every run.
+#[test]
+fn the_ai_reads_what_an_app_gave_and_its_answer_goes_into_the_change() {
+    let app = StandIn::start(Speaks::Newest);
+    let computer = with_apps();
+    let mut screen = computer.start();
+    let service = screen.connect(&app);
+    let question = Value::text("Which page is about tea?");
+    let steps = vec![
+        look("find", &service),
+        Step::Do(DoStep {
+            id: StepId::from("read"),
+            action: ActionName::from("ai.answer"),
+            connection: None,
+            inputs: BTreeMap::from([
+                ("question".to_owned(), Input::Value(question.clone())),
+                (
+                    "text".to_owned(),
+                    Input::From(Reference::new("find", [ANSWER])),
+                ),
+            ]),
+        }),
+        ask("ask"),
+        using(
+            "make",
+            &service,
+            CHANGES,
+            vec![("title", Input::From(Reference::new("read", ["answer"])))],
+        ),
+    ];
+    let made_it = screen.build("Tea list", steps);
+    screen.try_it(&made_it);
+    let on = screen.turn_on(&made_it);
+    let run = screen.started(&on, "press-1");
+    let asked = screen.question(&run);
+    screen.answer(&asked, Answer::Yes);
+    screen.ended(&run);
+    assert_eq!(outcome(&computer, &run), Some(Outcome::Done));
+
+    let calls = computer.script.calls();
+    let given: Vec<_> = calls.iter().filter(|call| call.run == run).collect();
+    assert_eq!(given.len(), 1, "{given:?}");
+    assert_eq!(given[0].inputs["question"], question);
+    assert_eq!(
+        given[0].inputs["text"],
+        Value::text("Found: Tea list (about \"tea\")")
+    );
+    assert_eq!(made(&app)[0]["title"], "Tea list");
+    screen.close();
+}
+
+/// Regression, seen live: allowing one more thing in an app, which a person does right in
+/// the middle of building, took **Undo** away.
+#[test]
+fn what_workflows_may_do_in_an_app_can_change_and_undo_stays() {
+    let app = StandIn::start(Speaks::Newest);
+    let computer = with_apps();
+    let mut screen = computer.start();
+    let service = screen.connect(&app);
+    let service = screen.lets(&service.id, true, false);
+    let first = screen.build("Tea list", vec![look("find", &service)]);
+    let id = first.id.clone();
+    let second = screen.change(
+        &id,
+        vec![Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 1),
+            step: ask("ask"),
+        }],
+    );
+    assert!(second.can_undo);
+
+    // Allowed more: the step before can still be taken back, and put there again.
+    screen.lets(&service.id, true, true);
+    let DeskEvent::Changed { view, .. } = screen.desk(DeskCommand::Undo { id: id.clone() }) else {
+        panic!("the question is taken back");
+    };
+    assert_eq!(view.hash, first.hash);
+    assert!(view.can_undo && view.can_redo);
+
+    // Allowed nothing: what the way back brings is judged by what holds now.
+    let DeskEvent::Changed { .. } = screen.desk(DeskCommand::Undo { id: id.clone() }) else {
+        panic!("the look is taken back");
+    };
+    screen.lets(&service.id, false, false);
+    let view = match screen.desk(DeskCommand::Redo { id: id.clone() }) {
+        DeskEvent::Changed { view, .. } => view,
+        other => panic!("the look is put there again: {other:?}"),
+    };
+    assert!(!view.report.is_ready(), "it cannot be turned on");
+    assert_ne!(view.report.findings.len(), 0, "and it says why");
+    assert_eq!(app.times_called(LOOKS), 0);
+    screen.close();
+}
+
 #[test]
 fn a_no_changes_nothing() {
     let app = StandIn::start(Speaks::Newest);

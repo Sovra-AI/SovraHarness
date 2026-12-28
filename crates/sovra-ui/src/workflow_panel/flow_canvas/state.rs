@@ -181,6 +181,7 @@ pub(super) const fn mark_icon(mark: Mark) -> IconName {
     match mark {
         Mark::CannotBeUndone => IconName::TriangleAlert,
         Mark::LeavesThisComputer => IconName::Globe,
+        Mark::ReadByYourAi => IconName::Bot,
         Mark::AsksYouFirst => IconName::UserCheck,
     }
 }

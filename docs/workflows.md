@@ -390,7 +390,8 @@ and **Otherwise**. Under a step you see:
 - what it still needs, each as a chip that says **Still to fill in**;
 - anything that needs fixing or is worth knowing;
 - which of your apps it is in, such as **In Notion**, with a plug beside it;
-- marks such as **Cannot be undone** and **Asks you first**.
+- marks such as **Cannot be undone**, **Leaves this computer** and **Asks you first**. A
+  step that asks the AI has **Read by your AI**.
 
 Press a step anywhere in its row to open it. The step you are on then shows **Open**, **Move
 up**, **Move down**, **Move to…** and **Remove**. **Move up** and **Move

@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 
 use sovra_core::workflows::{
-    ActionCall, ActionCatalogue, ActionName, Definition, GateAnswer, StepId, connected_tool, decide,
+    ActionCall, ActionCatalogue, ActionName, Definition, GateAnswer, REACHES_SOMETHING_ELSE,
+    StepId, connected_tool, decide, may_leave,
 };
 
 /// Why this version of Sovra never makes a call like this one, or `None` when it could.
@@ -23,11 +24,8 @@ pub(super) fn never_made(
     if connected_tool(&call.action).is_some() {
         return None;
     }
-    if call.leaves_computer {
-        return Some(
-            "Only an app that is connected under Connections can be reached from a workflow, and \
-             this step reaches something else.",
-        );
+    if call.leaves_computer && !may_leave(&call.action) {
+        return Some(REACHES_SOMETHING_ELSE);
     }
     (!offered.contains(&call.action))
         .then_some("This version of Sovra has nothing that can carry out this step.")
