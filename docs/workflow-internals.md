@@ -2086,8 +2086,9 @@ A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
   was deleted. The driver then lets go of the history of its runs
   ([What is kept of runs that are over](#what-is-kept-of-runs-that-are-over)).
 
-On the Artifacts page a workflow is listed under **Workflows** and opens as
-source. It is not run from there, and **Edit** is not offered: the runtime
+On the Artifacts page a workflow is listed under **Workflows** and reads as the
+sentences of its steps, with **Open workflow** beside them. One that cannot be
+read shows the text it was saved as. It is not run from there, and **Edit** is not offered: the runtime
 refuses `ArtifactCommand::Edit` on a workflow, so typing over the saved form
 cannot skip the checks. Nothing but the desk can save an artifact of this
 kind: `save_artifact`, **Save** and a kept copy of someone else's are told to
