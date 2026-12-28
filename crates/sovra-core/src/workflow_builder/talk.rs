@@ -484,14 +484,18 @@ const MAX_LAST_QUESTION_CHARS: usize = 200;
 
 /// The question for the person in `reply`, when there is one only they can answer: "What
 /// should happen after a no?" The rest of the reply is not looked at. A question a workflow
-/// asks, which stands in quotes, is none, and neither is an offer such as "Shall I turn it
+/// asks, which stands in quotes, is none, and neither is an offer such as "Shall I switch it
 /// on?" or "Would you like anything else?".
 pub fn asks_the_person(reply: &str) -> Option<String> {
-    const OFFERS: [&str; 22] = [
+    const OFFERS: [&str; 26] = [
         "turn it on",
         "turn it off",
         "turn on",
         "turned on",
+        "switch it on",
+        "switch it off",
+        "switch on",
+        "switched on",
         "run it",
         "run this",
         "try it",

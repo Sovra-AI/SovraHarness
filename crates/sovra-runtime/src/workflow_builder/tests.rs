@@ -941,7 +941,10 @@ async fn an_ai_that_may_build_at_once_still_turns_on_runs_and_accepts_nothing() 
     let BuilderAnswer::Applied { view, says, .. } = port.ask(change(None, &sly)).await else {
         panic!("made");
     };
-    assert!(says.ends_with("It is off until you turn it on."), "{says}");
+    assert!(
+        says.ends_with("It is off until you switch it on."),
+        "{says}"
+    );
     // Another workflow is there. The message is not about it.
     let DeskEvent::Created { view: others, .. } = fixture
         .person(DeskCommand::CreateDraft {

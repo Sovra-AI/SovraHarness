@@ -611,8 +611,8 @@ fn a_reading_keeps_the_workflows_own_words_apart_from_what_sovra_says() {
     assert!(
         timed["standing"]
             .as_str()
-            .is_some_and(|words| words.contains("has never been turned on")
-                && words.contains("Only the person can turn it on"))
+            .is_some_and(|words| words.contains("has never been switched on")
+                && words.contains("Only the person can switch it on"))
     );
     assert_eq!(told["ready_to_turn_on"], false);
     assert_eq!(told["blanks"], 1);

@@ -1211,7 +1211,7 @@ impl PlanFace {
         match self {
             Self::Waiting => {
                 "Nothing is built until you press Build it. What is built does nothing until you \
-                 run it or turn it on."
+                 run it or switch it on."
             }
             Self::Building { .. } => BUILDING,
             Self::NotMadeYet => "You pressed Build it, but the workflow has not been made yet.",
@@ -1279,7 +1279,7 @@ impl PlanFace {
         }
         format!(
             "{opening} {and_it} is off. {way_on}{NOT_COMPARED}, so read its steps before you \
-             turn it on."
+             switch it on."
         )
     }
 
@@ -1631,7 +1631,7 @@ impl TurnFacts {
                     whether to go on: the person has said yes. When the answer says that the \
                     change is made, tell the person in one or two short sentences what the \
                     workflow does and what is still blank. One that starts at a time is off until \
-                    they turn it on, on the Workflows page: say so."
+                    they switch it on, on the Workflows page: say so."
                 .to_owned();
         }
         let mut words =
@@ -1645,7 +1645,7 @@ impl TurnFacts {
              again, do not write the steps out for the person, and do not ask whether to build \
              it. When the answer says that the change is made, tell the person in one or two \
              short sentences what the workflow does and what is still blank, and end your reply. \
-             One that starts at a time is off until they turn it on, on the Workflows page.",
+             One that starts at a time is off until they switch it on, on the Workflows page.",
         );
         words
     }
@@ -1892,7 +1892,7 @@ impl TurnFacts {
              Do not do the task yourself, do not plan, and do not ask whether to go on. When the \
              answer says that the change is made, tell the person in one or two short sentences \
              what the workflow does now. When they only ask something about the workflow, answer \
-             in one or two short sentences and call nothing. You cannot turn the workflow on or \
+             in one or two short sentences and call nothing. You cannot switch the workflow on or \
              off, try it or run it, so never offer to: the person does, with the buttons over \
              the workflow. When their message is about something else, say that this chat is about \
              the workflow while the mark \"About\" is on at the message box, and that they can \

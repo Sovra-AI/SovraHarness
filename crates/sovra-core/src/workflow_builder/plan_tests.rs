@@ -577,7 +577,7 @@ fn a_card_says_where_its_plan_stands_and_one_from_before_a_restart_says_so() {
 #[test]
 fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
     const READ_IT: &str = "Sovra does not check whether it matches the plan, so read its steps \
-                           before you turn it on.";
+                           before you switch it on.";
     let finished = PlanFace::Built {
         workflow: workflow("art-1"),
         known: true,
@@ -667,7 +667,7 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
         when: Some(When::ByHand),
         ..there(steps, false)
     };
-    let run_it = READ_IT.replace("turn it on", "run it");
+    let run_it = READ_IT.replace("switch it on", "run it");
     for (face, row, said) in [
         (
             &finished,
@@ -701,7 +701,7 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
     }
     // Before the list of workflows is read, and for a phone, nothing is
     // claimed that is not known: neither that it is off nor that it can be on.
-    let use_it = READ_IT.replace("turn it on", "use it");
+    let use_it = READ_IT.replace("switch it on", "use it");
     for face in [&finished, &short] {
         let said = face.said_of(None);
         assert_eq!(said, face.said());
@@ -1343,7 +1343,7 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
     let words = facts.words().unwrap();
     assert!(words.contains("What their earlier messages asked for is dealt with"));
     // Asked whether it is on, a small AI offered to turn it on, which it cannot.
-    assert!(words.contains("You cannot turn the workflow on or off, try it or run it"));
+    assert!(words.contains("You cannot switch the workflow on or off, try it or run it"));
     // The chat still reads as if the change were wanted, so an Undo is said, and only then.
     assert!(!words.contains("pressed Undo"));
     let mut taken_back = facts.clone();

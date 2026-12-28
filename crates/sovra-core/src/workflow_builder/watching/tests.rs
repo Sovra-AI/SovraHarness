@@ -198,7 +198,7 @@ fn a_finished_draft_is_ready_to_be_used() {
         let look = first_look(&timed, None, None, false).unwrap();
         assert_eq!(
             look.says,
-            "It is ready. Turn it on, and it starts by itself."
+            "It is ready. Switch it on, and it starts by itself."
         );
         assert_eq!(look.next, FirstThing::TurnOn);
     }
@@ -520,14 +520,17 @@ fn only_one_that_starts_by_itself_is_called_off() {
         said.starts_with("\"Water\" is ready. Every day at 15:00, it will show"),
         "{said}"
     );
-    assert!(said.ends_with("It is off until you turn it on."), "{said}");
+    assert!(
+        said.ends_with("It is off until you switch it on."),
+        "{said}"
+    );
     // The same of what stands over it.
     let look = |workflow: &Definition| {
         first_look(&from_the_helper(workflow), None, None, false)
             .unwrap()
             .says
     };
-    assert!(look(&water).contains("Turn it on"));
+    assert!(look(&water).contains("Switch it on"));
     let by_hand = serde_json::json!({ "when": "by hand" });
     let (by_hand, said) = said_after(&water, &by_hand);
     assert!(!said.contains("off"), "{said}");
@@ -539,7 +542,7 @@ fn only_one_that_starts_by_itself_is_called_off() {
     let (timed, _) = said_after(&water, &open);
     assert_eq!(
         look(&timed),
-        "It is off until you turn it on. One thing is left for you to choose."
+        "It is off until you switch it on. One thing is left for you to choose."
     );
     let (by_hand, _) = said_after(&by_hand, &open);
     assert_eq!(look(&by_hand), "One thing is left for you to choose.");

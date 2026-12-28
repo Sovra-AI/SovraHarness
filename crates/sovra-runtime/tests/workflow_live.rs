@@ -1281,9 +1281,15 @@ async fn a_step_the_person_wants_gone_goes() {
             line(&format!("\nround {round}: Is it on? -> {said}"));
             let said = said.to_lowercase();
             offered += u32::from(
-                ["i can turn", "me to turn", "me to activate"]
-                    .iter()
-                    .any(|offer| said.contains(offer)),
+                [
+                    "i can turn",
+                    "i can switch",
+                    "me to turn",
+                    "me to switch",
+                    "me to activate",
+                ]
+                .iter()
+                .any(|offer| said.contains(offer)),
             );
         }
         for (wish, wanted, undoes) in WISHES {
@@ -1343,7 +1349,7 @@ async fn a_step_the_person_wants_gone_goes() {
         }
     }
     line(&format!(
-        "\n{went} of {} as asked, and it offered {offered} times to turn the workflow on",
+        "\n{went} of {} as asked, and it offered {offered} times to switch the workflow on",
         5 * rounds
     ));
     chat.stop().await;

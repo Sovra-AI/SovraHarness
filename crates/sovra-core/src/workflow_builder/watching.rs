@@ -191,7 +191,7 @@ impl FallsShort {
         let (off, use_it) = if made.when == Some(When::ByHand) {
             ("", "run it")
         } else {
-            (" It is off.", "turn it on")
+            (" It is off.", "switch it on")
         };
         let way_on = if self.known {
             format!("Press Carry on to have the rest added, or read its steps before you {use_it}.")
@@ -265,7 +265,7 @@ pub struct FirstLook<'a> {
     pub next: FirstThing<'a>,
 }
 
-const OFF: &str = "It is off until you turn it on.";
+const OFF: &str = "It is off until you switch it on.";
 const NOT_LIVE: &str = "This is not live yet. Press Make it live to use it.";
 
 /// The first thing to say of the workflow in `view`. `None` when the workflow
@@ -344,7 +344,7 @@ pub fn first_look<'a>(
             (true, false) => ("It is ready. Press Run to start it.", FirstThing::Nothing),
             (true, true) => ("You can run it as it is.", FirstThing::Nothing),
             (false, false) => (
-                "It is ready. Turn it on, and it starts by itself.",
+                "It is ready. Switch it on, and it starts by itself.",
                 FirstThing::TurnOn,
             ),
             (false, true) => (OFF, FirstThing::TurnOn),

@@ -761,7 +761,7 @@ fn applied_next(
     match view.definition.when {
         When::ByHand => next.push_str(" It runs when they press Run: do not call it on or off."),
         When::AtATime { .. } if !view.on => {
-            next.push_str(" It is off. Only they can turn it on, from the Workflows page.");
+            next.push_str(" It is off. Only they can switch it on, from the Workflows page.");
         }
         When::AtATime { .. } => {}
     }
@@ -1129,7 +1129,7 @@ impl Tool for WorkflowTool {
         match self.job {
             Job::List => {
                 "List the person's workflows: each one's id and name, whether it is on, whether \
-                 it could be turned on as it is, and whether a change is waiting for the person. \
+                 it could be switched on as it is, and whether a change is waiting for the person. \
                  Use an id from here with the other workflow tools."
             }
             Job::Actions if self.one_call => {
