@@ -192,6 +192,8 @@ fn run_now(model: &Model, n: usize, scheduled_too: bool) -> WorkflowCommand {
         press: named("run", n),
         by: PersonAt::ThisComputer,
         scheduled_too,
+        agreed: false,
+        chat: None,
     }
 }
 
@@ -224,6 +226,7 @@ fn turn_on(model: &Model) -> DeskCommand {
         id: model.id(),
         seen: model.definition.hash(),
         by: PersonAt::ThisComputer,
+        agreed: true,
     }
 }
 
@@ -1749,6 +1752,8 @@ fn a_press_on_a_phone_is_the_phones(cx: &mut TestAppContext) {
             press: named("run", 1),
             by: phone.clone(),
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         }]
     );
     hear(

@@ -969,6 +969,7 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
             title: "Say hello".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await
     else {
@@ -1004,6 +1005,7 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         })
         .await
     else {
@@ -1379,6 +1381,7 @@ pub(crate) async fn persons_draft(
             title: title.into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await;
     let DeskEvent::Created { view, .. } = &made else {

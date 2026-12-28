@@ -82,6 +82,7 @@ fn begin(trying: bool) -> Sim {
         let by = StartedBy::ByHand {
             by: Who::Me,
             from: here,
+            chat: None,
         };
         start(
             &definition,

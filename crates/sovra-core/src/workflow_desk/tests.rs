@@ -415,6 +415,7 @@ fn every_command() -> Vec<DeskCommand> {
             title: "New".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         },
         DeskCommand::ApplyEdits {
             id: id.clone(),
@@ -442,6 +443,14 @@ fn every_command() -> Vec<DeskCommand> {
         DeskCommand::TurnOn {
             id: id.clone(),
             seen: says_hello().hash(),
+            by: PersonAt::ThisComputer,
+            agreed: true,
+        },
+        DeskCommand::PutToUse {
+            id: id.clone(),
+            seen: says_hello().hash(),
+            agreed: true,
+            chat: None,
             by: PersonAt::ThisComputer,
         },
         DeskCommand::TurnOff {
@@ -471,6 +480,7 @@ pub(super) fn every_helper_request() -> Vec<HelperRequest> {
             request_id: 7,
             title: "New".into(),
             description: "What it is for".into(),
+            chat: None,
         },
         HelperRequest::ApplyEdits {
             id: id(),
@@ -512,6 +522,7 @@ fn nothing_the_helper_may_ask_turns_a_workflow_on_or_decides_for_the_person() {
             | DeskCommand::LetTryRead { .. }
             | DeskCommand::RestoreVersion { .. }
             | DeskCommand::TurnOn { .. }
+            | DeskCommand::PutToUse { .. }
             | DeskCommand::TurnOff { .. }
             | DeskCommand::Delete { .. }
             | DeskCommand::ResolveFolder { .. } => {
@@ -531,7 +542,7 @@ fn everything_that_decides_or_puts_into_use_is_the_persons_alone() {
         persons,
         [
             false, false, true, true, true, true, true, true, true, true, true, true, true, true,
-            true
+            true, true
         ]
     );
 }
@@ -1724,6 +1735,11 @@ fn row(id: &str, title: &str, created: i64) -> WorkflowRow {
         created_at: Timestamp(created),
         updated_at: Timestamp(created),
         problem: None,
+        hash: None,
+        when: None,
+        put_to_use: false,
+        glance: Vec::new(),
+        waits_to_go_live: false,
     }
 }
 
@@ -1839,6 +1855,7 @@ fn a_helpers_request_always_carries_the_mark_and_a_count_from_zero_never_does() 
             request_id: number,
             title: "Morning summary".into(),
             description: String::new(),
+            chat: None,
         })
         .into_command()
         {
@@ -2275,4 +2292,86 @@ fn an_older_version_is_found_by_its_hash_for_a_run_that_started_with_it() {
         version_with_hash(&WorkflowId::from("art-9-9"), &versions, first.hash()),
         None
     );
+}
+
+// ---------------------------------------------------------------------------
+// What is asked before it runs
+// ---------------------------------------------------------------------------
+
+/// What Sovra saved of a workflow that was on before `on_since` and the chat it
+/// talks in were written down.
+#[test]
+fn a_record_from_before_keeps_the_time_its_clock_was_started() {
+    let hash = serde_json::to_string(&says_hello().hash()).unwrap();
+    let saved = format!(
+        r#"{{"revision":3,"on":true,"in_use":{{"hash":{hash},"version":0,"by":"this_computer","at":77}}}}"#
+    );
+    let mut record = DeskRecord::from_json(&saved).unwrap();
+    assert_eq!(record.starts_since(), Some(Timestamp(77)));
+    assert_eq!(record.home_chat, None);
+    let written = serde_json::to_string(&record).unwrap();
+    assert!(!written.contains("on_since"), "{written}");
+    assert!(!written.contains("home_chat"), "{written}");
+    record.turn_off(PersonAt::ThisComputer, Timestamp(90));
+    assert_eq!(record.starts_since(), None);
+}
+
+#[test]
+fn a_workflow_that_only_talks_asks_for_nothing_and_one_that_moves_a_file_does() {
+    let quiet = view_of(&says_hello(), &DeskRecord::default(), &[]);
+    assert_eq!(quiet.new_to_agree, None);
+    assert!(!quiet.starts_by_itself && !quiet.put_to_use());
+
+    let mut moves = says_hello();
+    moves.steps.push(act(
+        "move",
+        "files.move",
+        &[
+            ("file", "a.pdf"),
+            ("from", "/home/sam/Invoices"),
+            ("into", "/home/sam/Paid"),
+        ],
+    ));
+    let first = view_of(&moves, &DeskRecord::default(), &[])
+        .new_to_agree
+        .expect("moving a file is asked about");
+    assert!(first.first && !first.goes_live);
+    assert_eq!(first.lead(), "The first time it runs, this will:");
+    assert_eq!(first.also(), None);
+    let words = first.words();
+    assert!(words.contains("\"/home/sam/Paid\""), "{words}");
+
+    // Agreed to, nothing in it is new. Changed so that it does more, that is.
+    let mut record = DeskRecord::default();
+    record.turn_on(moves.hash(), 0, PersonAt::ThisComputer, Timestamp(5));
+    let versions = [kept(&moves, 5)];
+    let same = view_of(&moves, &record, &versions);
+    assert_eq!((same.new_to_agree, same.waits_to_go_live), (None, false));
+    let mut more = moves.clone();
+    more.steps.push(act(
+        "again",
+        "files.move",
+        &[
+            ("file", "b.pdf"),
+            ("from", "/home/sam/Invoices"),
+            ("into", "/home/sam/Public"),
+        ],
+    ));
+    let changed = view_of(&more, &record, &versions);
+    let new = changed.new_to_agree.expect("another folder is new");
+    assert!(!new.first && new.goes_live && changed.waits_to_go_live);
+    assert_eq!(new.sentences.len(), 1);
+    assert!(new.also().is_some(), "it says that what starts changes too");
+    // A version that cannot be read any more says all of it again.
+    let not_known = view_of(&more, &record, &[]).new_to_agree;
+    assert_eq!(not_known.map(|new| new.sentences.len()), Some(2));
+}
+
+#[test]
+fn a_row_has_what_a_small_picture_of_the_workflow_needs() {
+    let row = WorkflowRow::of(&view_of(&says_hello(), &DeskRecord::default(), &[]));
+    assert_eq!(row.hash, Some(says_hello().hash()));
+    assert_eq!(row.when, Some(When::ByHand));
+    assert_eq!(row.glance, [StepGlance::Do(ActionName::from("chat.say"))]);
+    assert!(!row.put_to_use && !row.waits_to_go_live);
 }

@@ -51,6 +51,7 @@ impl Journal {
             StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         )
         .expect("the checker lets this workflow start");
@@ -70,6 +71,7 @@ impl Journal {
             started_by: StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
             run_time_ms: definition.limits.run_time_ms,
             actions: definition
@@ -373,6 +375,7 @@ fn only_a_yes_lets_a_final_step_run() {
         StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
     );
     assert_eq!(

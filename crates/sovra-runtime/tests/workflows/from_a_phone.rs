@@ -54,7 +54,12 @@ fn places(disk: &Disk, run: &RunId) -> Vec<(&'static str, ActedFrom)> {
         .into_iter()
         .filter_map(|event| match event {
             RunEvent::Started {
-                started_by: StartedBy::ByHand { by: Who::Me, from },
+                started_by:
+                    StartedBy::ByHand {
+                        by: Who::Me,
+                        from,
+                        chat: None,
+                    },
                 ..
             } => Some(("started", from)),
             RunEvent::WaitAnswered {
@@ -186,6 +191,7 @@ async fn a_run_and_a_try_started_from_a_phone_say_so_in_their_first_entry() {
         press: "press-1".to_owned(),
         by: Who::Me,
         from: phone(),
+        chat: None,
     };
     driver.start_run(request).await.unwrap();
     let mut tried = rig.trial("hello", "press-1");
@@ -220,6 +226,7 @@ async fn stop_and_run_on_a_phone_mean_both_and_a_second_stop_there_takes_the_sta
             press: press.to_owned(),
             by: Who::Me,
             from: phone(),
+            chat: None,
         };
         match driver.start_run(request).await {
             Ok(StartOutcome::Queued { run }) => run,
@@ -366,6 +373,7 @@ impl Sovra {
             title: "Morning note".to_owned(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         });
         let edits = steps
             .into_iter()
@@ -387,6 +395,7 @@ impl Sovra {
             id: built.id.clone(),
             seen: built.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         })
     }
 
@@ -404,6 +413,8 @@ impl Sovra {
                     press: press.clone(),
                     by: on_the_phone(),
                     scheduled_too: false,
+                    agreed: false,
+                    chat: None,
                 });
                 self.told(|event| match event {
                     WorkflowEvent::StartAnswered {
@@ -518,6 +529,8 @@ fn a_run_pressed_after_a_stop_says_what_it_waits_for_and_then_begins() {
             press: press.to_owned(),
             by: on_the_phone(),
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         });
         sovra.told(|event| match event {
             WorkflowEvent::StartAnswered {
@@ -600,6 +613,8 @@ fn a_command_given_at_this_computer_adds_nothing_to_the_history() {
         press: "press-1".to_owned(),
         by: PersonAt::ThisComputer,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     });
     let run = sovra.told(|event| match event {
         WorkflowEvent::StartAnswered {

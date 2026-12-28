@@ -1805,6 +1805,7 @@ fn a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there(cx: &mut Tes
         id: model.id(),
         seen: model.view().hash,
         by,
+        agreed: true,
     };
     let phone = PersonAt::Phone {
         device: "Test phone".to_owned(),

@@ -408,6 +408,7 @@ impl Shell {
                 title,
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             },
             cx,
         );
@@ -536,6 +537,7 @@ impl Shell {
             | DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::PutToUse { .. }
             | DeskEvent::Tried { .. }
             | DeskEvent::CheckedAgain { .. }
             | DeskEvent::TryAllowed { .. }

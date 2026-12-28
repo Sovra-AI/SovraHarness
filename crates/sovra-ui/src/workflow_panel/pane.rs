@@ -831,6 +831,7 @@ impl WorkflowPane {
             | DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::PutToUse { .. }
             | DeskEvent::Tried { .. }
             | DeskEvent::CheckedAgain { .. }
             | DeskEvent::TryAllowed { .. }
@@ -1307,7 +1308,15 @@ impl WorkflowPane {
             self.close_sheet(cx);
         }
         let by = self.person_at(cx);
-        self.send(DeskCommand::TurnOn { id, seen: read, by }, cx);
+        self.send(
+            DeskCommand::TurnOn {
+                id,
+                seen: read,
+                by,
+                agreed: true,
+            },
+            cx,
+        );
     }
 
     /// **Use this version** in the band of changes that are not in use yet:

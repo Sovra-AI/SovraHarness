@@ -1438,6 +1438,7 @@ impl Rig {
                 press: press.to_owned(),
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
             input: BTreeMap::new(),
         }

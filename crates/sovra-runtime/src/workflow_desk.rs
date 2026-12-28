@@ -718,6 +718,7 @@ fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
         | DeskCommand::KeepVersion { id }
         | DeskCommand::RestoreVersion { id, .. }
         | DeskCommand::TurnOn { id, .. }
+        | DeskCommand::PutToUse { id, .. }
         | DeskCommand::TurnOff { id, .. }
         | DeskCommand::LetTryRead { id, .. }
         | DeskCommand::Delete { id, .. } => (Some(id.clone()), None),
@@ -788,7 +789,7 @@ struct Entry {
 #[derive(Clone)]
 enum Stop {
     /// The answer is no, with the reasons. Not a fault.
-    Refused(DeskRefusal),
+    Refused(Box<DeskRefusal>),
     /// The desk does not have the workflow, or not any more.
     Gone,
     /// Something could not be read or saved.
@@ -801,7 +802,11 @@ impl Stop {
     }
 
     fn refused(asked: Asked, reason: &str) -> Self {
-        Self::Refused(DeskRefusal::plain(asked, Proposer::Person, reason))
+        Self::no(DeskRefusal::plain(asked, Proposer::Person, reason))
+    }
+
+    fn no(refusal: DeskRefusal) -> Self {
+        Self::Refused(Box::new(refusal))
     }
 
     /// Why, as one line, for a caller that is not a screen.
@@ -820,7 +825,7 @@ impl Stop {
                 return DeskEvent::Refused {
                     id,
                     request_id,
-                    refusal,
+                    refusal: *refusal,
                 };
             }
             Self::Gone => (DeskFailure::Gone, GONE.to_owned()),
@@ -1021,8 +1026,10 @@ impl Worker {
             id: id.clone(),
             title,
             on,
+            on_since: record.starts_since(),
             turned_off: record.turned_off,
             in_use,
+            home_chat: record.home_chat,
         })
     }
 
@@ -1190,7 +1197,11 @@ impl Worker {
                 title,
                 description,
                 by,
-            } => self.create(request_id, &title, &description, by).await,
+                chat,
+            } => {
+                self.create(request_id, &title, &description, by, chat)
+                    .await
+            }
             DeskCommand::ApplyEdits {
                 id,
                 edits,
@@ -1208,7 +1219,14 @@ impl Worker {
             DeskCommand::Redo { id } => self.redo(&id).await,
             DeskCommand::KeepVersion { id } => self.keep_version(&id).await,
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
-            DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
+            DeskCommand::TurnOn { id, seen, by, .. } => self.turn_on(&id, seen, by).await,
+            // Nothing sends this yet: the types stand first, and what they do
+            // comes with the next change.
+            DeskCommand::PutToUse { .. } => Err(Stop::no(DeskRefusal::plain(
+                Asked::PutToUse,
+                Proposer::Person,
+                "Sovra cannot do this yet.",
+            ))),
             DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
             DeskCommand::LetTryRead { id, seen } => self.let_try_read(&id, seen).await,
             DeskCommand::Delete { id, by } => self.delete(&id, Some(by)).await,
@@ -1615,9 +1633,10 @@ impl Worker {
         title: &str,
         description: &str,
         by: Proposer,
+        chat: Option<String>,
     ) -> Result<(), Stop> {
         if self.entries.as_ref().map_or(0, BTreeMap::len) >= MAX_WORKFLOWS {
-            return Err(Stop::Refused(
+            return Err(Stop::no(
                 DeskRefusal::plain(
                     Asked::Create,
                     by,
@@ -1639,12 +1658,12 @@ impl Worker {
             description: words(description),
         };
         let definition = apply_edits(&draft, &[rename], &self.catalogue)
-            .map_err(|refusal| Stop::Refused(DeskRefusal::from_core(Asked::Create, by, refusal)))?
+            .map_err(|refusal| Stop::no(DeskRefusal::from_core(Asked::Create, by, refusal)))?
             .definition;
         let text = saved_text(&definition).map_err(|_| Stop::failed(NOT_SAVED))?;
         // The record first: an artifact is a workflow only when it has one,
         // so a workflow never exists without its "off".
-        let mut record = DeskRecord::default();
+        let mut record = DeskRecord::made_in(chat);
         record.note_change(by, &PersonAt::ThisComputer);
         record.revision = 1;
         self.records.write(&id, &record).await.map_err(|error| {
@@ -1710,7 +1729,7 @@ impl Worker {
         let entry = self.entry(id)?;
         let (used, waiting) = (entry.record.used(), entry.proposals.len());
         match decide(&working, &edits, by, used, waiting, &self.catalogue) {
-            Decision::Refuse(refusal) => Err(Stop::Refused(refusal)),
+            Decision::Refuse(refusal) => Err(Stop::no(refusal)),
             Decision::Apply(applied) => {
                 // Only here: an undo, a version brought back and a suggestion
                 // that is accepted choose no folder.
@@ -1771,7 +1790,7 @@ impl Worker {
             return Err(Stop::refused(Asked::AcceptProposal, CHANGED_WHILE_READING));
         }
         let applied = apply_edits(&working, &stored.edits, &self.catalogue).map_err(|refusal| {
-            Stop::Refused(DeskRefusal::from_core(
+            Stop::no(DeskRefusal::from_core(
                 Asked::AcceptProposal,
                 Proposer::Person,
                 refusal,
@@ -1833,7 +1852,7 @@ impl Worker {
         };
         let outcome = match apply_reverse(&working, &reverse, &self.catalogue) {
             Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
-            Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
+            Err(refusal) => Err(Stop::no(DeskRefusal::from_core(
                 Asked::Undo,
                 Proposer::Person,
                 refusal,
@@ -1863,7 +1882,7 @@ impl Worker {
         // even when it lets the workflow do more, and says so.
         let outcome = match apply_edits(&working, &edits, &self.catalogue) {
             Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
-            Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
+            Err(refusal) => Err(Stop::no(DeskRefusal::from_core(
                 Asked::Redo,
                 Proposer::Person,
                 refusal,
@@ -2010,7 +2029,7 @@ impl Worker {
                     steps.push(step.clone());
                 }
             }
-            return Err(Stop::Refused(DeskRefusal {
+            return Err(Stop::no(DeskRefusal {
                 asked: Asked::TurnOn,
                 by: Proposer::Person,
                 reasons: blockers.into_iter().map(|reason| reason.text).collect(),
@@ -2018,6 +2037,7 @@ impl Worker {
                 steps,
                 edit: None,
                 kind: None,
+                new_to_agree: None,
             }));
         }
         let mut record = self.entry(id)?.record.clone();
@@ -2088,7 +2108,7 @@ impl Worker {
     /// not say where it was done, as the Artifacts page's does not.
     async fn delete(&mut self, id: &WorkflowId, by: Option<PersonAt>) -> Result<(), Stop> {
         if self.entry(id)?.record.on {
-            return Err(Stop::Refused(
+            return Err(Stop::no(
                 DeskRefusal::plain(
                     Asked::Delete,
                     Proposer::Person,
@@ -2208,8 +2228,13 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
         title: artifact.title.clone(),
         shown_as: artifact.title.clone(),
         on: record.on,
+        hash: None,
+        when: None,
+        put_to_use: record.in_use.is_some(),
         steps: None,
+        glance: Vec::new(),
         changes_not_in_use: false,
+        waits_to_go_live: false,
         proposal_waiting: !record.proposals.is_empty(),
         next: None,
         created_at: artifact.created_at,
@@ -2311,6 +2336,7 @@ mod tests {
                     id: view.id.clone(),
                     seen: view.hash,
                     by: PersonAt::ThisComputer,
+                    agreed: true,
                 })
                 .await
             {
@@ -2366,6 +2392,7 @@ mod tests {
                 title: "Turned on from afar".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
         else {
@@ -2389,6 +2416,7 @@ mod tests {
             id: view.id.clone(),
             seen: view.hash,
             by: phone.clone(),
+            agreed: true,
         };
 
         // Refused: whoever asked is told why, and the screens are not, where
@@ -2469,6 +2497,7 @@ mod tests {
                     title: title.into(),
                     description: String::new(),
                     by: Proposer::Person,
+                    chat: None,
                 })
                 .await;
             let DeskEvent::Created { view, .. } = answer else {
@@ -2516,6 +2545,7 @@ mod tests {
                 title: "Say hello".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
         else {
@@ -2590,6 +2620,7 @@ mod tests {
                 title: "Say hello".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
         else {
@@ -2639,6 +2670,7 @@ mod tests {
                 request_id: 4,
                 title: "Say hello".into(),
                 description: String::new(),
+                chat: None,
             })
             .await
         else {
@@ -2733,6 +2765,7 @@ mod tests {
                 request_id: 5,
                 title: "sk-live-4f9a8b7c6d5e4f3a2b1c".into(),
                 description: String::new(),
+                chat: None,
             })
             .await
         else {
@@ -2787,6 +2820,7 @@ mod tests {
                 title: "Say hello".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
         else {
@@ -2883,6 +2917,7 @@ mod tests {
                 title: "Say hello".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
         else {
@@ -3109,6 +3144,7 @@ mod tests {
                 title: "Say hello".into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await
             .unwrap_or_else(|_| panic!("made"));
@@ -3149,6 +3185,7 @@ mod tests {
                 id: id.clone(),
                 seen: hash,
                 by: PersonAt::ThisComputer,
+                agreed: true,
             })
             .await
             .unwrap_or_else(|_| panic!("turned on"));

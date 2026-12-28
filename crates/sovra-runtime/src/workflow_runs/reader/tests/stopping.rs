@@ -309,6 +309,7 @@ async fn a_workflow_turned_off_and_on_again_after_the_start_does_not_run() {
             id: view.id.clone(),
             seen: view.hash,
             by: COMPUTER,
+            agreed: true,
         })
         .await;
     tokio::time::sleep(GATHER).await;
@@ -338,6 +339,7 @@ async fn a_stop_takes_nothing_away_from_what_is_started_after_it() {
             id: view.id.clone(),
             seen: view.hash,
             by: COMPUTER,
+            agreed: true,
         })
         .await;
     window.presses_run(view, "press-1");

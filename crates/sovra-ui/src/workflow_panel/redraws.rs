@@ -391,6 +391,7 @@ mod tests {
                 asked_next: Vec::new(),
                 content: ContentHash([7; 32]),
                 trial: false,
+                chat: None,
             }],
             more: 0,
         }

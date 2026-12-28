@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ChatMessage, WorkspaceState};
 use crate::MessageRole;
-use crate::workflow_chat::{RunByName, is_workflow_line, line_of_a_press};
+use crate::workflow_chat::{RunByName, WorkflowLine, is_workflow_line, line_of_a_press};
 use crate::workflow_runs::{RunRow, StartAnswer, WAITING_ITS_TURN, WorkflowEvent};
 use crate::workflows::{RunId, WorkflowId};
 
@@ -192,18 +192,7 @@ impl WorkspaceState {
         let text = words(&about);
         let written = self.in_conversation(&sent.chat, |state| {
             let line = line_of_a_press(&sent.press, about, text, state.observed_at);
-            if state.messages.iter().any(|message| message.id == line.id) {
-                return false;
-            }
-            // A reply that is being written goes on at the end of the chat.
-            let at = if state.is_generating && state.last_reply().is_some() {
-                state.messages.len() - 1
-            } else {
-                state.messages.len()
-            };
-            state.messages.insert(at, line);
-            state.sync_active_thread();
-            true
+            state.put_line(line)
         });
         if written == Some(true) {
             self.workflow_lines.changed.insert(sent.chat.clone());
@@ -211,6 +200,29 @@ impl WorkspaceState {
                 self.workflow_lines.follow(run.clone(), &sent.chat);
             }
         }
+    }
+
+    /// Shows a line a workflow wrote, in the chat it stands in and nowhere when
+    /// that chat is not there. It is saved already, so nothing is kept for it.
+    pub(super) fn write_workflow_line(&mut self, written: &WorkflowLine) {
+        self.in_conversation(&written.chat, |state| state.put_line(written.line.clone()));
+    }
+
+    /// Puts a line of a workflow's into the open chat, once. Returns whether it
+    /// was put there now.
+    fn put_line(&mut self, line: ChatMessage) -> bool {
+        if self.messages.iter().any(|message| message.id == line.id) {
+            return false;
+        }
+        // A reply that is being written goes on at the end of the chat.
+        let at = if self.is_generating && self.last_reply().is_some() {
+            self.messages.len() - 1
+        } else {
+            self.messages.len()
+        };
+        self.messages.insert(at, line);
+        self.sync_active_thread();
+        true
     }
 
     /// Has the line about `run` say how it stands: as `row` has it, or that

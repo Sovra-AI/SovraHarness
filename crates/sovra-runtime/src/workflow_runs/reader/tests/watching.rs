@@ -125,6 +125,8 @@ pub(super) fn run_now(view: &WorkflowView, press: &str, by: PersonAt) -> Workflo
         press: press.to_owned(),
         by,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     }
 }
 

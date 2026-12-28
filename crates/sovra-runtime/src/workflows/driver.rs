@@ -859,9 +859,10 @@ impl Supervisor {
             .await?
             .ok_or(DriverError::UnknownWorkflow)?;
         let started_by = match &request.trigger {
-            StartTrigger::ByHand { by, from, .. } => StartedBy::ByHand {
+            StartTrigger::ByHand { by, from, chat, .. } => StartedBy::ByHand {
                 by: by.clone(),
                 from: from.clone(),
+                chat: chat.clone(),
             },
             StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
         };

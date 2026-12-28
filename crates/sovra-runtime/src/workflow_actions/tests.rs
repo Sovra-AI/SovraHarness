@@ -449,6 +449,7 @@ fn call_by(run: &str, action: BuiltinAction, number: u8, given: &[(&str, Value)]
         leaves_computer: false,
         trial: false,
         asked_about: None,
+        chat: None,
     }
 }
 

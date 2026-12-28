@@ -65,6 +65,7 @@ fn question(model: &Model, run: &str, of: &str, kind: QuestionKind) -> QuestionR
         asked_next: Vec::new(),
         content: ContentHash([u8::try_from(run.len() + of.len()).unwrap(); 32]),
         trial: false,
+        chat: None,
     }
 }
 

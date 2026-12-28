@@ -293,6 +293,8 @@ fn started(client: &Client, events: &Events, id: &WorkflowId, tries: bool) -> Du
             press,
             by,
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         }
     };
     let began = Instant::now();
@@ -428,6 +430,7 @@ fn round(dir: &Path, count: usize, steps: usize, versions: usize) {
                             id: view.id.clone(),
                             seen: view.hash,
                             by: PersonAt::ThisComputer,
+                            agreed: true,
                         },
                     )
                 },

@@ -731,6 +731,7 @@ impl Screen {
             title: "One more".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         });
         matches!(made, DeskEvent::Created { .. })
     }

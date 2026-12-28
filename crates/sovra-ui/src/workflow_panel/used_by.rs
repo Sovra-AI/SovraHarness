@@ -202,6 +202,11 @@ mod tests {
             created_at: Timestamp(0),
             updated_at: Timestamp(0),
             problem: None,
+            hash: None,
+            when: None,
+            put_to_use: false,
+            glance: Vec::new(),
+            waits_to_go_live: false,
         }
     }
 

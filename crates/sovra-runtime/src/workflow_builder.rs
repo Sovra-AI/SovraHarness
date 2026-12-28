@@ -273,6 +273,7 @@ impl Shared {
                 request_id: self.next(),
                 title: name,
                 description,
+                chat: None,
             })
             .await;
         let HelperAnswer::Created { view } = answer else {

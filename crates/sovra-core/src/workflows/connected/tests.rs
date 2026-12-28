@@ -556,6 +556,7 @@ fn call(definition: &Definition, step: &str, inputs: &[(&str, Value)]) -> Action
         leaves_computer: facts.leaves_computer,
         trial: false,
         asked_about: None,
+        chat: None,
     }
 }
 
