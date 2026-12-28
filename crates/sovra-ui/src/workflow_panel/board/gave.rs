@@ -4,11 +4,12 @@
 //! All of it is laid out by `sovra_core::workflows::gave`. What another app
 //! wrote is shown as plain text: nothing in it can be pressed.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, div, relative,
 };
 use sovra_core::workflows::{Card, Gave, StepId, StepState};
@@ -24,35 +25,13 @@ const FEW: usize = 3;
 /// Text longer than this has a way to open all of it.
 const LONG_TEXT: usize = 220;
 
-/// How wide each column of a table is, as a part of the whole. A column gets
-/// room by what is in it, and none so little that it says nothing.
-fn widths(columns: &[String], rows: &[Vec<String>]) -> Vec<f32> {
-    const LEAST: usize = 5;
-    const MOST: usize = 26;
-    let wants: Vec<usize> = columns
-        .iter()
-        .enumerate()
-        .map(|(at, name)| {
-            rows.iter()
-                .filter_map(|row| row.get(at))
-                .chain([name])
-                .map(|cell| cell.chars().count())
-                .max()
-                .unwrap_or(LEAST)
-                .clamp(LEAST, MOST)
-        })
-        .collect();
-    let part = |want: usize| u16::try_from(want).map_or(1., f32::from);
-    let all: f32 = wants.iter().copied().map(part).sum();
-    wants.into_iter().map(|want| part(want) / all).collect()
-}
-
 impl BoardView {
     /// What stands under the words of a card in a run. `None` when its step
     /// has nothing to say.
     pub(super) fn what_came_of_it(
         &self,
         card: &Card,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ran = self.ran(&card.step)?;
@@ -80,7 +59,8 @@ impl BoardView {
             );
         }
         if let Some(gave) = &ran.gave {
-            parts.push(self.given(&card.step, gave, cx));
+            let room = Rems(room.min(b.card_width.0) - 2. * t.space.medium.0);
+            parts.push(self.given(&card.step, gave, room, cx));
         }
         let looked = self.looked_into.contains(&card.step);
         let has_more = ran.exchange.is_some() || ran.would.is_some();
@@ -93,9 +73,11 @@ impl BoardView {
         if has_more && ran.state != StepState::NotYet {
             let step = card.step.clone();
             parts.push(
-                design::text_button(
+                design::quiet_button(
                     named("workflow-details", &card.step),
+                    None,
                     if looked { "Hide details" } else { "Details" },
+                    None,
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -142,7 +124,7 @@ impl BoardView {
         )
     }
 
-    fn given(&self, step: &StepId, gave: &Gave, cx: &mut Context<Self>) -> AnyElement {
+    fn given(&self, step: &StepId, gave: &Gave, room: Rems, cx: &mut Context<Self>) -> AnyElement {
         let all = self.all_of.contains(step);
         let t = design::tokens(cx);
         let id = named("workflow-answer", step);
@@ -159,7 +141,7 @@ impl BoardView {
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .gap_x(t.space.hair)
+                    .gap_x(t.space.compact)
                     .child(lead)
                     .child(
                         div()
@@ -219,7 +201,7 @@ impl BoardView {
                             })
                             .child(shown(item.clone()))
                     }))
-                    .children(Self::rest(step, items.len(), *total, all, cx))
+                    .children(Self::rest(step, (items.len(), *total), false, all, cx))
                     .into_any_element()
             }
             Gave::Fields(fields) => {
@@ -276,47 +258,50 @@ impl BoardView {
                 columns,
                 rows,
                 total,
-            } => Self::table(step, columns, rows, *total, all, cx),
+            } => Self::table(step, (columns, rows), *total, (room, all), cx),
         }
     }
 
+    /// Rows of what an app sent. A column is there with its whole words or
+    /// not at all; what has no room of its own is said under its row once all
+    /// of it is asked for.
     fn table(
         step: &StepId,
-        columns: &[String],
-        rows: &[Vec<String>],
+        (columns, rows): (&[String], &[Vec<String>]),
         total: usize,
-        all: bool,
+        (room, all): (Rems, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let b = &t.board;
-        let widths = widths(columns, rows);
+        let beside = design::whole_columns(columns, rows, room);
         let strong = cx.theme().foreground;
-        let row = |cells: &[String], first: bool| {
-            h_flex().w_full().min_w_0().items_start().children(
-                cells
-                    .iter()
-                    .zip(&widths)
-                    .enumerate()
-                    .map(|(at, (cell, wide))| {
-                        div()
-                            .w(relative(*wide))
-                            .flex_shrink_0()
-                            .min_w_0()
-                            .pr(t.space.small)
-                            .when(at == 0 && !first, |cell| cell.text_color(strong))
-                            .map(|cell| {
-                                if all && !first {
-                                    cell.whitespace_normal()
-                                } else {
-                                    cell.truncate()
-                                }
-                            })
-                            .child(shown(cell.clone()))
-                    }),
-            )
+        let row = |cells: &[String], head: bool| {
+            let cells: Vec<SharedString> = cells.iter().cloned().map(shown).collect();
+            let mut cells = cells.into_iter();
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!head, |first| first.text_color(strong))
+                        .when(!all, |first| first.line_clamp(2))
+                        .children(cells.next()),
+                )
+                .children(cells.zip(&beside).map(|(cell, wide)| {
+                    div()
+                        .w(*wide)
+                        .flex_shrink_0()
+                        .when(!all, |cell| cell.line_clamp(2))
+                        .child(cell)
+                }))
         };
         let few = if all { rows.len() } else { FEW.min(rows.len()) };
+        let left_out = beside.len() + 1;
         let named_columns = columns.iter().any(|name| !name.is_empty());
         v_flex()
             .id(named("workflow-answer", step))
@@ -335,37 +320,61 @@ impl BoardView {
                 )
             })
             .children(rows.iter().take(few).enumerate().map(|(at, cells)| {
-                row(cells, false)
-                    .py(t.space.hair)
+                let more = cells.iter().zip(columns).skip(left_out);
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .py(t.space.compact)
                     .when(at > 0 || named_columns, |line| {
                         line.border_t_1().border_color(b.line)
                     })
+                    .child(row(cells, false))
+                    .when(all, |line| {
+                        line.children(more.filter(|(cell, _)| !cell.is_empty()).map(
+                            |(cell, name)| {
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .child(shown(format!("{name}: {cell}")))
+                            },
+                        ))
+                    })
             }))
-            .children(Self::rest(step, rows.len(), total, all, cx))
+            .children(Self::rest(
+                step,
+                (rows.len(), total),
+                columns.len() > left_out,
+                all,
+                cx,
+            ))
             .into_any_element()
     }
 
     /// What follows the first few of a list: the way to see all of them, and
-    /// how many there are that were not kept.
+    /// how many there are that were not kept. `cut` is whether something of
+    /// the ones that are shown has no room.
     fn rest(
         step: &StepId,
-        kept: usize,
-        total: usize,
+        (kept, total): (usize, usize),
+        cut: bool,
         all: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if kept <= FEW {
+        if kept <= FEW && !cut {
             return None;
         }
-        let t = design::tokens(cx);
-        let words = if total > kept {
+        let words = if kept <= FEW {
+            "See all of it".to_owned()
+        } else if total > kept {
             format!("See the first {kept} of {total}")
         } else {
             format!("See all {kept}")
         };
         Some(
-            div()
-                .pt(t.space.hair)
+            h_flex()
+                .w_full()
+                .min_w_0()
                 .child(Self::see_all(step, &words, all, cx))
                 .into_any_element(),
         )
@@ -373,13 +382,19 @@ impl BoardView {
 
     fn see_all(step: &StepId, words: &str, all: bool, cx: &mut Context<Self>) -> AnyElement {
         let step = step.clone();
-        design::text_button(
+        design::quiet_button(
             named("workflow-see-all", &step),
+            None,
             if all {
                 SharedString::from("Show less")
             } else {
                 SharedString::from(words.to_owned())
             },
+            Some(if all {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            }),
             cx,
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -391,29 +406,5 @@ impl BoardView {
         }))
         .map(design::in_sight)
         .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::widths;
-
-    #[test]
-    fn a_column_gets_room_by_what_is_in_it() {
-        let names = ["Task", "Due", "Done"].map(str::to_owned);
-        let rows = [
-            ["Send the invoice to Acme", "Tue 29 Dec", "No"].map(str::to_owned),
-            ["Book the plumber", "Thu 31 Dec", "No"].map(str::to_owned),
-        ]
-        .map(Vec::from);
-        let wide = widths(&names, &rows);
-        assert!((wide.iter().sum::<f32>() - 1.).abs() < 0.001);
-        let [task, due, done] = wide.as_slice() else {
-            panic!("three columns");
-        };
-        assert!(task > due && due > done);
-        // One long column leaves room for the others.
-        let long = [vec!["x".repeat(400), "Yes".to_owned(), String::new()]];
-        assert!(widths(&names, &long).iter().all(|part| *part > 0.12));
     }
 }

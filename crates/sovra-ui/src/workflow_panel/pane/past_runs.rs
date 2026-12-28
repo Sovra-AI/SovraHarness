@@ -5,19 +5,23 @@
 //! at a time, and says how many older ones there are. A run that is pressed is
 //! shown on the board as it was (`run_view.rs`).
 
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 use sovra_core::LocalZone;
 use sovra_core::workflow_runs::{NotRunRow, RunRow, STARTING_UP, WorkflowCommand, WorkflowRuns};
-use sovra_core::workflows::RunCursor;
+use sovra_core::workflows::{Outcome, RunCursor};
 
 use super::running::{Shown, When};
+use super::sheets::{parted, sheet_line, sheet_row};
+use super::status::{Mark, mark_of_end};
 use super::{Sheet, WorkflowPane};
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, TextRole};
+use crate::workflow_panel::look::{self, Meaning};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::words;
 
@@ -41,6 +45,29 @@ fn marks(row: &RunRow) -> Vec<&'static str> {
 /// Who or what started a run, when, and how long it took.
 fn about(row: &RunRow, zone: &LocalZone) -> String {
     words::run_words(row.started_by.as_ref(), row.started_at, row.ended_at, zone)
+}
+
+/// The sign in front of a run: how it stands, or how it ended.
+fn sign(row: &RunRow) -> (IconName, Meaning) {
+    if row.needs_you {
+        return (IconName::Hand, Meaning::You);
+    }
+    if row.waiting_its_turn {
+        return (IconName::Clock, Meaning::Quiet);
+    }
+    if row.in_progress {
+        return (IconName::LoaderCircle, Meaning::Active);
+    }
+    if row.trial {
+        return (IconName::FlaskConical, Meaning::Quiet);
+    }
+    match mark_of_end(&row.status) {
+        Mark::Good => (IconName::Check, Meaning::Good),
+        Mark::Bad => (IconName::X, Meaning::Bad),
+        Mark::Nothing | Mark::Busy | Mark::You | Mark::Clock => {
+            (IconName::CircleStop, Meaning::Quiet)
+        }
+    }
 }
 
 fn older_words(older: u64, all_kept: bool) -> String {
@@ -91,15 +118,13 @@ impl WorkflowPane {
     }
 
     pub(super) fn past_runs(&self, cx: &Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
         let tab = v_flex()
             .id("workflow-runs")
             .test_support()
             .role(Role::Group)
             .aria_label("Runs of this workflow, newest first")
             .w_full()
-            .min_w_0()
-            .gap(t.space.small);
+            .min_w_0();
         let quiet =
             |id: &'static str, words: String| parts::said(id, words, Role::Status, Tone::Quiet, cx);
         let Some(listed) = self.listed_runs(cx) else {
@@ -136,7 +161,6 @@ impl WorkflowPane {
     /// One run: how it stands or ended in a sentence, and under that who
     /// started it, when, and how long it took. The whole row opens it.
     fn run_row(&self, at: usize, row: &RunRow, shown: bool, cx: &Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
         let marks = marks(row);
         let about = about(row, &self.zone);
         let status = parts::shown(row.status.clone());
@@ -153,7 +177,7 @@ impl WorkflowPane {
         } else {
             " Show this run on the board"
         });
-        let opens = Shown {
+        let run = Shown {
             run: row.run.clone(),
             trial: row.trial,
             when: if row.in_progress {
@@ -162,67 +186,34 @@ impl WorkflowPane {
                 When::Before
             },
         };
-        design::button(("workflow-run-row", at), "", cx)
-            .w_full()
-            .h_auto()
-            .p(t.space.small)
-            .items_start()
-            .justify_start()
-            .whitespace_normal()
-            .accessibility_label(SharedString::from(name))
-            .sovra_surface(
-                if shown {
-                    Surface::NavActive
-                } else {
-                    Surface::Matte
-                },
-                cx,
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_start()
-                    .gap(t.space.hair)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(t.space.compact)
-                            .children(marks.into_iter().enumerate().map(|(n, mark)| {
-                                parts::tag(
-                                    SharedString::from(format!("workflow-run-row-{at}-mark-{n}")),
-                                    mark,
-                                    true,
-                                    cx,
-                                )
-                            }))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_left()
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .child(status),
-                            ),
+        let (icon, meaning) = sign(row);
+        let title = if marks.is_empty() {
+            // That every step has run is what the tick says.
+            if status.as_ref() == Outcome::Done.words() {
+                SharedString::from("Finished")
+            } else {
+                status
+            }
+        } else {
+            SharedString::from(marks.join(" · "))
+        };
+        let opens =
+            sheet_row(("workflow-run-row", at), cx)
+                .accessibility_label(SharedString::from(name))
+                .child(
+                    sheet_line(
+                        look::round_sign(icon, meaning, cx),
+                        title,
+                        parts::shown(about),
+                        cx,
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .text_left()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(cx.theme().muted_foreground)
-                            .child(parts::shown(about)),
-                    ),
-            )
-            .on_click(cx.listener(move |pane, _, _, cx| pane.open_past_run(opens.clone(), cx)))
-            .map(design::in_sight)
-            .into_any_element()
+                    .children(shown.then(|| {
+                        parts::tag(("workflow-run-row-shown", at), "On the board", true, cx)
+                    })),
+                )
+                .on_click(cx.listener(move |pane, _, _, cx| pane.open_past_run(run.clone(), cx)))
+                .map(design::in_sight);
+        parted(at > 0, cx).child(opens).into_any_element()
     }
 
     /// "and 240 older runs", with the way to the next of them.
@@ -238,7 +229,8 @@ impl WorkflowPane {
                 .w_full()
                 .min_w_0()
                 .items_start()
-                .gap(t.space.compact)
+                .pt(t.space.medium)
+                .gap(t.space.small)
                 .child(parts::words(
                     "workflow-runs-older",
                     older_words(listed.older, cursor.is_none()),
@@ -257,7 +249,7 @@ impl WorkflowPane {
                     )
                 }))
                 .children(cursor.map(|after| {
-                    design::button(
+                    design::calm_button(
                         "workflow-runs-more",
                         if asked {
                             "Looking…"
@@ -281,6 +273,7 @@ impl WorkflowPane {
         }
         let mut lines = vec![
             parts::heading("workflow-not-run-title", "Starts that did not happen", cx)
+                .pt(design::tokens(cx).space.large)
                 .into_any_element(),
             // A press is not kept on the disk, unlike a set time and the runs
             // above. A list without it after a restart would say that all went
@@ -290,10 +283,11 @@ impl WorkflowPane {
                 "A set time stays in this list. A start you pressed is listed until Sovra is \
                  closed.",
                 Role::Note,
-                TextRole::Caption,
+                TextRole::Detail,
                 Tone::Quiet,
                 cx,
             )
+            .pb(design::tokens(cx).space.small)
             .into_any_element(),
         ];
         lines.extend(not_run.iter().enumerate().map(|(at, one)| {

@@ -5,11 +5,9 @@
 //! when it starts next, and else that it is ready. Everything it is decided
 //! from is in [`Facts`], so that it is tested without a window.
 
-use sovra_core::workflows::Outcome;
-
 /// What stands in front of the line. The words say it as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
+pub(crate) enum Mark {
     Nothing,
     /// Something is going on.
     Busy,
@@ -109,19 +107,40 @@ fn first_capital(words: &str) -> String {
     })
 }
 
+/// Whether a run ended well, as the mark for it. `status` is the run's own
+/// sentence about its end ([`Outcome::words`]): a list has no more than that.
+pub(crate) fn mark_of_end(status: &str) -> Mark {
+    if status.starts_with("It finished") {
+        Mark::Good
+    } else if status.starts_with("It ended because a step")
+        || status.starts_with("It ended because Sovra")
+        || status.starts_with("It was stopped.")
+    {
+        Mark::Bad
+    } else {
+        // The person stopped it, or said no, or did not answer.
+        Mark::Nothing
+    }
+}
+
 /// How a run that is over ended, in as few words as say it, with when.
 /// `status` is the run's own sentence.
-pub(super) fn ended_words(status: &str, ago: &str) -> (String, Mark) {
-    if status == Outcome::Done.words() {
-        return (format!("Finished {ago}"), Mark::Good);
+pub(crate) fn ended_words(status: &str, ago: &str) -> (String, Mark) {
+    let mark = mark_of_end(status);
+    if mark == Mark::Good {
+        return (format!("Finished {ago}"), mark);
     }
     // A run can say a lot about its end. All of it is on the card it ended at
     // and over the board; here is the first sentence.
-    let first = status
+    let first = first_sentence(status);
+    (format!("{first}. {}", first_capital(ago)), mark)
+}
+
+pub(crate) fn first_sentence(words: &str) -> &str {
+    words
         .split_once(". ")
-        .map_or(status, |(first, _)| first)
-        .trim_end_matches('.');
-    (format!("{first}. {}", first_capital(ago)), Mark::Bad)
+        .map_or(words, |(first, _)| first)
+        .trim_end_matches('.')
 }
 
 pub(super) fn status(facts: &Facts) -> Status {
@@ -163,13 +182,19 @@ pub(super) fn status(facts: &Facts) -> Status {
         }
         Some(Run::Going { .. }) => return plain("Running".to_owned(), Mark::Busy),
         Some(Run::Past { when, status }) => {
-            let (_, mark) = ended_words(status, when);
+            // Its own card says all there is to say about how it ended.
+            let mark = mark_of_end(status);
+            let ended = if mark == Mark::Good {
+                "Finished"
+            } else {
+                first_sentence(status)
+            };
             return plain(
-                format!("{when}: {}", status.trim_end_matches('.')),
-                if mark == Mark::Good {
-                    mark
-                } else {
+                format!("{when}: {ended}"),
+                if mark == Mark::Nothing {
                     Mark::Clock
+                } else {
+                    mark
                 },
             );
         }

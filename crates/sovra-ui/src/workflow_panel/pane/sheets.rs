@@ -6,19 +6,22 @@
 //! and closes with Escape.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{CanDoCard, Definition, Finding, FindingKind, Severity};
+use sovra_core::workflows::{CanDoCard, Definition, Finding, FindingKind, Hue, Severity};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::fixes::{Clock, Fix, asks_the_app, the_question};
+use crate::workflow_panel::look::{self, Face, TileSize};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
@@ -34,6 +37,71 @@ const fn sign_of(finding: &Finding) -> Sign {
 
 fn named(name: String) -> ElementId {
     ElementId::Name(SharedString::from(name))
+}
+
+/// The place of a row in a list on a sheet, with a hairline between it and the
+/// one above.
+pub(super) fn parted(from_the_one_above: bool, cx: &App) -> Div {
+    div().w_full().min_w_0().when(from_the_one_above, |row| {
+        row.border_t_1().border_color(design::tokens(cx).board.line)
+    })
+}
+
+/// A row that opens something: the whole of it is the button.
+pub(super) fn sheet_row(id: impl Into<ElementId>, cx: &App) -> Button {
+    let t = design::tokens(cx);
+    design::button(id, "", cx)
+        .ghost()
+        .w_full()
+        .h_auto()
+        .rounded(t.board.action_radius)
+        .px(t.space.small)
+        .py(t.space.medium)
+        .items_start()
+        .justify_start()
+        .whitespace_normal()
+}
+
+/// What stands in such a row: its sign, its title, and a quieter line.
+pub(super) fn sheet_line(
+    sign: impl IntoElement,
+    title: SharedString,
+    about: SharedString,
+    cx: &App,
+) -> Div {
+    let t = design::tokens(cx);
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .items_start()
+        .gap(t.space.medium)
+        .child(sign)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_left()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Item, cx)
+                        .text_color(cx.theme().foreground)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_left()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Detail, cx)
+                        .text_color(t.text_secondary)
+                        .child(about),
+                ),
+        )
 }
 
 impl WorkflowPane {
@@ -120,7 +188,7 @@ impl WorkflowPane {
     fn card(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         let being_built = self.is_being_built();
         let t = design::tokens(cx);
-        let mut card = v_flex().w_full().min_w_0().gap(t.space.small);
+        let mut card = v_flex().w_full().min_w_0();
         // The four headings are written here and nowhere else, and each entry
         // is one line under its own. An entry can hold a question's own
         // words, so what it says never decides how it is drawn.
@@ -130,73 +198,100 @@ impl WorkflowPane {
             sends,
             asks,
         } = &view.card;
-        for (part, (heading, entries, none)) in [
-            ("It reads", reads, "Nothing"),
-            ("It can change", changes, "Nothing"),
-            ("It can send to", sends, "Nowhere"),
-            ("It will ask", asks, "Never"),
+        for (part, (heading, entries, none, icon, hue)) in [
+            ("It reads", reads, "Nothing", IconName::Eye, Hue::File),
+            (
+                "It can change",
+                changes,
+                "Nothing",
+                IconName::Pencil,
+                Hue::Talk,
+            ),
+            ("It can send to", sends, "Nowhere", IconName::Send, Hue::App),
+            (
+                "It will ask",
+                asks,
+                "Never",
+                IconName::MessageCircleQuestionMark,
+                Hue::Ask,
+            ),
         ]
         .into_iter()
         .enumerate()
         {
             let part = part + 1;
-            card = card.child(parts::words(
-                ("workflow-card-part", part),
-                heading,
-                Role::Heading,
-                TextRole::Body,
-                Tone::Quiet,
-                cx,
-            ));
             let nothing = [none.to_owned()];
+            let tone = if entries.is_empty() {
+                Tone::Quiet
+            } else {
+                Tone::Plain
+            };
             let entries = if entries.is_empty() {
                 &nothing[..]
             } else {
                 entries
             };
-            for (item, entry) in entries.iter().enumerate() {
-                card = card.child(div().pl(t.space.medium).child(parts::words(
+            let lines = entries.iter().enumerate().map(|(item, entry)| {
+                parts::words(
                     named(format!("workflow-card-line-{part}-{item}")),
                     entry.clone(),
                     Role::ListItem,
                     TextRole::Body,
-                    Tone::Plain,
+                    tone,
                     cx,
-                )));
-            }
+                )
+            });
+            card = card.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.medium)
+                    .px(t.space.small)
+                    .py(t.space.medium)
+                    .when(part > 1, |row| row.border_t_1().border_color(t.board.line))
+                    .child(look::tile(&Face::Icon(icon), hue, TileSize::Small, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(parts::words(
+                                ("workflow-card-part", part),
+                                heading,
+                                Role::Heading,
+                                TextRole::Detail,
+                                Tone::Quiet,
+                                cx,
+                            ))
+                            .children(lines),
+                    ),
+            );
         }
-        card = card.child(parts::heading(
-            "workflow-card-errors-title",
-            "Before it can run",
-            cx,
-        ));
         let mut errors = view
             .report
             .errors()
             .filter(|finding| !(being_built && finding.kind == FindingKind::NoSteps))
             .peekable();
-        if errors.peek().is_none() {
-            card = card.child(parts::words(
-                "workflow-card-no-errors",
-                if being_built {
-                    "Sovra's helper is still building it."
-                } else {
-                    "Nothing stops it."
-                },
-                Role::Note,
-                TextRole::Body,
-                Tone::Plain,
-                cx,
-            ));
+        // Where nothing stops it, there is nothing to say.
+        if errors.peek().is_some() {
+            card = card.child(
+                parts::heading("workflow-card-errors-title", "Before it can run", cx)
+                    .pt(t.space.large)
+                    .pb(t.space.small),
+            );
         }
         for (at, finding) in errors.enumerate() {
             card = card
-                .child(parts::signed(
-                    ("workflow-card-error", at),
-                    sign_of(finding),
-                    finding.message.clone(),
-                    cx,
-                ))
+                .child(
+                    parts::signed(
+                        ("workflow-card-error", at),
+                        sign_of(finding),
+                        finding.message.clone(),
+                        cx,
+                    )
+                    .py(t.space.compact),
+                )
                 .children(self.ways_to_fix(
                     &format!("workflow-card-error-go-{at}"),
                     finding,
@@ -206,20 +301,23 @@ impl WorkflowPane {
         }
         let mut warnings = view.report.warnings().peekable();
         if warnings.peek().is_some() {
-            card = card.child(parts::heading(
-                "workflow-card-warnings-title",
-                "Worth knowing",
-                cx,
-            ));
+            card = card.child(
+                parts::heading("workflow-card-warnings-title", "Worth knowing", cx)
+                    .pt(t.space.large)
+                    .pb(t.space.small),
+            );
         }
         for (at, finding) in warnings.enumerate() {
             card = card
-                .child(parts::signed(
-                    ("workflow-card-warning", at),
-                    Sign::WorthKnowing,
-                    finding.message.clone(),
-                    cx,
-                ))
+                .child(
+                    parts::signed(
+                        ("workflow-card-warning", at),
+                        Sign::WorthKnowing,
+                        finding.message.clone(),
+                        cx,
+                    )
+                    .py(t.space.compact),
+                )
                 .children(self.ways_to_fix(
                     &format!("workflow-card-warning-go-{at}"),
                     finding,
@@ -317,15 +415,20 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut list = v_flex().w_full().min_w_0().gap(t.space.small).child(
-            h_flex().w_full().min_w_0().child(
-                design::calm_button("workflow-keep", "Keep it as it is now", cx)
-                    .accessibility_label("Keep the workflow as it is now as a version")
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
-                    }))
-                    .map(design::in_sight),
-            ),
+        let mut list = v_flex().w_full().min_w_0().child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .px(t.space.small)
+                .pb(t.space.small)
+                .child(
+                    design::calm_button("workflow-keep", "Keep it as it is now", cx)
+                        .accessibility_label("Keep the workflow as it is now as a version")
+                        .on_click(cx.listener(|pane, _, _, cx| {
+                            pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
+                        }))
+                        .map(design::in_sight),
+                ),
         );
         if view.versions.is_empty() {
             list = list.child(parts::words(
@@ -371,20 +474,23 @@ impl WorkflowPane {
         let version = row.version;
         // The working copy already is this version: there is nothing to restore.
         let same = row.hash == Some(view.hash);
-        let mut entry =
+        let restores = (!same && !asking).then(|| {
+            design::calm_button(("workflow-version-restore", at), "Bring it back", cx)
+                .accessibility_label(format!("Bring {title} back"))
+                .flex_shrink_0()
+                .on_click(cx.listener(move |pane, _, _, cx| {
+                    pane.sheet = Sheet::Versions {
+                        restore: Some(version),
+                    };
+                    cx.notify();
+                }))
+                .map(design::in_sight)
+        });
+        let about =
             v_flex()
-                .id(("workflow-version", at))
-                .test_support()
-                .role(Role::Group)
-                .aria_label(format!("{title}, kept {when}"))
-                .w_full()
+                .flex_1()
                 .min_w_0()
-                .gap(t.space.compact)
-                .p(t.board.card_padding)
-                .rounded(t.board.card_radius)
-                .border_1()
-                .border_color(t.board.line)
-                .bg(t.board.surface)
+                .flex_basis(t.board.name_least)
                 .child(
                     h_flex()
                         .w_full()
@@ -398,6 +504,9 @@ impl WorkflowPane {
                                 .sovra_text(TextRole::Item, cx)
                                 .child(title.clone()),
                         )
+                        .children(same.then(|| {
+                            parts::tag(("workflow-version-same", at), "As it is now", true, cx)
+                        }))
                         .children(row.in_use.then(|| {
                             parts::tag(("workflow-version-in-use", at), "In use", true, cx)
                         })),
@@ -410,19 +519,45 @@ impl WorkflowPane {
                         words::kept_why(row.why)
                     ),
                     Role::Note,
-                    TextRole::Body,
+                    TextRole::Detail,
                     Tone::Quiet,
                     cx,
                 ));
+        let mut entry = v_flex()
+            .id(("workflow-version", at))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!("{title}, kept {when}"))
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.medium)
+            .when(at > 0, |entry| {
+                entry.border_t_1().border_color(t.board.line)
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(t.space.small)
+                    .child(about)
+                    .children(restores),
+            );
         if !row.widened.is_empty() {
-            entry = entry.child(parts::words(
-                ("workflow-version-widened-title", at),
-                "What it could do that the version before could not:",
-                Role::Note,
-                TextRole::Body,
-                Tone::Quiet,
-                cx,
-            ));
+            entry = entry.child(
+                parts::words(
+                    ("workflow-version-widened-title", at),
+                    "What it could do that the version before could not:",
+                    Role::Note,
+                    TextRole::Detail,
+                    Tone::Quiet,
+                    cx,
+                )
+                .pt(t.space.compact),
+            );
         }
         for (found, more) in row.widened.iter().enumerate() {
             entry = entry.child(parts::signed(
@@ -469,33 +604,7 @@ impl WorkflowPane {
                 )
                 .into_any_element();
         }
-        if same {
-            return entry
-                .child(parts::words(
-                    ("workflow-version-same", at),
-                    "This is the workflow as it is now.",
-                    Role::Note,
-                    TextRole::Body,
-                    Tone::Quiet,
-                    cx,
-                ))
-                .into_any_element();
-        }
-        entry
-            .child(
-                h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::calm_button(("workflow-version-restore", at), "Bring it back", cx)
-                        .accessibility_label(format!("Bring {title} back"))
-                        .on_click(cx.listener(move |pane, _, _, cx| {
-                            pane.sheet = Sheet::Versions {
-                                restore: Some(version),
-                            };
-                            cx.notify();
-                        }))
-                        .map(design::in_sight),
-                ),
-            )
-            .into_any_element()
+        entry.into_any_element()
     }
 
     /// Delete asks twice, and a workflow that is on is turned off first.

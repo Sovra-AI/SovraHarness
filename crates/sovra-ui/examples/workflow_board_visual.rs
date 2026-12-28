@@ -8,147 +8,25 @@
 #[path = "../src/assets.rs"]
 mod assets;
 
+#[path = "support/workflows.rs"]
+mod sample;
+
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
-use sovra_core::mcp::{McpPhase, McpService, McpState, parse_tool_list, service_id_for};
+use sample::{Drawn, NOW, built, frames, id, notion, output, ran, weekly};
+use sovra_core::mcp::McpState;
 use sovra_core::models::InterfaceScale;
-use sovra_core::workflows::{
-    ActionCatalogue, AskKind, AskStep, BuiltinAction, Definition, DoStep, Edit, Gave, IfStep,
-    Input, NO, OnExpiry, SequenceRef, Slot, Step, StepId, StepState, StepView, Template, Value,
-    Who, WorkflowId, YES, apply_edits, check, connected_name, readable_answer, two_paths,
-};
+use sovra_core::workflows::{SequenceRef, Slot, StepState, check};
 use sovra_core::{LocalZone, Timestamp};
 use sovra_ui::design;
 use sovra_ui::workflow_panel::{
     BoardView, EditorSubject, Fresh, RunOnBoard, StepEditor, WorkflowApps, board::lay_out,
 };
-
-type Drawn<T> = Result<T, Box<dyn std::error::Error>>;
-
-const NOTION: &str = "https://mcp.notion.com/mcp";
-/// Monday 28 December 2026, 9:01.
-const NOW: i64 = 1_798_448_460_000;
-
-fn notion() -> McpService {
-    let mut service = McpService {
-        id: service_id_for(NOTION),
-        name: "Notion".into(),
-        address: NOTION.into(),
-        phase: McpPhase::Connected,
-        message: "Connected.".into(),
-        tools: parse_tool_list(&serde_json::json!({ "tools": [
-            {
-                "name": "notion-search",
-                "title": "Find pages",
-                "description": "Searches the pages of a workspace.",
-                "annotations": { "readOnlyHint": true },
-                "inputSchema": { "type": "object", "required": ["query"], "properties": {
-                    "query": { "type": "string", "description": "Words to look for" }
-                } }
-            },
-            {
-                "name": "notion-create-page",
-                "title": "Make a page",
-                "description": "Makes a new page.",
-                "inputSchema": { "type": "object", "required": ["title"], "properties": {
-                    "title": { "type": "string" } } }
-            },
-        ] })),
-        ..McpService::default()
-    };
-    service.let_workflows(true, true);
-    service
-}
-
-fn id(name: &str) -> StepId {
-    StepId::from(name)
-}
-
-fn text(words: &str) -> Input {
-    Input::Value(Value::text(words))
-}
-
-fn act(name: &str, action: BuiltinAction, inputs: &[(&str, Input)]) -> Step {
-    Step::Do(DoStep {
-        id: id(name),
-        action: action.action_name(),
-        connection: None,
-        inputs: inputs
-            .iter()
-            .map(|(name, input)| ((*name).to_owned(), input.clone()))
-            .collect(),
-    })
-}
-
-/// The workflow of the design: a question with two answers, an app and the AI.
-fn weekly() -> Vec<Step> {
-    vec![
-        act(
-            "hello",
-            BuiltinAction::ChatSay,
-            &[("text", text("Good morning. This is your weekly check-in."))],
-        ),
-        Step::AskMeFirst(AskStep {
-            id: id("ask"),
-            question: Template::plain("Do you want me to look for tasks that are due this week?"),
-            answer: AskKind::Choice {
-                options: vec![YES.to_owned(), NO.to_owned()],
-            },
-            who: vec![Who::Me],
-            expires_after_ms: 86_400_000,
-            on_expiry: OnExpiry::Refuse,
-        }),
-        Step::If(IfStep {
-            then: vec![
-                Step::Do(DoStep {
-                    id: id("find"),
-                    action: connected_name(&service_id_for(NOTION), "notion-search"),
-                    connection: None,
-                    inputs: [("query".to_owned(), text("Tasks due this week"))].into(),
-                }),
-                act(
-                    "tell",
-                    BuiltinAction::ChatSay,
-                    &[(
-                        "text",
-                        Input::Template(Template::plain("Here is what is due this week")),
-                    )],
-                ),
-            ],
-            otherwise: vec![act(
-                "fine",
-                BuiltinAction::ChatSay,
-                &[("text", text("All right. I will ask again next Monday."))],
-            )],
-            ..two_paths(&id("ask"), id("which"))
-        }),
-    ]
-}
-
-fn built(steps: Vec<Step>, catalogue: &ActionCatalogue) -> Drawn<Definition> {
-    let edits: Vec<Edit> = steps
-        .into_iter()
-        .enumerate()
-        .map(|(index, step)| Edit::AddStep {
-            at: Slot::new(SequenceRef::Top, index),
-            step,
-        })
-        .collect();
-    let draft = Definition::draft(WorkflowId::from("weekly"), "Weekly tasks check-in");
-    if edits.is_empty() {
-        return Ok(draft);
-    }
-    Ok(apply_edits(&draft, &edits, catalogue)
-        .map_err(|refused| format!("{refused:?}"))?
-        .definition)
-}
 
 struct Stage {
     window: AnyWindowHandle,
@@ -156,81 +34,11 @@ struct Stage {
     editor: Entity<StepEditor>,
 }
 
-/// How each step of a run stands, in reading order.
-fn ran(definition: &Definition, states: &[(&str, StepState)], answer: bool) -> Vec<StepView> {
-    definition
-        .outline()
-        .into_iter()
-        .map(|row| {
-            let name = row.step.id().clone();
-            let state = states
-                .iter()
-                .find(|(step, _)| *step == name.as_str())
-                .map_or(StepState::NotYet, |(_, state)| *state);
-            let found = (answer && name == id("find") && state == StepState::Done).then(|| {
-                readable_answer(
-                    &serde_json::json!({ "results": [
-                        { "id": "2f1c", "title": "Send the invoice to Acme",
-                          "due": "2026-12-29", "status": "Not started" },
-                        { "id": "2f1d", "title": "Book the train to Leeds",
-                          "due": "2026-12-30", "status": "In progress" },
-                        { "id": "2f1e", "title": "Reply to Priya about the lease",
-                          "due": "2027-01-01", "status": "Not started" },
-                        { "id": "2f1f", "title": "Order more printer paper",
-                          "due": "2027-01-02", "status": "Not started" },
-                        { "id": "2f20", "title": "Water the plants",
-                          "due": "2027-01-03", "status": "Not started" },
-                    ] })
-                    .to_string(),
-                    &LocalZone::utc(),
-                    Timestamp(NOW),
-                )
-            });
-            let said = (name == id("ask") && state == StepState::Done).then(|| Gave::Said {
-                lead: "You said".to_owned(),
-                words: YES.to_owned(),
-            });
-            StepView {
-                step: name,
-                number: row.number,
-                depth: row.depth,
-                state,
-                tries: 1,
-                started_at: Some(Timestamp(NOW)),
-                ended_at: Some(Timestamp(NOW + 2_000)),
-                would: None,
-                why: None,
-                exchange: None,
-                gave: found.or(said),
-            }
-        })
-        .collect()
-}
-
-fn frames(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn<()> {
-    for _ in 0..4 {
-        cx.advance_clock(Duration::from_millis(16));
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    }
-    Ok(())
-}
-
 fn capture(cx: &mut HeadlessAppContext, stage: &Stage, path: &Path) -> Drawn<()> {
     frames(cx, stage.window)?;
     let image = cx.capture_screenshot(stage.window)?;
     image.save(path)?;
     Ok(())
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "opt-in pictures read only the folder they are to be written to"
-)]
-fn output() -> Drawn<PathBuf> {
-    let output = PathBuf::from(std::env::var("SOVRA_WORKFLOW_VISUAL_OUTPUT")?);
-    std::fs::create_dir_all(&output)?;
-    Ok(output)
 }
 
 fn main() -> Drawn<()> {

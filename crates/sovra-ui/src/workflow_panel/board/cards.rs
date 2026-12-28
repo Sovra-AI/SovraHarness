@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div,
+    Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflows::{Card, Piece, StepId, StepState, StepView, line_words};
 
@@ -257,7 +257,8 @@ impl BoardView {
             .into_any_element()
     }
 
-    pub(super) fn card(&self, card: &Card, _: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The card of a step, in a place `room` rems wide.
+    pub(super) fn card(&self, card: &Card, room: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let b = &t.board;
         let open = self.is_open(card, cx);
@@ -308,7 +309,7 @@ impl BoardView {
                 if open {
                     body.child(self.editor.clone())
                 } else {
-                    body.children(self.what_came_of_it(card, cx))
+                    body.children(self.what_came_of_it(card, room, cx))
                 }
             })
             .into_any_element()

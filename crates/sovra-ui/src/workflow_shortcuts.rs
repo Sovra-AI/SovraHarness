@@ -142,11 +142,22 @@ impl Shell {
     /// press this is. It starts the version in use, also while changes wait there. Gives
     /// back the name of the press, when there was one.
     fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) -> Option<String> {
+        self.start_workflow(&runs.id, runs.version, cx)
+    }
+
+    /// Opens a workflow and runs it as if **Run** was pressed there. Gives the
+    /// name of the press, when there was one.
+    pub(crate) fn start_workflow(
+        &mut self,
+        id: &WorkflowId,
+        version: DefinitionHash,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let by = person_at(&self.state, cx);
-        self.open_workflow(runs.id.clone(), cx);
+        self.open_workflow(id.clone(), cx);
         let chat = self.saved_chat_on_screen(cx);
         self.workflow_pane
-            .update(cx, |pane, cx| pane.run(runs.version, (by, chat), cx))
+            .update(cx, |pane, cx| pane.run(version, (by, chat), cx))
     }
 
     /// The workflows that fit what is searched for on Skills.

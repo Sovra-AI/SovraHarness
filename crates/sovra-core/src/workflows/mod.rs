@@ -127,7 +127,7 @@ pub use address::{SequenceRef, Slot};
 pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
 pub use board::{
     AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, Start, YES,
-    board, line_words, two_paths,
+    board, line_words, start_words, two_paths,
 };
 pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,

@@ -24,7 +24,7 @@ mod past_runs;
 mod run_view;
 pub(crate) mod running;
 mod sheets;
-mod status;
+pub(crate) mod status;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -224,6 +224,15 @@ pub(crate) enum Seen {
     Gone(String),
 }
 
+/// What the pane does by itself once its workflow is open here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenOpen {
+    Nothing,
+    /// Its switch was turned on in the list, and there is something to agree
+    /// to or to fill in first.
+    SwitchOn,
+}
+
 /// A workflow open beside the chat. See the module documentation.
 pub(crate) struct WorkflowPane {
     shell: WeakEntity<Shell>,
@@ -231,6 +240,7 @@ pub(crate) struct WorkflowPane {
     editor: Entity<StepEditor>,
     /// Everything a step can use, Sovra's own and the connected apps'.
     apps: Rc<WorkflowApps>,
+    when_open: WhenOpen,
     zone: LocalZone,
     /// The workflow this pane is for. `None` while the pane is put away.
     wanted: Option<WorkflowId>,
@@ -341,6 +351,7 @@ impl WorkflowPane {
             board,
             editor,
             apps,
+            when_open: WhenOpen::Nothing,
             zone: LocalZone::utc(),
             wanted: None,
             beside: String::new(),
@@ -461,6 +472,7 @@ impl WorkflowPane {
             self.title.clear();
         }
         self.problem = None;
+        self.when_open = WhenOpen::Nothing;
         self.wanted = Some(id);
         self.zone = zone.clone();
         self.stage = if self.follow(desk, News::Changed, cx) {
@@ -566,6 +578,7 @@ impl WorkflowPane {
                 self.stage = Stage::Open;
                 self.problem = None;
                 self.follow(desk, News::Changed, cx);
+                self.switch_if_open(cx);
             }
             DeskEvent::Changed {
                 view, change, by, ..
@@ -767,6 +780,36 @@ impl WorkflowPane {
         }
         cx.notify();
         Seen::Nothing
+    }
+
+    /// The connected apps, for what else names them.
+    pub(crate) fn apps(&self) -> Rc<WorkflowApps> {
+        self.apps.clone()
+    }
+
+    /// The switch was turned on away from here, and something has to be
+    /// agreed to or filled in first. It goes on here once the workflow is.
+    pub(crate) fn switch_on_here(&mut self, cx: &mut Context<Self>) {
+        self.when_open = WhenOpen::SwitchOn;
+        self.switch_if_open(cx);
+    }
+
+    fn switch_if_open(&mut self, cx: &mut Context<Self>) {
+        if self.when_open == WhenOpen::Nothing {
+            return;
+        }
+        let pane = cx.weak_entity();
+        // The workflow is read through the shell, which is busy until then.
+        cx.defer(move |cx| {
+            pane.update(cx, |pane, cx| {
+                let Some(read) = pane.open_view(cx).map(|view| view.hash) else {
+                    return;
+                };
+                pane.when_open = WhenOpen::Nothing;
+                pane.turn_on(read, false, cx);
+            })
+            .ok();
+        });
     }
 
     /// Something that was asked for here, and is not the desk's to answer,

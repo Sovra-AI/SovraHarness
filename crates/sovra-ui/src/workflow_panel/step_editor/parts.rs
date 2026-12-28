@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon,
+    ActiveTheme as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -209,18 +209,7 @@ impl StepEditor {
         words: impl Into<SharedString>,
         cx: &App,
     ) -> Button {
-        let t = design::tokens(cx);
-        let words = words.into();
-        design::text_button(id.into(), "", cx)
-            .icon(
-                Icon::new(icon)
-                    .size(t.board.icon_small)
-                    .text_color(t.text_secondary),
-            )
-            .justify_start()
-            .text_color(t.text_secondary)
-            .accessibility_label(words.clone())
-            .child(div().min_w_0().whitespace_normal().text_left().child(words))
+        design::quiet_button(id.into(), Some(icon), words, None, cx)
     }
 
     /// What a value is put in: the box round something to type, and round
@@ -325,6 +314,42 @@ impl StepEditor {
             .into_any_element()
     }
 
+    /// One of the answers a person picks from.
+    fn choice(id: SharedString, words: SharedString, current: bool, cx: &App) -> Button {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        gpui_kit::Styled::rounded(design::button(id, "", cx), b.tile_small_radius)
+            .ghost()
+            .w_full()
+            .h_auto()
+            .min_h(b.tile_small)
+            .px(t.space.compact)
+            .py(t.space.compact)
+            .sovra_text(TextRole::Detail, cx)
+            .font_weight(if current {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if current {
+                cx.theme().foreground
+            } else {
+                t.text_secondary
+            })
+            .when(current, |button| {
+                button.bg(b.hover).shadow(b.card_shadow.clone())
+            })
+            .toggled(current)
+            .accessibility_label(words.clone())
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_center()
+                    .child(words),
+            )
+    }
+
     /// A row of choices of which one is chosen, as one control. Each is a
     /// button the Tab key reaches, and where they do not fit beside each
     /// other they go on in the next line.
@@ -344,6 +369,37 @@ impl StepEditor {
         } else {
             label.clone()
         };
+        let words: Vec<String> = options.iter().map(|(_, words)| words.clone()).collect();
+        let in_a_row = design::choices_in_a_row(&words, b.fields_width);
+        let mut answers = options
+            .into_iter()
+            .enumerate()
+            .map(|(at, (key, words))| {
+                let id = SharedString::from(format!("{group}-{key}"));
+                let pick = pick.clone();
+                Self::choice(id, words.into(), chosen == Some(at), cx)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        pick(this, at, window, cx);
+                    }))
+                    .map(design::in_sight)
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
+        let rows: Vec<AnyElement> =
+            (0..words.len().div_ceil(in_a_row))
+                .map(|_| {
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_stretch()
+                        .gap(t.space.hair)
+                        .children(answers.by_ref().take(in_a_row).map(|answer| {
+                            h_flex().flex_1().min_w_0().items_stretch().child(answer)
+                        }))
+                        .into_any_element()
+                })
+                .collect();
         v_flex()
             .id(SharedString::from(group.to_owned()))
             .test_support()
@@ -354,62 +410,16 @@ impl StepEditor {
             .gap(t.space.compact)
             .when(!label.is_empty(), |row| row.child(Self::label(&label, cx)))
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
                     .min_w_0()
-                    .flex_wrap()
                     .gap(t.space.hair)
                     .p(t.space.hair)
                     .rounded(b.field_radius)
                     .bg(b.canvas)
                     .border_1()
                     .border_color(b.line)
-                    .children(options.into_iter().enumerate().map(|(at, (key, words))| {
-                        let current = chosen == Some(at);
-                        let pick = pick.clone();
-                        let words = SharedString::from(words);
-                        gpui_kit::Styled::rounded(
-                            design::button(SharedString::from(format!("{group}-{key}")), "", cx),
-                            b.tile_small_radius,
-                        )
-                        .ghost()
-                        .h_auto()
-                        .min_h(b.tile_small)
-                        .flex_grow_1()
-                        .px(t.space.small)
-                        .py(t.space.compact)
-                        .sovra_text(TextRole::Detail, cx)
-                        .font_weight(if current {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if current {
-                            cx.theme().foreground
-                        } else {
-                            t.text_secondary
-                        })
-                        .when(current, |button| {
-                            button
-                                .bg(b.hover)
-                                .border_1()
-                                .border_color(b.wire_ink)
-                                .shadow(b.card_shadow.clone())
-                        })
-                        .toggled(current)
-                        .accessibility_label(words.clone())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_center()
-                                .child(words),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            pick(this, at, window, cx);
-                        }))
-                        .map(design::in_sight)
-                    })),
+                    .children(rows),
             )
             .child(design::label_in_sight())
             .into_any_element()

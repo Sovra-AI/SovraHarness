@@ -33,6 +33,8 @@ enum Wire {
     Short,
     /// Down to where two paths meet again, as long as the other path is.
     Rest,
+    /// From where two paths met to a place with nothing after it.
+    End,
 }
 
 /// Which of two paths.
@@ -62,7 +64,7 @@ impl BoardView {
         let done = self.state_of(&card.step) == Some(StepState::Done);
         let mut parts = vec![
             self.wire(Wire::Whole, Some(&card.slot), done, cx),
-            self.card(card, window, cx),
+            self.card(card, room, cx),
         ];
         if let Some(fork) = &card.fork {
             parts.push(self.fork(card, fork, followed, room, window, cx));
@@ -87,7 +89,7 @@ impl BoardView {
             .flex_shrink_0()
             .w(b.plus_hit)
             .map(|line| match wire {
-                Wire::Whole => line.h(b.wire_height),
+                Wire::Whole | Wire::End => line.h(b.wire_height),
                 Wire::Short => line.h(b.wire_short),
                 Wire::Rest => line.flex_1().min_h(b.wire_height),
             })
@@ -104,13 +106,18 @@ impl BoardView {
                     .right_0()
                     .flex()
                     .justify_center()
-                    .child(div().h_full().w(b.wire).bg(if lit {
-                        b.accent
-                    } else if done {
-                        b.wire_done
-                    } else {
-                        b.wire_ink
-                    })),
+                    .child(
+                        div()
+                            .w(b.wire)
+                            .map(|line| {
+                                if wire == Wire::End {
+                                    line.h(b.wire_height * 0.5)
+                                } else {
+                                    line.h_full()
+                                }
+                            })
+                            .bg(if lit { b.accent } else { b.wire_shade(done) }),
+                    ),
             )
             .children(plus)
             .into_any_element()
@@ -164,6 +171,11 @@ impl BoardView {
             );
         }
         let open = self.open_place(cx).as_ref() == Some(slot);
+        let says = if self.board.follows_a_fork(slot) {
+            "Add a step after both"
+        } else {
+            "Add a step"
+        };
         let group = SharedString::from(format!("workflow-plus-{place}"));
         let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
         let pressed = slot.clone();
@@ -181,6 +193,7 @@ impl BoardView {
                 .justify_center()
                 .size(b.plus_hit)
                 .cursor_pointer()
+                .when(!open, |plus| plus.tooltip(design::says(says)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -298,28 +311,44 @@ impl BoardView {
     /// The end of the board.
     pub(super) fn last(&self, _: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let top = &self.board.top;
-        let Some(end) = &top.end else {
+        let Some(end) = top.end.as_ref().filter(|_| self.may_change()) else {
             return Vec::new();
         };
-        let words = match top.cards.last() {
-            None => "Add the first step",
-            Some(card) if card.fork.is_some() => "Add a step after both",
-            Some(_) => "Add a step",
+        if let Some(card) = top.cards.last()
+            && card.fork.is_some()
+        {
+            // The paths came together again, and a step can come where they did.
+            let done = self.went_through(top);
+            return vec![self.wire(Wire::End, Some(end), done, cx)];
+        }
+        let words = if top.cards.is_empty() {
+            "Add the first step"
+        } else {
+            "Add a step"
         };
         let Some(ghost) = self.ghost(end, words, cx) else {
             return Vec::new();
         };
-        // After two paths there is no line: each of them has an end of its own.
-        let after_a_fork = top.cards.last().is_some_and(|card| card.fork.is_some());
-        let t = design::tokens(cx);
-        vec![
-            if after_a_fork {
-                div().h(t.board.wire_height).into_any_element()
-            } else {
-                self.wire(Wire::Short, None, false, cx)
-            },
-            ghost,
-        ]
+        vec![self.wire(Wire::Short, None, false, cx), ghost]
+    }
+
+    /// Whether a step can be added at the end of `lane`.
+    pub(super) fn can_go_on(&self, lane: &Lane) -> bool {
+        self.may_change() && lane.goes_on()
+    }
+
+    /// Whether the run came to the end of `lane`.
+    fn went_through(&self, lane: &Lane) -> bool {
+        if self.run.is_none() || self.faded.contains(&lane.sequence) {
+            return false;
+        }
+        lane.cards.last().is_none_or(|last| match &last.fork {
+            Some(fork) => {
+                self.state_of(&last.step) == Some(StepState::Done)
+                    && (self.went_through(&fork.yes) || self.went_through(&fork.no))
+            }
+            None => self.state_of(&last.step) == Some(StepState::Done),
+        })
     }
 
     // -----------------------------------------------------------------------
@@ -341,8 +370,10 @@ impl BoardView {
             return self.stacked(card, fork, followed, room, window, cx);
         }
         let each = (wide - b.fork_gap.0) / 2.;
+        let answered = self.state_of(&card.step) == Some(StepState::Done);
         let mut side = |way: Way, lane: &Lane| {
             let faded = self.faded.contains(&lane.sequence);
+            let went = self.went_through(lane);
             v_flex()
                 .relative()
                 .flex_1()
@@ -350,11 +381,11 @@ impl BoardView {
                 .items_center()
                 .pt(b.fork_drop)
                 .when(faded, |lane| lane.opacity(b.faded))
-                .child(Self::arm(way, false, cx))
+                .child(Self::arm(way, false, answered && !faded, cx))
                 .child(Self::sign(card, way, cx))
                 .children(self.lane(card, lane, followed, each, window, cx))
                 .when(followed && lane.goes_on(), |side| {
-                    side.pb(b.fork_corner).child(Self::arm(way, true, cx))
+                    side.pb(b.fork_corner).child(Self::arm(way, true, went, cx))
                 })
         };
         let (yes, no) = (side(Way::Yes, &fork.yes), side(Way::No, &fork.no));
@@ -364,7 +395,7 @@ impl BoardView {
             .w_full()
             .max_w(b.page_width)
             .items_center()
-            .child(div().w(b.wire).h(b.wire_fork).bg(b.wire_ink))
+            .child(div().w(b.wire).h(b.wire_fork).bg(b.wire_shade(answered)))
             .child(
                 h_flex()
                     .w_full()
@@ -379,7 +410,7 @@ impl BoardView {
 
     /// The piece of the line that turns into a path at its top, or out of it
     /// at its foot.
-    fn arm(way: Way, foot: bool, cx: &App) -> AnyElement {
+    fn arm(way: Way, foot: bool, done: bool, cx: &App) -> AnyElement {
         let b = design::tokens(cx).board;
         let half = b.fork_gap * 0.5;
         div()
@@ -391,7 +422,7 @@ impl BoardView {
                     arm.top_0().h(b.fork_drop).border_t(b.wire)
                 }
             })
-            .border_color(b.wire_ink)
+            .border_color(b.wire_shade(done))
             .map(|arm| match (way, foot) {
                 (Way::Yes, false) => arm
                     .left(relative(0.5))
@@ -466,29 +497,33 @@ impl BoardView {
         let mut parts: Vec<AnyElement> = Vec::with_capacity(count * 3 + 2);
         for (at, inside) in lane.cards.iter().enumerate() {
             // What comes after a fork further in comes after both of its paths.
-            let followed = followed || at + 1 < count;
+            let followed = followed || at + 1 < count || self.can_go_on(lane);
             parts.extend(self.step(inside, followed, room, window, cx));
         }
         let Some(end) = &lane.end else {
             return parts;
         };
         if followed {
-            parts.push(self.wire(Wire::Rest, Some(end), false, cx));
+            let went = self.went_through(lane);
+            // A path with nothing in it says so, and that a step can come.
+            let ghost = count == 0 && !self.is_moving();
+            let ghost = ghost.then(|| self.ghost(end, "Add a step", cx)).flatten();
+            if let Some(ghost) = ghost {
+                parts.push(self.wire(Wire::Short, None, went, cx));
+                parts.push(ghost);
+                parts.push(self.wire(Wire::Rest, None, went, cx));
+            } else {
+                parts.push(self.wire(Wire::Rest, Some(end), went, cx));
+            }
             return parts;
         }
-        let after_a_fork = lane.cards.last().is_some_and(|last| last.fork.is_some());
-        let words = if after_a_fork {
-            "Add a step after both"
-        } else {
-            "Add a step"
-        };
-        if let Some(ghost) = self.ghost(end, words, cx) {
-            let b = design::tokens(cx).board;
-            parts.push(if after_a_fork {
-                div().h(b.wire_height).into_any_element()
-            } else {
-                self.wire(Wire::Short, None, false, cx)
-            });
+        if lane.cards.last().is_some_and(|last| last.fork.is_some()) {
+            if self.may_change() {
+                let went = self.went_through(lane);
+                parts.push(self.wire(Wire::End, Some(end), went, cx));
+            }
+        } else if let Some(ghost) = self.ghost(end, "Add a step", cx) {
+            parts.push(self.wire(Wire::Short, None, false, cx));
             parts.push(ghost);
         } else if lane.cards.is_empty() {
             parts.push(Self::nothing_there(card, cx));
@@ -527,9 +562,12 @@ impl BoardView {
         let t = design::tokens(cx);
         let b = t.board.clone();
         let inside = (room - b.fork_indent.0).max(0.);
+        let answered = self.state_of(&card.step) == Some(StepState::Done);
+        let no_went = answered && !self.faded.contains(&fork.no.sequence);
+        let met = self.went_through(&fork.yes) || self.went_through(&fork.no);
         let mut path = |way: Way, lane: &Lane| {
             let faded = self.faded.contains(&lane.sequence);
-            let last = way == Way::No;
+            let goes_past = followed || way == Way::Yes;
             div()
                 .relative()
                 .w_full()
@@ -546,17 +584,17 @@ impl BoardView {
                         .h(b.fork_elbow)
                         .border_l(b.wire)
                         .border_b(b.wire)
-                        .border_color(b.wire_ink)
+                        .border_color(b.wire_shade(answered && !faded))
                         .rounded_bl(b.chip_radius),
                 )
-                .children((!last).then(|| {
+                .children(goes_past.then(|| {
                     div()
                         .absolute()
                         .left(b.fork_rail)
                         .top_0()
                         .bottom_0()
                         .w(b.wire)
-                        .bg(b.wire_ink)
+                        .bg(b.wire_shade(if way == Way::Yes { no_went } else { met }))
                 }))
                 .child(
                     v_flex()
@@ -565,7 +603,7 @@ impl BoardView {
                         .items_center()
                         .when(faded, |path| path.opacity(b.faded))
                         .child(h_flex().w_full().min_w_0().child(Self::sign(card, way, cx)))
-                        .children(self.lane(card, lane, followed, inside, window, cx)),
+                        .children(self.lane(card, lane, false, inside, window, cx)),
                 )
         };
         let (yes, no) = (path(Way::Yes, &fork.yes), path(Way::No, &fork.no));
@@ -576,6 +614,21 @@ impl BoardView {
             .max_w(b.card_width + b.fork_indent)
             .child(yes)
             .child(no)
+            // The line comes back to the middle for what follows both.
+            .children(followed.then(|| {
+                div().relative().w_full().h(b.wire_fork).child(
+                    div()
+                        .absolute()
+                        .left(b.fork_rail)
+                        .right(relative(0.5))
+                        .top_0()
+                        .bottom_0()
+                        .border_l(b.wire)
+                        .border_b(b.wire)
+                        .border_color(b.wire_shade(met))
+                        .rounded_bl(b.chip_radius),
+                )
+            }))
             .into_any_element()
     }
 

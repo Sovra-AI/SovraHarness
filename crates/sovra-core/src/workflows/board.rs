@@ -356,7 +356,7 @@ fn is_one_card(ask: &AskStep, next: Option<&Step>) -> bool {
 }
 
 /// "When I press Run", "Every Monday at 9:00".
-fn start_words(when: When) -> String {
+pub fn start_words(when: When) -> String {
     let When::AtATime { cadence } = when else {
         return "When I press Run".to_owned();
     };
@@ -1169,6 +1169,18 @@ impl Board {
         places
     }
 
+    /// The card before `slot` in its own list.
+    fn before(&self, slot: &Slot) -> Option<&Card> {
+        let lane = self.top.lane(&slot.sequence)?;
+        let mut cards = lane.cards.iter().rev();
+        cards.find(|card| card.slot.index < slot.index)
+    }
+
+    /// Whether `slot` is where two paths came together again.
+    pub fn follows_a_fork(&self, slot: &Slot) -> bool {
+        self.before(slot).is_some_and(|card| card.fork.is_some())
+    }
+
     /// Where `slot` is, in words that finish "Add a step": "at the start",
     /// "after Ask me", "at the start of the Yes path of Ask me".
     pub fn place_words(&self, slot: &Slot) -> String {
@@ -1177,13 +1189,7 @@ impl Board {
             SequenceRef::Then { of } => self.card(of).map(|card| (YES, card.title.as_str())),
             SequenceRef::Otherwise { of } => self.card(of).map(|card| (NO, card.title.as_str())),
         };
-        let before = self.top.lane(&slot.sequence).and_then(|lane| {
-            lane.cards
-                .iter()
-                .rev()
-                .find(|card| card.slot.index < slot.index)
-        });
-        match (before, path) {
+        match (self.before(slot), path) {
             (Some(card), _) if card.fork.is_some() => {
                 format!("after both paths of {}", card.title)
             }

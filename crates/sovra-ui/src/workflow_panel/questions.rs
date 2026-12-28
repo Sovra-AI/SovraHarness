@@ -28,16 +28,16 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    WeakEntity, Window, div,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::group::ContentHash;
@@ -48,21 +48,29 @@ use sovra_core::workflow_runs::{
     Advice, CoveredRow, QuestionKind, QuestionRow, RunAsked, RunsState, WorkflowCommand,
     WorkflowEvent,
 };
-use sovra_core::workflows::{Answer, Choice, FieldKind, FormField, RunId, Value, Who, WorkflowId};
+use sovra_core::workflows::{
+    Answer, Choice, FieldKind, FormField, NO, RunId, Value, Who, WorkflowId, YES,
+};
 
+use super::look;
 use super::pane::WorkflowPane;
 use super::parts::{self, Tone, shown};
 use super::step_editor::typed_value;
 use super::words::{visible, when_words};
 use crate::RuntimeClient;
-use crate::design::{self, Sight, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, Sight, SovraStyled as _, TextRole};
 use crate::shell::Shell;
 
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
+const WRITE: &str = "Write your answer";
 
 /// What a person has given for one field of a form.
 enum Draft {
-    Typed(Entity<InputState>),
+    /// What is typed. Enter in the only field of a form sends it.
+    Typed {
+        input: Entity<InputState>,
+        _sends: Option<Subscription>,
+    },
     Picked(Option<bool>),
 }
 
@@ -253,15 +261,29 @@ fn id_of(at: usize, part: &str) -> SharedString {
     SharedString::from(format!("workflow-question-{at}-{part}"))
 }
 
-/// A button with an answer on it. Every answer to a question has this one
-/// look, so none of them is easier to press than another. Its words wrap.
+/// A button with an answer on it. Its words wrap.
 fn answer_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     name: impl Into<SharedString>,
     cx: &App,
 ) -> Button {
-    parts::wrapping(id, label, name, cx).outline()
+    let t = design::tokens(cx);
+    parts::wrapping(id, label, name, cx)
+        .ghost()
+        .rounded(t.board.action_radius)
+        .min_h(t.board.action)
+        .px(t.space.large)
+        .bg(t.board.hover)
+        .text_color(cx.theme().foreground)
+}
+
+const fn show_words(trial: bool) -> &'static str {
+    if trial {
+        "Show the test run"
+    } else {
+        "Show the run"
+    }
 }
 
 impl Questions {
@@ -526,7 +548,7 @@ impl Questions {
         for field in fields {
             let at = (key.clone(), field.name.clone());
             let given = match self.drafts.get(&at) {
-                Some(Draft::Typed(input)) => {
+                Some(Draft::Typed { input, .. }) => {
                     let typed = input.read(cx).value().to_string();
                     if typed.trim().is_empty() {
                         Err("Fill this in first.".to_owned())
@@ -560,20 +582,48 @@ impl Questions {
     }
 
     /// Makes the box or the choice of every field of every form on screen.
-    fn make_fields(&mut self, questions: &[Rc<QuestionRow>], window: &mut Window, cx: &mut App) {
+    fn make_fields(
+        &mut self,
+        questions: &[Rc<QuestionRow>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for question in questions {
             let QuestionKind::Form { fields } = &question.kind else {
                 continue;
             };
+            let own_words = in_own_words(fields);
             for field in fields {
-                self.drafts
-                    .entry((question.key(), field.name.clone()))
-                    .or_insert_with(|| match field.kind {
-                        FieldKind::Text | FieldKind::Number => {
-                            Draft::Typed(cx.new(|cx| InputState::new(window, cx)))
+                let at = (question.key(), field.name.clone());
+                if self.drafts.contains_key(&at) {
+                    continue;
+                }
+                let draft = match field.kind {
+                    FieldKind::Text | FieldKind::Number => {
+                        let input = cx.new(|cx| {
+                            let input = InputState::new(window, cx);
+                            if own_words {
+                                input.placeholder(WRITE)
+                            } else {
+                                input
+                            }
+                        });
+                        let sends = own_words.then(|| {
+                            let (question, fields) = (question.clone(), fields.clone());
+                            cx.subscribe(&input, move |view, _, event: &InputEvent, cx| {
+                                if matches!(event, InputEvent::PressEnter { .. }) {
+                                    view.answer_form(&question, &fields, cx);
+                                }
+                            })
+                        });
+                        Draft::Typed {
+                            input,
+                            _sends: sends,
                         }
-                        FieldKind::YesNo => Draft::Picked(None),
-                    });
+                    }
+                    FieldKind::YesNo => Draft::Picked(None),
+                };
+                self.drafts.insert(at, draft);
             }
         }
     }
@@ -741,6 +791,9 @@ impl Questions {
                 }
             }
         };
+        // Like the name over any line in a chat. Who only hears it is told
+        // that it asks, too.
+        let called = SharedString::from(title.into_owned());
         let key = question.key();
         let waiting = self.sent.contains_key(&key);
         let mine = question.who.contains(&Who::Me);
@@ -753,16 +806,9 @@ impl Questions {
             .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(heading.clone()))
-            .w_full()
-            .max_w(t.layout.reading_width)
+            .flex_1()
             .min_w_0()
-            .flex_shrink_0()
             .gap(t.space.small)
-            .p(t.space.medium)
-            .rounded(t.radius.card)
-            .border_1()
-            .border_color(cx.theme().warning)
-            .sovra_surface(Surface::Matte, cx)
             .child(
                 h_flex()
                     .w_full()
@@ -771,24 +817,31 @@ impl Questions {
                     .items_center()
                     .gap(t.space.small)
                     .child(
-                        Icon::new(IconName::Hand)
-                            .size(t.layout.icon_small)
-                            .flex_shrink_0()
-                            .text_color(cx.theme().warning),
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(
+                                design::paragraph(called)
+                                    .id(id_of(at, "title"))
+                                    .test_support()
+                                    .role(Role::Heading)
+                                    .aria_label(heading),
+                            ),
                     )
                     .children(
                         question
                             .trial
-                            .then(|| parts::tag(id_of(at, "simulated"), "Simulated", true, cx)),
-                    )
-                    .child(parts::heading(id_of(at, "title"), heading, cx).flex_1()),
+                            .then(|| parts::tag(id_of(at, "simulated"), "Test run", true, cx)),
+                    ),
             );
         let mut lines = Vec::new();
         if question.trial {
             lines.push(
                 parts::words(
                     id_of(at, "trial"),
-                    "Your answer counts for this try only. Nothing is changed, whatever you say.",
+                    "Your answer counts for this test run only. Nothing is changed, whatever you say.",
                     Role::Note,
                     TextRole::Body,
                     Tone::Plain,
@@ -803,7 +856,7 @@ impl Questions {
                 id_of(at, "until"),
                 until_words(question, zone),
                 Role::Note,
-                TextRole::Caption,
+                TextRole::Detail,
                 Tone::Quiet,
                 cx,
             )
@@ -866,11 +919,14 @@ impl Questions {
         // The next question comes to the place of the one that was answered. Its
         // buttons are others: the keyboard must not be on its Yes already, where a
         // second Enter would answer what nobody has read.
-        div()
+        h_flex()
             .id(SharedString::from(format!("question {key}")))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
+            .items_start()
+            .gap(t.chat.row_gap)
+            .child(look::speaker(cx))
             .child(card)
             .into_any_element()
     }
@@ -886,7 +942,12 @@ impl Questions {
             QuestionKind::Decision { .. } => (false, "This is what the step does:"),
         };
         if own_words {
-            lines.push(quoted(id_of(at, "words"), &question.words, cx));
+            lines.push(quoted(
+                id_of(at, "words"),
+                &question.words,
+                TextRole::Reading,
+                cx,
+            ));
         } else {
             // Sovra's own account of what went wrong.
             lines.push(
@@ -894,7 +955,7 @@ impl Questions {
                     id_of(at, "words"),
                     question.words.clone(),
                     Role::Note,
-                    TextRole::Body,
+                    TextRole::Reading,
                     Tone::Plain,
                     cx,
                 )
@@ -924,8 +985,11 @@ impl Questions {
         lines
     }
 
-    /// The answers. They are all the same size, and each is one press. What
-    /// lets the workflow go on waits until the question was `read`.
+    /// The answers, each one press. What lets the workflow go on waits until
+    /// the question was `read`.
+    ///
+    /// The two answers to a go-ahead look the same, so that neither is easier
+    /// to press. A question the workflow only asks has a clear first answer.
     fn answers(
         &self,
         at: usize,
@@ -935,9 +999,9 @@ impl Questions {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let button = |part: String, label: String, answer: Answer| {
+        let presses = |button: Button, answer: Answer| {
             let question = question.clone();
-            answer_button(id_of(at, &part), label.clone(), label, cx)
+            button
                 .disabled(waiting || !(read || only_stops(&answer)))
                 .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                     // The second press of a double click can land on the card
@@ -946,99 +1010,139 @@ impl Questions {
                         view.answer(&question, answer.clone(), cx);
                     }
                 }))
+                .map(design::in_sight)
         };
-        let stacked = || v_flex().w_full().min_w_0().gap(t.space.compact);
+        let row = || {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+        };
+        let stops = |words: &'static str| {
+            row().child(presses(
+                design::quiet_button(id_of(at, "no"), None, words, None, cx),
+                Answer::No,
+            ))
+        };
+        let answers = v_flex().w_full().min_w_0().gap(t.space.small);
         match &question.kind {
-            QuestionKind::YesOrNo => side_by_side(cx)
-                .children([("yes", "Yes", Answer::Yes), ("no", "No", Answer::No)].map(
-                    |(part, word, answer)| {
-                        button(part.into(), word.into(), answer)
-                            .flex_1()
-                            .map(design::in_sight)
-                    },
-                ))
-                .into_any_element(),
-            QuestionKind::Choice { options } => stacked()
-                .children(options.iter().enumerate().map(|(n, option)| {
-                    button(
-                        format!("choice-{n}"),
-                        visible(option).into_owned(),
-                        Answer::Choice {
-                            option: option.clone(),
-                        },
-                    )
-                    .w_full()
-                    .map(design::in_sight)
-                }))
+            QuestionKind::YesOrNo => answers
                 .child(
-                    button("no".into(), "None of these: stop".into(), Answer::No)
-                        .w_full()
-                        .map(design::in_sight),
+                    row().children([("yes", YES, Answer::Yes), ("no", NO, Answer::No)].map(
+                        |(part, word, answer)| {
+                            presses(answer_button(id_of(at, part), word, word, cx), answer)
+                        },
+                    )),
                 )
                 .into_any_element(),
-            QuestionKind::Decision { choices } => stacked()
-                .children(choices.iter().map(|one| {
+            QuestionKind::Choice { options } => {
+                let yes_or_no = matches!(options.as_slice(), [yes, no] if yes == YES && no == NO);
+                answers
+                    .child(
+                        row().children(options.iter().enumerate().map(|(n, option)| {
+                            let label = visible(option).into_owned();
+                            let button = answer_button(
+                                id_of(at, &format!("choice-{n}")),
+                                label.clone(),
+                                label,
+                                cx,
+                            );
+                            presses(
+                                if yes_or_no && n == 0 && question.covers.is_none() {
+                                    button
+                                        .bg(t.board.action_fill)
+                                        .text_color(t.board.action_ink)
+                                } else {
+                                    button
+                                },
+                                Answer::Choice {
+                                    option: option.clone(),
+                                },
+                            )
+                        })),
+                    )
+                    .child(stops(if yes_or_no {
+                        "Do not answer: stop"
+                    } else {
+                        "None of these: stop"
+                    }))
+                    .into_any_element()
+            }
+            QuestionKind::Decision { choices } => answers
+                .child(row().children(choices.iter().map(|one| {
                     let part = match one.choice {
                         Choice::TryAgain => "try-again",
                         Choice::CarryOn => "carry-on",
                         Choice::LeaveIt => "leave-it",
                     };
-                    button(
-                        part.into(),
-                        one.label.clone(),
+                    presses(
+                        answer_button(id_of(at, part), one.label.clone(), one.label.clone(), cx),
                         Answer::Decision { choice: one.choice },
                     )
-                    .w_full()
-                    .map(design::in_sight)
-                }))
+                })))
                 .into_any_element(),
             QuestionKind::Form { fields } => {
                 let (asked, asks) = (question.clone(), fields.clone());
-                stacked()
-                    .gap(t.space.small)
-                    .children(
-                        fields.iter().enumerate().map(|(n, field)| {
-                            self.field(at, n, &question.key(), field, waiting, cx)
-                        }),
-                    )
-                    // Apart from the fields: a Yes and a No of the form can
-                    // stand right above these two.
-                    .child(
-                        side_by_side(cx)
-                            .mt(t.space.medium)
-                            .child(
-                                answer_button(
-                                    id_of(at, "send"),
-                                    "Send this",
-                                    "Send this as your answer",
-                                    cx,
-                                )
-                                .flex_1()
-                                .disabled(waiting || !read)
-                                .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                                    if event.click_count() == 1 {
-                                        view.answer_form(&asked, &asks, cx);
-                                    }
-                                }))
-                                .map(design::in_sight),
-                            )
-                            .child(
-                                button("no".into(), "Do not answer: stop".into(), Answer::No)
-                                    .flex_1()
-                                    .map(design::in_sight),
-                            ),
-                    )
+                let sends = move |button: Button| {
+                    button
+                        .accessibility_label("Send this as your answer")
+                        .disabled(waiting || !read)
+                        .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                            if event.click_count() == 1 {
+                                view.answer_form(&asked, &asks, cx);
+                            }
+                        }))
+                        .map(design::in_sight)
+                };
+                let key = question.key();
+                let answers =
+                    if in_own_words(fields) {
+                        let send = design::action_button(id_of(at, "send"), "", cx)
+                            .icon(Icon::new(IconName::ArrowUp).size(t.board.icon))
+                            .size(t.board.send)
+                            .min_h(t.board.send)
+                            .p_0()
+                            .flex_shrink_0()
+                            .tooltip("Send");
+                        answers.children(fields.first().map(|field| {
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_start()
+                                .gap(t.space.small)
+                                .child(self.field((at, 0), &key, field, true, waiting, cx))
+                                .child(sends(send))
+                        }))
+                    } else {
+                        answers
+                            .children(fields.iter().enumerate().map(|(n, field)| {
+                                self.field((at, n), &key, field, false, waiting, cx)
+                            }))
+                            // Apart from the fields: a Yes and a No of the form can
+                            // stand right above it.
+                            .child(row().pt(t.space.small).child(sends(design::action_button(
+                                id_of(at, "send"),
+                                "Send",
+                                cx,
+                            ))))
+                    };
+                answers
+                    .child(stops("Do not answer: stop"))
                     .into_any_element()
             }
         }
     }
 
+    /// One field of a form. `alone` is the only one, under the question it
+    /// answers: its label has nothing to add.
     fn field(
         &self,
-        at: usize,
-        n: usize,
+        (at, n): (usize, usize),
         question: &str,
         field: &FormField,
+        alone: bool,
         waiting: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1046,21 +1150,25 @@ impl Questions {
         let slot = (question.to_owned(), field.name.clone());
         let label = shown(field.label.clone());
         let control = match self.drafts.get(&slot) {
-            Some(Draft::Typed(input)) => Some(
+            Some(Draft::Typed { input, .. }) => Some(
                 Input::new(input)
                     .id(id_of(at, &format!("field-{n}")))
                     .aria_label(label)
+                    .min_h(t.board.send)
                     .disabled(waiting)
                     .into_any_element(),
             ),
             Some(Draft::Picked(picked)) => Some(
-                side_by_side(cx)
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
                     .id(id_of(at, &format!("field-{n}")))
                     .test_support()
                     .role(Role::RadioGroup)
                     .aria_label(label.clone())
-                    .children([(true, "Yes", "yes"), (false, "No", "no")].map(
-                        |(yes, word, part)| {
+                    .children(
+                        [(true, YES, "yes"), (false, NO, "no")].map(|(yes, word, part)| {
                             let slot = slot.clone();
                             let chosen = *picked == Some(yes);
                             answer_button(
@@ -1069,7 +1177,6 @@ impl Questions {
                                 format!("{word}: {label}"),
                                 cx,
                             )
-                            .flex_1()
                             .disabled(waiting)
                             .when(chosen, |button| button.icon(IconName::Check))
                             .selected(chosen)
@@ -1078,21 +1185,24 @@ impl Questions {
                                 cx.listener(move |view, _, _, cx| view.pick(slot.clone(), yes, cx)),
                             )
                             .map(design::in_sight)
-                        },
-                    ))
+                        }),
+                    )
                     .into_any_element(),
             ),
             None => None,
         };
         v_flex()
-            .w_full()
+            .flex_1()
             .min_w_0()
-            .gap(t.space.hair)
-            .child(quoted(
-                id_of(at, &format!("field-{n}-label")),
-                &field.label,
-                cx,
-            ))
+            .gap(t.space.compact)
+            .children((!alone).then(|| {
+                quoted(
+                    id_of(at, &format!("field-{n}-label")),
+                    &field.label,
+                    TextRole::Detail,
+                    cx,
+                )
+            }))
             .children(control)
             .child(design::label_in_sight())
             .children(self.wrong.get(&slot).map(|why| {
@@ -1108,7 +1218,7 @@ impl Questions {
     }
 
     /// What is beside the answers and is not one: seeing the run, and for a
-    /// try, going on as if nobody had answered.
+    /// test run, going on as if nobody had answered.
     fn beside_the_answers(
         &self,
         at: usize,
@@ -1129,33 +1239,35 @@ impl Questions {
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
-                .gap(t.space.small)
+                .gap(t.space.medium)
                 .children(skips.then(|| {
-                    design::button(id_of(at, "skip"), "See what happens if nobody answers", cx)
-                        .ghost()
-                        .disabled(waiting)
-                        .tooltip("The try goes on as if the time to answer had run out")
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            let command = WorkflowCommand::FinishWaitNow {
-                                run: skipped.run.clone(),
-                                wait: skipped.wait.clone(),
-                            };
-                            let words = "You let the time to answer run out.".to_owned();
-                            view.send(&skipped, command, words, false, cx);
-                        }))
-                        .map(design::in_sight)
-                }))
-                .children((!run_is_shown).then(|| {
-                    design::button(
-                        id_of(at, "show"),
-                        if question.trial {
-                            "Show the try"
-                        } else {
-                            "Show the run"
-                        },
+                    design::quiet_button(
+                        id_of(at, "skip"),
+                        None,
+                        "See what happens if nobody answers",
+                        None,
                         cx,
                     )
-                    .ghost()
+                    .disabled(waiting)
+                    .tooltip("The test run goes on as if the time to answer had run out")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let command = WorkflowCommand::FinishWaitNow {
+                            run: skipped.run.clone(),
+                            wait: skipped.wait.clone(),
+                        };
+                        let words = "You let the time to answer run out.".to_owned();
+                        view.send(&skipped, command, words, false, cx);
+                    }))
+                    .map(design::in_sight)
+                }))
+                .children((!run_is_shown).then(|| {
+                    design::quiet_button(
+                        id_of(at, "show"),
+                        Some(IconName::Workflow),
+                        show_words(question.trial),
+                        None,
+                        cx,
+                    )
                     .on_click(move |_, _, cx| {
                         let question = opened.clone();
                         // The pane may be what this is drawn in.
@@ -1169,82 +1281,96 @@ impl Questions {
         )
     }
 
-    /// Where a card was: what was answered, and what happens now.
+    /// Where a card was: what was answered, and what happens now. `None` when
+    /// the board beside it says all there is to say.
     fn line(
         &self,
         settled: &Settled,
         runs: &RunsState,
-        place: Place<'_>,
+        (place, run_on_screen): (Place<'_>, Option<&RunId>),
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let on_screen = place == Place::Pane(Some(&settled.run));
+        let on_screen = run_on_screen == Some(&settled.run);
         let mut words = match &settled.how {
             How::Here { words, .. } => words.clone(),
+            How::Elsewhere if on_screen => return None,
             How::Elsewhere => "This question no longer waits for an answer.".to_owned(),
         };
-        // Under this line the pane says how the run on screen stands.
+        // The board says how the run that is on it stands.
         if !on_screen && let Some(now) = settled.happens_now(runs) {
             words.push(' ');
             words.push_str(&now);
         }
         let shell = self.shell.clone();
         let (workflow, run, trial) = (settled.workflow.clone(), settled.run.clone(), settled.trial);
-        h_flex()
-            .id("workflow-answered")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("The last question")
-            .w_full()
-            .max_w(t.layout.reading_width)
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.small)
-            .p(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_basis(t.layout.card_min_width)
-                    .child(parts::said(
-                        "workflow-answered-words",
-                        words,
-                        Role::Status,
-                        Tone::Plain,
-                        cx,
-                    )),
-            )
-            .children((!on_screen).then(|| {
-                design::button(
-                    "workflow-answered-show",
-                    if trial {
-                        "Show the try"
-                    } else {
-                        "Show the run"
-                    },
-                    cx,
+        Some(
+            h_flex()
+                .id("workflow-answered")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("The last question")
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.chat.row_gap)
+                .child(look::speaker(cx))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_start()
+                        .gap(t.space.compact)
+                        .child(parts::said(
+                            "workflow-answered-words",
+                            words,
+                            Role::Status,
+                            Tone::Quiet,
+                            cx,
+                        ))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .gap(t.space.medium)
+                                .children((!on_screen).then(|| {
+                                    design::quiet_button(
+                                        "workflow-answered-show",
+                                        Some(IconName::Workflow),
+                                        show_words(trial),
+                                        None,
+                                        cx,
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        let (workflow, run) = (workflow.clone(), run.clone());
+                                        shell
+                                            .update(cx, |shell, cx| {
+                                                shell.open_run(workflow, run, trial, cx);
+                                            })
+                                            .ok();
+                                    })
+                                    .map(design::in_sight)
+                                }))
+                                .children((place == Place::Chat).then(|| {
+                                    design::quiet_button(
+                                        "workflow-answered-close",
+                                        None,
+                                        "Close",
+                                        None,
+                                        cx,
+                                    )
+                                    .accessibility_label("Close this line about the last question")
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.settled = None;
+                                        cx.notify();
+                                    }))
+                                    .map(design::in_sight)
+                                })),
+                        ),
                 )
-                .on_click(move |_, _, cx| {
-                    let (workflow, run) = (workflow.clone(), run.clone());
-                    shell
-                        .update(cx, |shell, cx| shell.open_run(workflow, run, trial, cx))
-                        .ok();
-                })
-                .map(design::in_sight)
-            }))
-            .children((place == Place::Chat).then(|| {
-                design::button("workflow-answered-close", "Close", cx)
-                    .ghost()
-                    .accessibility_label("Close this line about the last question")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.settled = None;
-                        cx.notify();
-                    }))
-                    .map(design::in_sight)
-            }))
-            .into_any_element()
+                .into_any_element(),
+        )
     }
 }
 
@@ -1278,17 +1404,17 @@ impl Settled {
     }
 }
 
-fn side_by_side(cx: &App) -> Div {
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .items_stretch()
-        .gap(design::tokens(cx).space.small)
+/// Whether a form asks for nothing but the person's own words. It is one
+/// field to write in, whatever its label says.
+fn in_own_words(fields: &[FormField]) -> bool {
+    matches!(fields, [one] if one.kind == FieldKind::Text)
 }
 
-/// Words that came with a workflow or out of a file: in a block of their own
-/// with a line beside it, so that they are never taken for Sovra's.
-fn quoted(id: SharedString, words: &str, cx: &App) -> AnyElement {
+/// Words that came with a workflow or out of a file, as the workflow's own:
+/// under its name, as large as what is said in the chat. What Sovra says
+/// about them is in a box ([`covered`]) or quieter. Where they have more than
+/// one line, a line beside them says how far they go.
+fn quoted(id: SharedString, words: &str, size: TextRole, cx: &App) -> AnyElement {
     let t = design::tokens(cx);
     let lines = visible_lines(words);
     // Who only hears it is told how far it goes: the line beside it says so
@@ -1307,12 +1433,13 @@ fn quoted(id: SharedString, words: &str, cx: &App) -> AnyElement {
         .aria_label(read_out)
         .w_full()
         .min_w_0()
-        .pl(t.space.small)
-        .py(t.space.hair)
-        .border_l_2()
-        .border_color(cx.theme().border)
-        .sovra_surface(Surface::Subtle, cx)
-        .sovra_text(TextRole::Body, cx)
+        .when(lines.len() > 1, |block| {
+            block
+                .pl(t.space.small)
+                .border_l_2()
+                .border_color(t.board.line)
+        })
+        .sovra_text(size, cx)
         .whitespace_normal()
         .children(lines.into_iter().enumerate().map(|(n, line)| {
             if line.is_empty() {
@@ -1343,19 +1470,24 @@ fn covered(at: usize, about: &'static str, covers: &CoveredRow, cx: &App) -> Any
                 Icon::new(icon)
                     .size(t.layout.icon_small)
                     .flex_shrink_0()
-                    .text_color(cx.theme().warning),
+                    .text_color(t.board.you),
             )
             .child(div().flex_1().min_w_0().whitespace_normal().child(words))
     };
     v_flex()
         .w_full()
         .min_w_0()
-        .gap(t.space.hair)
+        .gap(t.space.compact)
+        .p(t.board.card_padding)
+        .rounded(t.board.field_radius)
+        .bg(t.board.surface)
+        .border_1()
+        .border_color(t.board.line)
         .child(parts::words(
             id_of(at, "about"),
             about,
             Role::Note,
-            TextRole::Caption,
+            TextRole::Detail,
             Tone::Quiet,
             cx,
         ))
@@ -1466,7 +1598,7 @@ impl Render for Questions {
         let line = self.shell.upgrade().and_then(|shell| {
             let runs = &shell.read(cx).workspace().workflow_runs;
             let settled = this.line_about(&workflow, runs, place)?;
-            Some(this.line(settled, runs, place, cx))
+            this.line(settled, runs, (place, on_screen.as_ref()), cx)
         });
         v_flex()
             .id("workflow-questions")
@@ -1475,7 +1607,16 @@ impl Render for Questions {
             .aria_label("Questions waiting for you")
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
+            .gap(t.space.medium)
+            .when(in_pane, |questions| {
+                // Over the board, where nothing else is said.
+                questions
+                    .p(t.board.card_padding)
+                    .rounded(t.board.card_radius)
+                    .bg(t.board.surface)
+                    .border_1()
+                    .border_color(t.board.line)
+            })
             .children(late.map(|why| {
                 parts::said("workflow-answer-refused", why, Role::Alert, Tone::Plain, cx)
             }))

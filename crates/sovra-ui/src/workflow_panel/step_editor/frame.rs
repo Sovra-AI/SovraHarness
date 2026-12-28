@@ -512,14 +512,15 @@ impl StepEditor {
                 None => div().into_any_element(),
             })
             .child(
-                Self::quiet(
+                design::quiet_button(
                     "workflow-step-more",
-                    if more {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    },
+                    None,
                     words,
+                    Some(if more {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    }),
                     cx,
                 )
                 .toggled(more)

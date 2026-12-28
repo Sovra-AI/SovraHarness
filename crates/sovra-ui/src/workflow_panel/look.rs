@@ -137,6 +137,22 @@ pub(crate) fn tile(face: &Face, hue: Hue, size: TileSize, cx: &App) -> Div {
         })
 }
 
+/// The sign of a workflow that speaks in a chat, where a helper has its face.
+pub(crate) fn speaker(cx: &App) -> Div {
+    let t = design::tokens(cx);
+    div()
+        .flex()
+        .flex_shrink_0()
+        .justify_center()
+        .w(t.chat.avatar)
+        .child(tile(
+            &Face::Icon(IconName::Workflow),
+            Hue::Start,
+            TileSize::Small,
+            cx,
+        ))
+}
+
 /// Something an earlier step gives, inside a line of words.
 pub(crate) fn chip(words: impl Into<SharedString>, hue: Hue, cx: &App) -> Div {
     let t = design::tokens(cx);
@@ -240,13 +256,13 @@ pub(crate) fn meaning_ink(meaning: Meaning, cx: &App) -> (Hsla, Hsla) {
 
 /// The small round sign at the end of a card.
 pub(crate) fn state_mark(state: StepState, cx: &App) -> AnyElement {
+    round_sign(state_icon(state), meaning(state), cx).into_any_element()
+}
+
+/// A round sign with an icon in it. What turns has no disc behind it.
+pub(crate) fn round_sign(icon: IconName, meaning: Meaning, cx: &App) -> Div {
     let t = design::tokens(cx);
-    let (ink, behind) = meaning_ink(meaning(state), cx);
-    let sign = design::status_icon(state_icon(state), |icon| {
-        icon.size(t.board.icon_small)
-            .flex_shrink_0()
-            .text_color(ink)
-    });
+    let (ink, behind) = meaning_ink(meaning, cx);
     div()
         .flex()
         .flex_shrink_0()
@@ -254,13 +270,16 @@ pub(crate) fn state_mark(state: StepState, cx: &App) -> AnyElement {
         .justify_center()
         .size(t.board.mark)
         .rounded_full()
-        .bg(if state == StepState::Running {
+        .bg(if icon == IconName::LoaderCircle {
             cx.theme().transparent
         } else {
             behind
         })
-        .child(sign)
-        .into_any_element()
+        .child(design::status_icon(icon, |icon| {
+            icon.size(t.board.icon_small)
+                .flex_shrink_0()
+                .text_color(ink)
+        }))
 }
 
 #[cfg(test)]

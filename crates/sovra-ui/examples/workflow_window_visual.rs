@@ -1,0 +1,640 @@
+//! Pictures of the whole window with a workflow in it, drawn off screen from
+//! made-up workflows and never from anybody's own. They are how its look is
+//! judged: nothing here opens a window on the screen or moves the pointer.
+//!
+//! `SOVRA_WORKFLOW_VISUAL_OUTPUT=/a/folder cargo run -p sovra-ui --example
+//! workflow_window_visual [part of a name]`
+
+#[path = "../src/assets.rs"]
+mod assets;
+#[path = "support/workflows.rs"]
+mod sample;
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, HeadlessAppContext, px, size};
+use sample::{Drawn, NOW, built, frames, id, notion, output, ran, text, weekly};
+use sovra_core::artifacts::ArtifactVersion;
+use sovra_core::group::ContentHash;
+use sovra_core::mcp::{McpEvent, McpState};
+use sovra_core::models::{
+    Appearance, InterfaceScale, ModelConnection, ModelEvent, ModelKey, ModelPreferences,
+    ProviderKind,
+};
+use sovra_core::skills::{SkillEvent, builtin_skills};
+use sovra_core::workflow_chat::workflow_chat_thread;
+use sovra_core::workflow_desk::{
+    DeskCommand, DeskEvent, DeskRecord, KeptWhy, PersonAt, Proposer, ViewParts, WorkflowRow,
+    WorkflowView, saved_text, view, widened_words,
+};
+use sovra_core::workflow_runs::{
+    LatestRun, MadeFrom, QuestionKind, QuestionRow, RunRow, RunWatch, WorkflowCommand,
+    WorkflowEvent, WorkflowRuns,
+};
+use sovra_core::workflows::{
+    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, NO, Occurrence, RunId,
+    SequenceRef, StartTime, StartedBy, StepState, WaitAbout, WaitId, When, WhenExpired, Who,
+    WorkflowId, YES, apply_edits, check,
+};
+use sovra_core::{ChatMessage, Command, Event, LocalZone, Timestamp};
+use sovra_ui::workflow_panel::WorkflowApps;
+
+const MINUTE: i64 = 60_000;
+const DAY: i64 = 24 * 60 * MINUTE;
+
+/// A workflow as the desk keeps it.
+struct Kept {
+    changed_at: Timestamp,
+    definition: Definition,
+    record: DeskRecord,
+    versions: Vec<ArtifactVersion>,
+}
+
+impl Kept {
+    fn view(&self, catalogue: &ActionCatalogue) -> Box<WorkflowView> {
+        Box::new(view(
+            &ViewParts {
+                definition: &self.definition,
+                record: &self.record,
+                versions: &self.versions,
+                proposals: &[],
+                can_undo: true,
+                can_redo: false,
+                created_at: Timestamp(NOW - 9 * DAY),
+                updated_at: self.changed_at,
+                now: Timestamp(NOW),
+            },
+            catalogue,
+            &LocalZone::utc(),
+        ))
+    }
+
+    fn keep(&mut self, at: i64, why: KeptWhy, catalogue: &ActionCatalogue) -> Drawn<()> {
+        let version = u32::try_from(self.versions.len())?;
+        let before = match self.versions.last() {
+            Some(kept) => Definition::from_json(&kept.content)?,
+            None => Definition::draft(self.definition.id.clone(), ""),
+        };
+        let widened = widened_words(&before, &self.definition, catalogue);
+        self.versions.push(ArtifactVersion {
+            content: saved_text(&self.definition)?,
+            saved_at: Timestamp(at),
+        });
+        self.record
+            .note_version(version, Timestamp(at), self.definition.hash(), widened, why);
+        Ok(())
+    }
+}
+
+/// The workflow of the pictures, and the two others in the list.
+fn workflows(catalogue: &ActionCatalogue) -> Drawn<Vec<Kept>> {
+    let steps = weekly();
+    let first = built(steps[..1].to_vec(), catalogue)?;
+    let whole = built(steps, catalogue)?;
+    let mut check_in = Kept {
+        changed_at: Timestamp(NOW),
+        definition: first,
+        record: DeskRecord::default(),
+        versions: Vec::new(),
+    };
+    check_in.keep(NOW - 8 * DAY, KeptWhy::Asked, catalogue)?;
+    check_in.definition = whole;
+    check_in
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
+    check_in.keep(NOW - 2 * DAY, KeptWhy::Asked, catalogue)?;
+
+    let timed = |name: &str, title: &str, hour: u8, steps| -> Drawn<Kept> {
+        let mut definition = Definition::draft(WorkflowId::from(name), title);
+        let mut edits: Vec<Edit> = steps;
+        edits.push(Edit::SetWhen {
+            when: When::AtATime {
+                cadence: StartTime::Daily { hour, minute: 0 },
+            },
+        });
+        definition = apply_edits(&definition, &edits, catalogue)
+            .map_err(|refused| format!("{refused:?}"))?
+            .definition;
+        let mut kept = Kept {
+            changed_at: Timestamp(NOW - i64::from(hour) * MINUTE),
+            definition,
+            record: DeskRecord::default(),
+            versions: Vec::new(),
+        };
+        kept.keep(NOW - 3 * DAY, KeptWhy::TurnedOn, catalogue)?;
+        kept.record.turn_on(
+            kept.definition.hash(),
+            0,
+            PersonAt::ThisComputer,
+            Timestamp(NOW - 3 * DAY),
+        );
+        Ok(kept)
+    };
+    let add = |at, step| Edit::AddStep {
+        at: sovra_core::workflows::Slot::new(SequenceRef::Top, at),
+        step,
+    };
+    let due = timed(
+        "due",
+        "Tasks due this week",
+        9,
+        vec![
+            add(0, weekly_app()),
+            add(
+                1,
+                sample::act(
+                    "tell",
+                    BuiltinAction::ChatSay,
+                    &[("text", text("Here is what is due"))],
+                ),
+            ),
+        ],
+    )?;
+    let invoices = timed(
+        "invoices",
+        "File my invoices",
+        18,
+        vec![
+            add(
+                0,
+                sample::act(
+                    "list",
+                    BuiltinAction::FilesList,
+                    &[("folder", text("/home/sam/Inbox"))],
+                ),
+            ),
+            add(
+                1,
+                sample::act(
+                    "note",
+                    BuiltinAction::NoteSave,
+                    &[("title", text("Invoices")), ("text", text("Filed"))],
+                ),
+            ),
+        ],
+    )?;
+    let mut tea = timed(
+        "tea",
+        "Weekly tea notes",
+        16,
+        vec![
+            add(0, weekly_app()),
+            add(
+                1,
+                sample::act(
+                    "note",
+                    BuiltinAction::NoteSave,
+                    &[("title", text("Tea")), ("text", text("Black, green"))],
+                ),
+            ),
+        ],
+    )?;
+    tea.record
+        .turn_off(PersonAt::ThisComputer, Timestamp(NOW - DAY));
+    Ok(vec![check_in, due, invoices, tea])
+}
+
+fn weekly_app() -> sovra_core::workflows::Step {
+    let mut steps = weekly();
+    let Some(sovra_core::workflows::Step::If(mut fork)) = steps.pop() else {
+        return steps.remove(0);
+    };
+    fork.then.remove(0)
+}
+
+fn row(run: &str, at: i64, took: i64, status: &str) -> RunRow {
+    RunRow {
+        run: RunId::from(run),
+        status: status.to_owned(),
+        started_by: Some(StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+            chat: None,
+        }),
+        started_at: Some(Timestamp(at)),
+        ended_at: (took > 0).then_some(Timestamp(at + took)),
+        in_progress: took == 0,
+        trial: false,
+        waiting_its_turn: false,
+        needs_you: false,
+    }
+}
+
+const FINISHED: &str = "It finished. Every step that should run has run.";
+
+fn watched(of: &Definition, states: &[(&str, StepState)], going: bool) -> RunWatch {
+    RunWatch {
+        run: RunId::from("r9"),
+        workflow: Some(of.id.clone()),
+        title: of.title.clone(),
+        definition: Some(of.hash()),
+        status: if going { "Running." } else { FINISHED }.to_owned(),
+        in_progress: going,
+        steps: ran(of, states, true),
+        entries: 1,
+        started_by: row("r9", NOW, 0, "").started_by,
+        started_at: Some(Timestamp(NOW)),
+        ended_at: (!going).then_some(Timestamp(NOW + 4_000)),
+        waiting_its_turn: false,
+        damage: None,
+        set_aside: None,
+        trial: false,
+        trial_result: None,
+        trial_notes: Vec::new(),
+    }
+}
+
+fn question(of: &Definition) -> QuestionRow {
+    QuestionRow {
+        run: RunId::from("r9"),
+        workflow: of.id.clone(),
+        title: of.title.clone(),
+        wait: WaitId {
+            step: id("ask"),
+            occurrence: Occurrence::default(),
+            about: WaitAbout::Question { round: 1 },
+        },
+        words: "Do you want me to look for tasks that are due this week?".to_owned(),
+        kind: QuestionKind::Choice {
+            options: vec![YES.to_owned(), NO.to_owned()],
+        },
+        covers: None,
+        expires_at: Some(Timestamp(NOW + DAY)),
+        when_expired: Some(WhenExpired::Refuse),
+        who: vec![Who::Me],
+        asked_next: Vec::new(),
+        content: ContentHash([7; 32]),
+        trial: false,
+        chat: None,
+    }
+}
+
+struct Window {
+    handle: AnyWindowHandle,
+    commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+    kept: Vec<Kept>,
+    catalogue: ActionCatalogue,
+    /// The run of the first workflow that goes, or has just ended.
+    live: RefCell<Option<(RunRow, RunWatch)>>,
+}
+
+impl Window {
+    fn tell(&self, cx: &mut HeadlessAppContext, event: Event) -> Drawn<()> {
+        self.events.send_blocking(event)?;
+        cx.run_until_parked();
+        self.answer(cx)
+    }
+
+    /// Answers what the window asked for, as Sovra would.
+    fn answer(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        for _ in 0..4 {
+            frames(cx, self.handle)?;
+            while let Ok(command) = self.commands.try_recv() {
+                let event = match command {
+                    Command::WorkflowDesk(DeskCommand::List) => {
+                        Event::WorkflowDesk(DeskEvent::Listed {
+                            workflows: self
+                                .kept
+                                .iter()
+                                .map(|one| WorkflowRow::of(&one.view(&self.catalogue)))
+                                .collect(),
+                        })
+                    }
+                    Command::WorkflowDesk(DeskCommand::Open { id }) => {
+                        let Some(one) = self.kept.iter().find(|one| one.definition.id == id) else {
+                            continue;
+                        };
+                        Event::WorkflowDesk(DeskEvent::Opened {
+                            view: one.view(&self.catalogue),
+                        })
+                    }
+                    Command::Workflow(WorkflowCommand::ListRuns { workflow }) => {
+                        Event::Workflow(self.listed(workflow))
+                    }
+                    Command::Workflow(WorkflowCommand::OpenRun { run }) => {
+                        let of = &self.kept[0].definition;
+                        let live = self.live.borrow().clone();
+                        let watched = match live {
+                            Some((_, watched)) if watched.run == run => watched,
+                            _ => RunWatch {
+                                run,
+                                ..watched(of, &DONE, false)
+                            },
+                        };
+                        Event::Workflow(WorkflowEvent::Run {
+                            run: Box::new(watched),
+                            made_from: Some(MadeFrom::Kept(of.clone().into())),
+                        })
+                    }
+                    _ => continue,
+                };
+                self.events.send_blocking(event)?;
+                cx.run_until_parked();
+            }
+        }
+        Ok(())
+    }
+
+    fn click(&self, cx: &mut HeadlessAppContext, id: &'static str) -> Drawn<()> {
+        frames(cx, self.handle)?;
+        cx.update_window(self.handle, |_, window, cx| window.click(id, cx))?;
+        self.answer(cx)
+    }
+
+    fn click_step(&self, cx: &mut HeadlessAppContext, id: String) -> Drawn<()> {
+        frames(cx, self.handle)?;
+        cx.update_window(self.handle, |_, window, cx| {
+            window.click(gpui_kit::ElementId::Name(id.into()), cx);
+        })?;
+        self.answer(cx)
+    }
+
+    fn listed(&self, workflow: WorkflowId) -> WorkflowEvent {
+        let live = self.live.borrow();
+        let mut runs: Vec<RunRow> = live
+            .iter()
+            .filter(|_| workflow == self.kept[0].definition.id)
+            .map(|(row, _)| row.clone())
+            .collect();
+        runs.extend([
+            row("r8", NOW - 7 * DAY, 41_000, FINISHED),
+            row(
+                "r7",
+                NOW - 8 * DAY,
+                3 * MINUTE,
+                "It ended because a step could not be done. Notion did not answer.",
+            ),
+            row("r6", NOW - 9 * DAY, 38_000, FINISHED),
+            row("r5", NOW - 9 * DAY - MINUTE, 9_000, "You stopped it."),
+        ]);
+        WorkflowEvent::Runs {
+            runs: Box::new(WorkflowRuns {
+                workflow,
+                runs,
+                older: 0,
+                not_run: Vec::new(),
+            }),
+        }
+    }
+
+    /// A run of the first workflow with its steps as `states`.
+    fn runs(
+        &self,
+        cx: &mut HeadlessAppContext,
+        states: &[(&str, StepState)],
+        going: bool,
+    ) -> Drawn<()> {
+        let of = &self.kept[0].definition;
+        let mut last = row("r9", NOW, if going { 0 } else { 4_000 }, FINISHED);
+        let needs_you = states
+            .iter()
+            .any(|(_, state)| *state == StepState::NeedsYou);
+        last.needs_you = needs_you;
+        let watched = watched(of, states, going);
+        *self.live.borrow_mut() = Some((last.clone(), watched.clone()));
+        self.tell(
+            cx,
+            Event::Workflow(WorkflowEvent::Questions {
+                questions: needs_you.then(|| question(of)).into_iter().collect(),
+                more: 0,
+            }),
+        )?;
+        self.tell(
+            cx,
+            Event::Workflow(WorkflowEvent::Latest {
+                rows: vec![LatestRun {
+                    workflow: of.id.clone(),
+                    last,
+                    going: usize::from(going),
+                    needs_you,
+                }],
+                all: false,
+            }),
+        )?;
+        self.tell(cx, Event::Workflow(self.listed(of.id.clone())))?;
+        self.tell(
+            cx,
+            Event::Workflow(WorkflowEvent::Run {
+                run: Box::new(watched),
+                made_from: Some(MadeFrom::Kept(of.clone().into())),
+            }),
+        )
+    }
+}
+
+const WAITS: [(&str, StepState); 2] = [("hello", StepState::Done), ("ask", StepState::NeedsYou)];
+const DONE: [(&str, StepState); 6] = [
+    ("hello", StepState::Done),
+    ("ask", StepState::Done),
+    ("which", StepState::Done),
+    ("find", StepState::Done),
+    ("tell", StepState::Done),
+    ("fine", StepState::Skipped),
+];
+
+fn open(
+    cx: &mut HeadlessAppContext,
+    (width, height, scale): (f32, f32, u16),
+    mode: ThemeMode,
+) -> Drawn<Window> {
+    let apps = WorkflowApps::with(&McpState {
+        services: vec![notion()],
+        ..McpState::default()
+    });
+    let catalogue = ActionCatalogue::clone(apps.actions());
+    let (client, commands, events) = sovra_runtime::Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(mode, None, cx);
+        sovra_ui::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+    });
+    let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
+        let view = cx.new(|cx| sovra_ui::Shell::new(0, window, cx));
+        cx.new(|cx| Root::new(view, window, cx))
+    })?;
+    let window = Window {
+        handle: handle.into(),
+        commands,
+        events,
+        kept: workflows(&catalogue)?,
+        catalogue,
+        live: RefCell::default(),
+    };
+    let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+    connection.has_credential = true;
+    let definition = &window.kept[0].definition;
+    let mut chat = workflow_chat_thread(&definition.id, &definition.title, Timestamp(NOW - DAY));
+    chat.messages = vec![
+        ChatMessage::user(
+            "m1",
+            "Every week, say good morning and ask if I want to see what is due. If I say yes, \
+             look it up in Notion and tell me.",
+            "9:01",
+        ),
+        ChatMessage::assistant(
+            "m2",
+            "Done. It says good morning and asks if you want to see your tasks. If you say yes, \
+             it finds them in Notion and tells you.\n\nWhat should it do if you say no?",
+            "9:01",
+            Vec::new(),
+        ),
+        ChatMessage::user("m3", "Say you will ask again next Monday.", "9:02"),
+        ChatMessage::assistant("m4", "Done. I added that under No.", "9:02", Vec::new()),
+    ];
+    for event in [
+        Event::Skills(SkillEvent::Loaded {
+            skills: builtin_skills(),
+            issues: Vec::new(),
+        }),
+        Event::Mcp(McpEvent::Loaded(McpState {
+            services: vec![notion()],
+            ..McpState::default()
+        })),
+        Event::Models(ModelEvent::Loaded {
+            connections: vec![connection],
+            preferences: ModelPreferences {
+                onboarding_completed: true,
+                active: Some(ModelKey {
+                    connection_id: "test".into(),
+                    model_id: "saved-chat-ai".into(),
+                }),
+                appearance: if mode.is_dark() {
+                    Appearance::Dark
+                } else {
+                    Appearance::Light
+                },
+                interface_scale: InterfaceScale::from_percent(scale),
+                ..ModelPreferences::default()
+            },
+        }),
+        Event::Models(ModelEvent::ActiveModelStatus { problem: None }),
+        Event::ChatHistoryLoaded {
+            threads: vec![chat],
+        },
+    ] {
+        window.tell(cx, event)?;
+    }
+    Ok(window)
+}
+
+fn main() -> Drawn<()> {
+    let output = output()?;
+    let only = std::env::args().nth(1).unwrap_or_default();
+    let text_system = gpui_kit::platform::current_platform(true).text_system();
+    for (name, size) in [
+        ("1500", (1500., 940., 100)),
+        ("640", (640., 420., 100)),
+        ("1000", (1000., 1000., 100)),
+        ("2560", (2560., 1400., 100)),
+        ("double", (1500., 940., 200)),
+    ] {
+        for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
+            for scene in [
+                "page", "board", "plus", "step", "start", "menu", "run", "turn", "done", "old",
+                "past", "versions", "can",
+            ] {
+                let file = format!("window-{name}-{theme}-{scene}");
+                if !file.contains(&only) {
+                    continue;
+                }
+                let mut cx = HeadlessAppContext::with_platform(
+                    text_system.clone(),
+                    Arc::new(assets::Assets),
+                    gpui_kit::platform::current_headless_renderer,
+                );
+                let window = open(&mut cx, size, mode)?;
+                window.tell(
+                    &mut cx,
+                    Event::Workflow(WorkflowEvent::Latest {
+                        rows: window
+                            .kept
+                            .iter()
+                            .skip(1)
+                            .map(|one| {
+                                let asks = one.definition.id.as_str() == "invoices";
+                                let took = if asks { 0 } else { 30_000 };
+                                LatestRun {
+                                    workflow: one.definition.id.clone(),
+                                    last: row("r1", NOW - 3 * 60 * MINUTE, took, FINISHED),
+                                    going: usize::from(asks),
+                                    needs_you: asks,
+                                }
+                            })
+                            .collect(),
+                        all: true,
+                    }),
+                )?;
+                draw(&mut cx, &window, scene)?;
+                frames(&mut cx, window.handle)?;
+                let image = cx.capture_screenshot(window.handle)?;
+                image.save(output.join(format!("{file}.png")))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Brings the window to `scene` as a person would, by pressing what is there.
+fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> {
+    go_to_workflows(cx, window.handle)?;
+    window.answer(cx)?;
+    if scene == "page" {
+        return Ok(());
+    }
+    cx.update_window(window.handle, |_, window, cx| {
+        window.click(("workflows-row", 0usize), cx);
+    })?;
+    window.answer(cx)?;
+    debug_assert!(
+        check(&window.kept[0].definition, &window.catalogue)
+            .errors()
+            .next()
+            .is_none()
+    );
+    match scene {
+        "plus" => window.click_step(cx, "workflow-add-top-1".to_owned()),
+        "step" => window.click_step(cx, "workflow-card-ask".to_owned()),
+        "start" => window.click(cx, "workflow-start"),
+        "menu" => window.click(cx, "workflow-more"),
+        "run" => window.click(cx, "workflow-run"),
+        "turn" => window.runs(cx, &WAITS, true),
+        "done" => {
+            window.runs(cx, &WAITS, true)?;
+            window.runs(cx, &DONE, false)
+        }
+        "old" => {
+            window.click(cx, "workflow-more")?;
+            window.click(cx, "workflow-past-runs")?;
+            frames(cx, window.handle)?;
+            cx.update_window(window.handle, |_, window, cx| {
+                window.click(("workflow-run-row", 0usize), cx);
+            })?;
+            window.answer(cx)
+        }
+        "past" | "versions" | "can" => {
+            window.click(cx, "workflow-more")?;
+            window.click(
+                cx,
+                match scene {
+                    "past" => "workflow-past-runs",
+                    "versions" => "workflow-versions",
+                    _ => "workflow-can-do",
+                },
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Opens the Workflows page from the sidebar, or from its narrow form.
+fn go_to_workflows(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn<()> {
+    frames(cx, window)?;
+    cx.update_window(window, |_, window, cx| {
+        window.click("nav-workflows", cx);
+    })?;
+    frames(cx, window)
+}

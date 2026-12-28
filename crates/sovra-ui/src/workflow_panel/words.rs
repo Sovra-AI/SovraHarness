@@ -9,8 +9,7 @@
 //! without a window.
 
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
-use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow};
-use sovra_core::workflow_runs::LatestRun;
+use sovra_core::workflow_desk::{KeptWhy, VersionRow};
 use sovra_core::workflows::{StartedBy, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
@@ -26,64 +25,6 @@ pub(crate) fn what_goes(title: &str) -> String {
 /// What a person need not fear for then. It stands beside [`what_goes`].
 pub(crate) const WHAT_STAYS: &str =
     "The files, folders and notes its runs made stay, and so does its chat.";
-
-/// "On" or "Off", in a word.
-pub(crate) const fn on_word(on: bool) -> &'static str {
-    if on { "On" } else { "Off" }
-}
-
-/// What a list row says after "On" or "Off". What is left to do with a workflow is
-/// not said while Sovra's helper is still building it.
-pub(crate) fn row_marks(row: &WorkflowRow, being_built: bool) -> Vec<&'static str> {
-    let mut marks = Vec::new();
-    if row.problem.is_some() {
-        return marks;
-    }
-    if being_built {
-        return vec!["Being built"];
-    }
-    if row.changes_not_in_use {
-        marks.push("Changes not in use yet");
-    }
-    if row.proposal_waiting {
-        marks.push("A change is waiting for you");
-    }
-    // A workflow that is on has been turned on: "Ready to turn on" would say
-    // of its changes what "Changes not in use yet" already does.
-    if let Some(next) = row.next
-        && !(row.on && next == NextStep::TurnOn)
-    {
-        marks.push(next.words());
-    }
-    marks
-}
-
-/// What a list row says while something of its workflow is going.
-pub(crate) fn going_word(latest: &LatestRun) -> Option<&'static str> {
-    if latest.needs_you {
-        Some("Needs you")
-    } else if latest.going == 0 {
-        None
-    } else if latest.going == 1 && latest.last.in_progress && latest.last.trial {
-        Some("Being tried")
-    } else {
-        Some("Running")
-    }
-}
-
-/// When a workflow last ran and how that ended. `None` while its newest run
-/// is still going, which [`going_word`] says.
-pub(crate) fn last_run_words(latest: &LatestRun, zone: &LocalZone) -> Option<String> {
-    let last = &latest.last;
-    if last.in_progress {
-        return None;
-    }
-    let what = if last.trial { "Last try" } else { "Last run" };
-    let when = last
-        .started_at
-        .map_or_else(String::new, |at| format!(" {}", when_words(zone, at)));
-    Some(format!("{what}{when}. {}", last.status))
-}
 
 /// Who or what started a run, when, and how long it took: "You started it.
 /// Today · 14:05. It took 3 seconds."
@@ -105,21 +46,6 @@ pub(crate) fn run_words(
         }
     }
     said.join(" ")
-}
-
-/// Everything a list row says, as one sentence for a screen reader and a phone.
-pub(crate) fn row_name(row: &WorkflowRow, being_built: bool) -> String {
-    let mut name = format!("{}. {}.", visible(&row.shown_as), on_word(row.on));
-    for mark in row_marks(row, being_built) {
-        name.push(' ');
-        name.push_str(mark);
-        name.push('.');
-    }
-    if let Some(problem) = &row.problem {
-        name.push(' ');
-        name.push_str(&visible(problem));
-    }
-    name
 }
 
 /// "Version 3": a person counts from one.
@@ -194,137 +120,6 @@ pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
 mod tests {
     use super::*;
     use sovra_core::workflow_desk::Authors;
-
-    fn line(step: Option<&str>, number: Option<&str>, text: &str) -> Sentence {
-        Sentence {
-            step: step.map(StepId::from),
-            number: number.map(str::to_owned),
-            depth: 0,
-            text: text.to_owned(),
-        }
-    }
-
-    /// A workflow as the desk shows it: `steps` waits one after another, on
-    /// or off, with or without a version that was in use before.
-    fn seen(steps: usize, record: &sovra_core::workflow_desk::DeskRecord) -> WorkflowView {
-        use sovra_core::workflow_desk::{ViewParts, view};
-        use sovra_core::workflows::{
-            Definition, Edit, SequenceRef, Slot, Step, WaitFor, WaitStep, WorkflowId, apply_edits,
-            builtin_actions,
-        };
-        let mut definition = Definition::draft(WorkflowId::from("w"), "Mine");
-        for at in 0..steps {
-            let step = Step::Wait(WaitStep {
-                id: definition.new_step_id("wait"),
-                wait: WaitFor::Duration { ms: 60_000 },
-            });
-            definition = apply_edits(
-                &definition,
-                &[Edit::AddStep {
-                    at: Slot::new(SequenceRef::Top, at),
-                    step,
-                }],
-                &builtin_actions(),
-            )
-            .expect("a wait is always accepted")
-            .definition;
-        }
-        view(
-            &ViewParts {
-                definition: &definition,
-                record,
-                versions: &[],
-                proposals: &[],
-                can_undo: false,
-                can_redo: false,
-                created_at: Timestamp(0),
-                updated_at: Timestamp(0),
-                now: Timestamp(0),
-            },
-            &builtin_actions(),
-            &LocalZone::utc(),
-        )
-    }
-
-    #[test]
-    fn the_state_line_and_the_list_row_say_where_a_workflow_stands() {
-        use sovra_core::workflow_desk::{DeskRecord, PersonAt};
-        let says = |view: &WorkflowView| status_line(view).unwrap();
-        let never_on = DeskRecord::default();
-        // Nothing in it yet: a draft, with what is missing counted.
-        let empty = seen(0, &never_on);
-        assert_eq!(says(&empty), "Draft: 1 thing to fill in");
-        let row = WorkflowRow::of(&empty);
-        assert_eq!(row_marks(&row, false), ["Not ready yet"]);
-        assert_eq!(row_name(&row, false), "Mine. Off. Not ready yet.");
-        // Not while Sovra's helper is still at it.
-        assert_eq!(row_marks(&row, true), ["Being built"]);
-        assert_eq!(row_name(&row, true), "Mine. Off. Being built.");
-
-        // Finished, tried as it is, and the try worked.
-        let mut tried = DeskRecord::default();
-        tried.note_try(sovra_core::workflow_desk::Tried::new(
-            seen(1, &never_on).hash,
-            Timestamp(1),
-            true,
-            None,
-        ));
-        let ready = seen(1, &tried);
-        assert_eq!(says(&ready), "Ready to turn on");
-        assert_eq!(
-            row_marks(&WorkflowRow::of(&ready), false),
-            ["Ready to turn on"]
-        );
-
-        // Finished and not tried: nothing is wrong with it, and that is not
-        // what the list says.
-        let untried = seen(1, &never_on);
-        assert_eq!(says(&untried), "Ready to try");
-        assert_eq!(
-            row_marks(&WorkflowRow::of(&untried), false),
-            ["Ready to try"]
-        );
-
-        // On as it is. The switch says "On", and the line says how it starts.
-        let mut on = DeskRecord::default();
-        on.turn_on(ready.hash, 0, PersonAt::ThisComputer, Timestamp(1));
-        let in_use = seen(1, &on);
-        assert_eq!(says(&in_use), "Runs when you press Run");
-        assert_eq!(row_marks(&WorkflowRow::of(&in_use), false), [""; 0]);
-        assert_eq!(row_name(&WorkflowRow::of(&in_use), false), "Mine. On.");
-
-        // On, and changed since. The changes have to be tried before they
-        // are put into use.
-        let changed = seen(2, &on);
-        assert_eq!(says(&changed), "Changes not in use yet");
-        assert_eq!(
-            row_marks(&WorkflowRow::of(&changed), false),
-            ["Changes not in use yet", "Ready to try"]
-        );
-        on.note_try(sovra_core::workflow_desk::Tried::new(
-            changed.hash,
-            Timestamp(2),
-            true,
-            None,
-        ));
-        assert_eq!(
-            row_marks(&WorkflowRow::of(&seen(2, &on)), false),
-            ["Changes not in use yet"]
-        );
-
-        // Turned off again: it is no draft any more, whatever is missing.
-        on.turn_off(PersonAt::ThisComputer, Timestamp(3));
-        assert_eq!(says(&seen(1, &on)), "Ready to turn on");
-        assert_eq!(says(&seen(0, &on)), "Off: 1 thing to fill in");
-
-        // A file that cannot be read says its problem and nothing else.
-        let broken = WorkflowRow {
-            problem: Some("Sovra cannot read it.".to_owned()),
-            ..row
-        };
-        assert_eq!(row_marks(&broken, false), [""; 0]);
-        assert_eq!(row_name(&broken, false), "Mine. Off. Sovra cannot read it.");
-    }
 
     #[test]
     fn a_new_step_is_new_and_the_steps_it_pushed_down_are_the_same() {

@@ -604,8 +604,11 @@ impl BoardView {
         let row = if at == 0 {
             row.pt(t.space.large).child(self.start(window, cx))
         } else if let Some(card) = at.checked_sub(1).and_then(|at| cards.get(at)) {
-            let followed = at < cards.len();
-            row.children(self.step(card, followed, f32::from(self.room), window, cx))
+            // Two paths come together again for a step that follows, and for
+            // the place where one can come.
+            let followed = at < cards.len() || self.can_go_on(&board.top);
+            let room = f32::from(self.room) - 2. * t.space.medium.0;
+            row.children(self.step(card, followed, room, window, cx))
         } else {
             row.pb(t.board.page_top).children(self.last(window, cx))
         };

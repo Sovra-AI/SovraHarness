@@ -27,6 +27,7 @@
 //!   can do, as one list for the whole window.
 //! - `used_by`: which workflows use a connected app, and what is said before it is
 //!   paused or removed.
+//! - `rows`: what one workflow says in the list on the Workflows page.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 
@@ -43,6 +44,7 @@ pub(crate) mod parts;
 pub(crate) mod questions;
 #[cfg(test)]
 pub(crate) mod redraws;
+pub(crate) mod rows;
 mod run_step;
 pub mod step_editor;
 mod step_words;

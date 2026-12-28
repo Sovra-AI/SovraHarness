@@ -264,6 +264,10 @@ pub struct BoardTokens {
     pub tile_overlap: Rems,
     /// The ring that sets tiles apart that lie over each other.
     pub tile_ring: Pixels,
+    /// How wide the first tiles of a workflow are together in a list.
+    pub trail_width: Rems,
+    /// The button that sends what is in the field on the Workflows page.
+    pub send: Rems,
     pub icon: Rems,
     pub icon_small: Rems,
     /// The round sign at the end of a card that says how its step went.
@@ -305,6 +309,8 @@ pub struct BoardTokens {
     pub field_height: Rems,
     /// Between the fields of an open card.
     pub fields_gap: Rems,
+    /// How much room the fields of an open card have side by side.
+    pub fields_width: Rems,
     /// The tallest a list inside an open card grows before it scrolls.
     pub sources_height: Rems,
     /// The room a number takes to type, and the least its units take beside it.
@@ -375,6 +381,17 @@ pub struct BoardTokens {
 }
 
 impl BoardTokens {
+    /// The line between two cards, once a run has come along it or not.
+    pub(crate) const fn wire_shade(&self, done: bool) -> Hsla {
+        if done { self.wire_done } else { self.wire_ink }
+    }
+
+    /// An edge round a tile in the colour of what it stands on, which keeps it
+    /// apart from the tile it covers.
+    pub(crate) fn edged(&self, ink: Hsla) -> Vec<BoxShadow> {
+        vec![cast(ink, 0., 0., f32::from(self.tile_ring))]
+    }
+
     /// The shadow of a card with a ring round it in `ink`, and `glow` round
     /// the ring. It takes no room, so a card stays where it is.
     #[must_use]
@@ -396,6 +413,56 @@ fn cast(ink: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
         spread_radius: px(spread),
         inset: false,
     }
+}
+
+/// About how much of a line one letter of small text takes, with a little to
+/// spare, so that whole words fit.
+const LETTER: f32 = 0.46;
+
+/// How many answers to a question stand beside each other: all of them where
+/// their words fit, else as many as leave no row with one alone.
+pub(crate) fn choices_in_a_row(words: &[String], room: Rems) -> usize {
+    let longest = words.iter().map(|words| words.chars().count()).max();
+    #[expect(clippy::cast_precision_loss, reason = "a few letters")]
+    let each = longest.unwrap_or(0) as f32 * LETTER + 1.;
+    let count = words.len();
+    [count, 3, 2]
+        .into_iter()
+        .filter(|row| count.is_multiple_of(*row))
+        .find(|row| {
+            #[expect(clippy::cast_precision_loss, reason = "a few answers")]
+            let row = *row as f32;
+            row * each <= room.0
+        })
+        .unwrap_or(1)
+}
+
+/// How wide the columns after the first are, for as many of them as fit with
+/// their whole words. The first one has what is left, and always enough to be
+/// read, so the last columns are the ones that go.
+pub(crate) fn whole_columns(columns: &[String], rows: &[Vec<String>], room: Rems) -> Vec<Rems> {
+    const LEAST_FIRST: f32 = 8.;
+    const LONGEST: usize = 20;
+    let mut left = room.0 - LEAST_FIRST;
+    columns
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map_while(|(at, name)| {
+            let longest = rows
+                .iter()
+                .filter_map(|row| row.get(at))
+                .chain([name])
+                .map(|cell| cell.chars().count())
+                .max()
+                .unwrap_or(0)
+                .min(LONGEST);
+            #[expect(clippy::cast_precision_loss, reason = "a few letters")]
+            let wide = longest as f32 * LETTER + 0.75;
+            left -= wide;
+            (left >= 0.).then_some(rem(wide * 16.))
+        })
+        .collect()
 }
 
 /// The quiet grid of dots behind a board.
@@ -494,8 +561,10 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         tile_small: rem(28.),
         tile_radius: rem(11.),
         tile_small_radius: rem(9.),
-        tile_overlap: rem(9.),
+        tile_overlap: rem(6.),
         tile_ring: px(3.),
+        trail_width: rem(96.),
+        send: rem(40.),
         icon: rem(18.),
         icon_small: rem(15.),
         mark: rem(22.),
@@ -522,6 +591,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         field_radius: rem(11.),
         field_height: rem(42.),
         fields_gap: rem(13.),
+        fields_width: rem(366.),
         sources_height: rem(240.),
         count_width: rem(84.),
         units_width: rem(210.),
@@ -580,7 +650,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
             cast(shade(0.55, 0.2), 8., pick(24., 22.), pick(-10., -12.)),
         ],
         open_shadow: vec![
-            cast(accent, 0., 0., 1.5),
+            cast(accent.alpha(pick(0.5, 0.45)), 0., 0., 1.5),
             cast(shade(0.75, 0.32), 24., pick(64., 60.), pick(-12., -14.)),
         ],
         popup_shadow: vec![
@@ -616,6 +686,39 @@ mod tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn answers_stand_evenly_and_never_one_alone() {
+        let named = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let room = rem(366.);
+        let ways = named(&["Yes or no", "Your own words", "A choice", "Your go-ahead"]);
+        assert_eq!(choices_in_a_row(&ways, room), 2, "two by two in a card");
+        assert_eq!(
+            choices_in_a_row(&ways, rem(520.)),
+            4,
+            "one row where it fits"
+        );
+        assert_eq!(choices_in_a_row(&ways[..3], room), 3);
+        assert_eq!(choices_in_a_row(&named(&["Words"; 5]), room), 5);
+        let long = "Whatever was found in the first of the two folders";
+        assert_eq!(choices_in_a_row(&named(&[long; 5]), room), 1);
+    }
+
+    #[test]
+    fn a_column_is_whole_or_not_there() {
+        let of = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let columns = of(&["Title", "Due", "Status"]);
+        let rows = [
+            of(&["Send the invoice to Acme", "Tue 29 Dec", "Not started"]),
+            of(&["Book the train to Leeds", "Wed 30 Dec", "In progress"]),
+        ];
+        let all = whole_columns(&columns, &rows, rem(316.));
+        assert_eq!(all.len(), 2, "a card has room for all three");
+        assert!(all.iter().all(|wide| wide.0 > 10. * LETTER));
+        // In a narrow one the last column goes and the date stays whole.
+        assert_eq!(whole_columns(&columns, &rows, rem(260.)), all[..1]);
+        assert!(whole_columns(&columns, &rows, rem(160.)).is_empty());
     }
 
     #[test]

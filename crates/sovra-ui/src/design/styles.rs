@@ -7,9 +7,9 @@ use gpui_kit::component::{
     h_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, AnyView, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    div, relative, rems,
+    Window, div, relative, rems,
 };
 
 use super::tokens;
@@ -313,10 +313,14 @@ pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx:
     let t = tokens(cx);
     // The button's own `rounded` takes pixels alone, and these are to follow
     // the text size.
-    Styled::rounded(Button::new(id), t.board.chip_radius)
+    let words = words.into();
+    let mut button = Button::new(id);
+    if !words.is_empty() {
+        button = button.label(words);
+    }
+    Styled::rounded(button, t.board.chip_radius)
         .ghost()
         .cursor_pointer()
-        .label(words)
         .h_auto()
         .max_w_full()
         .min_w_0()
@@ -325,6 +329,47 @@ pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx:
         .mx(-t.space.compact)
         .sovra_text(TextRole::Detail, cx)
         .text_color(t.board.accent)
+}
+
+/// A quiet press with a small picture before its words, after them, or both:
+/// "Remove", "More". What it is called can be said in more words than it shows.
+pub(crate) fn quiet_button(
+    id: impl Into<ElementId>,
+    before: Option<IconName>,
+    words: impl Into<SharedString>,
+    after: Option<IconName>,
+    cx: &App,
+) -> Button {
+    let t = tokens(cx);
+    let words = words.into();
+    let small = |icon: IconName| Icon::new(icon).size(t.board.icon_small).flex_shrink_0();
+    Styled::rounded(Button::new(id), t.board.chip_radius)
+        .ghost()
+        .cursor_pointer()
+        .h_auto()
+        .max_w_full()
+        .min_w_0()
+        .justify_start()
+        .py(t.space.hair)
+        .px(t.space.compact)
+        .mx(-t.space.compact)
+        .sovra_text(TextRole::Detail, cx)
+        .text_color(t.text_secondary)
+        .accessibility_label(words.clone())
+        .child(
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.compact)
+                .children(before.map(small))
+                .child(div().min_w_0().whitespace_normal().text_left().child(words))
+                .children(after.map(small)),
+        )
+}
+
+/// What a small sign without words says while the pointer rests on it.
+pub(crate) fn says(words: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(window, cx)
 }
 
 /// `SovraSRX` chat Markdown: 16px reading text with roomy paragraphs, compact
