@@ -896,6 +896,7 @@ impl<'a> Writer<'a> {
             | FindingKind::Connection
             | FindingKind::Input
             | FindingKind::PlaceFromEarlierStep
+            | FindingKind::ReadAsInstruction
             | FindingKind::Reference
             | FindingKind::Comparison
             | FindingKind::Question
