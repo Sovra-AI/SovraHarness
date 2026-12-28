@@ -1,1 +1,0 @@
-- **Groups stay encrypted in the new group database.** Turning on local encryption seals each group record in `groups.db` and removes the plain copy. Turning it off writes the records back. If the database cannot be opened, Sovra keeps using the group files and encrypts those.
