@@ -270,6 +270,13 @@ theme and the shared tokens.
 - **A + is easier to press than it looks.** It is 1.5rem to look at and 2.75rem to press
   (`plus`, `plus_hit`). Pressing it clears whatever was open or marked, opens the step list there
   and stays filled in. Pressing it again closes the list.
+- **A sign on purple is white, whatever is done with it.** The **+**, **Run** beside a workflow in the
+  list and the arrow down long words are quiet until they are pointed at. Under the mouse they fill
+  with `accent_fill` and while they are pressed with `accent_deep`, and the sign is `action_ink` on
+  both. A round button like that is a `design::filling_button`. An icon takes its colour while its
+  parent is laid out, so whatever recolours it under the mouse needs an id of its own: without one
+  GPUI fills the circle and leaves the sign as it was. Purple words, and a purple sign on
+  `accent_soft`, are `theme.link`. `accent` is for lines and rings.
 - **A double click is one press.** What opens something and what lies where that opens takes only
   the first press of a double click (`parts::pressed_once`), and a press outside of a popup closes it
   only when it is a first one too. Without that a double click opens and closes at once, and it looks
@@ -310,7 +317,9 @@ theme and the shared tokens.
 `tests/styling/workflow_board.rs` checks this at the minimum window, beside the chat, in a 2560px
 window and at 200% text: the **+** with the events a mouse makes in every state a board can be in, a
 double click, the keyboard alone, carrying a card, every card in both themes, and 200 steps. The
-contrast of every tone is checked beside the tokens, and `workflow_panel/redraws.rs` counts how often
+contrast of every tone is checked beside the tokens, and `tests/styling/workflow_signs.rs` reads the
+colours that were painted: every round sign keeps 4.5:1 at rest, under the mouse, while it is pressed,
+with the keyboard on it and while its list is open. `workflow_panel/redraws.rs` counts how often
 anything is built.
 
 ### The step list and an open card

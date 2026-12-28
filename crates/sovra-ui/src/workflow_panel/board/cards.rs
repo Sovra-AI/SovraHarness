@@ -103,7 +103,7 @@ impl BoardView {
             .px(t.space.small)
             .rounded_full()
             .bg(b.accent_soft)
-            .text_color(b.accent)
+            .text_color(cx.theme().link)
             .sovra_text(TextRole::Caption, cx)
             .font_weight(FontWeight::MEDIUM)
             .child(fresh.word())

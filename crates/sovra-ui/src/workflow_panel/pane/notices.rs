@@ -624,7 +624,6 @@ impl WorkflowPane {
                         ))
                         .children(may_undo.then(|| {
                             design::text_button("workflow-happened-undo", "Undo", cx)
-                                .text_color(b.accent)
                                 .on_click(cx.listener(|pane, _, _, cx| pane.undo(cx)))
                                 .map(design::in_sight)
                         })),

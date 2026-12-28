@@ -131,7 +131,7 @@ impl StepEditor {
             .icon(
                 Icon::new(icon)
                     .size(t.board.icon_small)
-                    .text_color(t.board.accent),
+                    .text_color(cx.theme().link),
             )
             .justify_start()
             .accessibility_label(words.clone())

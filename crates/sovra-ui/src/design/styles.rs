@@ -3,13 +3,13 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled,
-    TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px, relative, rems,
+    AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Rems, SharedString, StatefulInteractiveElement as _,
+    Styled, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 
 use super::tokens;
@@ -255,13 +255,50 @@ pub(crate) fn text_with_slash_pills(prefix: &str, text: &str, cx: &App) -> Div {
 
 /// Round icon-only button (composer send/stop). GPUI keeps focus, hover and
 /// disabled handling; callers pick the fill from `tokens(cx).chat`.
-pub fn round_icon_button(id: impl Into<ElementId>, size: gpui_kit::Rems) -> Button {
+pub fn round_icon_button(id: impl Into<ElementId>, size: Rems) -> Button {
     Button::new(id)
         .cursor_pointer()
         .rounded_full()
         .size(size)
         .min_h(size)
         .p_0()
+}
+
+/// A round button of one sign, which fills with purple under the mouse and while it is
+/// pressed. `fill` and `ink` are its colours otherwise.
+///
+/// The library gives a button with colours of our own one colour for its sign in every
+/// state, and grey on that purple cannot be read. So the sign listens for itself.
+pub(crate) fn filling_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    (fill, ink): (Hsla, Hsla),
+    size: Rems,
+    cx: &App,
+) -> Button {
+    let b = &tokens(cx).board;
+    let id = id.into();
+    let group = SharedString::from(format!("{id}-sign"));
+    let lit = b.action_ink;
+    round_icon_button(id, size)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(fill)
+                .foreground(ink)
+                .hover(b.accent_fill)
+                .active(b.accent_deep),
+        )
+        .flex_shrink_0()
+        .bg(fill)
+        .group(group.clone())
+        .child(
+            div()
+                .id("sign")
+                .flex_shrink_0()
+                .group_hover(group.clone(), |sign| sign.text_color(lit))
+                .group_active(group, |sign| sign.text_color(lit))
+                .child(Icon::new(icon).size(b.icon)),
+        )
 }
 
 /// The corners of the buttons in a workflow, which follow the text size. The
@@ -358,7 +395,7 @@ pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx:
         .px(t.space.compact)
         .mx(-t.space.compact)
         .sovra_text(TextRole::Detail, cx)
-        .text_color(t.board.accent)
+        .text_color(cx.theme().link)
 }
 
 /// A quiet press with a small picture before its words, after them, or both:

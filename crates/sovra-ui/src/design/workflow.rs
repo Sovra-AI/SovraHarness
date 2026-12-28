@@ -113,8 +113,9 @@ pub struct BoardTokens {
     pub plus: Rems,
     /// How large the **+** is to press, which is more than it looks.
     pub plus_hit: Rems,
-    /// Round the **+** that was pressed, or is under the pointer.
-    pub plus_glow: Vec<BoxShadow>,
+    /// The soft ring round the **+** that was pressed, or is under the pointer, from side
+    /// to side.
+    pub plus_halo: Rems,
     pub dot_step: Rems,
     pub dot: Pixels,
     /// How visible the path is that a run did not take.
@@ -195,6 +196,8 @@ pub struct BoardTokens {
     pub accent: Hsla,
     /// Behind white: the **+** that was pressed.
     pub accent_fill: Hsla,
+    /// The same while it is pressed.
+    pub accent_deep: Hsla,
     pub accent_soft: Hsla,
     pub accent_glow: Hsla,
     /// The card that waits for the person.
@@ -443,7 +446,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         fork_elbow: rem(26.),
         plus: rem(24.),
         plus_hit: rem(44.),
-        plus_glow: vec![cast(accent.alpha(0.25), 0., 0., 5.)],
+        plus_halo: rem(34.),
         dot_step: rem(24.),
         dot: px(2.),
         faded: 0.42,
@@ -500,6 +503,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         ),
         accent,
         accent_fill: colour(VIOLET),
+        accent_deep: colour(VIOLET_DEEP),
         accent_soft: accent.alpha(pick(0.2, 0.1)),
         accent_glow: accent.alpha(0.18),
         you: ask.ink,
@@ -654,11 +658,39 @@ mod tests {
         }
     }
 
+    /// What the tests of the window read off the screen, for the colours themselves: every
+    /// round sign at rest, under the mouse, pressed, and while what it opened is open.
+    #[test]
+    fn every_round_sign_can_be_read_in_both_themes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let t = board(mode);
+            let quiet = colour(palette::palette(mode).secondary_text);
+            let words = colour(palette::palette(mode).text);
+            let link = colour(palette::palette(mode).link);
+            let soft = |on: Hsla| on.blend(t.accent_soft);
+            for (name, ink, ground) in [
+                ("a sign that is lit", t.action_ink, t.accent_fill),
+                ("a sign that is pressed", t.action_ink, t.accent_deep),
+                ("the + at rest", quiet, t.surface),
+                ("the arrow at rest", quiet, t.raise),
+                ("Run at rest", link, soft(t.canvas)),
+                ("Run in a row under the mouse", link, soft(t.surface)),
+                ("purple words on a card", link, t.surface),
+                ("purple words on the list", link, t.raise),
+                ("Add a step at rest", quiet, t.canvas),
+                ("Add a step while it is lit", words, soft(t.canvas)),
+            ] {
+                let ratio = contrast(ink, ground);
+                assert!(ratio >= 4.5, "{mode:?}: {name} is {ratio}");
+            }
+        }
+    }
+
     #[test]
     fn a_plus_is_easier_to_press_than_it_looks() {
         let t = board(ThemeMode::Dark);
         // The size WCAG 2.5.5 asks for.
         assert!(t.plus_hit.0 * 16. >= 44.);
-        assert!(t.plus_hit.0 > t.plus.0);
+        assert!(t.plus_hit.0 > t.plus_halo.0 && t.plus_halo.0 > t.plus.0);
     }
 }

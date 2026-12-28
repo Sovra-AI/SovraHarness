@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, point,
     px, size,
@@ -367,6 +367,19 @@ impl Window {
         cx.update_window(self.handle, |_, window, cx| {
             bring_into_sight(window, &id, cx);
             window.click(id, cx);
+        })?;
+        self.answer(cx)
+    }
+
+    /// Rests the mouse on `id`, where the window has it.
+    fn points_at(&self, cx: &mut HeadlessAppContext, id: impl Into<ElementId>) -> Drawn<()> {
+        frames(cx, self.handle)?;
+        let id = id.into();
+        cx.update_window(self.handle, |_, window, cx| {
+            bring_into_sight(window, &id, cx);
+            if let Some(there) = window.try_find(id) {
+                window.pointer_move(there.bounds().center(), None, cx);
+            }
         })?;
         self.answer(cx)
     }
@@ -752,9 +765,30 @@ fn main() -> Drawn<()> {
     ] {
         for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
             for scene in [
-                "page", "board", "plus", "step", "start", "menu", "run", "turn", "write", "done",
-                "old", "past", "versions", "can", "plan", "needs", "build", "keep", "choice",
-                "talk", "try",
+                "page",
+                "board",
+                "plus",
+                "step",
+                "start",
+                "menu",
+                "run",
+                "turn",
+                "write",
+                "done",
+                "old",
+                "past",
+                "versions",
+                "can",
+                "plan",
+                "needs",
+                "build",
+                "keep",
+                "choice",
+                "talk",
+                "try",
+                "over",
+                "over-run",
+                "over-words",
             ] {
                 let file = format!("window-{name}-{theme}-{scene}");
                 if !file.contains(&only) {
@@ -812,6 +846,9 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
     if scene == "page" {
         return Ok(());
     }
+    if scene == "over-run" {
+        return window.points_at(cx, ("workflows-row-run", 0usize));
+    }
     window.click(cx, ("workflows-row", 0usize))?;
     debug_assert!(
         check(&window.kept[0].definition, &window.catalogue)
@@ -863,6 +900,11 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
                     more: 0,
                 }),
             )
+        }
+        "over" => window.points_at(cx, "workflow-add-top-1"),
+        "over-words" => {
+            window.suggests(cx)?;
+            window.points_at(cx, "workflow-proposal-words-more")
         }
         "keep" => window.suggests(cx),
         "talk" => {

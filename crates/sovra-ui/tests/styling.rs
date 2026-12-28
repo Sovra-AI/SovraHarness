@@ -124,6 +124,8 @@ mod workflow_runs;
 mod workflow_sample;
 #[path = "styling/workflow_shortcuts.rs"]
 mod workflow_shortcuts;
+#[path = "styling/workflow_signs.rs"]
+mod workflow_signs;
 #[path = "styling/workflow_step_editor.rs"]
 mod workflow_step_editor;
 #[path = "styling/workflow_watch.rs"]

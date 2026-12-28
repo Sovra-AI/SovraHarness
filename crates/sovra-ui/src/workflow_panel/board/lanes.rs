@@ -10,15 +10,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled as _,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
+    MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled as _,
     TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::workflows::{Card, Fork, Hue, Lane, NO, Slot, StepState, YES};
 
 use super::keys::Stop;
 use super::{BoardView, place_key};
-use crate::design::{self, SovraStyled as _, TextRole};
+use crate::design::{self, BoardTokens, SovraStyled as _, TextRole};
 use crate::workflow_panel::look::{self, Face, TileSize};
 use crate::workflow_panel::parts::pressed_once;
 
@@ -48,6 +48,18 @@ enum Way {
 /// Whether a fork of `room` rems has its paths side by side.
 fn beside(room: f32, gap: f32) -> bool {
     (room - gap) / 2. >= LEAST_CARD
+}
+
+/// Where a **+** stands, with room for the soft ring round it while it is lit. The ring is
+/// a round of its own: a shadow as wide as that has the corners of a square.
+fn halo(b: &BoardTokens) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(b.plus_halo)
+        .rounded_full()
 }
 
 impl BoardView {
@@ -161,16 +173,18 @@ impl BoardView {
                     .size(b.plus_hit)
                     .child(probe)
                     .child(
-                        div()
-                            .size(if lit { b.plus } else { t.space.medium })
-                            .rounded_full()
-                            .map(|dot| {
-                                if lit {
-                                    dot.bg(b.accent_fill).shadow(b.plus_glow.clone())
-                                } else {
-                                    dot.bg(b.surface).border_1().border_color(b.accent)
-                                }
-                            }),
+                        halo(b).when(lit, |halo| halo.bg(b.accent_glow)).child(
+                            div()
+                                .size(if lit { b.plus } else { t.space.medium })
+                                .rounded_full()
+                                .map(|dot| {
+                                    if lit {
+                                        dot.bg(b.accent_fill)
+                                    } else {
+                                        dot.bg(b.surface).border_1().border_color(b.accent)
+                                    }
+                                }),
+                        ),
                     )
                     .into_any_element(),
             );
@@ -213,36 +227,50 @@ impl BoardView {
                 .children(self.comes_into_sight(&stop, cx))
                 .children(self.keyboard_mark(&stop))
                 .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(b.plus)
-                        .rounded_full()
-                        .border_1()
-                        .map(|circle| {
-                            if open || on {
-                                circle
-                                    .border_color(cx.theme().transparent)
-                                    .bg(b.accent_fill)
-                                    .text_color(b.action_ink)
-                                    .shadow(b.plus_glow.clone())
-                            } else {
-                                circle
-                                    .border_color(b.wire_ink)
-                                    .bg(b.surface)
-                                    .text_color(t.text_secondary)
-                            }
-                        })
-                        .group_hover(group, |circle| {
-                            circle
-                                .bg(b.accent_fill)
-                                .text_color(b.action_ink)
-                                .shadow(b.plus_glow.clone())
-                        })
-                        .children(open.then(|| self.pressed.probe()))
-                        .child(Icon::new(IconName::Plus).size(b.icon_small)),
+                    halo(b)
+                        .id("halo")
+                        .when(open || on, |halo| halo.bg(b.accent_glow))
+                        .group_hover(group.clone(), |halo| halo.bg(b.accent_glow))
+                        .child(
+                            // Its id is what makes it and the sign in it hear of the mouse.
+                            // Without one the circle filled and the sign stayed grey.
+                            div()
+                                .id("circle")
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(b.plus)
+                                .rounded_full()
+                                .border_1()
+                                .map(|circle| {
+                                    if open || on {
+                                        circle
+                                            .border_color(b.accent_fill)
+                                            .bg(b.accent_fill)
+                                            .text_color(b.action_ink)
+                                    } else {
+                                        circle
+                                            .border_color(b.wire_ink)
+                                            .bg(b.surface)
+                                            .text_color(t.text_secondary)
+                                    }
+                                })
+                                .group_hover(group.clone(), |circle| {
+                                    circle
+                                        .border_color(b.accent_fill)
+                                        .bg(b.accent_fill)
+                                        .text_color(b.action_ink)
+                                })
+                                .group_active(group, |circle| {
+                                    circle
+                                        .border_color(b.accent_deep)
+                                        .bg(b.accent_deep)
+                                        .text_color(b.action_ink)
+                                })
+                                .children(open.then(|| self.pressed.probe()))
+                                .child(Icon::new(IconName::Plus).size(b.icon_small)),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -311,6 +339,7 @@ impl BoardView {
                                 ghost
                                     .border_color(b.accent)
                                     .text_color(cx.theme().foreground)
+                                    .bg(b.accent_soft)
                             })
                     }
                 })

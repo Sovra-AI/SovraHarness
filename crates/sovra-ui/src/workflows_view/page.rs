@@ -804,19 +804,20 @@ fn control(
                 .into_any_element(),
         ),
         RowDoes::Run(version) => Some(
-            design::round_icon_button(("workflows-row-run", at), b.action)
-                .ghost()
-                .icon(Icon::new(IconName::Play).size(b.icon))
-                .flex_shrink_0()
-                .bg(b.accent_soft)
-                .text_color(b.accent)
-                .accessibility_label(format!("Run {called}"))
-                .tooltip("Run")
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.run_from_the_page(&id, version, cx);
-                }))
-                .map(design::in_sight)
-                .into_any_element(),
+            design::filling_button(
+                ("workflows-row-run", at),
+                IconName::Play,
+                (b.accent_soft, cx.theme().link),
+                b.action,
+                cx,
+            )
+            .accessibility_label(format!("Run {called}"))
+            .tooltip("Run")
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.run_from_the_page(&id, version, cx);
+            }))
+            .map(design::in_sight)
+            .into_any_element(),
         ),
         RowDoes::Switch { on, version } => Some(
             div()

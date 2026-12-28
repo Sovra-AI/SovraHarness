@@ -64,7 +64,7 @@ fn yes_or_no(name: &str, question: &str, then: Vec<Step>, otherwise: Vec<Step>) 
 
 /// "Good morning", a yes/no question with a step on its first path, and an end
 /// where both paths meet.
-fn check_in() -> Model {
+pub(super) fn check_in() -> Model {
     let [sure, which] = yes_or_no(
         "sure",
         "Shall I look for your tasks?",
@@ -416,7 +416,7 @@ fn card(step: &str) -> ElementId {
 }
 
 /// Tab until the board has the keyboard.
-fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
+pub(super) fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
     for _ in 0..60 {
         if window.find("workflow-board").focused() == Some(true) {
             return;
@@ -428,7 +428,7 @@ fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
 }
 
 /// The one part of the board the keyboard is on, as a screen reader names it.
-fn marked(window: &Window) -> String {
+pub(super) fn marked(window: &Window) -> String {
     let board = ElementId::Name("workflow-board".into());
     let marked: Vec<String> = window
         .elements()
@@ -445,7 +445,7 @@ fn marked(window: &Window) -> String {
     one.clone()
 }
 
-fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
+pub(super) fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
     desk.with(cx, |window, cx| window.press(key, cx));
     desk.with(cx, |_, _| ());
 }

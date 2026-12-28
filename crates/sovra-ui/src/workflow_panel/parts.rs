@@ -140,15 +140,18 @@ pub(crate) fn read_on(
     press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Button {
-    let b = &design::tokens(cx).board;
-    Styled::rounded(
-        design::quiet_icon_button(id, IconName::ChevronDown, name, cx),
+    let t = design::tokens(cx);
+    let b = &t.board;
+    design::filling_button(
+        id,
+        IconName::ChevronDown,
+        (b.raise, t.text_secondary),
         b.read_on,
+        cx,
     )
+    .accessibility_label(name)
+    .tooltip(name)
     .tab_stop(false)
-    .size(b.read_on)
-    .min_h(b.read_on)
-    .bg(b.raise)
     .border_1()
     .border_color(b.line)
     .shadow(b.card_shadow.clone())
