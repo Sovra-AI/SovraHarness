@@ -1,7 +1,8 @@
 - **One button: Run.** It runs exactly what you see, and is **Stop** while it runs. You do not
   have to test a workflow first. The first time, Sovra asks once, in short sentences, about
   what is new: the files it reads or changes, the apps it uses, and what it gives to your AI.
-  After that Run asks again only about what is new, other words that leave Sovra included. See
+  After that Run asks again only about what is new. Other words that leave Sovra are, and so is
+  a step that is done in more cases than before. See
   [Press Run](docs/workflows.md#press-run).
 - **You see each step as it goes.** The card at work is marked, and a finished card shows what
   it gave as a sentence or a table, never as raw data.
