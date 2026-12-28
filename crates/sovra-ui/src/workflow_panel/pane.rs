@@ -82,9 +82,11 @@ enum Sheet {
     CanDo,
     /// Every run of it, the newest first.
     PastRuns,
-    /// The kept versions. `restore` is the one being asked about.
+    /// The kept versions. `restore` is the one being asked about, and
+    /// `looked_into` the one whose details are open.
     Versions {
         restore: Option<u32>,
+        looked_into: Option<u32>,
     },
     /// Delete, asked twice: `sure` after the first yes.
     Delete {
@@ -848,10 +850,14 @@ impl WorkflowPane {
         self.note_progress(view, cx);
         if let Sheet::Versions {
             restore: Some(version),
+            looked_into,
         } = self.sheet
             && !view.versions.iter().any(|row| row.version == version)
         {
-            self.sheet = Sheet::Versions { restore: None };
+            self.sheet = Sheet::Versions {
+                restore: None,
+                looked_into,
+            };
         }
         if let Some(asking) = &self.asking {
             let answered =

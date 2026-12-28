@@ -1710,7 +1710,7 @@ impl Shell {
         };
         let workflow_questions = {
             let shell = shell_handle.clone();
-            cx.new(|_| crate::workflow_panel::questions::Questions::new(shell))
+            cx.new(|cx| crate::workflow_panel::questions::Questions::new(shell, cx))
         };
         // Like the sidebar, the pane is built when it is told of a change. It says how the
         // chat, the workflow and its runs stand, which AI answers here, and what is asked.

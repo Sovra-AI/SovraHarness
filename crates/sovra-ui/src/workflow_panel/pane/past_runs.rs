@@ -12,18 +12,19 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
-use sovra_core::LocalZone;
 use sovra_core::workflow_runs::{NotRunRow, RunRow, STARTING_UP, WorkflowCommand, WorkflowRuns};
-use sovra_core::workflows::{Outcome, RunCursor};
+use sovra_core::workflows::RunCursor;
+use sovra_core::{LocalZone, Timestamp};
 
 use super::running::{Shown, When};
 use super::sheets::{parted, sheet_line, sheet_row};
-use super::status::{Mark, mark_of_end};
+use super::status::{Ended, Mark};
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, TextRole};
+use crate::shell::wall_time;
 use crate::workflow_panel::look::{self, Meaning};
 use crate::workflow_panel::parts::{self, Sign, Tone};
-use crate::workflow_panel::words;
+use crate::workflow_panel::words::{self, visible};
 
 /// The marks of a run in a list, in words: that it is a try first, then where
 /// it is while it is going.
@@ -42,9 +43,37 @@ fn marks(row: &RunRow) -> Vec<&'static str> {
     marks
 }
 
-/// Who or what started a run, when, and how long it took.
-fn about(row: &RunRow, zone: &LocalZone) -> String {
-    words::run_words(row.started_by.as_ref(), row.started_at, row.ended_at, zone)
+/// What a row says first: that it is a test run or still going, or what became
+/// of it.
+fn title(row: &RunRow) -> String {
+    let marks = marks(row);
+    if marks.is_empty() {
+        visible(&Ended::of(&row.status).what).into_owned()
+    } else {
+        marks.join(" · ")
+    }
+}
+
+/// What it says under that: the reason when it did not finish, that it started
+/// by itself, when, and how long it took.
+fn about(row: &RunRow, zone: &LocalZone, now: Timestamp) -> String {
+    let mut said: Vec<String> = Vec::new();
+    if row.trial && !row.in_progress {
+        said.push(row.status.clone());
+    } else if !row.in_progress {
+        said.extend(Ended::of(&row.status).why);
+    }
+    said.extend(
+        row.started_by
+            .as_ref()
+            .and_then(|by| words::started_words(by, row.started_at, zone)),
+    );
+    said.extend(
+        row.started_at
+            .map(|started| words::ran_words(started, row.ended_at, zone, now)),
+    );
+    let said: Vec<&str> = said.iter().map(|one| one.trim_end_matches('.')).collect();
+    visible(&said.join(". ")).into_owned()
 }
 
 /// The sign in front of a run: how it stands, or how it ended.
@@ -61,7 +90,7 @@ fn sign(row: &RunRow) -> (IconName, Meaning) {
     if row.trial {
         return (IconName::FlaskConical, Meaning::Quiet);
     }
-    match mark_of_end(&row.status) {
+    match Ended::of(&row.status).mark {
         Mark::Good => (IconName::Check, Meaning::Good),
         Mark::Bad => (IconName::X, Meaning::Bad),
         Mark::Nothing | Mark::Busy | Mark::You | Mark::Clock => {
@@ -158,25 +187,19 @@ impl WorkflowPane {
         .into_any_element()
     }
 
-    /// One run: how it stands or ended in a sentence, and under that who
-    /// started it, when, and how long it took. The whole row opens it.
+    /// One run: how it stands or ended in a few words, and under that why, when
+    /// and for how long. The whole row opens it.
     fn run_row(&self, at: usize, row: &RunRow, shown: bool, cx: &Context<Self>) -> AnyElement {
-        let marks = marks(row);
-        let about = about(row, &self.zone);
-        let status = parts::shown(row.status.clone());
-        let mut name = String::new();
-        for mark in &marks {
-            name.push_str(mark);
-            name.push_str(". ");
-        }
-        name.push_str(&status);
-        name.push(' ');
-        name.push_str(&about);
-        name.push_str(if shown {
-            " This one is on the board"
-        } else {
-            " Show this run on the board"
-        });
+        let title = title(row);
+        let about = about(row, &self.zone, wall_time());
+        let name = format!(
+            "{title}. {about}. {}",
+            if shown {
+                "This one is on the board"
+            } else {
+                "Show this run on the board"
+            }
+        );
         let run = Shown {
             run: row.run.clone(),
             trial: row.trial,
@@ -187,24 +210,14 @@ impl WorkflowPane {
             },
         };
         let (icon, meaning) = sign(row);
-        let title = if marks.is_empty() {
-            // That every step has run is what the tick says.
-            if status.as_ref() == Outcome::Done.words() {
-                SharedString::from("Finished")
-            } else {
-                status
-            }
-        } else {
-            SharedString::from(marks.join(" · "))
-        };
         let opens =
             sheet_row(("workflow-run-row", at), cx)
                 .accessibility_label(SharedString::from(name))
                 .child(
                     sheet_line(
                         look::round_sign(icon, meaning, cx),
-                        title,
-                        parts::shown(about),
+                        SharedString::from(title),
+                        SharedString::from(about),
                         cx,
                     )
                     .children(shown.then(|| {
@@ -294,7 +307,11 @@ impl WorkflowPane {
             parts::signed(
                 ("workflow-not-run", at),
                 Sign::WorthKnowing,
-                format!("{}. {}", words::when_words(zone, one.at), one.why),
+                format!(
+                    "{}. {}",
+                    words::when_words(zone, one.at, wall_time()),
+                    one.why
+                ),
                 cx,
             )
             .into_any_element()
@@ -305,16 +322,17 @@ impl WorkflowPane {
 
 #[cfg(test)]
 mod tests {
-    use sovra_core::Timestamp;
-    use sovra_core::workflows::{RunId, StartedBy};
+    use sovra_core::workflows::{Outcome, RunId, StartedBy, StepId};
 
     use super::*;
 
     #[test]
-    fn a_run_in_a_list_says_what_it_is_who_started_it_and_how_long_it_took() {
+    fn a_run_in_a_list_says_what_became_of_it_and_under_that_why_and_when() {
+        let zone = LocalZone::utc();
+        let now = Timestamp(86_400_000);
         let mut row = RunRow {
             run: RunId::from("r"),
-            status: "It ran to its end.".to_owned(),
+            status: Outcome::Done.words(),
             started_by: Some(StartedBy::AtATime {
                 due_at: Timestamp(0),
             }),
@@ -325,15 +343,26 @@ mod tests {
             waiting_its_turn: false,
             needs_you: false,
         };
-        assert_eq!(marks(&row), [""; 0]);
+        assert_eq!(title(&row), "Finished");
         assert_eq!(
-            about(&row, &LocalZone::utc()),
-            "Started by itself at 0:00. 1 January 1970 · 0:00. It took 1 minute and 5 seconds."
+            about(&row, &zone, now),
+            "Started by itself. Yesterday, 0:00, 1 minute and 5 seconds"
+        );
+        row.status = Outcome::Failed {
+            step: StepId::from("find"),
+            reason: "Notion did not answer.".to_owned(),
+        }
+        .words();
+        row.started_by = None;
+        assert_eq!(title(&row), "Did not finish");
+        assert_eq!(
+            about(&row, &zone, now),
+            "Notion did not answer. Yesterday, 0:00, 1 minute and 5 seconds"
         );
         (row.trial, row.in_progress, row.needs_you) = (true, true, true);
-        assert_eq!(marks(&row), ["Test run", "Needs you"]);
+        assert_eq!(title(&row), "Test run · Needs you");
         (row.needs_you, row.waiting_its_turn) = (false, true);
-        assert_eq!(marks(&row), ["Test run", "Waiting its turn"]);
+        assert_eq!(title(&row), "Test run · Waiting its turn");
     }
 
     #[test]

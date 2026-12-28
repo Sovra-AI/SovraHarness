@@ -365,7 +365,12 @@ impl BoardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let b = design::tokens(cx).board;
-        let wide = room.min(b.page_width.0);
+        let widest = if self.has_a_table() {
+            b.page_wide
+        } else {
+            b.page_width
+        };
+        let wide = room.min(widest.0);
         if !beside(wide, b.fork_gap.0) {
             return self.stacked(card, fork, followed, room, window, cx);
         }
@@ -393,7 +398,7 @@ impl BoardView {
             .id(SharedString::from(format!("workflow-fork-{}", fork.of)))
             .test_support()
             .w_full()
-            .max_w(b.page_width)
+            .max_w(widest)
             .items_center()
             .child(div().w(b.wire).h(b.wire_fork).bg(b.wire_shade(answered)))
             .child(
@@ -611,7 +616,13 @@ impl BoardView {
             .id(SharedString::from(format!("workflow-fork-{}", fork.of)))
             .test_support()
             .w_full()
-            .max_w(b.card_width + b.fork_indent)
+            .max_w(
+                if self.has_a_table() {
+                    b.card_wide
+                } else {
+                    b.card_width
+                } + b.fork_indent,
+            )
             .child(yes)
             .child(no)
             // The line comes back to the middle for what follows both.

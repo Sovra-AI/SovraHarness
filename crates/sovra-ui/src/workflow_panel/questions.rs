@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -36,7 +37,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
@@ -56,7 +57,7 @@ use super::look;
 use super::pane::WorkflowPane;
 use super::parts::{self, Tone, shown};
 use super::step_editor::typed_value;
-use super::words::{visible, when_words};
+use super::words::{moment_words, visible};
 use crate::RuntimeClient;
 use crate::design::{self, Sight, SovraStyled as _, TextRole};
 use crate::shell::Shell;
@@ -255,6 +256,8 @@ pub(crate) struct Questions {
     go_to: Option<(String, End)>,
     /// The question whose answers get the keyboard when it is next drawn.
     take_keyboard: Option<String>,
+    /// "Tomorrow" becomes "today" while a question waits.
+    _tick: Task<()>,
 }
 
 fn id_of(at: usize, part: &str) -> SharedString {
@@ -269,9 +272,8 @@ fn answer_button(
     cx: &App,
 ) -> Button {
     let t = design::tokens(cx);
-    parts::wrapping(id, label, name, cx)
+    design::with_soft_corners(parts::wrapping(id, label, name, cx), cx)
         .ghost()
-        .rounded(t.board.action_radius)
         .min_h(t.board.action)
         .px(t.space.large)
         .bg(t.board.hover)
@@ -287,7 +289,7 @@ const fn show_words(trial: bool) -> &'static str {
 }
 
 impl Questions {
-    pub(crate) fn new(shell: WeakEntity<Shell>) -> Self {
+    pub(crate) fn new(shell: WeakEntity<Shell>, cx: &Context<Self>) -> Self {
         Self {
             shell,
             drafts: HashMap::new(),
@@ -301,6 +303,23 @@ impl Questions {
             around: ScrollHandle::new(),
             go_to: None,
             take_keyboard: None,
+            _tick: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(60))
+                        .await;
+                    if this
+                        .update(cx, |this, cx| {
+                            if !this.kept.is_empty() {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }),
         }
     }
 
@@ -851,17 +870,7 @@ impl Questions {
             );
         }
         lines.extend(Self::asked(at, question, cx));
-        lines.push(
-            parts::words(
-                id_of(at, "until"),
-                until_words(question, zone),
-                Role::Note,
-                TextRole::Detail,
-                Tone::Quiet,
-                cx,
-            )
-            .into_any_element(),
-        );
+        lines.push(until(at, question, zone, cx));
         let card = card.child(Self::to_read(&key, at, kept, lines, cx));
         let card = if mine {
             card.child(
@@ -988,6 +997,8 @@ impl Questions {
     /// The answers, each one press. What lets the workflow go on waits until
     /// the question was `read`.
     ///
+    /// Not to answer at all is what **Stop** at the top of the workflow is for.
+    ///
     /// The two answers to a go-ahead look the same, so that neither is easier
     /// to press. A question the workflow only asks has a clear first answer.
     fn answers(
@@ -1019,12 +1030,6 @@ impl Questions {
                 .flex_wrap()
                 .items_center()
                 .gap(t.space.small)
-        };
-        let stops = |words: &'static str| {
-            row().child(presses(
-                design::quiet_button(id_of(at, "no"), None, words, None, cx),
-                Answer::No,
-            ))
         };
         let answers = v_flex().w_full().min_w_0().gap(t.space.small);
         match &question.kind {
@@ -1063,11 +1068,6 @@ impl Questions {
                             )
                         })),
                     )
-                    .child(stops(if yes_or_no {
-                        "Do not answer: stop"
-                    } else {
-                        "None of these: stop"
-                    }))
                     .into_any_element()
             }
             QuestionKind::Decision { choices } => answers
@@ -1128,9 +1128,7 @@ impl Questions {
                                 cx,
                             ))))
                     };
-                answers
-                    .child(stops("Do not answer: stop"))
-                    .into_any_element()
+                answers.into_any_element()
             }
         }
     }
@@ -1155,6 +1153,8 @@ impl Questions {
                     .id(id_of(at, &format!("field-{n}")))
                     .aria_label(label)
                     .min_h(t.board.send)
+                    .bg(t.board.canvas)
+                    .rounded(t.board.field_radius)
                     .disabled(waiting)
                     .into_any_element(),
             ),
@@ -1522,22 +1522,38 @@ fn covered(at: usize, about: &'static str, covers: &CoveredRow, cx: &App) -> Any
         .into_any_element()
 }
 
-/// Until when it can be answered and what happens then, and who else can.
-fn until_words(question: &QuestionRow, zone: &sovra_core::LocalZone) -> String {
-    let mut said = match question.expires_at {
-        Some(at) => format!("Answer by {}.", when_words(zone, at)),
-        None => "It waits for you, however long that takes.".to_owned(),
+/// Until when it can be answered, in one phrase, and what happens then for who
+/// wants to know. Who else can answer is said as well when anybody can.
+fn until(at: usize, question: &QuestionRow, zone: &sovra_core::LocalZone, cx: &App) -> AnyElement {
+    let t = design::tokens(cx);
+    let now = crate::shell::wall_time();
+    let mut words = match question.expires_at {
+        Some(at) => format!("Waits until {}", moment_words(zone, at, now)),
+        None => "Waits until you answer".to_owned(),
     };
-    if let Some(then) = question.if_nobody_words() {
-        said.push(' ');
-        said.push_str(&then);
-    }
     // Nobody else can answer, and that is the usual case: it goes unsaid.
     if question.who.len() > 1 && question.who.contains(&Who::Me) {
-        said.push(' ');
-        said.push_str(&question.who_words());
+        words.push_str(". ");
+        words.push_str(&question.who_words());
     }
-    said
+    let then = question.if_nobody_words();
+    let read_out = match &then {
+        Some(then) => format!("{}. {then}", words.trim_end_matches('.')),
+        None => words.clone(),
+    };
+    div()
+        .id(id_of(at, "until"))
+        .test_support()
+        .role(Role::Note)
+        .aria_label(read_out)
+        .max_w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Detail, cx)
+        .text_color(t.text_secondary)
+        .child(words)
+        .when_some(then, |line, then| line.tooltip(design::says(then)))
+        .into_any_element()
 }
 
 impl Render for Questions {

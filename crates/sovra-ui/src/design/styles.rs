@@ -94,7 +94,7 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Caption => (0.75, 1.5, FontWeight::NORMAL),
             TextRole::Hero => (2.0625, 1.2, FontWeight::SEMIBOLD),
             TextRole::Title => (1.125, 1.35, FontWeight::SEMIBOLD),
-            TextRole::Item => (0.9375, 1.4, FontWeight::MEDIUM),
+            TextRole::Item => (1.0, 1.35, FontWeight::MEDIUM),
             TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
         };
         self.font_family(cx.theme().font_family.clone())
@@ -260,6 +260,12 @@ pub fn round_icon_button(id: impl Into<ElementId>, size: gpui_kit::Rems) -> Butt
         .p_0()
 }
 
+/// The corners of the buttons in a workflow, which follow the text size. The
+/// button's own `rounded` takes pixels alone.
+pub(crate) fn with_soft_corners(button: Button, cx: &App) -> Button {
+    Styled::rounded(button, tokens(cx).board.action_radius)
+}
+
 /// A small button of one icon that stays out of the way until it is wanted.
 /// `name` is what it does, for its tooltip and a screen reader.
 pub fn quiet_icon_button(
@@ -270,14 +276,13 @@ pub fn quiet_icon_button(
 ) -> Button {
     let b = tokens(cx).board;
     let name = name.into();
-    Button::new(id)
+    with_soft_corners(Button::new(id), cx)
         .ghost()
         .cursor_pointer()
         .icon(icon)
         .size(b.action)
         .min_h(b.action)
         .p_0()
-        .rounded(b.action_radius)
         .text_color(tokens(cx).text_secondary)
         .accessibility_label(name.clone())
         .tooltip(name)
@@ -287,9 +292,8 @@ pub fn quiet_icon_button(
 pub fn action_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     let t = tokens(cx);
     let b = &t.board;
-    button(id, label, cx)
+    with_soft_corners(button(id, label, cx), cx)
         .primary()
-        .rounded(b.action_radius)
         .min_h(b.action)
         .bg(b.action_fill)
         .text_color(b.action_ink)
@@ -300,9 +304,8 @@ pub fn action_button(id: impl Into<ElementId>, label: impl Into<SharedString>, c
 pub fn calm_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     let t = tokens(cx);
     let b = &t.board;
-    button(id, label, cx)
+    with_soft_corners(button(id, label, cx), cx)
         .ghost()
-        .rounded(b.action_radius)
         .min_h(b.action)
         .bg(b.hover)
         .text_color(cx.theme().foreground)
@@ -368,8 +371,11 @@ pub(crate) fn quiet_button(
 }
 
 /// What a small sign without words says while the pointer rests on it.
-pub(crate) fn says(words: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(window, cx)
+pub(crate) fn says(
+    words: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx)
 }
 
 /// `SovraSRX` chat Markdown: 16px reading text with roomy paragraphs, compact

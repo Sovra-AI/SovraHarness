@@ -368,6 +368,7 @@ fn list(shell: &Shell, room: Room, cx: &mut Context<Shell>) -> AnyElement {
                     // In a narrow window the button goes under the heading,
                     // before the heading breaks inside a word.
                     parts::heading("workflows-list-title", "Your workflows", cx)
+                        .sovra_text(TextRole::Title, cx)
                         .w_auto()
                         .flex_shrink_0(),
                 )
@@ -442,22 +443,20 @@ fn wrong(id: &'static str, problem: &str, cx: &App) -> AnyElement {
     parts::said(id, problem.to_owned(), Role::Alert, Tone::Plain, cx).into_any_element()
 }
 
-/// **Stop everything**, while there is anything that runs or could. It keeps
-/// its place at the end of the heading while everything is stopped, and
-/// cannot be pressed then.
+/// **Stop everything**, only while there is anything that runs or could. It
+/// is seldom wanted, so it is no more than words.
 fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let (page, standing) = (&shell.workflows, &shell.state.workflow_runs.standing);
-    let stopped = standing.everything_stopped.is_some();
     let could_run =
         standing.in_progress > 0 || shell.state.workflow_desk.workflows.iter().any(|one| one.on);
-    if !stopped && !could_run {
+    if standing.everything_stopped.is_some() || !could_run {
         return None;
     }
     Some(
         design::quiet_button(
             "workflows-stop-everything",
-            Some(IconName::CircleStop),
-            if page.asked_of_all && !stopped {
+            None,
+            if page.asked_of_all {
                 "Stopping…"
             } else {
                 "Stop everything"
@@ -465,7 +464,7 @@ fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
             None,
             cx,
         )
-        .disabled(page.asked_of_all || stopped)
+        .disabled(page.asked_of_all)
         .accessibility_label("Stop everything: every run, and no new ones until you say so")
         .tooltip("Stops every run, and starts none until you let them run again")
         .on_click(cx.listener(|shell, _, _, cx| {
@@ -715,10 +714,9 @@ fn row(
         )
         .children(below);
     let id = one.id.clone();
-    let opens = design::button(("workflows-row", at), "", cx)
+    let opens = design::with_soft_corners(design::button(("workflows-row", at), "", cx), cx)
         .ghost()
         .bg(cx.theme().transparent)
-        .rounded(b.action_radius)
         .accessibility_label(format!("{called}. {} Open it", says.whole()))
         .flex_1()
         .h_auto()

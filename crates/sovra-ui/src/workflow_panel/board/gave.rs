@@ -26,12 +26,44 @@ const FEW: usize = 3;
 const LONG_TEXT: usize = 220;
 
 impl BoardView {
+    /// Whether the run that is shown has a table on one of its cards.
+    pub(super) fn has_a_table(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| {
+            run.steps
+                .values()
+                .any(|step| matches!(step.gave, Some(Gave::Table { .. })))
+        })
+    }
+
+    /// How wide `card` is in a place `room` rems wide: wider than the others
+    /// when a table on it needs that to keep its words whole.
+    pub(super) fn width_of(&self, card: &Card, room: f32, cx: &App) -> Rems {
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let wide = match self.ran(&card.step).and_then(|ran| ran.gave.as_ref()) {
+            Some(Gave::Table { columns, rows, .. }) => {
+                let whole = design::whole_table(columns, rows, t.space.small);
+                let whole = whole + t.space.medium * 2.;
+                Rems(whole.0.clamp(b.card_width.0, b.card_wide.0))
+            }
+            Some(
+                Gave::Nothing(_)
+                | Gave::Said { .. }
+                | Gave::Words { .. }
+                | Gave::List { .. }
+                | Gave::Fields(_),
+            )
+            | None => b.card_width,
+        };
+        Rems(wide.0.min(room))
+    }
+
     /// What stands under the words of a card in a run. `None` when its step
     /// has nothing to say.
     pub(super) fn what_came_of_it(
         &self,
         card: &Card,
-        room: f32,
+        wide: Rems,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ran = self.ran(&card.step)?;
@@ -59,7 +91,7 @@ impl BoardView {
             );
         }
         if let Some(gave) = &ran.gave {
-            let room = Rems(room.min(b.card_width.0) - 2. * t.space.medium.0);
+            let room = wide - t.space.medium * 2.;
             parts.push(self.given(&card.step, gave, room, cx));
         }
         let looked = self.looked_into.contains(&card.step);

@@ -165,6 +165,26 @@ impl LocalZone {
         }
     }
 
+    /// The day of something close by, as a person would say it: "today",
+    /// "tomorrow", "yesterday", else "20 December", with the year when that is
+    /// not this one.
+    pub fn near_day_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let (then, today) = (self.local(at).days, self.local(now).days);
+        match then - today {
+            -1 => return "yesterday".to_owned(),
+            0 => return "today".to_owned(),
+            1 => return "tomorrow".to_owned(),
+            _ => {}
+        }
+        let (year, month, day) = civil_from_days(then);
+        let (this_year, ..) = civil_from_days(today);
+        if year == this_year {
+            format!("{day} {}", month_name(month))
+        } else {
+            format!("{day} {} {year}", month_name(month))
+        }
+    }
+
     /// `7 December 2026`: the day `at` falls on by this zone's clock, for
     /// pages that show when something happened to the day.
     pub fn day_words(&self, at: Timestamp) -> String {
@@ -399,6 +419,12 @@ mod tests {
         assert_eq!(ago(day), "yesterday");
         assert_eq!(ago(2 * day), "on 18 July");
         assert_eq!(ago(250 * day), "on 12 November 1969");
+        let day_of = |back: i64| zone.near_day_words(Timestamp(now.0 - back), now);
+        assert_eq!(day_of(4 * hour), "today");
+        assert_eq!(day_of(21 * hour), "yesterday");
+        assert_eq!(day_of(-5 * hour), "tomorrow");
+        assert_eq!(day_of(2 * day), "18 July");
+        assert_eq!(day_of(-200 * day), "5 February 1971");
     }
 
     #[test]

@@ -108,8 +108,15 @@ impl WorkflowPane {
             .justify_start()
             .py_0()
             .text_color(cx.theme().foreground)
-            .sovra_text(TextRole::Title, cx)
-            .child(div().min_w_0().text_left().truncate().child(title))
+            // On the words themselves: a button gives what is in it a size.
+            .child(
+                div()
+                    .min_w_0()
+                    .text_left()
+                    .truncate()
+                    .sovra_text(TextRole::Title, cx)
+                    .child(title),
+            )
             .on_click(cx.listener(|pane, event: &ClickEvent, window, cx| {
                 // The **Stop** of a build lay near here a moment ago.
                 if event.click_count() == 1 {
@@ -260,7 +267,7 @@ impl WorkflowPane {
         if self.looking_at_the_past() {
             let when = run.started_at.map_or_else(
                 || "An older run".to_owned(),
-                |at| words::when_words(&self.zone, at),
+                |at| words::when_words(&self.zone, at, crate::shell::wall_time()),
             );
             return Some(Run::Past {
                 when,

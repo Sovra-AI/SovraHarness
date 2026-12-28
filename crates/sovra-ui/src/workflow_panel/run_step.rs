@@ -21,6 +21,7 @@ use sovra_core::workflows::{AppExchange, StepState, StepView, WouldInput, WouldV
 use super::parts::{self, Tone, shown};
 use super::words;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::shell::wall_time;
 
 /// What is said around a step of a run: where it was done, and what kind of run it is.
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +62,7 @@ fn given_words(given: &WouldInput) -> String {
 /// for a step that has not started.
 fn time_words(step: &StepView, zone: &LocalZone) -> Option<String> {
     let started = step.started_at?;
-    let mut said = format!("Started {}", words::when_words(zone, started));
+    let mut said = format!("Started {}", words::when_words(zone, started, wall_time()));
     if let Some(ended) = step.ended_at {
         said.push_str(" and took ");
         said.push_str(&words::took_words(started, ended));

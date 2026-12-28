@@ -273,6 +273,7 @@ impl BoardView {
             _ if self.fresh.contains_key(&card.step) => b.ringed(b.accent_glow, None),
             _ => b.card_shadow.clone(),
         };
+        let wide = self.width_of(card, room, cx);
         let head = self.card_head(card, open, cx);
         let head = if open {
             Self::head_of_an_open_card(head, cx)
@@ -285,11 +286,7 @@ impl BoardView {
             .relative()
             .w_full()
             .min_w_0()
-            .max_w(if open {
-                b.card_open_width
-            } else {
-                b.card_width
-            })
+            .max_w(if open { b.card_open_width } else { wide })
             .rounded(b.card_radius)
             .border_1()
             .border_color(if open { cx.theme().transparent } else { b.line })
@@ -309,7 +306,7 @@ impl BoardView {
                 if open {
                     body.child(self.editor.clone())
                 } else {
-                    body.children(self.what_came_of_it(card, room, cx))
+                    body.children(self.what_came_of_it(card, wide, cx))
                 }
             })
             .into_any_element()

@@ -100,40 +100,68 @@ pub(super) struct Facts {
     pub(super) paused: bool,
 }
 
-fn first_capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
+/// How a run that is over ended: what became of it in a few words, and the
+/// reason where there is one to give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) what: String,
+    pub(crate) why: Option<String>,
+    pub(crate) mark: Mark,
 }
 
-/// Whether a run ended well, as the mark for it. `status` is the run's own
-/// sentence about its end ([`Outcome::words`]): a list has no more than that.
-pub(crate) fn mark_of_end(status: &str) -> Mark {
-    if status.starts_with("It finished") {
-        Mark::Good
-    } else if status.starts_with("It ended because a step")
-        || status.starts_with("It ended because Sovra")
-        || status.starts_with("It was stopped.")
-    {
-        Mark::Bad
-    } else {
-        // The person stopped it, or said no, or did not answer.
-        Mark::Nothing
+impl Ended {
+    /// `status` is the run's own account of its end
+    /// (`sovra_core::workflows::Outcome::words`): a list has no more than that.
+    pub(crate) fn of(status: &str) -> Self {
+        /// It ended so, and what comes after is the reason.
+        const BECAUSE: [&str; 3] = [
+            "It ended because a step could not be done.",
+            "It ended because a step was not allowed.",
+            "It was stopped.",
+        ];
+        let said = |what: &str, why: Option<&str>, mark| Self {
+            what: what.trim().trim_end_matches('.').to_owned(),
+            why: why
+                .map(|why| why.trim().trim_end_matches('.').to_owned())
+                .filter(|why| !why.is_empty()),
+            mark,
+        };
+        if let Some(rest) = status.strip_prefix("It finished") {
+            let word = rest.strip_prefix(" and said: ");
+            let mut ended = said("Finished", word, Mark::Good);
+            ended.why = ended.why.map(|word| format!("It said {word}"));
+            return ended;
+        }
+        if let Some(why) = BECAUSE.iter().find_map(|lead| status.strip_prefix(lead)) {
+            return said("Did not finish", Some(why), Mark::Bad);
+        }
+        if status.starts_with("It ended because nobody answered in time") {
+            return said(
+                "Did not finish",
+                Some("Nobody answered in time"),
+                Mark::Nothing,
+            );
+        }
+        if status.starts_with("It ended because Sovra") {
+            return said(
+                "Did not finish",
+                status.strip_prefix("It ended because "),
+                Mark::Bad,
+            );
+        }
+        // Somebody said no, or stopped it.
+        let who = status.strip_prefix("It ended because ").unwrap_or(status);
+        said(
+            first_sentence(who).trim_end_matches(", so it ended"),
+            None,
+            Mark::Nothing,
+        )
     }
-}
 
-/// How a run that is over ended, in as few words as say it, with when.
-/// `status` is the run's own sentence.
-pub(crate) fn ended_words(status: &str, ago: &str) -> (String, Mark) {
-    let mark = mark_of_end(status);
-    if mark == Mark::Good {
-        return (format!("Finished {ago}"), mark);
+    /// With when: "Finished yesterday".
+    pub(crate) fn when(&self, ago: &str) -> String {
+        format!("{} {ago}", self.what)
     }
-    // A run can say a lot about its end. All of it is on the card it ended at
-    // and over the board; here is the first sentence.
-    let first = first_sentence(status);
-    (format!("{first}. {}", first_capital(ago)), mark)
 }
 
 pub(crate) fn first_sentence(words: &str) -> &str {
@@ -183,18 +211,13 @@ pub(super) fn status(facts: &Facts) -> Status {
         Some(Run::Going { .. }) => return plain("Running".to_owned(), Mark::Busy),
         Some(Run::Past { when, status }) => {
             // Its own card says all there is to say about how it ended.
-            let mark = mark_of_end(status);
-            let ended = if mark == Mark::Good {
-                "Finished"
-            } else {
-                first_sentence(status)
-            };
+            let ended = Ended::of(status);
             return plain(
-                format!("{when}: {ended}"),
-                if mark == Mark::Nothing {
+                format!("{when}: {}", ended.what),
+                if ended.mark == Mark::Nothing {
                     Mark::Clock
                 } else {
-                    mark
+                    ended.mark
                 },
             );
         }
@@ -218,7 +241,8 @@ pub(super) fn status(facts: &Facts) -> Status {
         let (mut words, mark) = if last.trial {
             (format!("Test run {}", last.ago), Mark::Nothing)
         } else {
-            ended_words(&last.status, &last.ago)
+            let ended = Ended::of(&last.status);
+            (ended.when(&last.ago), ended.mark)
         };
         if let Some(next) = next {
             words.push_str(". ");
@@ -237,6 +261,8 @@ pub(super) fn status(facts: &Facts) -> Status {
 
 #[cfg(test)]
 mod tests {
+    use sovra_core::workflows::{ActedFrom, LimitHit, Outcome, StepId, StopReason, Who};
+
     use super::*;
 
     fn going() -> Run {
@@ -300,15 +326,92 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_did_not_finish_is_never_called_finished() {
-        let (words, mark) = ended_words(
-            "It stopped at a step that did not work. The file was not there.",
-            "just now",
+    fn every_way_a_run_can_end_is_said_in_a_few_words_with_its_reason() {
+        let step = || StepId::from("find");
+        let said = |outcome: &Outcome| {
+            let ended = Ended::of(&outcome.words());
+            (ended.what, ended.why, ended.mark)
+        };
+        let whole = |what: &str, why: Option<&str>, mark| {
+            (what.to_owned(), why.map(ToOwned::to_owned), mark)
+        };
+        for (outcome, expected) in [
+            (Outcome::Done, whole("Finished", None, Mark::Good)),
+            (
+                Outcome::StoppedByStep {
+                    step: step(),
+                    message: "Nothing is due".to_owned(),
+                },
+                whole("Finished", Some("It said \"Nothing is due\""), Mark::Good),
+            ),
+            (
+                Outcome::Failed {
+                    step: step(),
+                    reason: "Notion did not answer.".to_owned(),
+                },
+                whole("Did not finish", Some("Notion did not answer"), Mark::Bad),
+            ),
+            (
+                Outcome::RefusedByGate {
+                    step: step(),
+                    reason: "You have not agreed to it.".to_owned(),
+                },
+                whole(
+                    "Did not finish",
+                    Some("You have not agreed to it"),
+                    Mark::Bad,
+                ),
+            ),
+            (
+                Outcome::Stopped {
+                    why: StopReason::Limit {
+                        limit: LimitHit::RunTime,
+                    },
+                },
+                whole(
+                    "Did not finish",
+                    Some("It reached its time limit"),
+                    Mark::Bad,
+                ),
+            ),
+            (
+                Outcome::Stopped {
+                    why: StopReason::ByPerson {
+                        by: Who::Me,
+                        from: ActedFrom::ThisComputer,
+                    },
+                },
+                whole("You stopped it", None, Mark::Nothing),
+            ),
+            (
+                Outcome::Refused {
+                    step: step(),
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
+                whole("You said no", None, Mark::Nothing),
+            ),
+            (
+                Outcome::NobodyAnswered { step: step() },
+                whole(
+                    "Did not finish",
+                    Some("Nobody answered in time"),
+                    Mark::Nothing,
+                ),
+            ),
+        ] {
+            assert_eq!(said(&outcome), expected, "{outcome:?}");
+        }
+        let gone = said(&Outcome::WorkflowGone);
+        assert_eq!((gone.0.as_str(), gone.2), ("Did not finish", Mark::Bad));
+        assert!(
+            gone.1
+                .is_some_and(|why| why.starts_with("Sovra no longer has"))
         );
-        assert_eq!(words, "It stopped at a step that did not work. Just now");
-        assert_eq!(mark, Mark::Bad);
-        let (words, mark) = ended_words(&Outcome::Done.words(), "just now");
-        assert_eq!((words.as_str(), mark), ("Finished just now", Mark::Good));
+        assert_eq!(
+            Ended::of(&Outcome::Done.words()).when("just now"),
+            "Finished just now"
+        );
     }
 
     #[test]

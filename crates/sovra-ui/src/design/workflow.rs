@@ -246,6 +246,9 @@ pub struct BoardTokens {
     /// The room over the first line of the Workflows page.
     pub page_top: Rems,
     pub card_width: Rems,
+    /// A card with a table on it, and two paths of which one has such a card.
+    pub card_wide: Rems,
+    pub page_wide: Rems,
     /// A card that is open has its fields in it.
     pub card_open_width: Rems,
     pub card_radius: Rems,
@@ -330,7 +333,7 @@ pub struct BoardTokens {
     /// Between a popup and the edge of the pane.
     pub popup_margin: Rems,
     pub action: Rems,
-    pub action_radius: Pixels,
+    pub action_radius: Rems,
     pub hero_radius: Rems,
     /// The least of the board that stays in sight under what is said over it.
     pub board_least: Rems,
@@ -437,32 +440,46 @@ pub(crate) fn choices_in_a_row(words: &[String], room: Rems) -> usize {
         .unwrap_or(1)
 }
 
+/// How wide the column `at` is with its whole words, up to `most` letters.
+fn column(columns: &[String], rows: &[Vec<String>], at: usize, most: usize) -> f32 {
+    let longest = rows
+        .iter()
+        .filter_map(|row| row.get(at))
+        .chain(columns.get(at))
+        .map(|cell| cell.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(most);
+    #[expect(clippy::cast_precision_loss, reason = "a few letters")]
+    let wide = longest as f32 * LETTER + 0.75;
+    wide
+}
+
+/// The most letters a column after the first gets room for.
+const LONGEST: usize = 20;
+
 /// How wide the columns after the first are, for as many of them as fit with
 /// their whole words. The first one has what is left, and always enough to be
 /// read, so the last columns are the ones that go.
 pub(crate) fn whole_columns(columns: &[String], rows: &[Vec<String>], room: Rems) -> Vec<Rems> {
     const LEAST_FIRST: f32 = 8.;
-    const LONGEST: usize = 20;
     let mut left = room.0 - LEAST_FIRST;
-    columns
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map_while(|(at, name)| {
-            let longest = rows
-                .iter()
-                .filter_map(|row| row.get(at))
-                .chain([name])
-                .map(|cell| cell.chars().count())
-                .max()
-                .unwrap_or(0)
-                .min(LONGEST);
-            #[expect(clippy::cast_precision_loss, reason = "a few letters")]
-            let wide = longest as f32 * LETTER + 0.75;
+    (1..columns.len())
+        .map_while(|at| {
+            let wide = column(columns, rows, at, LONGEST);
             left -= wide;
             (left >= 0.).then_some(rem(wide * 16.))
         })
         .collect()
+}
+
+/// How wide a table is with every one of its words on one line, `gap` apart.
+pub(crate) fn whole_table(columns: &[String], rows: &[Vec<String>], gap: Rems) -> Rems {
+    const LONGEST_FIRST: usize = 34;
+    (1..columns.len()).fold(
+        rem(column(columns, rows, 0, LONGEST_FIRST) * 16.),
+        |wide, at| wide + rem(column(columns, rows, at, LONGEST) * 16.) + gap,
+    )
 }
 
 /// The quiet grid of dots behind a board.
@@ -550,6 +567,8 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         },
         page_width: rem(760.),
         page_top: rem(76.),
+        card_wide: rem(439.),
+        page_wide: rem(900.),
         card_width: rem(348.),
         card_open_width: rem(400.),
         card_radius: rem(16.),
@@ -605,7 +624,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         popup_gap: rem(12.),
         popup_margin: rem(12.),
         action: rem(36.),
-        action_radius: px(11.),
+        action_radius: rem(11.),
         hero_radius: rem(18.),
         board_least: rem(96.),
         glow_height: rem(260.),
@@ -719,6 +738,14 @@ mod tests {
         // In a narrow one the last column goes and the date stays whole.
         assert_eq!(whole_columns(&columns, &rows, rem(260.)), all[..1]);
         assert!(whole_columns(&columns, &rows, rem(160.)).is_empty());
+        // The widest card has room for every one of its words on one line.
+        let whole = whole_table(&columns, &rows, rem(8.));
+        assert!(whole.0 < 439. / 16. - 2., "{whole:?}");
+        let beside: f32 = whole_columns(&columns, &rows, whole)
+            .iter()
+            .map(|w| w.0 + 0.5)
+            .sum();
+        assert!(whole.0 - beside >= 24. * LETTER);
     }
 
     #[test]

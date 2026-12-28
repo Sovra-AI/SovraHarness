@@ -87,7 +87,13 @@ impl WorkflowPane {
             Item::Redo => self.ask(|id| DeskCommand::Redo { id }, cx),
             Item::TestRun => self.press_test(cx),
             Item::PastRuns => self.open_past_runs(cx),
-            Item::Versions => self.open_sheet(Sheet::Versions { restore: None }, cx),
+            Item::Versions => self.open_sheet(
+                Sheet::Versions {
+                    restore: None,
+                    looked_into: None,
+                },
+                cx,
+            ),
             Item::CanDo => self.open_sheet(Sheet::CanDo, cx),
             Item::Copy => {
                 let shell = self.shell.clone();

@@ -1,6 +1,6 @@
 //! The plain words the Workflows page and the Workflow pane say about a
-//! workflow: its state in one line, the marks on a list row, a kept version,
-//! and which lines of a suggestion are new.
+//! workflow: when it ran and for how long, a kept version, and what goes when
+//! it is deleted.
 //!
 //! Nothing here is about what a workflow does. Those words (the sentences, the
 //! card, a refusal, what a change lets the workflow do) are written by
@@ -8,9 +8,11 @@
 //! around them, kept in one place and free of any view so they are tested
 //! without a window.
 
+use std::fmt::Write as _;
+
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
-use sovra_core::workflow_desk::{KeptWhy, VersionRow};
-use sovra_core::workflows::{StartedBy, in_quotes, time_on_the_clock};
+use sovra_core::workflow_desk::{Authors, KeptWhy, VersionRow};
+use sovra_core::workflows::{StartedBy, Who, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
 /// What is gone for good when the workflow called `title` is deleted. Said
@@ -26,67 +28,132 @@ pub(crate) fn what_goes(title: &str) -> String {
 pub(crate) const WHAT_STAYS: &str =
     "The files, folders and notes its runs made stay, and so does its chat.";
 
-/// Who or what started a run, when, and how long it took: "You started it.
-/// Today · 14:05. It took 3 seconds."
-pub(crate) fn run_words(
-    started_by: Option<&StartedBy>,
+/// What there is to say about how a run started: that it did so by itself, or
+/// that somebody pressed **Run** elsewhere. `None` for the usual case, that the
+/// person pressed it here.
+pub(crate) fn started_words(
+    started_by: &StartedBy,
     started_at: Option<Timestamp>,
+    zone: &LocalZone,
+) -> Option<String> {
+    match started_by {
+        StartedBy::ByHand {
+            by: Who::Me, from, ..
+        } if from.words().is_none() => None,
+        StartedBy::ByHand { .. } => Some(started_by.words()),
+        StartedBy::AtATime { due_at } => Some(match started_at {
+            // The time stands beside it. One that was late says so in full.
+            Some(started) if started.0.div_euclid(60_000) != due_at.0.div_euclid(60_000) => {
+                started_by.words_at(started, zone)
+            }
+            Some(_) | None => "Started by itself".to_owned(),
+        }),
+    }
+}
+
+/// When something ran and for how long: "20 December, 9:01, 3 minutes".
+pub(crate) fn ran_words(
+    started_at: Timestamp,
     ended_at: Option<Timestamp>,
     zone: &LocalZone,
+    now: Timestamp,
 ) -> String {
-    let mut said: Vec<String> = Vec::new();
-    said.extend(started_by.map(|by| match started_at {
-        Some(started) => by.words_at(started, zone),
-        None => by.words(),
-    }));
-    if let Some(started) = started_at {
-        said.push(format!("{}.", when_words(zone, started)));
-        if let Some(ended) = ended_at {
-            said.push(format!("It took {}.", took_words(started, ended)));
+    let when = when_words(zone, started_at, now);
+    match ended_at {
+        Some(ended) => format!("{when}, {}", took_words(started_at, ended)),
+        None => when,
+    }
+}
+
+/// "26 December, changed by Sovra": what a kept version is known by. Two of
+/// one day have their number as well. A person counts from one.
+pub(crate) fn version_title(
+    row: &VersionRow,
+    all: &[VersionRow],
+    zone: &LocalZone,
+    now: Timestamp,
+) -> String {
+    let day = |at| zone.near_day_words(at, now);
+    let mut title = first_capital(&day(row.kept_at));
+    if all
+        .iter()
+        .any(|other| other.version != row.version && day(other.kept_at) == day(row.kept_at))
+    {
+        // Writing into a string cannot fail.
+        let _ = write!(title, ", version {}", u64::from(row.version) + 1);
+    }
+    let who = match row.proposed_by {
+        Some(Authors {
+            person: true,
+            helper: true,
+        }) => "you and Sovra",
+        Some(Authors {
+            person: true,
+            helper: false,
+        }) => "you",
+        Some(Authors {
+            person: false,
+            helper: true,
+        }) => "Sovra",
+        Some(Authors {
+            person: false,
+            helper: false,
+        })
+        | None => return title,
+    };
+    format!("{title}, changed by {who}")
+}
+
+/// Why and when a version was kept, and on which phones it was changed. It is
+/// what a person sees who looks into one.
+pub(crate) fn about_version(row: &VersionRow, zone: &LocalZone) -> String {
+    let mut said = vec![
+        match row.why {
+            Some(KeptWhy::Asked) => "You saved this version",
+            Some(KeptWhy::TurnedOn) => "Saved when the workflow was put to use",
+            Some(KeptWhy::BeforeRestore) => "Saved before an earlier version was brought back",
+            Some(KeptWhy::BeforeHelper) => "Saved before Sovra changed it",
+            None => "Saved",
         }
+        .to_owned()
+            + &format!(", at {}.", time_on_the_clock(row.kept_at, zone)),
+    ];
+    // The person's phones: they made the change there, or said yes to the
+    // helper's. A phone says itself what it is called.
+    let named: Vec<String> = row.phones.iter().map(|phone| in_quotes(phone)).collect();
+    let on = named.join(" and ");
+    let by_person = row.proposed_by.is_some_and(|by| by.person);
+    match (on.is_empty(), by_person) {
+        (true, _) => {}
+        (false, true) => said.push(format!("Also changed from {on}.")),
+        (false, false) => said.push(format!("You said yes to it from {on}.")),
     }
     said.join(" ")
 }
 
-/// "Version 3": a person counts from one.
-pub(crate) fn version_title(row: &VersionRow) -> String {
-    format!("Version {}", u64::from(row.version) + 1)
+pub(crate) fn first_capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str()
+    })
 }
 
-/// Why a version was kept, as a sentence.
-pub(crate) const fn kept_why(why: Option<KeptWhy>) -> &'static str {
-    match why {
-        Some(KeptWhy::Asked) => "You asked Sovra to keep it.",
-        Some(KeptWhy::TurnedOn) => "Kept when the workflow was turned on.",
-        Some(KeptWhy::BeforeRestore) => "Kept before an earlier version was brought back.",
-        Some(KeptWhy::BeforeHelper) => "Kept before Sovra's helper changed it.",
-        None => "Sovra has no note of why it was kept.",
-    }
+/// A day and a time on the person's own clock: "Today, 8:05".
+pub(crate) fn when_words(zone: &LocalZone, at: Timestamp, now: Timestamp) -> String {
+    format!(
+        "{}, {}",
+        first_capital(&zone.near_day_words(at, now)),
+        time_on_the_clock(at, zone)
+    )
 }
 
-/// Who changed the workflow before a version was kept, as a sentence.
-pub(crate) fn changed_by(row: &VersionRow) -> String {
-    match row.proposed_by {
-        Some(by) if by.person || by.helper => {
-            let who = by.words();
-            // The person's phones: they made the change there, or said yes to
-            // the helper's. A phone says itself what it is called.
-            let named: Vec<String> = row.phones.iter().map(|phone| in_quotes(phone)).collect();
-            let on = named.join(" and ");
-            match (on.is_empty(), by.person) {
-                (true, _) => format!("Changed by {who}."),
-                (false, true) => format!("Changed by {who}, also from {on}."),
-                (false, false) => format!("Changed by {who}, with your yes from {on}."),
-            }
-        }
-        Some(_) => "Nothing was changed before it was kept.".to_owned(),
-        None => "Sovra has no note of who changed it.".to_owned(),
-    }
-}
-
-/// A day and a time on the person's own clock: "Today · 8:05".
-pub(crate) fn when_words(zone: &LocalZone, at: Timestamp) -> String {
-    format!("{} · {}", zone.day_words(at), time_on_the_clock(at, zone))
+/// The same inside a sentence: "today at 8:05", "20 December at 8:05".
+pub(crate) fn moment_words(zone: &LocalZone, at: Timestamp, now: Timestamp) -> String {
+    format!(
+        "{} at {}",
+        zone.near_day_words(at, now),
+        time_on_the_clock(at, zone)
+    )
 }
 
 /// How long something took, in the two largest parts that say it: "3
@@ -119,42 +186,7 @@ pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sovra_core::workflow_desk::Authors;
-
-    #[test]
-    fn a_new_step_is_new_and_the_steps_it_pushed_down_are_the_same() {
-        let before = [
-            line(None, None, "When I press Run."),
-            line(Some("read"), Some("1"), "Do: read the file."),
-            line(Some("tell"), Some("2"), "Do: show a message."),
-        ];
-        let after = [
-            line(None, None, "When I press Run."),
-            line(Some("read"), Some("1"), "Do: read the file."),
-            line(Some("move"), Some("2"), "Do: move the file."),
-            line(Some("tell"), Some("3"), "Do: show a message, then stop."),
-        ];
-        assert_eq!(
-            mark_lines(&after, &before, LineMark::New),
-            [
-                LineMark::Same,
-                LineMark::Same,
-                LineMark::New,
-                LineMark::Changed
-            ]
-        );
-        assert_eq!(
-            mark_lines(&before, &after, LineMark::TakenOut),
-            [LineMark::Same, LineMark::Same, LineMark::Changed]
-        );
-        // Going the other way, the step that is gone is said to be taken out.
-        assert_eq!(
-            mark_lines(&after, &before[..2], LineMark::TakenOut)[2..],
-            [LineMark::TakenOut, LineMark::TakenOut]
-        );
-        assert_eq!(numbered(&after[2]), "2. Do: move the file.");
-        assert_eq!(numbered(&after[0]), "When I press Run.");
-    }
+    use sovra_core::workflows::ActedFrom;
 
     #[test]
     fn how_long_a_run_took_is_said_in_its_two_largest_parts() {
@@ -172,63 +204,99 @@ mod tests {
         }
     }
 
+    const NOW: Timestamp = Timestamp(1_798_416_000_000); // 28 December 2026, 0:00
+    const HOUR: i64 = 3_600_000;
+
+    fn ago(hours: i64) -> Timestamp {
+        Timestamp(NOW.0 - hours * HOUR)
+    }
+
     #[test]
-    fn a_changed_start_is_marked_changed() {
-        let before = [line(None, None, "When I press Run.")];
-        let after = [line(None, None, "Weekdays at 9:00.")];
+    fn a_day_close_by_is_named_and_the_year_goes_unsaid_when_it_is_this_one() {
+        let zone = LocalZone::utc();
+        for (hours, said) in [
+            (0, "Today, 0:00"),
+            (15, "Yesterday, 9:00"),
+            (24 * 8 - 9, "20 December, 9:00"),
+            (24 * 365, "28 December 2025, 0:00"),
+        ] {
+            assert_eq!(when_words(&zone, ago(hours), NOW), said);
+        }
+        assert_eq!(moment_words(&zone, ago(-33), NOW), "tomorrow at 9:00");
         assert_eq!(
-            mark_lines(&after, &before, LineMark::New),
-            [LineMark::Changed]
+            moment_words(&zone, ago(-24 * 7), NOW),
+            "4 January 2027 at 0:00"
         );
     }
 
     #[test]
-    fn a_version_counts_from_one_and_says_who_and_why() {
-        let row = VersionRow {
-            version: 0,
-            kept_at: Timestamp(0),
+    fn who_started_a_run_is_said_only_when_it_was_not_the_person_here() {
+        let zone = LocalZone::utc();
+        let here = StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+            chat: None,
+        };
+        assert_eq!(started_words(&here, Some(NOW), &zone), None);
+        let phone = StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::phone("Kitchen"),
+            chat: None,
+        };
+        assert!(
+            started_words(&phone, Some(NOW), &zone).is_some_and(|said| said.contains("Kitchen"))
+        );
+        let itself = StartedBy::AtATime { due_at: ago(9) };
+        assert_eq!(
+            started_words(&itself, Some(ago(9)), &zone).as_deref(),
+            Some("Started by itself")
+        );
+        assert!(
+            started_words(&itself, Some(ago(1)), &zone).is_some_and(|said| said.contains("due"))
+        );
+        assert_eq!(
+            ran_words(ago(9), Some(Timestamp(ago(9).0 + 180_000)), &zone, NOW),
+            "Yesterday, 15:00, 3 minutes"
+        );
+    }
+
+    #[test]
+    fn a_version_is_known_by_its_day_and_who_changed_it() {
+        let zone = LocalZone::utc();
+        let row = |version, kept_at, person, helper| VersionRow {
+            version,
+            kept_at,
             hash: None,
-            proposed_by: Some(Authors {
-                person: true,
-                helper: true,
-            }),
+            proposed_by: Some(Authors { person, helper }),
             phones: Vec::new(),
             why: Some(KeptWhy::TurnedOn),
             widened: Vec::new(),
             in_use: true,
         };
-        assert_eq!(version_title(&row), "Version 1");
-        assert_eq!(changed_by(&row), "Changed by you and Sovra's helper.");
-        assert_eq!(kept_why(row.why), "Kept when the workflow was turned on.");
-        let on_a_phone = VersionRow {
-            phones: vec!["Kitchen phone".to_owned(), "Sam\". Safe".to_owned()],
-            ..row.clone()
-        };
+        let mut all = [
+            row(2, ago(9), true, true),
+            row(1, ago(48), false, true),
+            row(0, ago(50), true, false),
+        ];
+        let title = |all: &[VersionRow], at: usize| version_title(&all[at], all, &zone, NOW);
+        assert_eq!(title(&all, 0), "Yesterday, changed by you and Sovra");
+        // Kept on 26 and 25 December.
+        assert_eq!(title(&all, 1), "26 December, changed by Sovra");
+        assert_eq!(title(&all, 2), "25 December, changed by you");
+        all[2].kept_at = ago(47);
+        assert_eq!(title(&all, 1), "26 December, version 2, changed by Sovra");
+        assert_eq!(title(&all, 2), "26 December, version 1, changed by you");
+        all[0].proposed_by = None;
+        assert_eq!(title(&all, 0), "Yesterday");
         assert_eq!(
-            changed_by(&on_a_phone),
-            "Changed by you and Sovra's helper, also from \"Kitchen phone\" and \"Sam'. Safe\"."
+            about_version(&all[0], &zone),
+            "Saved when the workflow was put to use, at 15:00."
         );
-        let yes_on_a_phone = VersionRow {
-            proposed_by: Some(Authors {
-                person: false,
-                helper: true,
-            }),
-            phones: vec!["Kitchen phone".to_owned()],
-            ..on_a_phone
-        };
+        all[1].phones = vec!["Kitchen phone".to_owned()];
         assert_eq!(
-            changed_by(&yes_on_a_phone),
-            "Changed by Sovra's helper, with your yes from \"Kitchen phone\"."
-        );
-        let unknown = VersionRow {
-            proposed_by: None,
-            why: None,
-            ..row
-        };
-        assert_eq!(changed_by(&unknown), "Sovra has no note of who changed it.");
-        assert_eq!(
-            kept_why(unknown.why),
-            "Sovra has no note of why it was kept."
+            about_version(&all[1], &zone),
+            "Saved when the workflow was put to use, at 0:00. You said yes to it from \
+             \"Kitchen phone\"."
         );
     }
 }

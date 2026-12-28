@@ -19,6 +19,7 @@ use sovra_core::workflows::{CanDoCard, Definition, Finding, FindingKind, Hue, Se
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole};
+use crate::shell::wall_time;
 use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::fixes::{Clock, Fix, asks_the_app, the_question};
 use crate::workflow_panel::look::{self, Face, TileSize};
@@ -50,11 +51,10 @@ pub(super) fn parted(from_the_one_above: bool, cx: &App) -> Div {
 /// A row that opens something: the whole of it is the button.
 pub(super) fn sheet_row(id: impl Into<ElementId>, cx: &App) -> Button {
     let t = design::tokens(cx);
-    design::button(id, "", cx)
+    design::with_soft_corners(design::button(id, "", cx), cx)
         .ghost()
         .w_full()
         .h_auto()
-        .rounded(t.board.action_radius)
         .px(t.space.small)
         .py(t.space.medium)
         .items_start()
@@ -118,10 +118,13 @@ impl WorkflowPane {
             Sheet::PastRuns => {
                 self.frame("workflow-runs-sheet", "Past runs", self.past_runs(cx), cx)
             }
-            Sheet::Versions { restore } => self.frame(
+            Sheet::Versions {
+                restore,
+                looked_into,
+            } => self.frame(
                 "workflow-versions-sheet",
                 "Earlier versions",
-                self.versions(view, *restore, cx),
+                self.versions(view, *restore, *looked_into, cx),
                 cx,
             ),
             Sheet::Delete { sure } => self.frame(
@@ -372,7 +375,7 @@ impl WorkflowPane {
     /// The time it is, on the person's own clock.
     pub(super) fn clock(&self) -> Clock<'_> {
         Clock {
-            now: crate::shell::wall_time(),
+            now: wall_time(),
             zone: &self.zone,
         }
     }
@@ -412,6 +415,7 @@ impl WorkflowPane {
         &self,
         view: &WorkflowView,
         restore: Option<u32>,
+        looked_into: Option<u32>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -422,8 +426,8 @@ impl WorkflowPane {
                 .px(t.space.small)
                 .pb(t.space.small)
                 .child(
-                    design::calm_button("workflow-keep", "Keep it as it is now", cx)
-                        .accessibility_label("Keep the workflow as it is now as a version")
+                    design::calm_button("workflow-keep", "Save this version", cx)
+                        .accessibility_label("Save the workflow as it is now as a version")
                         .on_click(cx.listener(|pane, _, _, cx| {
                             pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
                         }))
@@ -431,108 +435,116 @@ impl WorkflowPane {
                 ),
         );
         if view.versions.is_empty() {
-            list = list.child(parts::words(
-                "workflow-versions-none",
-                "No version is kept yet. One is kept each time you run the workflow after a \
-                 change, and when you press the button here.",
-                Role::Note,
-                TextRole::Body,
-                Tone::Plain,
-                cx,
-            ));
+            list = list.child(
+                parts::words(
+                    "workflow-versions-none",
+                    "Nothing is saved yet. Sovra saves a version each time you run the workflow \
+                     after a change, and when you press the button here.",
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Quiet,
+                    cx,
+                )
+                .px(t.space.small)
+                .pt(t.space.small),
+            );
         }
         for (at, row) in view.versions.iter().enumerate() {
-            list = list.child(self.version(at, row, view, restore == Some(row.version), cx));
-        }
-        if view.older_versions > 0 {
-            list = list.child(parts::words(
-                "workflow-versions-older",
-                match view.older_versions {
-                    1 => "and 1 older version".to_owned(),
-                    more => format!("and {more} older versions"),
-                },
-                Role::Note,
-                TextRole::Body,
-                Tone::Quiet,
+            list = list.child(self.version(
+                (at, row),
+                view,
+                restore == Some(row.version),
+                looked_into == Some(row.version),
                 cx,
             ));
+        }
+        if view.older_versions > 0 {
+            list = list.child(
+                parts::words(
+                    "workflow-versions-older",
+                    match view.older_versions {
+                        1 => "and 1 older version".to_owned(),
+                        more => format!("and {more} older versions"),
+                    },
+                    Role::Note,
+                    TextRole::Detail,
+                    Tone::Quiet,
+                    cx,
+                )
+                .p(t.space.small),
+            );
         }
         list.into_any_element()
     }
 
+    /// One kept version: the day and who changed it, with the way back to it.
+    /// Why it was saved and what was new in it are behind the arrow.
     fn version(
         &self,
-        at: usize,
-        row: &VersionRow,
+        (at, row): (usize, &VersionRow),
         view: &WorkflowView,
         asking: bool,
+        open: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let title = words::version_title(row);
-        let when = words::when_words(&self.zone, row.kept_at);
+        let now = wall_time();
+        let title = parts::shown(words::version_title(row, &view.versions, &self.zone, now));
+        let moment = words::moment_words(&self.zone, row.kept_at, now);
         let version = row.version;
         // The working copy already is this version: there is nothing to restore.
         let same = row.hash == Some(view.hash);
+        let mark = if same {
+            Some(("workflow-version-same", "Now"))
+        } else if row.in_use {
+            Some(("workflow-version-in-use", "In use"))
+        } else {
+            None
+        };
+        let looks = design::quiet_icon_button(
+            ("workflow-version-more", at),
+            if open {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            },
+            if open {
+                format!("Hide what was new in the version of {title}")
+            } else {
+                format!("What was new in the version of {title}")
+            },
+            cx,
+        )
+        .on_click(cx.listener(move |pane, _, _, cx| {
+            pane.sheet = Sheet::Versions {
+                restore: None,
+                looked_into: (!open).then_some(version),
+            };
+            cx.notify();
+        }))
+        .map(design::in_sight);
         let restores = (!same && !asking).then(|| {
             design::calm_button(("workflow-version-restore", at), "Bring it back", cx)
-                .accessibility_label(format!("Bring {title} back"))
+                .accessibility_label(format!("Bring back how it was {moment}"))
                 .flex_shrink_0()
                 .on_click(cx.listener(move |pane, _, _, cx| {
                     pane.sheet = Sheet::Versions {
                         restore: Some(version),
+                        looked_into: open.then_some(version),
                     };
                     cx.notify();
                 }))
                 .map(design::in_sight)
         });
-        let about =
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .flex_basis(t.board.name_least)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.small)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .sovra_text(TextRole::Item, cx)
-                                .child(title.clone()),
-                        )
-                        .children(same.then(|| {
-                            parts::tag(("workflow-version-same", at), "As it is now", true, cx)
-                        }))
-                        .children(row.in_use.then(|| {
-                            parts::tag(("workflow-version-in-use", at), "In use", true, cx)
-                        })),
-                )
-                .child(parts::words(
-                    ("workflow-version-about", at),
-                    format!(
-                        "Kept {when}. {} {}",
-                        words::changed_by(row),
-                        words::kept_why(row.why)
-                    ),
-                    Role::Note,
-                    TextRole::Detail,
-                    Tone::Quiet,
-                    cx,
-                ));
         let mut entry = v_flex()
             .id(("workflow-version", at))
             .test_support()
             .role(Role::Group)
-            .aria_label(format!("{title}, kept {when}"))
+            .aria_label(title.clone())
             .w_full()
             .min_w_0()
-            .gap(t.space.compact)
-            .px(t.space.small)
-            .py(t.space.medium)
+            .gap(t.space.small)
+            .p(t.space.small)
             .when(at > 0, |entry| {
                 entry.border_t_1().border_color(t.board.line)
             })
@@ -540,71 +552,120 @@ impl WorkflowPane {
                 h_flex()
                     .w_full()
                     .min_w_0()
+                    .min_h(t.board.action)
                     .flex_wrap()
-                    .items_start()
+                    .items_center()
                     .gap(t.space.small)
-                    .child(about)
-                    .children(restores),
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_basis(t.board.name_least)
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(div().min_w_0().sovra_text(TextRole::Item, cx).child(title))
+                            .children(mark.map(|(id, word)| parts::tag((id, at), word, true, cx))),
+                    )
+                    .children(restores)
+                    .child(looks),
             );
-        if !row.widened.is_empty() {
-            entry = entry.child(
-                parts::words(
-                    ("workflow-version-widened-title", at),
-                    "What it could do that the version before could not:",
-                    Role::Note,
-                    TextRole::Detail,
-                    Tone::Quiet,
-                    cx,
-                )
-                .pt(t.space.compact),
-            );
-        }
-        for (found, more) in row.widened.iter().enumerate() {
-            entry = entry.child(parts::signed(
-                named(format!("workflow-version-widened-{at}-{found}")),
-                Sign::CanDo,
-                more.clone(),
-                cx,
-            ));
+        if open {
+            entry = entry.child(Self::what_was_new(at, row, &self.zone, cx));
         }
         if asking {
-            return entry
-                .child(parts::said(
-                    "workflow-restore-ask",
-                    format!(
-                        "Bring {title} back? The workflow as it is now is kept as a version \
-                         first, so nothing is lost."
-                    ),
-                    Role::Note,
-                    Tone::Plain,
-                    cx,
-                ))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .flex_wrap()
-                        .gap(t.space.small)
-                        .child(
-                            design::action_button("workflow-restore-yes", "Bring it back", cx)
-                                .on_click(cx.listener(move |pane, _, _, cx| {
-                                    pane.sheet = Sheet::Versions { restore: None };
-                                    pane.ask(|id| DeskCommand::RestoreVersion { id, version }, cx);
-                                }))
-                                .map(design::in_sight),
-                        )
-                        .child(
-                            design::calm_button("workflow-restore-no", "Not now", cx)
-                                .on_click(cx.listener(|pane, _, _, cx| {
-                                    pane.sheet = Sheet::Versions { restore: None };
-                                    cx.notify();
-                                }))
-                                .map(design::in_sight),
-                        ),
-                )
-                .into_any_element();
+            entry = entry.child(Self::ask_to_bring_back(version, &moment, cx));
         }
         entry.into_any_element()
+    }
+
+    /// Why a version was saved, and what it could do that the one before it
+    /// could not.
+    fn what_was_new(
+        at: usize,
+        row: &VersionRow,
+        zone: &sovra_core::LocalZone,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let line = |id: (&'static str, usize), text: String| {
+            parts::words(id, text, Role::Note, TextRole::Detail, Tone::Quiet, cx)
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .pb(t.space.small)
+            .child(line(
+                ("workflow-version-about", at),
+                words::about_version(row, zone),
+            ))
+            .child(line(
+                ("workflow-version-widened-title", at),
+                if row.widened.is_empty() {
+                    "It is allowed to do nothing that the version before was not."
+                } else {
+                    "It can do this, which the version before could not:"
+                }
+                .to_owned(),
+            ))
+            .children(row.widened.iter().enumerate().map(|(found, more)| {
+                parts::signed(
+                    named(format!("workflow-version-widened-{at}-{found}")),
+                    Sign::CanDo,
+                    more.clone(),
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// The question before an earlier version comes back.
+    fn ask_to_bring_back(version: u32, moment: &str, cx: &Context<Self>) -> AnyElement {
+        const CLOSED: Sheet = Sheet::Versions {
+            restore: None,
+            looked_into: None,
+        };
+        let t = design::tokens(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .pb(t.space.small)
+            .child(parts::said(
+                "workflow-restore-ask",
+                format!(
+                    "Bring back how it was {moment}? What you have now is saved as a version \
+                     first, so nothing is lost."
+                ),
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::action_button("workflow-restore-yes", "Bring it back", cx)
+                            .on_click(cx.listener(move |pane, _, _, cx| {
+                                pane.sheet = CLOSED;
+                                pane.ask(|id| DeskCommand::RestoreVersion { id, version }, cx);
+                            }))
+                            .map(design::in_sight),
+                    )
+                    .child(
+                        design::calm_button("workflow-restore-no", "Not now", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| {
+                                pane.sheet = CLOSED;
+                                cx.notify();
+                            }))
+                            .map(design::in_sight),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Delete asks twice, and a workflow that is on is turned off first.

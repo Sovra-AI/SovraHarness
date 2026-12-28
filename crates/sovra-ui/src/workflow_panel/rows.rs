@@ -6,7 +6,7 @@ use sovra_core::workflow_runs::RunsState;
 use sovra_core::workflows::{DefinitionHash, When, start_words};
 use sovra_core::{LocalZone, Timestamp};
 
-use super::pane::status::{Mark, ended_words, first_sentence};
+use super::pane::status::{Ended, Mark, first_sentence};
 
 /// What the button at the end of a row does. There is one at most: a row is
 /// no place to choose in.
@@ -125,7 +125,8 @@ impl RowSays {
         if last.trial {
             return Some((format!("Test run {ago}"), Mark::Nothing));
         }
-        Some(ended_words(&last.status, &ago))
+        let ended = Ended::of(&last.status);
+        Some((ended.when(&ago), ended.mark))
     }
 
     /// All of it, for a screen reader and a paired phone.
