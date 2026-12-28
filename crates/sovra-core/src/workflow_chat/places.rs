@@ -7,9 +7,9 @@
 //! one that was deleted is never made again.
 
 use super::workflow_chat_id;
-use crate::ChatMessage;
 use crate::workflow_runs::QuestionRow;
 use crate::workflows::{RunId, WaitId, WorkflowId};
+use crate::{ChatMessage, ChatThread, channel_of_session};
 
 /// A line a workflow wrote into a chat, for a window that is open.
 ///
@@ -21,6 +21,27 @@ pub struct WorkflowLine {
     /// line out.
     pub chat: String,
     pub line: ChatMessage,
+    /// The line it stands directly under, as an answer does under its question.
+    /// `None`, or a line that is not there, is the end of the chat.
+    pub after: Option<String>,
+}
+
+/// The chats a run may talk in before its workflow's own, the best first.
+///
+/// `started_from` and `home` are as [`chat_to_talk_in`] takes them.
+pub fn places_to_talk_in<'a>(
+    started_from: Option<&'a str>,
+    home: Option<&'a str>,
+) -> impl Iterator<Item = &'a str> {
+    let home = home.filter(|home| Some(*home) != started_from);
+    started_from.into_iter().chain(home)
+}
+
+/// Whether a workflow may write into `chat`, as far as the chat itself says.
+/// One that answers somebody on a messaging service holds what was said to
+/// them, and nothing else.
+pub fn is_open_to_workflows(chat: &ChatThread) -> bool {
+    chat.is_active() && channel_of_session(&chat.id).is_none()
 }
 
 /// The chat a run of `workflow` talks in.
@@ -36,9 +57,7 @@ pub fn chat_to_talk_in(
     home: Option<&str>,
     may_talk_in: impl Fn(&str) -> bool,
 ) -> String {
-    [started_from, home]
-        .into_iter()
-        .flatten()
+    places_to_talk_in(started_from, home)
         .find(|chat| may_talk_in(chat))
         .map_or_else(|| workflow_chat_id(workflow), str::to_owned)
 }
@@ -78,6 +97,23 @@ mod tests {
         let own = workflow_chat_id(&workflow);
         assert_eq!(talks(None, None, &[]), own);
         assert_eq!(talks(Some("chat-1"), Some("chat-1"), &["chat-1"]), own);
+    }
+
+    #[test]
+    fn a_deleted_chat_and_one_that_answers_somebody_else_are_no_place_to_talk_in() {
+        let mut chat = ChatThread::new("chat-1", crate::Timestamp(1));
+        assert!(is_open_to_workflows(&chat));
+        chat.deleted_at = Some(crate::Timestamp(2));
+        assert!(!is_open_to_workflows(&chat));
+        for answers in [
+            crate::connections::telegram_session_id("42"),
+            crate::connections::whatsapp_session_id("123@s.whatsapp.net"),
+        ] {
+            assert!(!is_open_to_workflows(&ChatThread::new(
+                answers,
+                crate::Timestamp(1)
+            )));
+        }
     }
 
     #[test]

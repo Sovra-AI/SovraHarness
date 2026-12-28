@@ -21,11 +21,14 @@ use sovra_core::{Event, Timestamp};
 
 use super::*;
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_history::ChatHistoryRuntime;
 use crate::workflow_desk::WorkflowDesk;
 use crate::workflow_runs::set_times::{DueStart, DueWent};
 use crate::workflow_runs::{
-    BringUp, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+    BringUp, FromTheDesk, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker,
+    workflow_store_handoff,
 };
+use crate::workflow_talk::WorkflowTalk;
 use crate::workflows::DriverSettings;
 
 mod rows;
@@ -392,6 +395,7 @@ struct Sovra {
     /// While it is shut nobody hears what the desk says to the screens, so
     /// the desk gets no further than saying it.
     desk_is_heard: Arc<Gate>,
+    _chats: ChatHistoryRuntime,
     _folder: tempfile::TempDir,
 }
 
@@ -454,11 +458,16 @@ impl Sovra {
             clock: None,
             records: None,
         });
+        // Kept nowhere: what is said in chats is not what these tests are about.
+        let chats = ChatHistoryRuntime::start(None, sender.clone(), &handle);
         let runs = WorkflowRuns::start(
             services,
-            desk.reader(),
-            desk.run_door(),
-            told_off,
+            FromTheDesk {
+                reader: desk.reader(),
+                run_door: desk.run_door(),
+                turned_off: told_off,
+            },
+            WorkflowTalk::in_own_chats(chats.lines()),
             crate::workflows::LiveActions::fixed(builtin_actions()),
             sender,
             &handle,
@@ -468,6 +477,7 @@ impl Sovra {
             runs,
             events,
             desk_is_heard,
+            _chats: chats,
             _folder: folder,
         }
     }

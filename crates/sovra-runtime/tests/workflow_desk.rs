@@ -1,6 +1,7 @@
 //! Workflows as saved things, driven through the runtime's `Client`: made,
 //! changed by checked edits, kept in versions, turned on and off, deleted.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,9 +20,9 @@ use sovra_core::workflows::{
     StartTime, Step, StepId, Value, When, WideningKind, WorkflowId,
 };
 use sovra_core::{
-    Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim, MemoryError,
-    MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore, NewEpisode, NewFact,
-    RecallQuery, RecalledFact, Timestamp,
+    ChatThread, Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim,
+    MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore,
+    NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
 };
 use sovra_runtime::Client;
 
@@ -42,6 +43,8 @@ pub(crate) struct DiskStore {
     refused: std::sync::Mutex<Vec<String>>,
     /// How many files were written, and how many bytes that was.
     written: std::sync::Mutex<(usize, usize)>,
+    /// The chats, for as long as this is there. A deleted one stays.
+    chats: std::sync::Mutex<BTreeMap<String, ChatThread>>,
 }
 
 impl DiskStore {
@@ -53,7 +56,14 @@ impl DiskStore {
             broken: AtomicBool::new(false),
             refused: std::sync::Mutex::default(),
             written: std::sync::Mutex::default(),
+            chats: std::sync::Mutex::default(),
         })
+    }
+
+    /// This chat as it is saved, a deleted one too.
+    pub(crate) fn chat(&self, id: &str) -> Option<ChatThread> {
+        let chats = self.chats.lock().expect("no test died holding it");
+        chats.get(id).cloned()
     }
 
     /// How many files were written so far, and how many bytes that was.
@@ -172,6 +182,26 @@ impl MemoryStore for DiskStore {
 
     async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
         Ok(Vec::new())
+    }
+
+    async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {
+        let mut chats = self.chats.lock().expect("no test died holding it");
+        chats.insert(thread.id.clone(), thread.clone());
+        Ok(())
+    }
+
+    async fn list_chat_threads(&self, _: usize) -> Result<Vec<ChatThread>, MemoryError> {
+        let chats = self.chats.lock().expect("no test died holding it");
+        let listed = chats.values().filter(|thread| thread.is_active());
+        Ok(listed.cloned().collect())
+    }
+
+    async fn delete_chat_thread(&self, id: &str, at: Timestamp) -> Result<(), MemoryError> {
+        let mut chats = self.chats.lock().expect("no test died holding it");
+        if let Some(thread) = chats.get_mut(id) {
+            thread.deleted_at = Some(at);
+        }
+        Ok(())
     }
 
     async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {

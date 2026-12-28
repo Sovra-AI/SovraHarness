@@ -17,7 +17,7 @@ use sovra_core::group::ContentHash;
 use sovra_core::notifications::{
     Inbox, NotificationCommand, NotificationEvent, NotificationKind, Priority, workflow_notice_key,
 };
-use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line};
+use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line, workflow_chat_thread};
 use sovra_core::workflows::{
     EffectClass, FileSeen, Occurrence, StepId, builtin_actions, runner_gaps,
 };
@@ -388,12 +388,16 @@ impl Bench {
             asked: Mutex::default(),
             never_answers: AtomicBool::new(false),
         });
-        let runner =
-            BuiltinActionRunner::new(inbox.poster(), chats.lines(), notes.clone(), files.clone())
-                .with_ai(ai.clone())
-                .with_titles(|workflow| {
-                    (workflow.as_str() == "tidy-invoices").then(|| "Tidy invoices".to_owned())
-                });
+        let runner = BuiltinActionRunner::new(
+            inbox.poster(),
+            WorkflowTalk::in_own_chats(chats.lines()),
+            notes.clone(),
+            files.clone(),
+        )
+        .with_ai(ai.clone())
+        .with_titles(|workflow| {
+            (workflow.as_str() == "tidy-invoices").then(|| "Tidy invoices".to_owned())
+        });
         Self {
             _scratch: scratch,
             shelf,
@@ -800,7 +804,8 @@ async fn a_notification_the_inbox_never_answers_for_is_not_called_shown_or_not_s
     let bench = Bench::new();
     let runner_over = |poster: NotificationPoster| {
         let files: Arc<dyn WorkflowFiles> = bench.files.clone();
-        BuiltinActionRunner::new(poster, bench.chats.lines(), bench.notes.clone(), files)
+        let talk = WorkflowTalk::in_own_chats(bench.chats.lines());
+        BuiltinActionRunner::new(poster, talk, bench.notes.clone(), files)
     };
     // An inbox that takes the post in and never says what became of it.
     let (poster, held) = NotificationPoster::unanswered();
@@ -966,7 +971,7 @@ async fn a_line_that_cannot_be_written_says_which_of_the_three_it_is() {
     trouble.chat_reads_fail.store(true, Ordering::SeqCst);
     assert_eq!(
         did_not_happen_because(bench.runner.carry_out(&say(1, "Hello")).await),
-        "Sovra could not open this workflow's chat, so the line was not written."
+        "Sovra could not open the chat this belongs in, so the line was not written."
     );
     trouble.chat_reads_fail.store(false, Ordering::SeqCst);
     assert!(bench.shelf.thread("tidy-invoices").is_none());
@@ -974,8 +979,7 @@ async fn a_line_that_cannot_be_written_says_which_of_the_three_it_is() {
     // The write is refused, or made and its answer lost: from here those
     // are the same, and neither is "did not happen".
     trouble.chat_writes_fail.store(true, Ordering::SeqCst);
-    let unconfirmed =
-        "Sovra could not confirm that the line was written into this workflow's chat.";
+    let unconfirmed = "Sovra could not confirm that the line was written into the chat.";
     assert_eq!(
         cannot_tell_because(bench.runner.carry_out(&say(1, "Hello")).await),
         unconfirmed
@@ -1062,7 +1066,7 @@ fn tidy_chat(threads: &[ChatThread]) -> Option<&ChatThread> {
 }
 
 #[tokio::test]
-async fn a_line_reaches_an_open_window_at_once_through_events_that_already_exist() {
+async fn a_line_reaches_an_open_window_at_once_and_ends_no_reply() {
     let bench = Bench::new();
     // The window's own state, fed what the window is sent.
     let mut window = sovra_core::WorkspaceState::new_at(1, Timestamp(100));
@@ -1080,18 +1084,13 @@ async fn a_line_reaches_an_open_window_at_once_through_events_that_already_exist
         nothing()
     );
     let sent = show(&mut window);
-    // Saved chats as they were, then one short run in the workflow's chat:
-    // no event of the workflow's own.
+    // The saved chat as it was, then the one line. Nothing says that a reply
+    // began or ended: that would end one that is being written there.
     assert!(matches!(
         sent.first(),
         Some(Event::ChatHistoryLoaded { .. })
     ));
-    assert!(
-        sent[1..]
-            .iter()
-            .all(|event| matches!(event, Event::AgUi { .. }))
-    );
-    assert_eq!(sent.len(), 7);
+    assert!(matches!(&sent[1..], [Event::WorkflowLine(_)]));
     // The window had never heard of the chat. It holds it now, with the
     // line under the id it is stored under and marked as the workflow's.
     let shown = tidy_chat(&window.threads).expect("the window holds the chat");
