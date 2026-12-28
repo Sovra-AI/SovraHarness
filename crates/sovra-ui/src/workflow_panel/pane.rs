@@ -1502,6 +1502,12 @@ impl WorkflowPane {
             parts.push(self.first_steps(cx));
             return parts;
         }
+        let waiting = self.waiting_change(view, cx);
+        let least = t.board.board_least;
+        let goes_on = self
+            .runs(cx)
+            .and_then(|runs| self.shown_in(runs))
+            .is_some_and(|run| run.in_progress);
         parts.push(
             div()
                 .relative()
@@ -1510,16 +1516,20 @@ impl WorkflowPane {
                 .min_w_0()
                 // With hardly room for one step nothing is promised to it: what
                 // waits for an answer over or under it stays in the window.
-                .min_h(if self.is_tight() {
-                    gpui_kit::rems(0.)
+                // Half of it is, while a run goes on and nothing waits: the
+                // steps are what the person watches then.
+                .min_h(if !self.is_tight() {
+                    least
+                } else if goes_on && waiting.is_none() && self.questions(cx).is_none() {
+                    least * 0.5
                 } else {
-                    t.board.board_least
+                    gpui_kit::rems(0.)
                 })
                 .child(self.board.clone())
                 .children(self.said_now(cx))
                 .into_any_element(),
         );
-        parts.extend(self.waiting_change(view, cx));
+        parts.extend(waiting);
         parts
     }
 }
