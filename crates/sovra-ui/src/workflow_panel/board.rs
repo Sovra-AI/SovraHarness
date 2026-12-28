@@ -819,6 +819,13 @@ impl Render for BoardView {
             .when(matches!(self.carry, Carry::Carried { .. }), |board| {
                 board.cursor_grabbing()
             })
+            // The list of steps can become shorter under a double click, and
+            // the second press falls beside it. The list keeps the keyboard.
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.click_count > 1 && this.open_place(cx).is_some() {
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.key(event, window, cx) {
                     cx.stop_propagation();
