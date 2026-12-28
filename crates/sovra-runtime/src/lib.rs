@@ -625,8 +625,15 @@ pub fn start_with_services(
             ));
             // Adapters may schedule asynchronous cleanup when their final handle
             // drops. Keep the executor alive for that work before cancelling it.
+            let closing = std::time::Instant::now();
             runtime.block_on(drain_adapter_tasks(runtime.metrics()));
+            let adapters = closing.elapsed();
             drop(runtime);
+            tracing::debug!(
+                adapters_ms = adapters.as_millis(),
+                executor_ms = closing.elapsed().saturating_sub(adapters).as_millis(),
+                "what was left to close is closed"
+            );
             let _ = events.send_blocking(Event::Stopped);
             clean.store(true, std::sync::atomic::Ordering::SeqCst);
             drop(stopped);
