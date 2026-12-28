@@ -50,7 +50,7 @@ pub use styles::{
 };
 pub(crate) use styles::{
     announced, quiet_button, resting, says, slash_pill, text_with_slash_pills, under_switch,
-    with_soft_corners,
+    whole_words, with_soft_corners,
 };
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,

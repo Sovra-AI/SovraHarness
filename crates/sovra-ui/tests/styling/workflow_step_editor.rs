@@ -3411,7 +3411,13 @@ fn the_editor_fits_every_size_in_both_themes_and_every_control_is_reached(cx: &m
         ),
     ];
     // The board round it scrolls, so only how wide it is matters.
-    for (width, scale) in [(640., 100), (2560., 100), (640., 200)] {
+    for (width, scale) in [
+        (640., 100),
+        (2560., 100),
+        (640., 200),
+        (1020., 90),
+        (1020., 75),
+    ] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             for (subject, controls) in &pages {
                 let context = format!("{subject:?} at {width}, {scale}% in {mode:?}");

@@ -392,9 +392,24 @@ pub(crate) fn quiet_button(
                 .items_center()
                 .gap(t.space.compact)
                 .children(before.map(small))
-                .child(div().min_w_0().whitespace_normal().text_left().child(words))
+                .child(whole_words(words).text_left())
                 .children(after.map(small)),
         )
+}
+
+/// The words on a button, which go on to a second line where one has no room. A single
+/// word never does: it would be broken in the middle.
+pub(crate) fn whole_words(words: SharedString) -> Div {
+    let one = !words.trim().contains(char::is_whitespace);
+    div()
+        .map(|label| {
+            if one {
+                label.flex_shrink_0().whitespace_nowrap()
+            } else {
+                label.min_w_0().whitespace_normal()
+            }
+        })
+        .child(words)
 }
 
 /// What a small sign without words says while the pointer rests on it.
@@ -491,9 +506,10 @@ pub fn page_header(
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::Root;
+    use gpui_kit::component::{Root, v_flex};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Context, IntoElement, Render, Window, px, size};
+    use sovra_core::models::InterfaceScale;
     use sovra_runtime::Client;
 
     use super::*;
@@ -531,6 +547,50 @@ mod tests {
             assert!(height > px(80.), "{height:?}");
         })
         .expect("the window is open");
+    }
+
+    /// Seen in the real window: "Remov", and under it "e". However little room a button
+    /// is given, its word stays whole.
+    #[gpui_kit::test]
+    fn no_button_breaks_a_word(cx: &mut gpui_kit::TestAppContext) {
+        struct Places;
+
+        impl Render for Places {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let button =
+                    |id: &'static str| quiet_button(id, Some(IconName::Trash), "Remove", None, cx);
+                v_flex()
+                    .items_start()
+                    .child(h_flex().w_full().child(button("free")))
+                    .child(div().w(px(20.)).child(button("tight")))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .child(div().child(button("beside")))
+                            .child("More"),
+                    )
+            }
+        }
+
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        for percent in [75, 90, 100, 150, 200] {
+            cx.update(|cx| {
+                super::super::set_interface_scale(InterfaceScale::from_percent(percent), cx);
+            });
+            let window = cx.open_window(size(px(600.), px(400.)), |window, cx| {
+                let view = cx.new(|_| Places);
+                Root::new(view, window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let height = |id: &'static str| window.find(id).bounds().size.height;
+                assert_eq!(height("tight"), height("free"), "at {percent}%");
+                assert_eq!(height("beside"), height("free"), "at {percent}%");
+            })
+            .expect("the window is open");
+        }
     }
 
     /// Seen in a picture: **Build it** glowed while the line above it said that

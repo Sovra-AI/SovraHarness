@@ -108,13 +108,7 @@ pub(crate) fn wrapping(
         .h_auto()
         .py(design::tokens(cx).space.compact)
         .accessibility_label(name)
-        .child(
-            div()
-                .min_w_0()
-                .whitespace_normal()
-                .text_center()
-                .child(shown(label)),
-        )
+        .child(design::whole_words(shown(label)).text_center())
 }
 
 /// How loud a line of words is.
