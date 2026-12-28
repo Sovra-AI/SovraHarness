@@ -180,8 +180,7 @@ pub struct WouldDo {
     /// "Paid"`. Written by the writer of every other sentence about an
     /// action, from what the trial recorded when it started.
     pub sentence: String,
-    /// What would put the step back, in the words the picture's undo lane
-    /// uses: `The way back: move "a.pdf" back out of "Paid" into "Inbox".` It
+    /// What would put the step back: `The way back: move "a.pdf" back out of "Paid" into "Inbox".` It
     /// is shown and never done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_back: Option<String>,
@@ -990,8 +989,7 @@ impl Walk<'_> {
         }
     }
 
-    /// What putting `step` back would do, as the picture's undo lane words
-    /// it: the undo action read out with what the step was given, and with
+    /// What putting `step` back would do: the undo action read out with what the step was given, and with
     /// each part of what the step would give back called by its name.
     fn put_back_words(&self, step: &StepId, undo: &UndoDeclaration, call: &Covered) -> String {
         let known = self

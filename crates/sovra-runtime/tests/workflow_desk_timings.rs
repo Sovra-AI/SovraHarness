@@ -19,8 +19,8 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{
-    ActionName, Comparison, Definition, DoStep, Edit, IfStep, Input, Part, Place, Reference,
-    SequenceRef, Slot, Step, StepId, Template, Value, WorkflowId,
+    ActionName, Comparison, Definition, DoStep, Edit, IfStep, Input, Part, Reference, SequenceRef,
+    Slot, Step, StepId, Template, Value, WorkflowId,
 };
 use sovra_core::{Command, Event, MemoryStore, Timestamp};
 use sovra_runtime::Client;
@@ -355,15 +355,12 @@ fn round(dir: &Path, count: usize, steps: usize, versions: usize) {
     };
     desk.simply("list", |_| DeskCommand::List);
     desk.simply("open", |_| DeskCommand::Open { id: id.clone() });
-    desk.simply("place a box", |index| {
+    desk.simply("pin a note", |index| {
         change(
             &id,
-            Edit::PlaceBox {
+            Edit::SetNote {
                 step: StepId::from("say-0"),
-                place: Place {
-                    x: i32::try_from(index).unwrap_or(0),
-                    y: 3,
-                },
+                note: format!("Note {index}"),
             },
         )
     });

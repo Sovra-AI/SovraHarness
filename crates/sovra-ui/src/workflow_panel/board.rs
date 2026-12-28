@@ -26,7 +26,7 @@ mod lanes;
 mod newest;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::v_flex;
@@ -39,7 +39,7 @@ use gpui_kit::{
 };
 use sovra_core::LocalZone;
 use sovra_core::workflows::{
-    Board, Card, Definition, Edit, Lane, SequenceRef, Slot, Start, StepId, StepView,
+    Board, Card, Definition, Edit, Lane, RunPaths, SequenceRef, Slot, Start, StepId, StepView,
 };
 
 use super::parts::pressed_once;
@@ -138,7 +138,7 @@ pub struct BoardView {
     changes: Changes,
     run: Option<Rc<RunOnBoard>>,
     /// The paths the run did not take.
-    faded: BTreeSet<SequenceRef>,
+    way: RunPaths,
     fresh: HashMap<StepId, Fresh>,
     /// The cards whose whole answer is shown.
     all_of: HashSet<StepId>,
@@ -160,6 +160,8 @@ pub struct BoardView {
     /// Where the **+** is that the list of steps is open at.
     pressed: Spot,
     pane: Spot,
+    /// Where the pane is that the board is a part of.
+    whole: Spot,
     /// Whether the keyboard is on the board and was the last thing used. Read
     /// once for each frame.
     by_keys: bool,
@@ -233,7 +235,7 @@ impl BoardView {
             editor,
             changes: Changes::Allowed,
             run: None,
-            faded: BTreeSet::new(),
+            way: RunPaths::default(),
             fresh: HashMap::new(),
             all_of: HashSet::new(),
             looked_into: HashSet::new(),
@@ -248,11 +250,17 @@ impl BoardView {
             drawn: Rc::default(),
             pressed: Spot::default(),
             pane: Spot::default(),
+            whole: Spot::default(),
             by_keys: false,
             marked: Spot::default(),
             show: None,
             newest: newest::Newest::default(),
         }
+    }
+
+    /// Tells the board where the pane is that it is a part of.
+    pub(super) fn lies_in(&mut self, whole: Spot) {
+        self.whole = whole;
     }
 
     // -----------------------------------------------------------------------
@@ -301,7 +309,7 @@ impl BoardView {
         self.fresh.clear();
         self.all_of.clear();
         self.looked_into.clear();
-        self.faded.clear();
+        self.way = RunPaths::default();
         self.pressed.forget();
         self.list.scroll_to(ListOffset {
             item_ix: 0,
@@ -336,9 +344,9 @@ impl BoardView {
     }
 
     fn read_the_run(&mut self) {
-        self.faded = self.run.as_ref().map_or_else(BTreeSet::new, |run| {
+        self.way = self.run.as_ref().map_or_else(RunPaths::default, |run| {
             let steps: Vec<StepView> = run.steps.values().cloned().collect();
-            self.board.paths_not_taken(&steps)
+            self.board.way_of(&steps)
         });
     }
 
@@ -663,8 +671,16 @@ impl BoardView {
         let b = &t.board;
         let rem = window.rem_size();
         let margin = b.popup_margin.to_pixels(rem);
-        let room = self
-            .pane
+        // In a small window with large words there is not enough left of the
+        // board for the list. It lies over what stands above the board then.
+        let least = b.picker_least.to_pixels(rem);
+        let low = |pane: Bounds<Pixels>| pane.size.height < least;
+        let pane = if self.pane.get().is_some_and(low) && self.whole.get().is_some() {
+            &self.whole
+        } else {
+            &self.pane
+        };
+        let room = pane
             .get()
             .map_or_else(|| window.bounds().size, |pane| pane.size);
         let widest = (room.width - margin * 2.).max(Pixels::ZERO);
@@ -674,7 +690,7 @@ impl BoardView {
         Some(
             design::popup(
                 &self.pressed,
-                &self.pane,
+                pane,
                 PopupSide::Middle,
                 b.popup_gap.to_pixels(rem),
                 margin,
@@ -803,6 +819,13 @@ impl Render for BoardView {
             .when(matches!(self.carry, Carry::Carried { .. }), |board| {
                 board.cursor_grabbing()
             })
+            // The list of steps can become shorter under a double click, and
+            // the second press falls beside it. The list keeps the keyboard.
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.click_count > 1 && this.open_place(cx).is_some() {
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.key(event, window, cx) {
                     cx.stop_propagation();

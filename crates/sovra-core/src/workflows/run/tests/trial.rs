@@ -15,7 +15,7 @@ use crate::workflows::actions::{ActionCall, ActionOutcome, ActionRunner};
 use crate::workflows::builtin::builtin_actions;
 use crate::workflows::definition::{Budgets, EditorOnly, Number, SCHEMA_VERSION};
 use crate::workflows::effects::{ActionSpec, TextRule};
-use crate::workflows::flow::Mark;
+use crate::workflows::marks::Mark;
 use crate::workflows::start_time::StartTime;
 use crate::workflows::trial_report::{TrialNoteKind, TryEnd, WhyEarly, trial_notes, trial_result};
 use crate::workflows::view::{

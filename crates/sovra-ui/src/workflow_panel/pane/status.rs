@@ -31,16 +31,23 @@ pub(super) enum LeadsTo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Status {
     pub(super) words: String,
+    /// What a screen reader says where the words are too short to stand alone.
+    pub(super) in_full: Option<String>,
     pub(super) mark: Mark,
     pub(super) leads_to: Option<LeadsTo>,
 }
 
 /// Where a run asks what it asks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum AsksIn {
-    /// Over the board, where that covers the chat.
+    /// Over the board, where that covers the chat. A sheet covers it now.
     #[default]
     ThePane,
+    /// Right under this line. `until` is when it runs out of time, where its card leaves that
+    /// to this line.
+    RightHere {
+        until: Option<String>,
+    },
     /// In the chat beside the pane.
     TheChat,
     AnotherChat,
@@ -184,6 +191,7 @@ pub(crate) fn first_sentence(words: &str) -> &str {
 pub(super) fn status(facts: &Facts) -> Status {
     let plain = |words: String, mark: Mark| Status {
         words,
+        in_full: None,
         mark,
         leads_to: None,
     };
@@ -197,15 +205,21 @@ pub(super) fn status(facts: &Facts) -> Status {
             asks_in,
             ..
         }) => {
-            return Status {
-                words: match asks_in {
-                    AsksIn::ThePane => "Waiting for you",
-                    AsksIn::TheChat => "Waiting for you in the chat",
-                    AsksIn::AnotherChat => "Waiting for you in another chat",
+            let words = match asks_in {
+                AsksIn::RightHere { until: Some(until) } => {
+                    return Status {
+                        in_full: Some(format!("Waiting for you until {until}")),
+                        ..plain(format!("Until {until}"), Mark::You)
+                    };
                 }
-                .to_owned(),
-                mark: Mark::You,
-                leads_to: Some(LeadsTo::TheQuestion),
+                AsksIn::RightHere { until: None } | AsksIn::ThePane => "Waiting for you",
+                AsksIn::TheChat => "Waiting for you in the chat",
+                AsksIn::AnotherChat => "Waiting for you in another chat",
+            };
+            return Status {
+                leads_to: (!matches!(asks_in, AsksIn::RightHere { .. }))
+                    .then_some(LeadsTo::TheQuestion),
+                ..plain(words.to_owned(), Mark::You)
             };
         }
         Some(Run::Going {
@@ -238,9 +252,8 @@ pub(super) fn status(facts: &Facts) -> Status {
     }
     if let Some(words) = facts.left.words() {
         return Status {
-            words,
-            mark: Mark::You,
             leads_to: Some(LeadsTo::WhatIsLeft),
+            ..plain(words, Mark::You)
         };
     }
     if facts.waits_for_a_yes {
@@ -315,6 +328,29 @@ mod tests {
         };
         assert_eq!(says(&facts), "Waiting for you in the chat");
         assert_eq!(status(&facts).leads_to, Some(LeadsTo::TheQuestion));
+        // Where the question is right under the line, nothing leads to it.
+        let asks = |until: Option<&str>| {
+            Some(Run::Going {
+                trial: false,
+                needs_you: true,
+                asks_in: AsksIn::RightHere {
+                    until: until.map(str::to_owned),
+                },
+                waits_its_turn: false,
+                until: None,
+            })
+        };
+        facts.run = asks(None);
+        assert_eq!(says(&facts), "Waiting for you");
+        assert_eq!(status(&facts).leads_to, None);
+        facts.run = asks(Some("9:01 tomorrow"));
+        let line = status(&facts);
+        assert_eq!(line.words, "Until 9:01 tomorrow");
+        assert_eq!(
+            line.in_full.as_deref(),
+            Some("Waiting for you until 9:01 tomorrow")
+        );
+        assert_eq!((line.mark, line.leads_to), (Mark::You, None));
         facts.run = Some(going());
         assert_eq!(says(&facts), "Running");
         facts.run = None;

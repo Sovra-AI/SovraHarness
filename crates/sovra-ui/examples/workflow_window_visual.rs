@@ -14,9 +14,10 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, ScrollDelta, point, px, size,
+    AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, point,
+    px, size,
 };
 use sample::{Drawn, NOW, built, frames, id, notion, output, ran, text, weekly};
 use sovra_core::artifacts::ArtifactVersion;
@@ -27,23 +28,31 @@ use sovra_core::models::{
     ProviderKind,
 };
 use sovra_core::skills::{SkillEvent, builtin_skills};
-use sovra_core::workflow_chat::workflow_chat_thread;
+use sovra_core::workflow_builder::{BuildReply, Plan, PlanCard, PlanEvent, PlanId, PlanStanding};
+use sovra_core::workflow_chat::{
+    answer_line_id, workflow_chat_line, workflow_chat_thread, workflow_line_events,
+};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskRecord, KeptWhy, PersonAt, Proposer, ViewParts, WorkflowRow,
-    WorkflowView, saved_text, view, widened_words,
+    WorkflowView, evaluate_proposal, helper_request_id, saved_text, view, widened_words,
 };
 use sovra_core::workflow_runs::{
     LatestRun, MadeFrom, QuestionKind, QuestionRow, RunRow, RunWatch, WorkflowCommand,
     WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, FieldKind, FormField, NO,
+    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, FieldKind, FormField, Gave, NO,
     Occurrence, RunId, SequenceRef, StartTime, StartedBy, StepState, WaitAbout, WaitId, When,
     WhenExpired, Who, WorkflowId, YES, apply_edits, check,
 };
-use sovra_core::{ChatMessage, Command, Event, LocalZone, Timestamp};
+use sovra_core::{AgUiWidget, ChatMessage, Command, Event, LocalZone, Timestamp};
 use sovra_ui::workflow_panel::WorkflowApps;
 
+/// What an AI answers with, which is more than has room on a card.
+const LONG_RESULT: &str = "The workshop takes the longest. Its date is a month away, and it needs \
+                           a room, a list of who comes and something to eat, which three people \
+                           have to agree on. The invoice is written and only has to be sent. The \
+                           train is booked in a few minutes, once you know the day.";
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 
@@ -62,7 +71,15 @@ impl Kept {
                 definition: &self.definition,
                 record: &self.record,
                 versions: &self.versions,
-                proposals: &[],
+                proposals: &self
+                    .record
+                    .proposals
+                    .iter()
+                    .filter_map(|stored| {
+                        evaluate_proposal(stored, &self.definition, catalogue, &LocalZone::utc())
+                            .ok()
+                    })
+                    .collect::<Vec<_>>(),
                 can_undo: true,
                 can_redo: false,
                 created_at: Timestamp(NOW - 9 * DAY),
@@ -266,6 +283,7 @@ fn question(of: &Definition) -> QuestionRow {
         covers: None,
         expires_at: Some(Timestamp(NOW + DAY)),
         when_expired: Some(WhenExpired::Refuse),
+        answer_goes_to: None,
         who: vec![Who::Me],
         asked_next: Vec::new(),
         content: ContentHash([7; 32]),
@@ -276,6 +294,7 @@ fn question(of: &Definition) -> QuestionRow {
 
 struct Window {
     handle: AnyWindowHandle,
+    shell: Entity<sovra_ui::Shell>,
     commands: async_channel::Receiver<Command>,
     events: async_channel::Sender<Event>,
     kept: Vec<Kept>,
@@ -350,6 +369,215 @@ impl Window {
             window.click(id, cx);
         })?;
         self.answer(cx)
+    }
+
+    /// Rests the mouse on `id`, where the window has it.
+    fn points_at(&self, cx: &mut HeadlessAppContext, id: impl Into<ElementId>) -> Drawn<()> {
+        frames(cx, self.handle)?;
+        let id = id.into();
+        cx.update_window(self.handle, |_, window, cx| {
+            bring_into_sight(window, &id, cx);
+            if let Some(there) = window.try_find(id) {
+                window.pointer_move(there.bounds().center(), None, cx);
+            }
+        })?;
+        self.answer(cx)
+    }
+
+    /// Sends `words` from the chat on screen, and gives back which chat that is.
+    fn says(&self, cx: &mut HeadlessAppContext, words: &str) -> Drawn<String> {
+        cx.update_window(self.handle, |_, window, cx| {
+            self.shell
+                .update(cx, |shell, cx| shell.send_prompt_text(words, window, cx));
+        })?;
+        self.answer(cx)?;
+        Ok(cx.update(|cx| self.shell.read(cx).workspace().session_id.clone()))
+    }
+
+    /// The helper answers with a plan, about `apps` when it needs some.
+    fn plans(&self, cx: &mut HeadlessAppContext, apps: &[&str]) -> Drawn<()> {
+        let chat = self.says(
+            cx,
+            "Every Monday morning, look up what is due this week and tell me.",
+        )?;
+        let words = |text: &[&str]| text.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+        let plan = PlanId::new("a");
+        let card = PlanCard::new(
+            plan.clone(),
+            Plan::checked(
+                &words(&[
+                    "Every Monday at 9:00",
+                    "Look up the tasks that are due this week",
+                    "Tell you which ones there are",
+                ]),
+                &words(&["Your tasks are in Notion", "You want this in the chat"]),
+            )
+            .map_err(|refused| format!("{refused:?}"))?,
+        )
+        .about(words(apps));
+        for event in [
+            Event::WorkflowPlan(PlanEvent {
+                session_id: chat.clone(),
+                plan,
+                standing: PlanStanding::Waiting,
+                assumptions: None,
+            }),
+            Event::AgUiSurface {
+                session_id: chat.clone(),
+                widget: AgUiWidget::WorkflowPlan(card),
+            },
+            Event::AgentCompleted { session_id: chat },
+        ] {
+            self.tell(cx, event)?;
+        }
+        Ok(())
+    }
+
+    /// The helper is in the middle of building the first workflow.
+    fn builds(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        let chat = self.says(
+            cx,
+            "Say good morning and ask if I want to see what is due. If I say yes, look it up in \
+             Notion and tell me.",
+        )?;
+        let mut steps = weekly();
+        if let Some(sovra_core::workflows::Step::If(fork)) = steps.last_mut() {
+            fork.then.truncate(1);
+            fork.otherwise.clear();
+        }
+        let mut record = DeskRecord::default();
+        record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
+        let mut kept = Kept {
+            changed_at: Timestamp(NOW),
+            definition: built(Vec::new(), &self.catalogue)?,
+            record,
+            versions: Vec::new(),
+        };
+        self.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Created {
+                request_id: helper_request_id(1),
+                by: Proposer::Helper,
+                view: kept.view(&self.catalogue),
+            }),
+        )?;
+        self.tell(
+            cx,
+            Event::WorkflowPlan(PlanEvent {
+                session_id: chat,
+                plan: PlanId::new("none"),
+                standing: PlanStanding::Built {
+                    workflow: kept.definition.id.clone(),
+                    reply: BuildReply::Going,
+                },
+                assumptions: None,
+            }),
+        )?;
+        let opened = |kept: &Kept| DeskEvent::Opened {
+            view: kept.view(&self.catalogue),
+        };
+        self.tell(cx, Event::WorkflowDesk(opened(&kept)))?;
+        kept.definition = built(steps, &self.catalogue)?;
+        self.tell(cx, Event::WorkflowDesk(opened(&kept)))
+    }
+
+    /// A test run of the first workflow, which looks for a very long text.
+    fn asks_to_try(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        let first = &self.kept[0];
+        let long = "every task that is due this week and belongs to me, ".repeat(30);
+        let definition = apply_edits(
+            &first.definition,
+            &[Edit::SetInput {
+                step: sovra_core::workflows::StepId::from("find"),
+                input: "query".to_owned(),
+                give: text(&long),
+            }],
+            &self.catalogue,
+        )
+        .map_err(|refused| format!("{refused:?}"))?
+        .definition;
+        let changed = Kept {
+            changed_at: first.changed_at,
+            definition,
+            record: DeskRecord::default(),
+            versions: Vec::new(),
+        };
+        self.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Opened {
+                view: changed.view(&self.catalogue),
+            }),
+        )?;
+        self.click(cx, "workflow-more")?;
+        self.click(cx, "workflow-try")
+    }
+
+    /// The helper suggests something that lets the first workflow do more.
+    fn suggests(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        let first = &self.kept[0];
+        let mut kept = Kept {
+            changed_at: first.changed_at,
+            definition: first.definition.clone(),
+            record: first.record.clone(),
+            versions: first.versions.clone(),
+        };
+        let proposal = kept.record.add_proposal(
+            vec![Edit::AddStep {
+                at: sovra_core::workflows::Slot::new(SequenceRef::Top, 3),
+                step: sample::act(
+                    "keep",
+                    BuiltinAction::FilesCopy,
+                    &[
+                        ("file", text("tasks.txt")),
+                        ("from", text("/home/sam/Documents")),
+                        ("into", text("/home/sam/Documents/Weekly")),
+                        ("name", text("tasks this week.txt")),
+                    ],
+                ),
+            }],
+            Timestamp(NOW),
+        );
+        self.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::ProposalWaiting {
+                view: kept.view(&self.catalogue),
+                proposal,
+            }),
+        )
+    }
+
+    /// What the run said and was told, in the chat beside the workflow.
+    fn talks(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        let of = &self.kept[0].definition;
+        let asks = question(of);
+        let answered = |step: &str| {
+            let wait = WaitId {
+                step: id(step),
+                ..asks.wait.clone()
+            };
+            answer_line_id(&asks.run, &wait)
+        };
+        for (id, words) in [
+            (
+                "t1".to_owned(),
+                "Good morning. This is your weekly check-in.",
+            ),
+            ("t2".to_owned(), asks.words.as_str()),
+            (answered("ask"), "You said yes."),
+            ("t4".to_owned(), "What do you want to know about them?"),
+            (
+                answered("why"),
+                "You said \"Which of them takes the longest, and why.\".",
+            ),
+            ("t5".to_owned(), LONG_RESULT),
+        ] {
+            let line = workflow_chat_line(&of.id, id, words, Timestamp(NOW));
+            let known = workflow_chat_thread(&of.id, &of.title, Timestamp(NOW - DAY));
+            for event in workflow_line_events(known, &line, None) {
+                self.tell(cx, event)?;
+            }
+        }
+        Ok(())
     }
 
     fn listed(&self, workflow: WorkflowId) -> WorkflowEvent {
@@ -451,12 +679,15 @@ fn open(
         Theme::change(mode, None, cx);
         sovra_ui::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
     });
+    let mut shell = None;
     let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
         let view = cx.new(|cx| sovra_ui::Shell::new(0, window, cx));
+        shell = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
     })?;
     let window = Window {
         handle: handle.into(),
+        shell: shell.ok_or("the window has a shell")?,
         commands,
         events,
         kept: workflows(&catalogue)?,
@@ -530,11 +761,34 @@ fn main() -> Drawn<()> {
         ("1000", (1000., 1000., 100)),
         ("2560", (2560., 1400., 100)),
         ("double", (1500., 940., 200)),
+        ("tiny", (640., 420., 200)),
     ] {
         for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
             for scene in [
-                "page", "board", "plus", "step", "start", "menu", "run", "turn", "write", "done",
-                "old", "past", "versions", "can",
+                "page",
+                "board",
+                "plus",
+                "step",
+                "start",
+                "menu",
+                "run",
+                "turn",
+                "write",
+                "done",
+                "old",
+                "past",
+                "versions",
+                "can",
+                "plan",
+                "needs",
+                "build",
+                "keep",
+                "choice",
+                "talk",
+                "try",
+                "over",
+                "over-run",
+                "over-words",
             ] {
                 let file = format!("window-{name}-{theme}-{scene}");
                 if !file.contains(&only) {
@@ -579,9 +833,21 @@ fn main() -> Drawn<()> {
 
 /// Brings the window to `scene` as a person would, by pressing what is there.
 fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> {
+    match scene {
+        "plan" => return window.plans(cx, &[]),
+        "needs" => {
+            window.tell(cx, Event::Mcp(McpEvent::Loaded(McpState::default())))?;
+            return window.plans(cx, &["Notion"]);
+        }
+        "build" => return window.builds(cx),
+        _ => {}
+    }
     window.click(cx, "nav-workflows")?;
     if scene == "page" {
         return Ok(());
+    }
+    if scene == "over-run" {
+        return window.points_at(cx, ("workflows-row-run", 0usize));
     }
     window.click(cx, ("workflows-row", 0usize))?;
     debug_assert!(
@@ -596,6 +862,7 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
         "start" => window.click(cx, "workflow-start"),
         "menu" => window.click(cx, "workflow-more"),
         "run" => window.click(cx, "workflow-run"),
+        "try" => window.asks_to_try(cx),
         "turn" => window.runs(cx, &WAITS, true),
         "write" => {
             let mut asks = question(&window.kept[0].definition);
@@ -607,12 +874,57 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
                     kind: FieldKind::Text,
                 }],
             };
+            asks.answer_goes_to = Some("Your answer goes to Notion.".to_owned());
             window.runs(cx, &WAITS, true)?;
             window.tell(
                 cx,
                 Event::Workflow(WorkflowEvent::Questions {
                     questions: vec![asks],
                     more: 0,
+                }),
+            )
+        }
+        "choice" => {
+            let mut asks = question(&window.kept[0].definition);
+            "Which tasks do you want to see?".clone_into(&mut asks.words);
+            asks.kind = QuestionKind::Choice {
+                options: ["Due today", "Due this week", "Everything that is late"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            };
+            window.runs(cx, &WAITS, true)?;
+            window.tell(
+                cx,
+                Event::Workflow(WorkflowEvent::Questions {
+                    questions: vec![asks],
+                    more: 0,
+                }),
+            )
+        }
+        "over" => window.points_at(cx, "workflow-add-top-1"),
+        "over-words" => {
+            window.suggests(cx)?;
+            window.points_at(cx, "workflow-proposal-words-more")
+        }
+        "keep" => window.suggests(cx),
+        "talk" => {
+            window.runs(cx, &WAITS, true)?;
+            window.talks(cx)?;
+            window.runs(cx, &DONE, false)?;
+            let mut said = watched(&window.kept[0].definition, &DONE, false);
+            for ran in &mut said.steps {
+                if ran.step == id("tell") {
+                    ran.gave = Some(Gave::Words {
+                        text: LONG_RESULT.to_owned(),
+                        cut: false,
+                    });
+                }
+            }
+            window.tell(
+                cx,
+                Event::Workflow(WorkflowEvent::Run {
+                    run: Box::new(said),
+                    made_from: None,
                 }),
             )
         }
@@ -654,7 +966,15 @@ const SCROLLERS: [&str; 6] = [
 fn bring_into_sight(window: &mut gpui_kit::Window, id: &ElementId, cx: &mut gpui_kit::App) {
     for _ in 0..80 {
         window.render_frame(cx);
-        let target = window.find(id.clone());
+        let Some(target) = window.try_find(id.clone()) else {
+            // The board draws only what is near to what can be seen.
+            window.scroll(
+                "workflow-board",
+                ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                cx,
+            );
+            continue;
+        };
         let Some(list) = SCROLLERS
             .iter()
             .rev()

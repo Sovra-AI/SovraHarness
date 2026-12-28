@@ -98,6 +98,8 @@ mod unsent;
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
+#[path = "styling/workflow_apps.rs"]
+mod workflow_apps;
 #[path = "styling/workflow_board.rs"]
 mod workflow_board;
 #[path = "styling/workflow_building.rs"]
@@ -122,6 +124,8 @@ mod workflow_runs;
 mod workflow_sample;
 #[path = "styling/workflow_shortcuts.rs"]
 mod workflow_shortcuts;
+#[path = "styling/workflow_signs.rs"]
+mod workflow_signs;
 #[path = "styling/workflow_step_editor.rs"]
 mod workflow_step_editor;
 #[path = "styling/workflow_watch.rs"]

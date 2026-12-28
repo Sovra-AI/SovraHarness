@@ -23,7 +23,7 @@ use super::definition::{
 };
 use super::effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, EffectClass, InputSpec, Phrase,
-    PlaceKind, TextRule, UndoDeclaration, UndoSource, folder_name,
+    PlaceKind, TextRule, folder_name,
 };
 use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line, shortened};
@@ -113,8 +113,7 @@ pub(super) const HAS_A_WAY_BACK: &str = "There is a way back, but Sovra cannot d
 /// And of one that has none.
 pub(super) const HAS_NO_WAY_BACK: &str = "This cannot be put back";
 
-/// What would put a step back, as the picture's undo lane and a trial show
-/// it. `phrase` is the undo action read out. When Sovra can do it: "Put it
+/// What would put a step back, as a trial shows it. `phrase` is the undo action read out. When Sovra can do it: "Put it
 /// back: …".
 pub(super) fn way_back_words(phrase: &str) -> String {
     format!("The way back: {phrase}.")
@@ -260,7 +259,7 @@ impl Called {
 pub const YOUR_ANSWER: &str = "Your answer";
 
 /// Whether `fields` are the one box a person writes their answer to the question in.
-fn is_one_answer(fields: &[FormField]) -> bool {
+pub(super) fn is_one_answer(fields: &[FormField]) -> bool {
     matches!(fields, [only] if only.label.trim() == YOUR_ANSWER)
 }
 
@@ -535,13 +534,6 @@ pub(super) fn when_phrase(when: When) -> String {
     without_lead(when_words(when), "When: ")
 }
 
-/// The **When** line without its leading "When:", for a box whose header
-/// already says it: "I press Run.", "Weekdays at 9:00." It stands by itself
-/// under that header, so it starts with a capital.
-pub(super) fn when_without_kind(when: When) -> String {
-    capitalised(&when_phrase(when))
-}
-
 fn without_lead(sentence: String, lead: &str) -> String {
     match sentence.strip_prefix(lead) {
         Some(rest) => rest.to_owned(),
@@ -549,8 +541,7 @@ fn without_lead(sentence: String, lead: &str) -> String {
     }
 }
 
-/// Writes the sentences of one workflow. The picture uses it too, for the
-/// words in a box and for what an undo would do.
+/// Writes the sentences of one workflow.
 pub(super) struct Writer<'a> {
     catalogue: &'a ActionCatalogue,
     zone: &'a LocalZone,
@@ -615,25 +606,6 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// A step's sentence without its leading kind word, for a box whose
-    /// header already says the kind: `Move the file "a.pdf" into "Paid".`
-    /// under "3 Do". It is [`Self::step`] with its start taken off, so the
-    /// step list and the picture cannot disagree.
-    ///
-    /// Standing by itself under a heading, the line starts with a capital
-    /// when it starts with a letter. One that starts with an earlier result
-    /// in brackets, a quoted question or a number is left as it is.
-    pub(super) fn step_without_kind(&self, step: &Step) -> String {
-        let lead = match step {
-            Step::Do(_) => "Do: ",
-            Step::AskMeFirst(_) => "Ask me first: ",
-            Step::If(_) => "If ",
-            Step::Wait(_) => "Wait ",
-            Step::Stop(_) => "Stop and ",
-        };
-        capitalised(&without_lead(self.step(step), lead))
-    }
-
     /// An action with these inputs as a phrase, with no kind word before it
     /// and no full stop after: `move the file "a.pdf" into "Paid"`. A **Do**
     /// step reads this way, and so does what would put one back.
@@ -648,25 +620,6 @@ impl<'a> Writer<'a> {
         action_words(&spec.sentence, |name| {
             Some(self.given(inputs.get(name)?, spec.inputs.get(name)))
         })
-    }
-
-    /// What would put `step` back: the undo it declares, read out with what
-    /// the step is given, and with what the step gives back called by name.
-    pub(super) fn way_back(&self, step: &DoStep, undo: &UndoDeclaration) -> String {
-        let Some(spec) = self.catalogue.get(&undo.action) else {
-            return way_back_words(&not_known(&undo.action));
-        };
-        way_back_words(&action_words(&spec.sentence, |name| {
-            Some(match undo.inputs.get(name)? {
-                UndoSource::Input(given) => {
-                    self.given(step.inputs.get(given)?, spec.inputs.get(name))
-                }
-                UndoSource::Result(field) => Said::gave_back(self.reference(&Reference {
-                    step: step.id.clone(),
-                    field: field.clone(),
-                })),
-            })
-        }))
     }
 
     /// How `input` reads when it fills the input `spec` describes.
@@ -1161,94 +1114,15 @@ When: I press Run.
     }
 
     #[test]
-    fn a_sentence_without_its_kind_word_is_the_same_sentence_with_its_start_taken_off() {
-        let (catalogue, zone) = (catalogue(), LocalZone::utc());
-        let definition = morning_with_a_yes();
-        let writer = Writer::new(&definition, &catalogue, &zone);
-        let short: Vec<String> = std::iter::once(when_without_kind(definition.when))
-            .chain(
-                definition
-                    .outline()
-                    .iter()
-                    .map(|row| writer.step_without_kind(row.step)),
-            )
-            .collect();
-        // Each stands by itself under its heading, so it starts with a
-        // capital when it starts with a letter. A line that starts with an
-        // earlier result in brackets, a quoted question or a number is left
-        // as it is.
-        assert_eq!(
-            short,
-            [
-                "I press Run.",
-                "Look up today's weather in \"Dubai\".",
-                "[the rain from step 1] is yes:",
-                "\"It will rain. What should the family do?\" The answer is one of: \"Take an \
-                 umbrella\" or \"Stay in\". It can be answered by me or \"Sam\". If nobody answers \
-                 within 2 hours, it asks \"Sam\" and waits 1 hour more. If there is still no answer, \
-                 the workflow stops.",
-                "\"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the \
-                 workflow stops.",
-                "Send [the choice from step 2.1] to \"Family\".",
-                "10 minutes.",
-                "Say: \"Morning summary finished: [the summary from step 1]\".",
-            ]
-        );
-        // Each is the end of the line the step list shows, but for that
-        // capital, and what was taken off is the kind word and what joins it
-        // on. The step list itself is unchanged.
-        let full = sentences(&definition, &catalogue, &zone);
-        let small_start = |words: &str| {
-            let mut letters = words.chars();
-            letters.next().map_or_else(String::new, |first| {
-                first.to_lowercase().chain(letters).collect()
-            })
-        };
-        let leads: Vec<&str> = full
-            .iter()
-            .zip(&short)
-            .map(|(line, short)| {
-                let (lead, end) = line.text.split_at(line.text.len() - short.len());
-                assert_eq!(small_start(end), small_start(short));
-                lead
-            })
-            .collect();
-        assert_eq!(full[1].text, "Do: look up today's weather in \"Dubai\".");
-        // A start by the clock, a wait until a moment and a blank.
+    fn a_line_that_stands_by_itself_starts_with_a_capital() {
         let weekdays = When::AtATime {
             cadence: crate::workflows::start_time::StartTime::Weekdays { hour: 9, minute: 0 },
         };
         assert_eq!(when_phrase(weekdays), "weekdays at 9:00.");
-        assert_eq!(when_without_kind(weekdays), "Weekdays at 9:00.");
         assert_eq!(capitalised("until 25 December"), "Until 25 December");
         assert_eq!(capitalised("(to fill in)"), "(to fill in)");
         assert_eq!(capitalised("\u{00E9}t\u{00E9}"), "\u{00C9}t\u{00E9}");
         assert_eq!(capitalised(""), "");
-        assert_eq!(
-            leads,
-            [
-                "When: ",
-                "Do: ",
-                "If ",
-                "Ask me first: ",
-                "Ask me first: ",
-                "Do: ",
-                "Wait ",
-                "Stop and ",
-            ]
-        );
-        // An action as a phrase is a Do sentence without its start and its stop.
-        let Step::Do(look) = &definition.steps[0] else {
-            panic!("expected a Do step");
-        };
-        assert_eq!(
-            writer.action_phrase(&look.action, &look.inputs),
-            "look up today's weather in \"Dubai\""
-        );
-        assert_eq!(
-            writer.action_phrase(&ActionName::from("nobody.knows"), &BTreeMap::new()),
-            "use \"nobody.knows\", which this Sovra does not have"
-        );
     }
 
     #[test]
@@ -1784,9 +1658,7 @@ It shows you notifications.
             for name in actions.names() {
                 let definition = one_step(name.as_str());
                 let card = can_do_card(&definition, &actions, &zone);
-                let scene = crate::workflows::layout(&definition, &actions, &zone);
-                let lane = scene.undo_lane.map(|lane| lane.items).unwrap_or_default();
-                let mut said: Vec<String> = [card.reads, card.changes, card.sends, card.asks]
+                let said: Vec<String> = [card.reads, card.changes, card.sends, card.asks]
                     .into_iter()
                     .flatten()
                     .chain(
@@ -1804,10 +1676,6 @@ It shows you notifications.
                         "{line}"
                     );
                     ways += usize::from(line.contains("way back"));
-                }
-                for item in lane {
-                    assert!(item.text.starts_with("The way back: "), "{}", item.text);
-                    said.push(item.text);
                 }
                 for line in said {
                     for promise in [

@@ -278,9 +278,6 @@ pub fn place_faults(
             | Edit::SetWhen { .. }
             | Edit::SetLimits { .. }
             | Edit::Rename { .. }
-            | Edit::PlaceBox { .. }
-            | Edit::ClearPlace { .. }
-            | Edit::Tidy
             | Edit::SetLabel { .. }
             | Edit::ClearLabel { .. }
             | Edit::SetNote { .. }

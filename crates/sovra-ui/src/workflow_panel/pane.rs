@@ -25,6 +25,7 @@ mod run_view;
 pub(crate) mod running;
 mod sheets;
 pub(crate) mod status;
+mod to_read;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -50,6 +51,7 @@ use sovra_core::workflow_runs::{MadeFrom, RunsState};
 use sovra_core::workflows::{DefinitionHash, Edit, StepId, WorkflowId, apply_edits, date_findings};
 use sovra_core::{Command, LocalZone};
 
+use self::to_read::ToRead;
 use super::apps::uses_an_app;
 use super::parts::{self, Tone};
 use super::words::visible;
@@ -110,7 +112,8 @@ enum Asking {
         read: DefinitionHash,
         new: NewToAgree,
     },
-    /// **Test run**: Sovra's helper chose folders that it would really read.
+    /// **Test run**: it would really look something up, read a folder or give
+    /// the AI what it read, and the person has not agreed to that.
     TryReads { read: DefinitionHash },
 }
 
@@ -186,7 +189,7 @@ struct InFlight {
 enum FirstTry {
     /// It tries the workflow.
     AsPressed,
-    /// Sovra's helper chose folders a try would read: it asks about them.
+    /// A try would really do something the person has not agreed to: it asks.
     AsksFirst,
 }
 
@@ -216,16 +219,6 @@ enum Keyboard {
     Pane,
     Board,
     Name,
-}
-
-/// A part over the board that is scrolled into view when it appears, because
-/// the person just did what makes it appear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reveal {
-    /// Why something was refused.
-    Refusal,
-    /// A question the person came here to answer.
-    Questions,
 }
 
 /// What the shell does after the pane has seen an event.
@@ -317,8 +310,12 @@ pub(crate) struct WorkflowPane {
     asking_focus: FocusHandle,
     /// Scrolls what stands over the board, and the sheet in its place.
     scroll: ScrollHandle,
-    /// The part to scroll into view on the next frame. Read while drawing.
-    reveal: Cell<Option<Reveal>>,
+    /// Why something was refused is scrolled into view on the next frame: the person just
+    /// did what was. Read while drawing.
+    to_refusal: Cell<bool>,
+    /// How far the words over **Keep**, and those of the question under **Run**, were read.
+    bar_read: ToRead,
+    asking_read: ToRead,
     /// Where the pane, **Run** and **⋯** are drawn, for what opens there.
     whole: Spot,
     run_at: Spot,
@@ -351,9 +348,14 @@ impl WorkflowPane {
                 pane.editor_event(event, window, cx);
             },
         );
+        let whole = Spot::default();
         let board = {
-            let editor = editor.clone();
-            cx.new(|cx| BoardView::new(editor, window, cx))
+            let (editor, whole) = (editor.clone(), whole.clone());
+            cx.new(|cx| {
+                let mut board = BoardView::new(editor, window, cx);
+                board.lies_in(whole);
+                board
+            })
         };
         let board_events = cx.subscribe(&board, |pane, _, event: &BoardEvent, cx| {
             pane.board_event(event, cx);
@@ -402,8 +404,10 @@ impl WorkflowPane {
             asking_focus: cx.focus_handle(),
             keyboard: None,
             scroll: ScrollHandle::new(),
-            reveal: Cell::new(None),
-            whole: Spot::default(),
+            to_refusal: Cell::new(false),
+            bar_read: ToRead::new(cx),
+            asking_read: ToRead::new(cx),
+            whole,
             run_at: Spot::default(),
             menu_at: Spot::default(),
             _board_events: board_events,
@@ -420,11 +424,6 @@ impl WorkflowPane {
     /// The chat the pane was opened beside.
     pub(crate) fn beside(&self) -> &str {
         &self.beside
-    }
-
-    /// What scrolls the questions in the pane, which the keyboard moves through.
-    pub(crate) fn scroll(&self) -> &ScrollHandle {
-        &self.scroll
     }
 
     /// The workflow the pane is for.
@@ -477,7 +476,7 @@ impl WorkflowPane {
             self.menu_open = false;
             self.renaming = false;
             self.happened = None;
-            self.reveal.set(None);
+            self.to_refusal.set(false);
             self.running.start_over();
             self.drawn = run_view::Drawn::default();
             self.board.update(cx, BoardView::start_over);
@@ -737,7 +736,7 @@ impl WorkflowPane {
                 self.follow(desk, News::Same, cx);
                 if self.refused == Refused::OverTheBoard {
                     // The card brings the reason itself into view.
-                    self.reveal.set(Some(Reveal::Refusal));
+                    self.to_refusal.set(true);
                 }
             }
             DeskEvent::Failed {
@@ -833,7 +832,7 @@ impl WorkflowPane {
     /// could not be done.
     pub(crate) fn could_not(&mut self, why: String, cx: &mut Context<Self>) {
         self.problem = Some(why);
-        self.reveal.set(Some(Reveal::Refusal));
+        self.to_refusal.set(true);
         cx.notify();
     }
 
@@ -1219,7 +1218,9 @@ impl WorkflowPane {
             if !inside {
                 self.editor.update(cx, StepEditor::request_close);
             }
-        } else if self.running.shown.is_some() {
+        } else if self.running.shown.is_some() && self.looking_at_the_past() {
+            // Back to the workflow as it is now, as its button says. The run the person
+            // has just had stays on the cards: it is theirs to look at.
             self.leave_run(cx);
         } else {
             return false;
@@ -1492,11 +1493,23 @@ impl WorkflowPane {
             && self.is_being_built()
             && self.build_shown(cx).is_some();
         let mut parts = Vec::new();
+        let asks = self.questions(cx);
+        let is_asked = asks.is_some();
+        parts.extend(asks);
         parts.extend(self.notices(view, cx));
         if begins {
             parts.push(self.first_steps(cx));
             return parts;
         }
+        // Where there is room for little else, one thing is asked at a time.
+        let waiting = self
+            .waiting_change(view, cx)
+            .filter(|_| !(self.is_tight() && self.has_a_question(cx)));
+        let least = t.board.board_least;
+        let goes_on = self
+            .runs(cx)
+            .and_then(|runs| self.shown_in(runs))
+            .is_some_and(|run| run.in_progress);
         parts.push(
             div()
                 .relative()
@@ -1505,16 +1518,20 @@ impl WorkflowPane {
                 .min_w_0()
                 // With hardly room for one step nothing is promised to it: what
                 // waits for an answer over or under it stays in the window.
-                .min_h(if self.is_tight() {
-                    gpui_kit::rems(0.)
+                // Half of it is, while a run goes on and nothing waits: the
+                // steps are what the person watches then.
+                .min_h(if !self.is_tight() {
+                    least
+                } else if goes_on && waiting.is_none() && !is_asked {
+                    least * 0.5
                 } else {
-                    t.board.board_least
+                    gpui_kit::rems(0.)
                 })
                 .child(self.board.clone())
                 .children(self.said_now(cx))
                 .into_any_element(),
         );
-        parts.extend(self.waiting_change(view, cx));
+        parts.extend(waiting);
         parts
     }
 }
@@ -1561,11 +1578,13 @@ impl Render for WorkflowPane {
             .child(design::width_probe(cx, |pane: &mut Self| {
                 &mut pane.width_class
             }))
+            .child(design::narrow_pane_probe(cx, |pane: &mut Self| {
+                &mut pane.reading.narrow
+            }))
             .child(design::low_pane_probe(cx, |pane: &mut Self| {
                 &mut pane.reading.low
             }))
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
-                pane.running.read_on();
                 let held = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && !held.modified() {
@@ -1698,8 +1717,8 @@ impl Shell {
     }
 
     /// The pane, when a workflow is open beside the chat on screen, or is being
-    /// built for it. Another chat does not show it; it is there again when its
-    /// own chat is.
+    /// built for it. Another chat does not show it; it is there again when the
+    /// person is back in the chat it was opened beside.
     pub(crate) fn render_workflow(&self, cx: &App) -> Option<AnyElement> {
         let pane = self.workflow_pane.read(cx);
         (pane.beside() == self.state.session_id

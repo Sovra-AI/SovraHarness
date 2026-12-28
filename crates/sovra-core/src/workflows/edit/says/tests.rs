@@ -240,7 +240,7 @@ fn what_an_earlier_step_gave_is_named_without_its_number() {
     ];
     assert!(of("page", &steps).ends_with("with the content (the AI's answer)."));
     assert_eq!(of("say", &steps), "Say the AI's answer in a chat.");
-    assert_eq!(of("say2", &steps), "Say your answer in a chat.");
+    assert_eq!(of("say2", &steps), "Say your answer to \"Why?\" in a chat.");
     assert_eq!(
         of("note", &steps),
         "Save a note called \"Due\" with the text \"This week: [the AI's answer]\"."

@@ -396,3 +396,46 @@ fn the_live_team_board_stays_in_view_above_the_chat_box(cx: &mut TestAppContext)
         }
     }
 }
+
+/// Seen in the real window: "Worked through 1 step in 1m 06s" in a box over every answer
+/// that built a workflow, beside the picture of it that shows the steps.
+#[gpui_kit::test]
+fn a_reply_that_only_built_a_workflow_has_no_work_log(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let (window, events, session) = open(cx, mode, SIZES[1]);
+        let has_log = |cx: &mut TestAppContext| {
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(("work-log", 0_usize)).is_some()
+            })
+            .unwrap()
+        };
+        let args = serde_json::json!({"name": "Say hello"});
+        let mut work = WorkActivity::default();
+        let step = |work: &mut WorkActivity, id: &str, tool: &str| {
+            work.start(StepCall {
+                id,
+                helper: "",
+                helper_name: "",
+                tool,
+                args: &args,
+                asks_helper: None,
+                title: None,
+                at_ms: 0,
+            });
+        };
+        step(&mut work, "a", "workflow_create");
+        snapshot(&events, &session, LiveActivity::Work(work.clone()));
+        assert!(!has_log(cx), "while it builds");
+        work.finish_step("a", true, 2_000);
+        snapshot(&events, &session, LiveActivity::Work(work.clone()));
+        assert!(!has_log(cx), "once it is built");
+        // Something else it did is shown nowhere but there.
+        step(&mut work, "b", "web_search");
+        snapshot(&events, &session, LiveActivity::Work(work));
+        assert!(has_log(cx));
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}

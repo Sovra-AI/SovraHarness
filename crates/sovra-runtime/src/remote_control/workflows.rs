@@ -594,10 +594,12 @@ impl Shared {
                 // Whatever the phone says yes to, it was not shown all of this.
                 // Where that cannot be looked up, the yes is not taken either.
                 match self.view(&id).await {
+                    // A yes is only ever to what the phone was shown.
+                    Ok(view) if view.hash != seen => {
+                        return Went::refused(WhyNot::Changed, CHANGED);
+                    }
                     Ok(view) => {
-                        if view.hash == seen
-                            && let Some(refused) = pages::too_long_for_a_phone(&view)
-                        {
+                        if let Some(refused) = pages::too_long_for_a_phone(&view) {
                             return Went::refused(refused.kind, refused.reason);
                         }
                     }

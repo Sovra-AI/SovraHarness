@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
+    ActiveTheme as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -131,7 +131,7 @@ impl StepEditor {
             .icon(
                 Icon::new(icon)
                     .size(t.board.icon_small)
-                    .text_color(t.board.accent),
+                    .text_color(cx.theme().link),
             )
             .justify_start()
             .accessibility_label(words.clone())
@@ -249,21 +249,23 @@ impl StepEditor {
             .child(line)
             .children(ways.enumerate().map(|(at, (fix, words))| {
                 Self::fix_button(format!("{id}-go-{at}"), IconName::ArrowRight, words, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| match &fix {
-                        Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
-                        Fix::LookAgain { step, .. } => {
-                            cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
-                        }
-                        Fix::MoreTime { step, .. } => this.give_time(step, cx),
-                        Fix::AddQuestion { step } => this.ask_before(step, cx),
-                        Fix::Allow { .. } | Fix::UseAgain { .. } => {
-                            if let Some(command) = asks_the_app(&fix, &this.apps) {
-                                this.ask_app(command, cx);
+                    .on_click(pressed_once(cx.listener(
+                        move |this, _, _, cx| match &fix {
+                            Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
+                            Fix::LookAgain { step, .. } => {
+                                cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
                             }
-                        }
-                        Fix::Connect { app, .. } => this.connect(app, cx),
-                        Fix::Rename => {}
-                    }))
+                            Fix::MoreTime { step, .. } => this.give_time(step, cx),
+                            Fix::AddQuestion { step } => this.ask_before(step, cx),
+                            Fix::Allow { .. } | Fix::UseAgain { .. } => {
+                                if let Some(command) = asks_the_app(&fix, &this.apps) {
+                                    this.ask_app(command, cx);
+                                }
+                            }
+                            Fix::Connect { app, .. } => this.connect(app, cx),
+                            Fix::Rename => {}
+                        },
+                    )))
                     .map(design::in_sight)
             }))
             .into_any_element()
@@ -375,7 +377,9 @@ impl StepEditor {
                             .accessibility_label(
                                 "Add the question before this step, and make the change",
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.add_the_question(cx)))
+                            .on_click(pressed_once(
+                                cx.listener(|this, _, _, cx| this.add_the_question(cx)),
+                            ))
                             .map(design::in_sight)
                     })),
             )
@@ -503,7 +507,7 @@ impl StepEditor {
                     None => format!("{name}. It cannot go further"),
                 };
                 design::quiet_icon_button(id, icon, name, cx)
-                    .disabled(slot.is_none())
+                    .map(|button| design::resting(button, slot.is_none(), cx))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         if let Some(slot) = slot.clone() {
                             cx.emit(StepEditorEvent::Move(step.clone(), slot));
@@ -534,7 +538,12 @@ impl StepEditor {
             .justify_between()
             .gap(t.space.small)
             .child(
+                // As wide as there is room for. A quiet button hangs over its
+                // edges, so a row that is only as wide as the button is too
+                // narrow for it, and its word would break.
                 h_flex()
+                    .flex_auto()
+                    .min_w_0()
                     .items_center()
                     .child(match step {
                         Some(step) => {
@@ -563,10 +572,10 @@ impl StepEditor {
                     cx,
                 )
                 .toggled(more)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.more = !more;
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight),
             )
             .into_any_element()

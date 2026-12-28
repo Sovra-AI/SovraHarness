@@ -59,7 +59,8 @@ pub struct BoardTokens {
     /// The room over the first line of the Workflows page.
     pub page_top: Rems,
     pub card_width: Rems,
-    /// A card with a table on it, and two paths of which one has such a card.
+    /// A card with a table or a longer text on it, and two paths of which one has such
+    /// a card.
     pub card_wide: Rems,
     pub page_wide: Rems,
     /// A card that is open has its fields in it.
@@ -112,12 +113,16 @@ pub struct BoardTokens {
     pub plus: Rems,
     /// How large the **+** is to press, which is more than it looks.
     pub plus_hit: Rems,
-    /// Round the **+** that was pressed, or is under the pointer.
-    pub plus_glow: Vec<BoxShadow>,
+    /// The soft ring round the **+** that was pressed, or is under the pointer, from side
+    /// to side.
+    pub plus_halo: Rems,
     pub dot_step: Rems,
     pub dot: Pixels,
     /// How visible the path is that a run did not take.
     pub faded: f32,
+    /// How visible a button is that cannot be pressed now. Its words can still
+    /// be read.
+    pub rests: f32,
     /// How far the pointer moves with the button held before a press is a drag.
     pub drag_slop: Rems,
     pub drag_origin_opacity: f32,
@@ -138,6 +143,9 @@ pub struct BoardTokens {
     pub option_height: Rems,
     pub picker_width: Rems,
     pub picker_height: Rems,
+    /// The least room the step list can be used in: the field over it, and
+    /// some of the choices.
+    pub picker_least: Rems,
     pub picker_radius: Rems,
     pub menu_width: Rems,
     pub menu_radius: Rems,
@@ -146,12 +154,18 @@ pub struct BoardTokens {
     /// Between a popup and the edge of the pane.
     pub popup_margin: Rems,
     pub action: Rems,
+    /// The same where there is room for little else, and still a full target for a finger.
+    pub action_low: Rems,
     pub action_radius: Rems,
     /// The least one of the answers to a question is wide.
     pub answer_width: Rems,
     pub hero_radius: Rems,
     /// The least of the board that stays in sight under what is said over it.
     pub board_least: Rems,
+    /// One line of what is read over buttons that stay in sight, and the round button that
+    /// leads down it while there is more.
+    pub words_least: Rems,
+    pub read_on: Rems,
     /// The widest a workflow is beside the chat. On a very wide screen the rest
     /// is the chat's.
     pub pane_width: Rems,
@@ -182,6 +196,8 @@ pub struct BoardTokens {
     pub accent: Hsla,
     /// Behind white: the **+** that was pressed.
     pub accent_fill: Hsla,
+    /// The same while it is pressed.
+    pub accent_deep: Hsla,
     pub accent_soft: Hsla,
     pub accent_glow: Hsla,
     /// The card that waits for the person.
@@ -430,10 +446,11 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         fork_elbow: rem(26.),
         plus: rem(24.),
         plus_hit: rem(44.),
-        plus_glow: vec![cast(accent.alpha(0.25), 0., 0., 5.)],
+        plus_halo: rem(34.),
         dot_step: rem(24.),
         dot: px(2.),
         faded: 0.42,
+        rests: pick(0.5, 0.62),
         drag_slop: rem(4.),
         drag_origin_opacity: 0.35,
         field_radius: rem(11.),
@@ -447,16 +464,20 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         option_height: rem(41.),
         picker_width: rem(372.),
         picker_height: rem(560.),
+        picker_least: rem(240.),
         picker_radius: rem(18.),
         menu_width: rem(262.),
         menu_radius: rem(15.),
         popup_gap: rem(12.),
         popup_margin: rem(12.),
         action: rem(36.),
+        action_low: rem(30.),
         action_radius: rem(11.),
         answer_width: rem(88.),
         hero_radius: rem(18.),
         board_least: rem(72.),
+        words_least: rem(22.),
+        read_on: rem(28.),
         pane_width: rem(1280.),
         list_indent: rem(10.),
         list_number: rem(40.),
@@ -482,6 +503,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         ),
         accent,
         accent_fill: colour(VIOLET),
+        accent_deep: colour(VIOLET_DEEP),
         accent_soft: accent.alpha(pick(0.2, 0.1)),
         accent_glow: accent.alpha(0.18),
         you: ask.ink,
@@ -636,11 +658,40 @@ mod tests {
         }
     }
 
+    /// What the tests of the window read off the screen, for the colours themselves: every
+    /// round sign at rest, under the mouse, pressed, and while what it opened is open.
+    #[test]
+    fn every_round_sign_can_be_read_in_both_themes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let t = board(mode);
+            let quiet = colour(palette::palette(mode).secondary_text);
+            let words = colour(palette::palette(mode).text);
+            let link = colour(palette::palette(mode).link);
+            let soft = |on: Hsla| on.blend(t.accent_soft);
+            for (name, ink, ground) in [
+                ("a sign that is lit", t.action_ink, t.accent_fill),
+                ("a sign that is pressed", t.action_ink, t.accent_deep),
+                ("the + at rest", quiet, t.surface),
+                ("the arrow at rest", quiet, t.raise),
+                ("Run at rest", link, soft(t.canvas)),
+                ("Run in a row under the mouse", link, soft(t.surface)),
+                ("purple words on a card", link, t.surface),
+                ("purple words on the list", link, t.raise),
+                ("Add a step at rest", quiet, t.canvas),
+                ("Add a step while it is lit", words, soft(t.canvas)),
+                ("its words before the mouse moved", quiet, soft(t.canvas)),
+            ] {
+                let ratio = contrast(ink, ground);
+                assert!(ratio >= 4.5, "{mode:?}: {name} is {ratio}");
+            }
+        }
+    }
+
     #[test]
     fn a_plus_is_easier_to_press_than_it_looks() {
         let t = board(ThemeMode::Dark);
         // The size WCAG 2.5.5 asks for.
         assert!(t.plus_hit.0 * 16. >= 44.);
-        assert!(t.plus_hit.0 > t.plus.0);
+        assert!(t.plus_hit.0 > t.plus_halo.0 && t.plus_halo.0 > t.plus.0);
     }
 }

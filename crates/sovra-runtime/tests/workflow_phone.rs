@@ -546,6 +546,14 @@ async fn a_yes_from_a_phone_to_more_than_it_can_show_is_refused() {
         assert_eq!(refused["kind"], "not_ready", "{refused}");
         assert_eq!(refused["to_fix"], json!([too_long]));
     }
+    // Nor does a yes to what it was before, which was short enough to show.
+    let before = WorkflowOperation::Run {
+        id: view.id.clone(),
+        seen: DefinitionHash(ContentHash([1; 32])),
+        confirmed: true,
+    };
+    let refused = phone.does(5, before).await;
+    assert_eq!(refused["kind"], "changed", "{refused}");
     let page = phone.workflow(&view.id).await;
     assert_eq!(page["on"], false);
     assert_eq!(page["in_use"], Value::Null, "nothing was agreed to");
@@ -813,6 +821,18 @@ async fn what_a_phone_was_not_looking_at_is_not_acted_on() {
         let refused = phone.does(number, act).await;
         assert_eq!(refused["kind"], "changed", "{refused}");
     }
+    // Run is refused before anything else is looked at.
+    let run = WorkflowOperation::Run {
+        id: view.id.clone(),
+        seen: older,
+        confirmed: true,
+    };
+    let refused = phone.does(3, run).await;
+    assert_eq!(refused["kind"], "changed", "{refused}");
+    assert_eq!(
+        refused["reason"],
+        "This changed since you last looked at it. Look at it again, then decide."
+    );
     // What is not there says so, and nothing else happens.
     let nowhere = WorkflowId::from("art-0-0");
     for (number, act) in [

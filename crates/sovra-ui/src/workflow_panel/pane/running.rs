@@ -15,6 +15,7 @@ use gpui_kit::component::{Disableable as _, button::ButtonVariants, h_flex, v_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, IntoElement as _, ParentElement as _, Role, Styled as _, div,
+    relative,
 };
 use sovra_core::Command;
 use sovra_core::workflow_desk::{DeskCommand, PersonAt};
@@ -24,7 +25,7 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, WorkflowId};
 
-use super::{Asking, BeforeRun, FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
+use super::{Asking, BeforeRun, FirstTry, Keyboard, NOT_READY, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, TextRole};
 use crate::shell::Shell;
@@ -137,8 +138,6 @@ enum Goes {
     Nowhere,
     /// **Run** or **Test run** was pressed: to what that starts.
     ToWhatStarts,
-    /// What was started is on screen: to the first question it asks.
-    ToItsQuestion,
 }
 
 /// What the pane keeps about running its workflow.
@@ -240,14 +239,6 @@ impl Running {
     /// The person opened something here, so the pane stays with that.
     pub(super) fn stay(&mut self) {
         self.goes = Goes::Nowhere;
-    }
-
-    /// The person reads on: a question that is asked later does not take them
-    /// away from where they are. What they started is still shown.
-    pub(super) fn read_on(&mut self) {
-        if self.goes == Goes::ToItsQuestion {
-            self.stay();
-        }
     }
 
     /// What was refused is over: something about the workflow changed.
@@ -354,6 +345,14 @@ impl WorkflowPane {
 
     /// The questions this workflow waits on, as their cards, where the pane is
     /// the place to answer them.
+    pub(super) fn has_a_question(&self, cx: &App) -> bool {
+        self.asks_in_the_pane(cx)
+            && self.runs(cx).is_some_and(|runs| {
+                let mut questions = runs.questions.iter();
+                questions.any(|question| Some(&question.workflow) == self.wanted.as_ref())
+            })
+    }
+
     pub(super) fn questions(&self, cx: &App) -> Option<AnyElement> {
         if !self.asks_in_the_pane(cx) {
             return None;
@@ -363,12 +362,29 @@ impl WorkflowPane {
             run: self.running.shown.as_ref().map(|shown| &shown.run),
         };
         let questions = self.shell.upgrade()?.read(cx).questions_for(place, cx)?;
+        let t = design::tokens(cx);
         Some(
             div()
                 .w_full()
                 .min_w_0()
-                .flex_shrink_0()
-                .child(questions)
+                // Its words scroll over its answers, which are always in sight.
+                .min_h_0()
+                .when(!self.is_tight(), |area| area.max_h(relative(0.6)))
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(t.space.medium)
+                .pb(t.space.small)
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(t.layout.reading_width)
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(questions),
+                )
                 .into_any_element(),
         )
     }
@@ -548,6 +564,12 @@ impl WorkflowPane {
             Version::OnScreen(read) => (read, true),
             Version::AsSaved(read) => (read, false),
         };
+        if on_screen {
+            // What the run says and asks comes at the end of the chat beside it.
+            self.shell
+                .update(cx, |shell, _| shell.chat.follow_latest())
+                .ok();
+        }
         let editing = on_screen && self.editor.read(cx).subject().is_some();
         let saving = editing || (on_screen && !self.in_flight.is_empty());
         let name = self.running.name_a_press(start);
@@ -600,8 +622,8 @@ impl WorkflowPane {
         self.send_press_for(now, cx);
     }
 
-    /// The person says yes to the folders **Try it** named, in the workflow
-    /// they read them in. The try goes once the desk has written the yes down.
+    /// The person says yes to what the test run would really do, in the workflow
+    /// they read it in. The try goes once the desk has written the yes down.
     pub(super) fn let_try_read(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
@@ -633,7 +655,7 @@ impl WorkflowPane {
 
     /// Sends the press that stands here, for the version `now`.
     fn send_press_for(&mut self, now: DefinitionHash, cx: &mut Context<Self>) {
-        // A try would read what the helper chose: the person is asked first.
+        // A try would do something they have not agreed to: they are asked first.
         if self.first_try == FirstTry::AsksFirst
             && self
                 .running
@@ -733,7 +755,6 @@ impl WorkflowPane {
         }
         self.running.stay();
         self.sheet = Sheet::None;
-        self.reveal.set(Some(Reveal::Questions));
         cx.notify();
     }
 
@@ -762,22 +783,6 @@ impl WorkflowPane {
                 when: When::Now,
             };
             self.show_run(shown, cx);
-            self.running.goes = Goes::ToItsQuestion;
-        }
-    }
-
-    /// What the person started asks its first question: it is brought into
-    /// view, when they did nothing else since.
-    fn go_to_its_question(&mut self, runs: &RunsState) {
-        if self.running.goes != Goes::ToItsQuestion {
-            return;
-        }
-        let Some(run) = self.run_on_screen() else {
-            return;
-        };
-        if runs.questions.iter().any(|question| question.run == run) {
-            self.running.stay();
-            self.reveal.set(Some(Reveal::Questions));
         }
     }
 
@@ -806,9 +811,7 @@ impl WorkflowPane {
     pub(super) fn go_to_the_question(&mut self, cx: &mut Context<Self>) {
         self.running.stay();
         self.sheet = Sheet::None;
-        if self.asks_in_the_pane(cx) {
-            self.reveal.set(Some(Reveal::Questions));
-        } else {
+        if !self.asks_in_the_pane(cx) {
             let shell = self.shell.clone();
             let workflow = self.wanted.clone();
             // The chat is the shell's, and it may change this pane in turn.
@@ -930,7 +933,6 @@ impl WorkflowPane {
             | WorkflowEvent::FinishedNow { .. }
             | WorkflowEvent::Failed { .. } => {}
         }
-        self.go_to_its_question(runs);
         self.draw_run(runs, cx);
         cx.notify();
     }
@@ -1244,6 +1246,8 @@ impl Shell {
         self.workflow_questions
             .update(cx, |questions, cx| questions.run_event(event, runs, cx));
         self.workflows.run_event(event);
+        // The questions are a line of the chat.
+        self.refresh_transcript(cx);
         cx.notify();
     }
 

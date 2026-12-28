@@ -118,6 +118,12 @@ pub fn is_step_limit_error(message: &str) -> bool {
 const PLANNING_A_WORKFLOW: &str = "Planning a workflow";
 const STARTING_A_WORKFLOW: &str = "Starting a workflow called";
 const CHANGING_A_WORKFLOW: &str = "Changing a workflow";
+/// The same for those that only look at workflows, on the way to that.
+const LOOKING_AT_WORKFLOWS: [&str; 3] = [
+    "Looking at your workflows",
+    "Checking what a workflow can do",
+    "Reading a workflow",
+];
 
 /// What kind of thing a step does; picks the icon and the verb.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +173,24 @@ pub struct WorkStep {
 }
 
 impl WorkStep {
+    /// Whether it plans, makes or changes a workflow.
+    fn plans_or_builds_a_workflow(&self) -> bool {
+        match self.kind {
+            StepKind::Plan => self.label == PLANNING_A_WORKFLOW,
+            StepKind::Write => {
+                self.label == CHANGING_A_WORKFLOW || self.label.starts_with(STARTING_A_WORKFLOW)
+            }
+            StepKind::Search
+            | StepKind::Read
+            | StepKind::Save
+            | StepKind::Run
+            | StepKind::Remember
+            | StepKind::Message
+            | StepKind::Ask
+            | StepKind::Other => false,
+        }
+    }
+
     /// Whether the turn ended in the middle of it. It may have done its work or not, and nobody
     /// can say which.
     pub fn was_cut_off(&self) -> bool {
@@ -426,24 +450,36 @@ impl WorkActivity {
     /// Whether a plan for a workflow was noted, or a workflow made or changed.
     /// A step that was turned down did neither.
     pub fn planned_or_built_a_workflow(&self) -> bool {
-        self.steps.iter().any(|step| {
-            step.state == StepState::Done
-                && match step.kind {
-                    StepKind::Plan => step.label == PLANNING_A_WORKFLOW,
-                    StepKind::Write => {
-                        step.label == CHANGING_A_WORKFLOW
-                            || step.label.starts_with(STARTING_A_WORKFLOW)
-                    }
-                    StepKind::Search
-                    | StepKind::Read
-                    | StepKind::Save
-                    | StepKind::Run
-                    | StepKind::Remember
-                    | StepKind::Message
-                    | StepKind::Ask
-                    | StepKind::Other => false,
-                }
-        })
+        self.steps
+            .iter()
+            .any(|step| step.state == StepState::Done && step.plans_or_builds_a_workflow())
+    }
+
+    /// Whether all it does is look at, plan, make or change workflows, and that
+    /// goes well. The plan and the picture of the workflow show it step by step, so a
+    /// chat has no need of a log beside them. What was stopped, cut off or not put
+    /// right in the end is to be seen in the log all the same.
+    pub fn only_about_a_workflow(&self) -> bool {
+        let steps = &self.steps;
+        let about = |step: &WorkStep| {
+            step.plans_or_builds_a_workflow()
+                || (step.kind == StepKind::Read && LOOKING_AT_WORKFLOWS.contains(&&*step.label))
+        };
+        if self.hidden_steps > 0
+            || !self.helpers.is_empty()
+            || steps.is_empty()
+            || !steps.iter().all(about)
+        {
+            return false;
+        }
+        if !self.finished {
+            return true;
+        }
+        let last = |state| steps.iter().rposition(|step| step.state == state);
+        let made = steps
+            .iter()
+            .rposition(|step| step.state == StepState::Done && step.plans_or_builds_a_workflow());
+        !self.stopped && self.cut_off_steps() == 0 && last(StepState::Failed) <= made
     }
 
     /// The steps that did not work, including ones trimmed from the snapshot.
@@ -695,9 +731,9 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         "build_screen" => (StepKind::Write, with("Designing", &["title"])),
         "change_screen" => (StepKind::Write, "Changing your screen".to_owned()),
         "read_screen" => (StepKind::Read, "Looking at your screen".to_owned()),
-        "workflow_list" => (StepKind::Read, "Looking at your workflows".to_owned()),
-        "workflow_actions" => (StepKind::Read, "Checking what a workflow can do".to_owned()),
-        "workflow_read" => (StepKind::Read, "Reading a workflow".to_owned()),
+        "workflow_list" => (StepKind::Read, LOOKING_AT_WORKFLOWS[0].to_owned()),
+        "workflow_actions" => (StepKind::Read, LOOKING_AT_WORKFLOWS[1].to_owned()),
+        "workflow_read" => (StepKind::Read, LOOKING_AT_WORKFLOWS[2].to_owned()),
         "workflow_plan" => (StepKind::Plan, PLANNING_A_WORKFLOW.to_owned()),
         "workflow_create" => (StepKind::Write, with(STARTING_A_WORKFLOW, &["name"])),
         "workflow_edit" => (StepKind::Write, CHANGING_A_WORKFLOW.to_owned()),
@@ -1042,6 +1078,51 @@ mod tests {
             assert_eq!((work.failed_steps(), work.cut_off_steps()), (1, 0));
             assert!(!work.planned_or_built_a_workflow());
         }
+    }
+
+    #[test]
+    fn a_turn_that_only_builds_a_workflow_needs_no_log() {
+        let after = |tools: &[(&str, bool)], ok: bool| {
+            let mut work = WorkActivity::default();
+            for (at, (tool, worked)) in tools.iter().enumerate() {
+                let id = format!("c{at}");
+                work.start(call(&id, tool, &json!({"name": "Say hello"}), 10));
+                assert_eq!(
+                    work.only_about_a_workflow(),
+                    tools[..=at]
+                        .iter()
+                        .all(|(tool, _)| tool.starts_with("workflow_")),
+                    "while it goes on: {tools:?}"
+                );
+                work.finish_step(&id, *worked, 20);
+            }
+            work.finish(ok, 30);
+            work.only_about_a_workflow()
+        };
+        assert!(after(&[("workflow_create", true)], true));
+        assert!(after(&[("workflow_plan", true)], true));
+        let looked_first = [
+            ("workflow_list", true),
+            ("workflow_read", true),
+            ("workflow_actions", true),
+            ("workflow_edit", true),
+        ];
+        assert!(after(&looked_first, true));
+        // Put right by the next try: the picture has it as it should be.
+        let again = [("workflow_edit", false), ("workflow_edit", true)];
+        assert!(after(&again, true));
+
+        assert!(!after(
+            &[("workflow_edit", true), ("workflow_edit", false)],
+            true
+        ));
+        assert!(!after(&[("workflow_edit", true)], false), "it was stopped");
+        // Something else was done as well, and nothing else shows that.
+        assert!(!after(
+            &[("web_search", true), ("workflow_edit", true)],
+            true
+        ));
+        assert!(!WorkActivity::default().only_about_a_workflow());
     }
 
     #[test]

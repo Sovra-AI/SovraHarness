@@ -677,7 +677,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     let applied = call(
         &builder,
         Job::Edit,
-        json!({"workflow": "art-1-0", "edits": [{"tidy": null}, "tidy"]}),
+        json!({"workflow": "art-1-0", "edits": [{"rename": {}}, {"clear_note": {"step": "hello"}}]}),
     )
     .await;
     assert_eq!(applied["result"], "applied");
@@ -709,7 +709,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     let widened = call(
         &builder,
         Job::Edit,
-        json!({"workflow": "a", "edits": ["tidy"]}),
+        json!({"workflow": "a", "edits": [{"rename": {}}]}),
     )
     .await;
     assert_eq!(
@@ -739,7 +739,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         filled: false,
         says: String::new(),
     });
-    let short = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
+    let short = call(&builder, Job::Edit, json!({"edits": [{"rename": {}}]})).await;
     assert_eq!(
         short["quoted"]["plan"],
         json!(["Read the list", "If it says \"paid\", tell you"])
@@ -769,7 +769,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         filled: false,
         says: String::new(),
     });
-    let fewer = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
+    let fewer = call(&builder, Job::Edit, json!({"edits": [{"rename": {}}]})).await;
     assert_eq!(fewer["quoted"]["taken_out"], json!(["2. Wait 5 minutes."]));
     let next = fewer["next"].as_str().unwrap();
     assert!(
@@ -792,7 +792,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     let waiting = call(
         &builder,
         Job::Edit,
-        json!({"workflow": "a", "edits": ["tidy"]}),
+        json!({"workflow": "a", "edits": [{"rename": {}}]}),
     )
     .await;
     assert_eq!(waiting["result"], "waiting_for_person");
@@ -811,7 +811,10 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     assert!(waiting.get(CLOSING).is_none());
     let mut closes = tool(&builder, Job::Edit);
     closes.closes = true;
-    let waiting = closes.run(&json!({"edits": ["tidy"]})).await.unwrap();
+    let waiting = closes
+        .run(&json!({"edits": [{"rename": {}}]}))
+        .await
+        .unwrap();
     assert_eq!(waiting[CLOSING], WAITS);
 
     builder.answer_edits_with(BuilderAnswer::Refused(
@@ -822,7 +825,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     let refused = call(
         &builder,
         Job::Edit,
-        json!({"workflow": "a", "edits": ["tidy"]}),
+        json!({"workflow": "a", "edits": [{"rename": {}}]}),
     )
     .await;
     assert_eq!(
@@ -857,7 +860,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     let failed = call(
         &builder,
         Job::Edit,
-        json!({"workflow": "a", "edits": ["tidy"]}),
+        json!({"workflow": "a", "edits": [{"rename": {}}]}),
     )
     .await;
     assert_eq!(failed["result"], "failed");
@@ -983,7 +986,7 @@ async fn nothing_a_hostile_call_carries_gets_past_the_tools() {
         // Turn it on, by a part no tool takes.
         (
             Job::Edit,
-            json!({"workflow": "a", "edits": ["tidy"], "turn_on": true}),
+            json!({"workflow": "a", "edits": [{"rename": {}}], "turn_on": true}),
         ),
         (Job::Create, json!({"name": "Mine", "on": true})),
         (Job::Read, json!({"workflow": "a", "accept": 0})),
@@ -1025,7 +1028,7 @@ async fn nothing_a_hostile_call_carries_gets_past_the_tools() {
         // More at once than a change may hold.
         (
             Job::Edit,
-            json!({"workflow": "a", "edits": vec!["tidy"; MAX_EDITS_PER_CHANGE + 1]}),
+            json!({"workflow": "a", "edits": vec![json!({"rename": {}}); MAX_EDITS_PER_CHANGE + 1]}),
         ),
         // A known kind with a part smuggled in beside it.
         (
@@ -1952,7 +1955,7 @@ fn the_schema_of_a_call_comes_through_every_service_we_send_it_to() {
 /// that did something else would be false.
 #[tokio::test]
 async fn a_turn_without_a_plan_says_so_unless_it_asked_or_changed_a_workflow() {
-    let edit = json!({"workflow": "art-1-0", "edits": ["tidy"]});
+    let edit = json!({"workflow": "art-1-0", "edits": [{"rename": {}}]});
     for (script, note) in [
         (
             vec![

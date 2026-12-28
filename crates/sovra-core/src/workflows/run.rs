@@ -25,6 +25,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 mod answered;
+pub use answered::{OwnAnswer, own_answer};
 // What only a trial run has: see `trial.rs`.
 mod trial;
 

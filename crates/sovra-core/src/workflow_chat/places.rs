@@ -8,7 +8,7 @@
 
 use super::workflow_chat_id;
 use crate::workflow_runs::QuestionRow;
-use crate::workflows::{RunId, WaitId, WorkflowId};
+use crate::workflows::{OwnAnswer, RunId, WaitId, WorkflowId, own_answer};
 use crate::{ChatMessage, ChatThread, channel_of_session};
 
 /// A line a workflow wrote into a chat, for a window that is open.
@@ -68,9 +68,21 @@ pub fn question_line_id(run: &RunId, wait: &WaitId) -> String {
     format!("workflow-question-{run}:{}", wait.key())
 }
 
+const ANSWER_LINE: &str = "workflow-answer-";
+
 /// The id of the line that says how a question was answered.
 pub fn answer_line_id(run: &RunId, wait: &WaitId) -> String {
-    format!("workflow-answer-{run}:{}", wait.key())
+    format!("{ANSWER_LINE}{run}:{}", wait.key())
+}
+
+/// What the person answered, when `line` is the one that says so.
+///
+/// It is for a screen, which shows it as the person's own words. It stays a line of
+/// the workflow all the same: no AI takes it for something the person asks of it.
+pub fn own_answer_in(line: &ChatMessage) -> Option<OwnAnswer> {
+    (super::is_workflow_line(line) && line.id.starts_with(ANSWER_LINE))
+        .then(|| own_answer(&line.text))
+        .flatten()
 }
 
 impl QuestionRow {
@@ -126,5 +138,23 @@ mod tests {
         let second = WaitId::question(&StepId::from("ask"), 2);
         assert_ne!(asked, question_line_id(&run, &second));
         assert_ne!(asked, question_line_id(&RunId::from("run-2"), &wait));
+    }
+
+    #[test]
+    fn only_the_line_about_an_answer_is_shown_as_the_persons_own() {
+        let workflow = WorkflowId::from("w");
+        let wait = WaitId::question(&StepId::from("ask"), 1);
+        let answered = answer_line_id(&RunId::from("run-1"), &wait);
+        let line = |id: &str, text: &str| {
+            super::super::workflow_chat_line(&workflow, id, text, crate::Timestamp(1))
+        };
+        let own = own_answer_in(&line(&answered, "You said \"Because.\"."));
+        assert_eq!(own.map(|own| own.words).as_deref(), Some("Because."));
+        // A workflow can say the same words. Then they are the workflow's.
+        assert_eq!(own_answer_in(&line("line-1", "You said yes.")), None);
+        // And so can an AI, whatever its line is called.
+        let mut told = line(&answered, "You said yes.");
+        told.speaker = None;
+        assert_eq!(own_answer_in(&told), None);
     }
 }

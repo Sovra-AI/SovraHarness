@@ -171,6 +171,7 @@ impl WorkflowPane {
     pub(super) fn draw_working(&mut self, view: &WorkflowView, cx: &mut Context<Self>) {
         self.drawn = self.to_draw(view, cx);
         let waits = view.proposals.first();
+        let asked_before = self.suggested.map(|(id, _)| id);
         self.suggested = waits.map(|waits| (waits.id, view.hash));
         if let (Drawn::Suggested(_), Some(waits)) = (&self.drawn, waits) {
             let fresh = what_is_new(&view.definition, &waits.would_be);
@@ -180,10 +181,22 @@ impl WorkflowPane {
                 &Report::default(),
                 &self.zone,
             );
+            // Nobody can say whether to keep what they do not see. Once, so
+            // that a person who looks round the rest is not pulled back.
+            let first = (asked_before != Some(waits.id))
+                .then(|| {
+                    let steps = waits.would_be.outline();
+                    let mut ids = steps.iter().map(|row| row.step.id());
+                    ids.find(|id| fresh.contains_key(*id)).cloned()
+                })
+                .flatten();
             self.board.update(cx, |view, cx| {
                 view.set_changes(Changes::Shown, cx);
                 view.set_board(board, cx);
                 view.set_fresh(fresh, cx);
+                if let Some(first) = first {
+                    view.show_step(&first, cx);
+                }
             });
             return;
         }

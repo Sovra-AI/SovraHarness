@@ -466,6 +466,7 @@ fn question(kind: QuestionKind) -> QuestionRow {
         when_expired: None,
         content: content(),
         trial: false,
+        answer_goes_to: None,
         who: vec![Who::Me],
         asked_next: Vec::new(),
         chat: None,
