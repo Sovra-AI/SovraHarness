@@ -1,10 +1,11 @@
 //! Workflows as skills: their group on Skills, their lines in the menu under `/`, and
 //! what `/<name>` does when a person sends it, here or from their paired phone.
 //!
-//! All of it ends in [`Shell::run_workflow`], which opens the workflow and presses the
-//! same **Run** as its button does. What came of it is said there, and for a name that was
-//! sent also in the chat it was sent in: one line, drawn by [`line_about_a_run`], that
-//! `sovra_core` writes and keeps true (`workspace/workflow_lines.rs`).
+//! All of it opens the workflow and presses the same **Run** as its button does. A name
+//! that was sent opens it beside the chat it was sent in, and a card on Skills in the
+//! workflow's own chat. For a name that was sent, what came of it is also said in that
+//! chat: one line, drawn by [`line_about_a_run`], that `sovra_core` writes and keeps true
+//! (`workspace/workflow_lines.rs`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -76,7 +77,7 @@ impl Shell {
                 if !self.link_project_draft(cx) {
                     return true;
                 }
-                // Running it opens the workflow's own chat.
+                // It runs and talks here, with its picture beside this chat.
                 let chat = self.state.session_id.clone();
                 self.clear_composer(window, cx);
                 if let Some(press) = self.run_workflow(&runs, cx) {
@@ -138,26 +139,31 @@ impl Shell {
         self.return_to_message_box(window, cx);
     }
 
-    /// Opens the workflow in its own place and presses **Run** there, for the person whose
-    /// press this is. It starts the version in use, also while changes wait there. Gives
-    /// back the name of the press, when there was one.
+    /// Opens the workflow beside the chat its name was sent in and presses **Run** there,
+    /// for the person whose press this is. It runs as it is now, on or off, and asks what
+    /// **Run** asks: that is said in the chat too, in the line about this press. Gives back
+    /// the name of the press, when there was one.
     fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) -> Option<String> {
-        self.start_workflow(&runs.id, runs.version, cx)
+        let by = person_at(&self.state, cx);
+        self.open_workflow_here(runs.id.clone(), cx);
+        let chat = self.saved_chat_on_screen(cx);
+        let named = Some(runs.title.clone());
+        self.workflow_pane
+            .update(cx, |pane, cx| pane.run(runs.version, (by, chat), named, cx))
     }
 
-    /// Opens a workflow and runs it as if **Run** was pressed there. Gives the
-    /// name of the press, when there was one.
+    /// Opens a workflow in its own chat and runs it as if **Run** was pressed there.
     pub(crate) fn start_workflow(
         &mut self,
         id: &WorkflowId,
         version: DefinitionHash,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) {
         let by = person_at(&self.state, cx);
         self.open_workflow(id.clone(), cx);
         let chat = self.saved_chat_on_screen(cx);
         self.workflow_pane
-            .update(cx, |pane, cx| pane.run(version, (by, chat), cx))
+            .update(cx, |pane, cx| pane.run(version, (by, chat), None, cx));
     }
 
     /// The workflows that fit what is searched for on Skills.
@@ -339,9 +345,10 @@ pub(crate) fn card(
 ) -> AnyElement {
     let t = design::tokens(cx);
     let title = in_quotes(&workflow.title);
-    let cannot = match &workflow.standing {
-        Standing::CannotRun(why) => Some(why.clone()),
-        Standing::On | Standing::Off | Standing::Deleted => None,
+    let cannot = if let Standing::CannotRun(why) = &workflow.standing {
+        Some(why.clone())
+    } else {
+        None
     };
     let more = match workflow.more {
         0 => None,
@@ -430,7 +437,7 @@ pub(crate) fn card(
                         .on_click(cx.listener(move |shell, event: &ClickEvent, _, cx| {
                             // A double click is one press.
                             if event.click_count() == 1 {
-                                shell.run_workflow(&to_run, cx);
+                                shell.start_workflow(&to_run.id, to_run.version, cx);
                             }
                         })),
                 )

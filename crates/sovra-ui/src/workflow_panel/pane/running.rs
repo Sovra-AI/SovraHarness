@@ -24,7 +24,7 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, WorkflowId};
 
-use super::{Asking, FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
+use super::{Asking, BeforeRun, FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, TextRole};
 use crate::shell::Shell;
@@ -43,10 +43,18 @@ pub(crate) const RESUMED: &str = "Workflows may run again. Runs that were stoppe
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
     Try,
-    /// `agreed`: the person was shown what is new in it and said yes.
-    Run {
-        agreed: bool,
-    },
+    Run(Yes),
+}
+
+/// What the person was asked before a run and said yes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Yes {
+    /// Nothing was asked yet.
+    NotAsked,
+    /// It starts by itself too, and is run now as well.
+    ToRunNow,
+    /// What it will do that is new to them.
+    ToWhatIsNew,
 }
 
 /// Which version of the workflow a press is for.
@@ -54,10 +62,10 @@ enum Start {
 pub(crate) enum Version {
     /// The one on screen, with what was typed there: that is saved first.
     OnScreen(DefinitionHash),
-    /// The one in use, pressed for where this pane is not looked at: by the
-    /// workflow's name in chat, or on its card on Skills. What is being
-    /// changed in the pane is neither run nor touched.
-    InUse(DefinitionHash),
+    /// The one the desk has, pressed for where this pane is not looked at: by
+    /// the workflow's name in chat, or on its card or row. What is being typed
+    /// in the pane is neither run nor touched.
+    AsSaved(DefinitionHash),
 }
 
 /// One press of **Try it** or **Run**, until it is answered.
@@ -69,6 +77,9 @@ struct Press {
     by: PersonAt,
     /// The chat the person is in, where a run talks.
     chat: Option<String>,
+    /// What the workflow was called when its name was sent in that chat, which
+    /// then has a line about what comes of it.
+    named: Option<String>,
     /// The version that was on screen. `None` when something the person typed
     /// or moved was still being saved: it counts for that version then.
     read: Option<DefinitionHash>,
@@ -185,7 +196,7 @@ impl Running {
         self.presses += 1;
         let what = match start {
             Start::Try => "try",
-            Start::Run { .. } => "run",
+            Start::Run(_) => "run",
         };
         format!("{what}-{:032x}-{}", self.launch, self.presses)
     }
@@ -412,39 +423,80 @@ impl WorkflowPane {
             return;
         }
         let new = view.new_to_agree.clone().filter(|_| view.hash == read);
-        let nothing_open = self.editor.read(cx).subject().is_none() && self.in_flight.is_empty();
-        if let Some(new) = new.filter(|_| nothing_open) {
+        if let Some(new) = new.filter(|_| self.nothing_unsaved(cx)) {
             self.running.refused = None;
-            self.ask_first(Asking::Run { read, new }, cx);
+            let before = BeforeRun::New(new);
+            self.ask_first(
+                Asking::Run {
+                    read,
+                    before,
+                    named: None,
+                },
+                cx,
+            );
             return;
         }
+        self.press_run_on_screen(read, Yes::NotAsked, None, cx);
+    }
+
+    /// Whether the workflow the desk has is all there is: nothing is typed or
+    /// on its way.
+    fn nothing_unsaved(&self, cx: &App) -> bool {
+        self.editor.read(cx).subject().is_none() && self.in_flight.is_empty()
+    }
+
+    fn press_run_on_screen(
+        &mut self,
+        read: DefinitionHash,
+        yes: Yes,
+        named: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let by = self.person_at(cx);
         let chat = self.chat_to_run_from(cx);
         self.press(
-            Start::Run { agreed: false },
+            Start::Run(yes),
             Version::OnScreen(read),
             (by, chat),
+            named,
             cx,
         );
     }
 
-    /// **Run it**, under what is new: the same with the person's yes, as
-    /// another press.
-    pub(super) fn agree_and_run(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
-        self.asking = None;
+    /// **Run it**, under what was asked `before`: the same with the person's
+    /// yes, as another press. `named` is the workflow's name when it was sent
+    /// in a chat: what comes of this press is said there too.
+    pub(super) fn agree_and_run(
+        &mut self,
+        read: DefinitionHash,
+        before: &BeforeRun,
+        named: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let now = self.open_view(cx).map(|view| view.hash);
         if now != Some(read) {
             self.look_again(cx);
             return;
         }
-        let by = self.person_at(cx);
-        let chat = self.chat_to_run_from(cx);
-        self.press(
-            Start::Run { agreed: true },
-            Version::OnScreen(read),
-            (by, chat),
-            cx,
-        );
+        // The yes is for what was read. What was typed since is saved first
+        // and may do more, so it is asked about by itself.
+        let yes = match before {
+            _ if !self.nothing_unsaved(cx) => Yes::NotAsked,
+            BeforeRun::New(_) => Yes::ToWhatIsNew,
+            BeforeRun::NowToo(_) => Yes::ToRunNow,
+        };
+        self.press_run_on_screen(read, yes, named.clone(), cx);
+        let press = self.running.press.as_ref();
+        if let (Some(title), Some(press), Some(workflow)) = (named, press, self.wanted.clone())
+            && let Some(chat) = press.chat.clone()
+        {
+            let press = press.name.clone();
+            self.shell
+                .update(cx, |shell, _| {
+                    shell.state.workflow_named_in(&chat, press, workflow, title);
+                })
+                .ok();
+        }
     }
 
     /// **Test run**: shows what each step would do. Folders that Sovra's helper
@@ -454,11 +506,12 @@ impl WorkflowPane {
             return;
         };
         let by = self.person_at(cx);
-        self.press(Start::Try, Version::OnScreen(read), (by, None), cx);
+        self.press(Start::Try, Version::OnScreen(read), (by, None), None, cx);
     }
 
     /// **Run** where this pane is not looked at: on the workflow's card on
-    /// Skills, and by its name sent in chat.
+    /// Skills, on its row on Workflows, and by its name sent in chat. `named` is
+    /// what it is called there, when it was its name.
     ///
     /// Gives back the name of the press, which its answer has too. `None` when
     /// a press before it is not answered yet, or when this one could not be
@@ -467,15 +520,17 @@ impl WorkflowPane {
         &mut self,
         version: DefinitionHash,
         (by, chat): (PersonAt, Option<String>),
+        named: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         if self.running.press.is_some() {
             return None;
         }
         self.press(
-            Start::Run { agreed: false },
-            Version::InUse(version),
+            Start::Run(Yes::NotAsked),
+            Version::AsSaved(version),
             (by, chat),
+            named,
             cx,
         );
         self.running.press.as_ref().map(|press| press.name.clone())
@@ -488,6 +543,7 @@ impl WorkflowPane {
         start: Start,
         version: Version,
         (by, chat): (PersonAt, Option<String>),
+        named: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.running.press.is_some() {
@@ -495,7 +551,7 @@ impl WorkflowPane {
         }
         let (read, on_screen) = match version {
             Version::OnScreen(read) => (read, true),
-            Version::InUse(read) => (read, false),
+            Version::AsSaved(read) => (read, false),
         };
         let editing = on_screen && self.editor.read(cx).subject().is_some();
         let saving = editing || (on_screen && !self.in_flight.is_empty());
@@ -512,6 +568,7 @@ impl WorkflowPane {
             name,
             by,
             chat,
+            named,
             read: (!saving).then_some(read),
             sent: false,
         });
@@ -572,6 +629,7 @@ impl WorkflowPane {
                 name,
                 by,
                 chat: None,
+                named: None,
                 read: Some(read),
                 sent: false,
             });
@@ -596,6 +654,7 @@ impl WorkflowPane {
             return;
         };
         press.sent = true;
+        press.read = Some(now);
         let Press {
             start,
             name,
@@ -610,14 +669,13 @@ impl WorkflowPane {
                 press: name,
                 by,
             },
-            Start::Run { agreed } => WorkflowCommand::RunNow {
+            Start::Run(yes) => WorkflowCommand::RunNow {
                 workflow,
                 seen: now,
                 press: name,
                 by,
-                // The person sees when it starts by itself, and means now.
-                scheduled_too: true,
-                agreed,
+                scheduled_too: yes != Yes::NotAsked,
+                agreed: yes == Yes::ToWhatIsNew,
                 chat,
             },
         };
@@ -923,11 +981,25 @@ impl WorkflowPane {
         }
         match refusal.asked {
             RunAsked::Run | RunAsked::Try => {
-                self.running.press = None;
-                if let (Some(new), Some(read)) = (&refusal.new_to_agree, self.shown) {
-                    // All that is missing is the person's yes.
-                    let new = new.clone();
-                    self.ask_first(Asking::Run { read, new }, cx);
+                let press = self.running.press.take();
+                // All that is missing is the person's yes.
+                let before = match (&refusal.new_to_agree, refusal.kind) {
+                    (Some(new), _) => Some(BeforeRun::New(new.clone())),
+                    (None, WhyNot::Confirm) => Some(BeforeRun::NowToo(refusal.reason.clone())),
+                    (None, _) => None,
+                };
+                if let (Some(before), Some(press)) = (before, press)
+                    && let (Start::Run(_), Some(read)) = (press.start, press.read)
+                {
+                    let named = press.named;
+                    self.ask_first(
+                        Asking::Run {
+                            read,
+                            before,
+                            named,
+                        },
+                        cx,
+                    );
                     return;
                 }
             }
@@ -1032,26 +1104,13 @@ impl WorkflowPane {
     /// The button under a refusal that opens what decides it, when it is
     /// something in this pane that is not listed there already.
     fn way_past(kind: WhyNot, cx: &Context<Self>) -> Option<AnyElement> {
-        let button = match kind {
-            // How many runs there may be at once and in a day is up to the
-            // person.
-            WhyNot::Limit => design::calm_button("workflow-run-limits", "Open its limits", cx)
-                .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx)))
-                .map(design::in_sight),
-            WhyNot::Changed
-            | WhyNot::NotReady
-            | WhyNot::NotTried
-            | WhyNot::SuggestionWaiting
-            | WhyNot::Off
-            | WhyNot::AlreadyOn
-            | WhyNot::Confirm
-            | WhyNot::Stopped
-            | WhyNot::Gone
-            | WhyNot::NotYours
-            | WhyNot::NotFitting
-            | WhyNot::PressUsed
-            | WhyNot::NotNow => return None,
-        };
+        if kind != WhyNot::Limit {
+            return None;
+        }
+        // How many runs there may be at once and in a day is up to the person.
+        let button = design::calm_button("workflow-run-limits", "Open its limits", cx)
+            .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx)))
+            .map(design::in_sight);
         // In a row, or it would be as wide as the pane.
         Some(h_flex().w_full().min_w_0().child(button).into_any_element())
     }

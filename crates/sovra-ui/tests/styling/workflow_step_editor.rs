@@ -162,6 +162,9 @@ impl Stage {
             .filter_map(|event| match event {
                 StepEditorEvent::Edits(edits) => Some(edits),
                 StepEditorEvent::Close
+                | StepEditorEvent::Remove(_)
+                | StepEditorEvent::Move(..)
+                | StepEditorEvent::AskSovra(_)
                 | StepEditorEvent::Leave
                 | StepEditorEvent::Asks
                 | StepEditorEvent::PickFolder { .. }
@@ -558,6 +561,9 @@ fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
         .filter_map(|event| match event {
             StepEditorEvent::Edits(edits) => Some(edits),
             StepEditorEvent::Close
+            | StepEditorEvent::Remove(_)
+            | StepEditorEvent::Move(..)
+            | StepEditorEvent::AskSovra(_)
             | StepEditorEvent::Leave
             | StepEditorEvent::Asks
             | StepEditorEvent::PickFolder { .. }

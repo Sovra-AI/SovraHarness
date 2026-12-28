@@ -17,7 +17,7 @@ use sovra_core::workflow_runs::{MadeFrom, RunWatch};
 use sovra_core::workflows::{DefinitionHash, Outcome, TryEnd};
 
 use super::run_view::Drawn;
-use super::{Asking, Keyboard, Refused, Reveal, WorkflowPane};
+use super::{Asking, BeforeRun, Keyboard, Refused, Reveal, WorkflowPane};
 use crate::design::{self, PopupSide, SovraStyled as _, TextRole};
 use crate::workflow_panel::apps::what_a_try_does;
 use crate::workflow_panel::fixes::Fix;
@@ -614,7 +614,21 @@ impl WorkflowPane {
 
     fn question(asking: &Asking, view: &WorkflowView) -> Question {
         match asking {
-            Asking::Run { new, .. } => Question::of_new(
+            Asking::Run {
+                before: BeforeRun::NowToo(words),
+                ..
+            } => Question {
+                title: words.clone(),
+                lines: Vec::new(),
+                places: Vec::new(),
+                also: None,
+                yes: "Run it now",
+                yes_name: "Run it now, and at its time as well",
+            },
+            Asking::Run {
+                before: BeforeRun::New(new),
+                ..
+            } => Question::of_new(
                 new,
                 new.lead(),
                 "Run it",
@@ -647,7 +661,9 @@ impl WorkflowPane {
     fn say_yes(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
         match self.asking.take() {
             Some(asking) if asking.read() != read => self.look_again(cx),
-            Some(Asking::Run { .. }) => self.agree_and_run(read, cx),
+            Some(Asking::Run { before, named, .. }) => {
+                self.agree_and_run(read, &before, named, cx);
+            }
             Some(Asking::Switch { .. }) => self.turn_on(read, true, cx),
             Some(Asking::TryReads { .. }) => self.let_try_read(read, cx),
             None => {}

@@ -99,10 +99,11 @@ enum Sheet {
 /// version alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asking {
-    /// **Run**: this is new to the person.
+    /// **Run**, or the workflow's name in a chat, which is `named` then.
     Run {
         read: DefinitionHash,
-        new: NewToAgree,
+        before: BeforeRun,
+        named: Option<String>,
     },
     /// The switch: this is new to the person.
     Switch {
@@ -111,6 +112,15 @@ enum Asking {
     },
     /// **Test run**: Sovra's helper chose folders that it would really read.
     TryReads { read: DefinitionHash },
+}
+
+/// What a person says yes to before a workflow runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BeforeRun {
+    /// This is new to them.
+    New(NewToAgree),
+    /// It starts by itself too. These are the words that ask.
+    NowToo(String),
 }
 
 impl Asking {
@@ -1582,6 +1592,11 @@ impl Shell {
     pub(crate) fn open_workflow(&mut self, id: WorkflowId, cx: &mut Context<Self>) {
         self.select_tab(sovra_core::NavTab::Chat, cx);
         self.open_workflow_chat(&id, cx);
+        self.open_workflow_here(id, cx);
+    }
+
+    /// The same beside the chat the person is in.
+    pub(crate) fn open_workflow_here(&mut self, id: WorkflowId, cx: &mut Context<Self>) {
         // The person pressed its row, so the keyboard goes to the workflow.
         self.side.ask(SidePane::Workflow);
         if self.workflow_pane.read(cx).wanted() != Some(&id) {
@@ -1600,8 +1615,7 @@ impl Shell {
             .is_ok();
         let zone = self.state.local_zone_or_utc();
         let desk = &self.state.workflow_desk;
-        // The chat that is open now is the one the pane sits beside. That is
-        // the workflow's own, unless the person deleted that chat.
+        // The chat that is open now is the one the pane sits beside.
         let beside = self.state.session_id.clone();
         self.workflow_questions
             .update(cx, |questions, _| questions.opened(&id));

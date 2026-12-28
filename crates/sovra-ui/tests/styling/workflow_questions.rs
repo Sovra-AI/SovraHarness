@@ -32,7 +32,7 @@ use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, second_press,
     step, there, wait, wheel,
 };
-use super::workflow_editing::{connect_phone, phone_sends};
+use super::workflow_phone::{connect_phone, phone_sends};
 use super::workflow_running::{asked, hear, look_at, open, opened, page, row, watch};
 
 const TALL: (f32, f32, u16) = (2560., 3000., 100);
@@ -710,10 +710,7 @@ fn a_step_that_went_wrong_says_what_it_does_and_what_trying_again_may_do(cx: &mu
              did happen: carry on\u{201d}."
         );
         assert!(!there(window, part(0, "again")));
-        assert_eq!(
-            says(window, 0, "until"),
-            "Waits until you answer"
-        );
+        assert_eq!(says(window, 0, "until"), "Waits until you answer");
         assert_eq!(says(window, 0, "try-again"), choices[0].1);
     });
     click(&desk, cx, part(0, "leave-it"));
@@ -1373,11 +1370,7 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
             };
             ask(&desk, cx, std::slice::from_ref(&asks));
             desk.with(cx, |window, cx| {
-                check_fits(
-                    window,
-                    &["workflow-questions", "workflow-pane"],
-                    &where_,
-                );
+                check_fits(window, &["workflow-questions", "workflow-pane"], &where_);
                 // A line of a question is never as long as a wide window.
                 let widest = design::tokens(cx).layout.reading_width;
                 let card = window.find(("workflow-question", 0_usize)).bounds();

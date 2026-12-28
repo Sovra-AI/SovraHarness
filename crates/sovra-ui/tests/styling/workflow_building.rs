@@ -773,3 +773,21 @@ pub(super) fn out_of_sight(
     }
     (seen.len(), hidden)
 }
+
+/// What a text box holds.
+pub(super) fn value(window: &Window, id: &str) -> String {
+    window
+        .find(id.to_owned())
+        .value()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Replaces what a text box holds, without leaving it.
+pub(super) fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str) {
+    window.click(id.to_owned(), cx);
+    window.press("secondary-a", cx);
+    window.press("backspace", cx);
+    window.input(words, cx);
+    frames(window, cx);
+}
