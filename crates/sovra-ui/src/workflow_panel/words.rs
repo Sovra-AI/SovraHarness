@@ -156,6 +156,17 @@ pub(crate) fn moment_words(zone: &LocalZone, at: Timestamp, now: Timestamp) -> S
     )
 }
 
+/// The same with the time first, for a line that may be cut at its end: "8:05 today",
+/// "8:05 on 20 December".
+pub(crate) fn time_first_words(zone: &LocalZone, at: Timestamp, now: Timestamp) -> String {
+    let (time, day) = (time_on_the_clock(at, zone), zone.near_day_words(at, now));
+    if day.starts_with(|first: char| first.is_ascii_digit()) {
+        format!("{time} on {day}")
+    } else {
+        format!("{time} {day}")
+    }
+}
+
 /// How long something took, in the two largest parts that say it: "3
 /// seconds", "1 hour and 5 minutes".
 pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
@@ -223,6 +234,7 @@ mod tests {
             assert_eq!(when_words(&zone, ago(hours), NOW), said);
         }
         assert_eq!(moment_words(&zone, ago(-33), NOW), "tomorrow at 9:00");
+        assert_eq!(time_first_words(&zone, ago(-33), NOW), "9:00 tomorrow");
         assert_eq!(
             moment_words(&zone, ago(-24 * 7), NOW),
             "4 January 2027 at 0:00"

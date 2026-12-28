@@ -1,11 +1,11 @@
 //! Where a step can go: which list of steps, and the position in it.
 //!
-//! The picture, the step list and every edit name a place the same way, so a
-//! drag in the picture and a sentence typed in chat end as the same edit.
+//! The board and every edit name a place the same way, so a card that is carried
+//! somewhere and a sentence typed in chat end as the same edit.
 
 use serde::{Deserialize, Serialize};
 
-use super::definition::{Definition, Step, StepId};
+use super::definition::{Branch, Definition, OutlineRow, Step, StepId};
 
 /// One list of steps in the tree.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -59,6 +59,18 @@ impl Definition {
     }
 }
 
+impl OutlineRow<'_> {
+    /// The list the step is in.
+    pub fn sequence(&self) -> SequenceRef {
+        let around = self.path.0.iter().rev().nth(1);
+        match (self.branch, around) {
+            (Branch::Main, _) | (_, None) => SequenceRef::Top,
+            (Branch::Then, Some(of)) => SequenceRef::Then { of: of.clone() },
+            (Branch::Otherwise, Some(of)) => SequenceRef::Otherwise { of: of.clone() },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing;
@@ -95,6 +107,16 @@ mod tests {
             of: StepId::from("no-such-step"),
         };
         assert!(workflow.sequence(&missing).is_none());
+    }
+
+    #[test]
+    fn every_step_says_which_list_it_is_in() {
+        for workflow in [testing::invoices(), testing::morning()] {
+            for row in workflow.outline() {
+                let list = workflow.sequence(&row.sequence()).unwrap();
+                assert!(list.iter().any(|step| step.id() == row.step.id()));
+            }
+        }
     }
 
     #[test]

@@ -73,7 +73,7 @@ impl<'t> Reader<'_, 't> {
                     }
                     // A step's name is looked at where the step is; a note
                     // can be pinned to a name no step has.
-                    for kind in ["notes", "labels", "places"] {
+                    for kind in ["notes", "labels"] {
                         for (step, _) in pinned(kind).into_iter().flatten() {
                             self.one(step, Place::Elsewhere, false);
                         }

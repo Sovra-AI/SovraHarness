@@ -264,7 +264,7 @@ pub(crate) fn meaning_ink(meaning: Meaning, cx: &App) -> (Hsla, Hsla) {
     let b = &t.board;
     match meaning {
         Meaning::Quiet => (t.text_secondary, b.hover),
-        Meaning::Active => (b.accent, b.accent_soft),
+        Meaning::Active => (cx.theme().link, b.accent_soft),
         Meaning::Good => (b.done, b.done_soft),
         Meaning::Bad => (b.failed, b.failed_soft),
         Meaning::You => (b.you, b.you_soft),

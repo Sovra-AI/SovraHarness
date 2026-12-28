@@ -147,6 +147,7 @@ impl Desk {
     fn on_a_phone(&self) -> serde_json::Value {
         let page = workflow(
             &self.view(),
+            &self.working.title,
             RunsNow::Ready(&RunsBeside::default()),
             &catalogue(),
             &LocalZone::utc(),
@@ -198,6 +199,10 @@ fn a_phone_is_never_asked_for_a_yes_to_words_it_was_not_shown() {
         new.sentences[0].contains(" more letters in Notion."),
         "{new:?}"
     );
+    // On the computer the question leads to the step that has all of it.
+    let whole_in = [(0, StepId::from("find"))].into();
+    assert_eq!(new.whole_in, whole_in);
+    assert_eq!(desk.view().whole_before_try, whole_in);
     let page = desk.on_a_phone();
     assert_eq!(page["run"]["ask"], serde_json::Value::Null);
     assert_eq!(page["run"]["can"], false);
@@ -518,4 +523,5 @@ fn a_yes_to_a_test_run_lets_no_run_send_the_words() {
     );
 }
 
+mod orders;
 mod questions;

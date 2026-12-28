@@ -35,7 +35,8 @@ pub struct Sight {
 }
 
 impl Sight {
-    fn anything_shows(self) -> bool {
+    /// Whether there is anything to see it in at all.
+    pub(crate) fn anything_shows(self) -> bool {
         self.open.size.width > SLACK && self.open.size.height > SLACK
     }
 

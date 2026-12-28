@@ -26,6 +26,8 @@
 //! - `ask_ai.rs`: what the AI is told when a step asks it about a text, and
 //!   what its answer means ([`AiQuestion`]). `days_in_text.rs` writes beside each
 //!   date which day that is, so that "this week" is right;
+//! - `instruction.rs`: who may tell the AI what to do: the workflow's own words and a
+//!   person's answers, and never what a step read;
 //! - `connected.rs`: what a connected app can do, as actions a step can use
 //!   ([`connected_action`], [`with_connected`]), and what a step gives turned
 //!   back into what the app is asked ([`arguments_from`]);
@@ -57,10 +59,7 @@
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
 //! - `trial_report.rs`: whether a trial run worked ([`trial_result`]) and
 //!   what it could not show ([`trial_notes`]);
-//! - `flow.rs`: where everything in a picture of a workflow goes
-//!   ([`layout`]);
-//! - `newest.rs`: which step a change was about, for a person who watches a
-//!   workflow being built ([`newest`]);
+//! - `marks.rs`: what to know about a call before it is made ([`Mark`]);
 //! - `edit.rs`: the small checked edits a workflow is built and changed
 //!   through ([`apply_edits`]), the way back from each, and what a change
 //!   widens ([`widenings`]);
@@ -95,11 +94,11 @@ mod details;
 mod earlier;
 mod edit;
 mod effects;
-mod flow;
 mod gate;
 mod gave;
 mod history;
-mod newest;
+mod instruction;
+mod marks;
 mod run;
 mod seen;
 mod shown;
@@ -128,8 +127,8 @@ pub use address::{SequenceRef, Slot};
 pub use answered::answer_goes_to;
 pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
 pub use board::{
-    AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, Start, YES,
-    board, line_words, start_words, two_paths,
+    AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, RunPaths, Start,
+    YES, board, line_words, start_words, two_paths,
 };
 pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
@@ -150,8 +149,8 @@ pub use definition::{
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_ENTRY_BYTES, MAX_QUEUE, MAX_READ_DEPTH, MAX_REASON_BYTES,
     MAX_RESULT_BYTES, MAX_RESULT_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SAID_BYTES,
     MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, Number,
-    OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId,
-    StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId, unused_results,
+    OnExpiry, OutlineRow, Overlap, Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StepPath,
+    StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId, unused_results,
 };
 pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{
@@ -167,23 +166,19 @@ pub use effects::{
     MAX_FOLDER_LOCATION_BYTES, Phrase, PlaceKind, StricterCall, TextRule, UndoDeclaration,
     UndoSource,
 };
-pub use flow::{
-    BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
-    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
-    Neighbours, StepApp, UndoItem, UndoLane, layout, layout_as, slot_at,
-};
 pub use gate::{GateAnswer, REACHES_SOMETHING_ELSE, decide};
 pub use gave::{Gave, readable_answer};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
-pub use newest::{Came, Newest, newest};
+pub use marks::{Mark, marks};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, KnownVersion, LimitHit, Lost, NotDone, NotRunReason, Occurrence,
-    Outcome, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision,
-    StartLoad, StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet,
-    TrialAction, TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId,
-    WaitOpened, WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load,
-    may_start, next, next_in, repeat_key, start, start_trial, undo_key, wake_at,
+    Outcome, OwnAnswer, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn,
+    StartDecision, StartLoad, StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef,
+    TimerSet, TrialAction, TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout,
+    WaitId, WaitOpened, WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait,
+    fold, load, may_start, next, next_in, own_answer, repeat_key, start, start_trial, undo_key,
+    wake_at,
 };
 pub use seen::{FileSeen, FilesSeen};
 pub use shown::in_quotes;

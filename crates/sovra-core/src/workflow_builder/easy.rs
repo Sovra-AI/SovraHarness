@@ -361,6 +361,7 @@ const fn is_a_mistake(kind: FindingKind) -> bool {
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
         | FindingKind::PlaceFromEarlierStep
+        | FindingKind::ReadAsInstruction
         | FindingKind::SecretLooking
         | FindingKind::HiddenCharacters
         | FindingKind::LineBreak => false,

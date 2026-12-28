@@ -245,8 +245,11 @@ async fn a_computer_with_groups_and_a_memory_closes_at_once() {
     })
     .await
     .expect("the runtime stops");
+    // What went wrong once was a network nobody closed: the runtime then waited for it
+    // until it gave up, which is always five seconds. Closing takes about one, and up to
+    // three on a computer that is busy with other tests.
     let took = asked.elapsed();
-    assert!(took < Duration::from_secs(2), "closing took {took:?}");
+    assert!(took < Duration::from_secs(4), "closing took {took:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

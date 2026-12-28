@@ -9,26 +9,26 @@
 )]
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, Window, px};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{ElementId, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
-use sovra_core::workflow_desk::{DeskCommand, PersonAt};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, NewToAgree, PersonAt, TEST_RUN_WILL};
 use sovra_core::workflow_runs::{
     MadeFrom, RunRow, RunWatch, StartAnswer, TryAnswer, WhyNot, WorkflowCommand, WorkflowEvent,
     WorkflowRuns,
 };
 use sovra_core::workflows::{
-    DefinitionHash, Edit, RunId, StartTime, StepState, StepView, TrialResult, When, WouldKind,
-    WouldView,
+    BuiltinAction, DefinitionHash, Edit, RunId, StartTime, StepId, StepState, StepView,
+    TrialResult, When, WouldKind, WouldView,
 };
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, bring, desk, label, press, second_press, settle, there,
-    type_into, unfinished,
+    Desk, MODES, Model, SIZES, add, bring, buttons_stay, desk, frames, label, press, second_press,
+    settle, there, type_into, unfinished,
 };
-use super::workflow_sample::{PAID, note, say, tidy};
+use super::workflow_sample::{PAID, act, note, say, text, tidy};
 
 const WIDE: (f32, f32, u16) = (1600., 1000., 100);
 
@@ -311,6 +311,52 @@ fn one_press_on_run_runs_and_a_double_click_does_no_more(cx: &mut TestAppContext
         // How it went stays on the card until the next change or run.
         assert!(there(window, "workflow-state-hello"));
     });
+}
+
+/// In the smallest window with the largest text, both answers are in sight all the time and
+/// the words over them scroll, for **Run** and for a first test run.
+#[gpui_kit::test]
+fn the_answers_under_run_stay_in_sight_while_the_words_are_read(cx: &mut TestAppContext) {
+    for presses in [&["workflow-run"][..], &["workflow-more", "workflow-try"]] {
+        let desk = desk(cx, SIZES[2], ThemeMode::Light);
+        let model = moves_a_file();
+        let mut view = model.view();
+        view.ask_before_try = vec![
+            "Read the folder \"Inbox\".".to_owned(),
+            "Look for tasks in Notion that are due this week.".to_owned(),
+        ];
+        open(&desk, cx, &model);
+        desk.tell(cx, DeskEvent::Opened { view });
+        for press in presses {
+            desk.press(cx, *press);
+        }
+        assert_eq!(asked(&desk), [], "{presses:?}: it asks first");
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let last = [
+                "workflow-asking-also".into(),
+                "workflow-asking-places".into(),
+                ElementId::from(("workflow-asking-line", 0_usize)),
+            ]
+            .into_iter()
+            .find(|id| there(window, id.clone()))
+            .expect("it says what it will do");
+            buttons_stay(
+                window,
+                "workflow-asking-words",
+                last,
+                &["workflow-asking-yes".into(), "workflow-asking-no".into()],
+                &format!("{presses:?}"),
+                cx,
+            );
+        });
+        everything(&desk);
+        desk.press(cx, "workflow-asking-yes");
+        // Leave to read comes before the test run itself.
+        assert_eq!(everything(&desk).len(), 1, "{presses:?}");
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
 }
 
 #[gpui_kit::test]
@@ -671,6 +717,113 @@ fn changes_to_one_that_starts_by_itself_wait_until_they_are_made_live(cx: &mut T
 // ---------------------------------------------------------------------------
 // Test run
 // ---------------------------------------------------------------------------
+
+/// It changes nothing, and yet it reads. That is asked under **Run**, in the same
+/// look as what a run would do, and the yes is written down before it starts.
+#[gpui_kit::test]
+fn a_test_run_says_what_it_would_really_read_and_a_yes_starts_it(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = desk(cx, size, ThemeMode::Light);
+        let inbox = [("folder", text("/home/sam/Inbox"))];
+        let model = never_tried(&[add(0, act("look", BuiltinAction::FilesList, &inbox))]);
+        let lines = model.view().ask_before_try.clone();
+        assert!(lines[0].contains("/home/sam/Inbox"), "{lines:?}");
+        open(&desk, cx, &model);
+        for answer in ["workflow-asking-no", "workflow-asking-yes"] {
+            desk.press(cx, "workflow-more");
+            desk.press(cx, "workflow-try");
+            assert_eq!(asked(&desk), [], "{size:?}: it asks first");
+            desk.with(cx, |window, _| {
+                assert_eq!(
+                    label(window, "workflow-asking-title"),
+                    TEST_RUN_WILL,
+                    "{size:?}"
+                );
+                for (at, line) in lines.iter().enumerate() {
+                    let said = label(window, ("workflow-asking-line", at));
+                    assert_eq!(said, *line, "{size:?}");
+                }
+                // It is not only the helper who can have chosen it, and it does
+                // send what it looks for.
+                assert!(!there(window, "workflow-asking-also"), "{size:?}");
+                assert!(!there(window, ("workflow-asking-whole", 0usize)));
+            });
+            desk.press(cx, answer);
+        }
+        let seen = model.definition.hash();
+        let sent = everything(&desk);
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [Command::WorkflowDesk(DeskCommand::LetTryRead { id, seen: read })]
+                    if *id == model.id() && *read == seen
+            ),
+            "{size:?}: {sent:?}"
+        );
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+/// Nobody says yes to words they could not read: a line that is cut for its length leads
+/// to the card that has all of them, from the question before a run and before a test run.
+#[gpui_kit::test]
+fn a_line_that_is_cut_for_its_length_leads_to_the_card_with_all_of_it(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for presses in [&["workflow-run"][..], &["workflow-more", "workflow-try"]] {
+            let where_ = format!("{size:?} {presses:?}");
+            let desk = desk(cx, size, ThemeMode::Dark);
+            let model = never_tried(&[
+                add(0, note("first", "Today", "All is well")),
+                add(1, tidy("keep", "invoice.pdf", PAID)),
+            ]);
+            let mut view = model.view();
+            let new = NewToAgree {
+                first: true,
+                goes_live: false,
+                sentences: vec![
+                    "Read the folder \"Inbox\".".to_owned(),
+                    "Look for \"rent\" and 900 more letters in Notion.".to_owned(),
+                ],
+                places: Vec::new(),
+                shortened: true,
+                whole_in: [(1, StepId::from("keep"))].into(),
+            };
+            view.ask_before_try.clone_from(&new.sentences);
+            view.whole_before_try.clone_from(&new.whole_in);
+            view.new_to_agree = Some(new);
+            open(&desk, cx, &model);
+            desk.tell(cx, DeskEvent::Opened { view });
+            for press in presses {
+                desk.press(cx, *press);
+            }
+            desk.with(cx, |window, cx| {
+                assert!(there(window, "workflow-asking"), "{where_}");
+                assert!(!there(window, ("workflow-asking-whole", 0usize)));
+                bring(window, ("workflow-asking-whole", 1usize), cx);
+                window.click(("workflow-asking-whole", 1usize), cx);
+            });
+            for _ in 0..4 {
+                desk.with(cx, TestWindowExt::render_frame);
+            }
+            desk.with(cx, |window, _| {
+                assert!(!there(window, "workflow-asking"), "{where_}");
+                assert!(there(window, "workflow-step-editor"), "{where_}");
+                assert!(window.find("workflow-card-keep").visible(), "{where_}");
+            });
+            // To look at it is no yes.
+            assert_eq!(asked(&desk), [], "{where_}");
+            for press in ["workflow-step-close"].iter().chain(presses) {
+                desk.press(cx, *press);
+            }
+            desk.with(cx, |window, _| {
+                assert!(there(window, "workflow-asking"), "{where_}: it asks again");
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
 
 #[gpui_kit::test]
 fn a_test_run_is_behind_the_dots_and_shows_what_each_step_would_do(cx: &mut TestAppContext) {

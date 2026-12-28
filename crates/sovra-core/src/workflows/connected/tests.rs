@@ -3,9 +3,9 @@ use super::*;
 use crate::mcp::parse_tool_list;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCall, AskKind, AskStep, Definition, DoStep, FindingKind, FlowShape, GateAnswer, Input,
-    Number, OnExpiry, Reference, RunId, Step, StepApp, StepId, Template, Who, WorkflowId,
-    builtin_actions, can_do_card, check, decide, layout_as, sentences,
+    ActionCall, AskKind, AskStep, Definition, DoStep, FindingKind, GateAnswer, Input, Number,
+    OnExpiry, Reference, RunId, Step, StepId, Template, Who, WorkflowId, builtin_actions,
+    can_do_card, check, decide, sentences,
 };
 
 /// A service that behaves as Notion's does, and one that nobody checked.
@@ -236,27 +236,6 @@ fn every_kind_of_input_reads_in_a_sentence() {
 }
 
 /// In both ways the picture is drawn, a step says which app it is in.
-#[test]
-fn the_picture_says_which_app_a_step_is_in() {
-    let made = workflow(&[
-        search("find", fixed("tasks")),
-        act("say", "chat.say".into(), &[("text", fixed("Hi"))]),
-    ]);
-    let apps = |all: &ActionCatalogue, shape: FlowShape| -> Vec<Option<StepApp>> {
-        layout_as(&made, all, &LocalZone::utc(), shape)
-            .boxes
-            .into_iter()
-            .map(|one| one.app)
-            .collect()
-    };
-    for shape in [FlowShape::SideBySide, FlowShape::OneColumn { width: 12 }] {
-        let notion = StepApp::Named("Notion".into());
-        assert_eq!(apps(&catalogue(), shape), [None, Some(notion), None]);
-        let gone = Some(StepApp::NotHere);
-        assert_eq!(apps(&builtin_actions(), shape), [None, gone, None]);
-    }
-}
-
 /// A step whose app is not here any more reads as a sentence too.
 #[test]
 fn a_step_of_an_app_that_is_gone_still_reads() {

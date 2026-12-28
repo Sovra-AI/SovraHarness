@@ -23,9 +23,12 @@ use sovra_core::workflows::{
 };
 
 use super::super::look::{self, Face, TileSize};
-use super::super::parts::shown;
+use super::super::parts::{pressed_once, shown};
 use super::{FieldId, Picker, StepEditor, TextBox, written};
 use crate::design::{self, SovraStyled as _, TextRole};
+
+/// The list of what earlier steps give.
+const SOURCES: &str = "workflow-step-sources";
 
 /// Which text that can hold values from earlier steps: an input of an action,
 /// a question, or what a **Stop here** says.
@@ -517,14 +520,22 @@ impl StepEditor {
                         cx,
                     )
                     .toggled(open)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.picker =
-                            (this.picker.as_ref() != Some(&toggles)).then(|| toggles.clone());
+                    .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
+                        let open = this.picker.as_ref() != Some(&toggles);
+                        this.picker = open.then(|| toggles.clone());
+                        this.opened = open.then(|| SOURCES.into());
                         cx.notify();
-                    }))
+                    })))
                     .map(design::in_sight),
                 )
-                .children(open.then(|| self.source_list(&gives, window, cx)))
+                .children(open.then(|| {
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .children(self.brought_into_sight(SOURCES, None, cx))
+                        .child(self.source_list(&gives, window, cx))
+                }))
                 .into_any_element(),
         )
     }
@@ -655,9 +666,9 @@ impl StepEditor {
                                 .py(t.space.hair)
                                 .px(t.space.small),
                         )
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(pressed_once(cx.listener(move |this, _, window, cx| {
                             this.source_picked(&picked, window, cx);
-                        }))
+                        })))
                         .map(design::in_sight)
                         .into_any_element()
                     })
@@ -709,7 +720,7 @@ impl StepEditor {
             ));
         }
         v_flex()
-            .id("workflow-step-sources")
+            .id(SOURCES)
             .test_support()
             .role(Role::ListBox)
             .aria_label("Something from an earlier step")
@@ -725,6 +736,7 @@ impl StepEditor {
             .child(
                 v_flex()
                     .id("workflow-step-sources-scroll")
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .max_h(b.sources_height)

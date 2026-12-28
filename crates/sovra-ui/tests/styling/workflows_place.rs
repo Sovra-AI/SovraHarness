@@ -821,6 +821,37 @@ fn in_its_list(window: &Window, id: &'static str) -> bool {
     entry.visible() && middle > list.top() && middle < list.bottom()
 }
 
+/// In a low window the narrow sidebar has less room than it has pages. It scrolls over the
+/// account button and not under it, and the page that is open is wholly in sight.
+#[gpui_kit::test]
+fn the_page_that_is_open_is_whole_over_the_account_button(cx: &mut TestAppContext) {
+    for size in [(640., 420., 100), (640., 420., 200), (1500., 940., 200)] {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let shell = desk.shell.clone();
+        for (id, tab) in SIDEBAR.into_iter().chain([SIDEBAR[0]]) {
+            cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(tab, cx)));
+            cx.update_window(desk.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let (entry, list) = (window.find(id).bounds(), sidebar_list(window, id));
+                let account = window.find("sidebar-user-profile").bounds();
+                assert!(
+                    entry.top() >= list.top() - px(1.) && entry.bottom() <= list.bottom() + px(1.),
+                    "{id} at {size:?}: {entry:?} in {list:?}"
+                );
+                assert!(
+                    list.bottom() < account.top(),
+                    "{size:?}: {list:?} over {account:?}"
+                );
+            })
+            .unwrap();
+        }
+        cx.update_window(desk.window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
 #[gpui_kit::test]
 fn every_sidebar_entry_is_reached_by_scrolling_and_by_keyboard(cx: &mut TestAppContext) {
     // One more row than before: at these sizes the list is longer than its room,

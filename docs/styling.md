@@ -270,6 +270,13 @@ theme and the shared tokens.
 - **A + is easier to press than it looks.** It is 1.5rem to look at and 2.75rem to press
   (`plus`, `plus_hit`). Pressing it clears whatever was open or marked, opens the step list there
   and stays filled in. Pressing it again closes the list.
+- **A sign on purple is white, whatever is done with it.** The **+**, **Run** beside a workflow in the
+  list and the arrow down long words are quiet until they are pointed at. Under the mouse they fill
+  with `accent_fill` and while they are pressed with `accent_deep`, and the sign is `action_ink` on
+  both. A round button like that is a `design::filling_button`, and the sign in anything else that
+  fills is a `design::sign`. An `Icon` does not do: it takes its colour while the window is laid out,
+  and what lies under the mouse is only known when it is painted. Purple words, and a purple sign on
+  `accent_soft`, are `theme.link`. `accent` is for lines and rings.
 - **A double click is one press.** What opens something and what lies where that opens takes only
   the first press of a double click (`parts::pressed_once`), and a press outside of a popup closes it
   only when it is a first one too. Without that a double click opens and closes at once, and it looks
@@ -310,7 +317,9 @@ theme and the shared tokens.
 `tests/styling/workflow_board.rs` checks this at the minimum window, beside the chat, in a 2560px
 window and at 200% text: the **+** with the events a mouse makes in every state a board can be in, a
 double click, the keyboard alone, carrying a card, every card in both themes, and 200 steps. The
-contrast of every tone is checked beside the tokens, and `workflow_panel/redraws.rs` counts how often
+contrast of every tone is checked beside the tokens, and `tests/styling/workflow_signs.rs` reads the
+colours that were painted: every round sign keeps 4.5:1 at rest, under the mouse, while it is pressed,
+with the keyboard on it and while its list is open. `workflow_panel/redraws.rs` counts how often
 anything is built.
 
 ### The step list and an open card
@@ -363,12 +372,28 @@ Opened from the Workflows page, a workflow has the chat it was built in or last 
 Named in a chat, it opens beside that chat. Like a screen, it shows only for the chat it was opened
 beside.
 
-- **From top to bottom:** the header, what has to be said now, the board, and the bar for a change that
-  waits. What is said over the board takes at most six tenths of the height and scrolls. In a pane with
-  hardly room for one step it may take the room of the board.
+- **From top to bottom:** the header, a question that waits, what has to be said now, the board, and the
+  bar for a change that waits. A question, and what is said under it, take at most six tenths of the
+  height each. In a pane with hardly room for one step they may take the room of the board.
+- **What decides something is always in sight.** The answers of a question in the pane, **Keep** and
+  **Undo**, **Make it live** and the answers under **Run** stay at the bottom, and the words over them
+  scroll (`parts::over_buttons`, `pane/to_read.rs`). While some of the words were never on screen, a
+  round arrow lies over their end and leads down them, and the button that says yes rests. The one that
+  says no never does. The pane shows one question at a time, with a way to the next. In a chat a
+  question is one line of it, and scrolls with it.
+- **Said once where there is little room.** In a pane that is low and narrow (`WorkflowPane::is_tight`)
+  a question has neither the workflow's name nor its time to answer: the header right above it says
+  both ("Until tomorrow at 9:01").
 - **One main button.** **Run** is **Stop** while a run goes. A workflow that starts by itself has a
   switch beside it, and no other workflow does. Everything else is under ⋯: Undo, Redo, a test run,
-  past runs, earlier versions, what it is allowed to do, a copy and Delete.
+  past runs, earlier versions, what it is allowed to do, a copy and Delete. In a pane under 22rem the
+  buttons beside the name are signs alone (`beside_the_name`), so the header stays one row.
+- **A question is the last line of the chat its run talks in** (`Row::Questions`), right under what was
+  said last. In the pane it stands only where the pane covers that chat. What the person answered is
+  drawn as their own bubble at the right. It stays a line of the workflow, which
+  `sovra_core::workflow_chat::own_answer_in` reads the answer out of, and no AI is sent it as a message.
+  An answer that is handed to an app has a line right above the answers that says which
+  (`QuestionRow.answer_goes_to`).
 - **One line says how it stands** (`pane/status.rs`): what needs the person, then a run that goes, then
   what is left to fill in, then how the last run ended and when, then the next start, then "Ready". Where
   the line is about something to do, it is a button that leads there.
@@ -389,8 +414,8 @@ beside.
   written by a model or come in a shared file. `sovra_core::shown_words::visible` writes a line break as ↵ and a character
   that does not show as "[hidden character]". The helpers that draw a line (`parts::words`, `said`,
   `signed`, `tag`) go through it. Anything drawn another way calls `parts::shown`. The box of a question
-  is the one place with real lines (`visible_lines`): it has an edge beside every line, and it tells who
-  only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
+  and an answer of several lines on a card are the only places with real lines (`visible_lines`): they
+  have an edge beside every line, and tell who only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
   splitting text.
 - **Reading widths are capped.** Sheets, questions and bars keep to `layout.reading_width` in a pane made
   full size on a large monitor.

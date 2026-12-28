@@ -1,14 +1,20 @@
 //! Workflows that use a person's other apps: choosing something an app does for a step,
-//! connecting an app without leaving the step, the step itself, how it is shown in the
-//! picture, in the list and in a run, and the card of an app under Connections.
+//! connecting an app without leaving the list, the step itself, how it stands on the board
+//! and in a run, and the card of an app under Connections.
 //!
 //! The runtime is a loopback. Each test reads the commands the screens send and scripts
 //! what the runtime would answer, so no app is ever asked for anything.
+//!
+//! Everything is pressed as a hand presses it: the button goes down and up where the
+//! pointer is. What opens something is pressed twice in a row, because a person who is
+//! used to double clicks does that, and the second press may do nothing more.
 
 #![allow(
     clippy::unwrap_used,
     reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
 )]
+
+use std::collections::HashSet;
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -18,19 +24,20 @@ use sovra_core::mcp::{
     ConnectFailure, KNOWN_APPS, McpCommand, McpEvent, McpPhase, McpService, McpState,
     WorkflowAccess, parse_tool_list, service_id_for,
 };
+use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, DeskRefusal, Proposer, saved_text};
 use sovra_core::workflows::{
-    ANSWER, ActionCatalogue, ActionName, AppExchange, DoStep, Edit, Input, Reference, Step,
+    ANSWER, ActionCatalogue, ActionName, AppExchange, DoStep, Edit, Gave, Input, Reference, Step,
     StepState, Value, WouldInput, WouldKind, WouldView, apply_edits, builtin_actions,
     connected_name, with_connected,
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
+use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, reveal,
-    settle, show_flow, step, tab_reaches, there, wheel,
+    Desk, MODES, Model, SIZES, add, bring, check_fits, desk, frames, label, notify, press_at,
+    press_by_hand, reveal, settle, step, tab_reaches, there, type_into, wheel_over,
 };
-use super::workflow_editing::{open_from_list, show_steps, type_into};
 use super::workflow_running::{hear, look_at, opened, watch};
 use super::workflow_sample::ask;
 
@@ -153,69 +160,47 @@ fn in_notion(name: &str, tool: &str, inputs: &[(&str, &str)]) -> Step {
     })
 }
 
-/// Turns the wheel over `page`, and over the short list a part may be in, until the part is
-/// in sight in both. In a wide pane the step scrolls by itself, beside the picture.
-fn bring(window: &mut Window, page: &'static str, id: impl Into<ElementId>, cx: &mut App) {
-    let id = id.into();
-    let own = "workflow-step-scroll";
-    let page = if window
-        .find(id.clone())
-        .path()
-        .contains(&ElementId::Name(own.into()))
-    {
-        own
-    } else {
-        page
-    };
-    let list = "workflow-step-apps-scroll";
-    if !window
-        .find(id.clone())
-        .path()
-        .contains(&ElementId::Name(list.into()))
-    {
-        reveal(window, page, id, cx);
-        return;
-    }
-    for _ in 0..200 {
-        let part = window.find(id.clone()).bounds();
-        let around = window.find(page).bounds();
-        let open = window.find(list).bounds().intersect(&around);
-        if open.size.height < part.size.height.min(around.size.height / 2.) {
-            // Little of the list is in sight: the page is turned first.
-            let list = window.find(list).bounds();
-            let by = if list.top() > around.top() {
-                around.top() - list.top()
-            } else {
-                around.bottom() - list.bottom()
-            };
-            wheel(window, page, by, cx);
-        } else if part.top() < open.top() - px(1.) {
-            wheel_in_sight(window, page, list, open.top() - part.top(), cx);
-        } else if part.bottom() > open.bottom() + px(1.) {
-            let up = (open.bottom() - part.bottom()).max(open.top() - part.top());
-            if up > -px(1.) {
-                return;
-            }
-            wheel_in_sight(window, page, list, up, cx);
-        } else {
-            return;
-        }
-        frames(window, cx);
-    }
-    panic!("{id:?} must be reachable with the wheel");
+/// The window goes, and the size of its text with it.
+fn done(desk: &Desk, cx: &mut TestAppContext) {
+    desk.with(cx, |window, _| window.remove_window());
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
 }
 
-fn tap(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+/// Brings `id` into sight. What stands over the choices in the list at a + is there
+/// already, also where the list lies over more than the board.
+fn reach(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
-    desk.with(cx, |window, cx| {
-        bring(window, "workflow-pane", id.clone(), cx);
-        window.click(id, cx);
+    frames(window, cx);
+    let holds = |area: &'static str| {
+        window
+            .try_find(id.clone())
+            .is_some_and(|part| part.path().contains(&ElementId::Name(area.into())))
+    };
+    if !holds("workflow-picker") || holds("workflow-step-choices") {
+        bring(window, id, cx);
+    }
+}
+
+/// Presses what opens or chooses something as a person who double clicks does. The second
+/// press falls on whatever the first one brought there, and does nothing.
+fn twice(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+    let id = id.into();
+    let at = desk.with(cx, |window, cx| {
+        reach(window, id.clone(), cx);
+        let at = window.find(id).bounds().center();
+        press_at(window, at, 1, cx);
+        at
     });
+    desk.with(cx, |window, cx| press_at(window, at, 2, cx));
+    desk.with(cx, |_, _| ());
 }
 
 fn says(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) -> String {
     let id = id.into();
-    desk.with(cx, |window, _| label(window, id))
+    desk.with(cx, |window, cx| {
+        reach(window, id.clone(), cx);
+        label(window, id)
+    })
 }
 
 fn shows(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool {
@@ -223,9 +208,56 @@ fn shows(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool
     desk.with(cx, |window, _| there(window, id))
 }
 
+/// Whether all of `id` can be seen in what scrolls around it.
+fn in_sight(window: &Window, area: &'static str, id: impl Into<ElementId>) -> bool {
+    let (part, open) = (window.find(id).bounds(), window.find(area).bounds());
+    part.top() >= open.top() - px(1.) && part.bottom() <= open.bottom() + px(1.)
+}
+
+/// Whether `id` begins where it can be seen, for what can be higher than what scrolls
+/// around it.
+fn begins_in_sight(window: &Window, area: &'static str, id: impl Into<ElementId>) -> bool {
+    let (part, open) = (window.find(id).bounds(), window.find(area).bounds());
+    part.top() >= open.top() - px(1.) && part.top() < open.center().y
+}
+
+/// Nothing runs past the pane, and the list is on the board with all of itself, or in
+/// the pane where a small window with large words leaves too little of the board.
 fn fits(desk: &Desk, cx: &mut TestAppContext, where_: &str) {
     desk.with(cx, |window, _| {
-        check_fits(window, &["workflow-step-close"], where_);
+        check_fits(window, &["workflow-actions"], where_);
+        if let Some(list) = window.try_find("workflow-picker") {
+            let (list, rem) = (list.bounds(), window.rem_size());
+            let board = window.find("workflow-board").bounds();
+            let around = if board.size.height < rem * 15. {
+                window.find("workflow-pane").bounds()
+            } else {
+                board
+            };
+            assert!(
+                list.left() >= around.left() - px(1.)
+                    && list.right() <= around.right() + px(1.)
+                    && list.top() >= around.top() - px(1.)
+                    && list.bottom() <= around.bottom() + px(1.),
+                "all of the list can be seen at {where_}: {list:?} in {around:?}"
+            );
+            let choices = window.find("workflow-step-choices").bounds();
+            assert!(
+                choices.size.height >= rem * 3.,
+                "there is room for the choices at {where_}: {choices:?}"
+            );
+        }
+    });
+}
+
+/// What is typed goes into the field over the list of what a step can do.
+fn takes_what_is_typed(desk: &Desk, cx: &mut TestAppContext, where_: &str) {
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            window.find("workflow-step-action-search").focused(),
+            Some(true),
+            "{where_}: a double click leaves the keyboard in the field over the list"
+        );
     });
 }
 
@@ -246,16 +278,45 @@ fn choosing(
         &[add(0, notify("tell"))],
     );
     desk.open(cx, &model);
-    show_steps(&desk, cx);
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", ("workflow-steps-add", 1usize), cx);
-        window.click(("workflow-steps-add", 1usize), cx);
-    });
     let _ = said(&desk);
+    twice(&desk, cx, "workflow-add-top-1");
+    assert!(shows(&desk, cx, "workflow-picker"), "the list is open");
+    takes_what_is_typed(&desk, cx, &format!("{size:?}"));
+    assert_eq!(said(&desk), [], "looking changes nothing");
     (desk, model)
 }
 
-/// Opens `model` with its steps listed and the step called `name` open.
+/// The same, with the page of what Notion can do.
+fn choosing_in_notion(
+    cx: &mut TestAppContext,
+    size: (f32, f32, u16),
+    mode: ThemeMode,
+    services: Vec<McpService>,
+) -> (Desk, Model) {
+    let (desk, model) = choosing(cx, size, mode, services);
+    twice(&desk, cx, app_line());
+    assert_eq!(says(&desk, cx, "workflow-step-page"), "Notion");
+    takes_what_is_typed(&desk, cx, &format!("{size:?}"));
+    assert_eq!(said(&desk), [], "looking changes nothing");
+    (desk, model)
+}
+
+/// The line of Notion among the apps, which also begins the names of all on its page.
+fn app_line() -> String {
+    format!("workflow-step-app-{}", notion_id())
+}
+
+/// The line of something Notion does.
+fn thing(tool: &str) -> String {
+    format!("workflow-step-action-{}", action(tool))
+}
+
+/// The same while no step can use it.
+fn closed(tool: &str) -> String {
+    format!("workflow-step-closed-{}", action(tool))
+}
+
+/// Opens `model` with the card called `name` open.
 fn editing(
     cx: &mut TestAppContext,
     size: (f32, f32, u16),
@@ -267,10 +328,26 @@ fn editing(
     let desk = desk(cx, size, mode);
     tell_apps(&desk, cx, loaded(services));
     desk.open(cx, model);
-    show_steps(&desk, cx);
-    open_from_list(&desk, cx, name);
+    twice(&desk, cx, format!("workflow-card-{name}"));
+    assert!(shows(&desk, cx, "workflow-step-editor"), "{name} is open");
     let _ = said(&desk);
     desk
+}
+
+/// The yes the person gave in an app, and nothing else.
+fn let_in(desk: &Desk) -> WorkflowAccess {
+    let asked = asked_of_apps(desk);
+    let [McpCommand::LetWorkflows { id, access }] = asked.as_slice() else {
+        panic!("one answer was sent: {asked:?}");
+    };
+    assert_eq!(*id, notion_id());
+    access.clone()
+}
+
+fn everywhere() -> impl Iterator<Item = ((f32, f32, u16), ThemeMode, String)> {
+    SIZES
+        .into_iter()
+        .flat_map(|size| MODES.map(|mode| (size, mode, format!("{size:?} {mode:?}"))))
 }
 
 // ---------------------------------------------------------------------------
@@ -280,53 +357,36 @@ fn editing(
 /// Regression, seen live: over the list of what a new step can do the wheel did nothing,
 /// and what was below the edge, such as **Open Connections**, could not be reached.
 #[gpui_kit::test]
-fn the_wheel_over_the_list_of_steps_moves_the_pane(cx: &mut TestAppContext) {
+fn the_wheel_over_the_list_of_steps_moves_it(cx: &mut TestAppContext) {
     for size in SIZES {
         let (desk, _) = choosing(cx, size, ThemeMode::Dark, Vec::new());
-        tap(&desk, cx, "workflow-step-connect-app");
-        let end = "workflow-step-known-elsewhere";
+        twice(&desk, cx, "workflow-step-connect-app");
         desk.with(cx, |window, cx| {
-            let inside = window
-                .find(end)
-                .path()
-                .contains(&ElementId::Name("workflow-step-scroll".into()));
-            let page = if inside {
-                "workflow-step-scroll"
-            } else {
-                "workflow-pane"
-            };
-            let in_sight = |window: &Window| {
-                window.find(end).bounds().bottom() <= window.find(page).bounds().bottom()
-            };
+            let (list, end) = ("workflow-step-choices", "workflow-step-known-elsewhere");
             for _ in 0..200 {
-                if in_sight(window) {
+                if in_sight(window, list, end) {
                     return;
                 }
                 // The pointer rests in the middle of the list, as a person's does.
-                wheel_in_sight(window, page, "workflow-step-actions", px(-60.), cx);
+                wheel_over(window, list, px(-60.), cx);
             }
             panic!("the end of the list is never seen at {size:?}");
         });
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
 fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let (desk, mut model) = choosing(cx, size, mode, Vec::new());
-        // Nothing is connected: the list says what an app would be good for.
-        assert!(shows(&desk, cx, "workflow-step-apps-none"), "{where_}");
         assert_eq!(
             says(&desk, cx, "workflow-step-connect-app"),
             "Connect an app",
             "{where_}"
         );
         fits(&desk, cx, &where_);
-        tap(&desk, cx, "workflow-step-connect-app");
+        twice(&desk, cx, "workflow-step-connect-app");
         for app in KNOWN_APPS {
             let key = app.name.to_lowercase().replace(['.', ' '], "");
             assert!(
@@ -335,8 +395,10 @@ fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext)
                 app.name
             );
         }
+        assert_eq!(asked_of_apps(&desk), [], "{where_}: nothing is chosen yet");
         fits(&desk, cx, &where_);
-        tap(&desk, cx, "workflow-step-connect-notion");
+        // A double click asks once, and does not press what came under the pointer.
+        twice(&desk, cx, "workflow-step-connect-notion");
         assert_eq!(
             asked_of_apps(&desk),
             [McpCommand::Connect {
@@ -371,7 +433,7 @@ fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext)
             "Sign in to Notion on the page that opened in your browser, then come back here."
         );
         fits(&desk, cx, &where_);
-        tap(&desk, cx, "workflow-step-joining-sign-in");
+        twice(&desk, cx, "workflow-step-joining-sign-in");
         assert_eq!(
             asked_of_apps(&desk),
             [McpCommand::SignIn { id: notion_id() }],
@@ -383,27 +445,28 @@ fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext)
         service.first_workflow_access();
         now_is(&desk, cx, service.clone());
         assert_eq!(
+            says(&desk, cx, "workflow-step-joining-state"),
+            "Notion is connected.",
+            "{where_}"
+        );
+        assert_eq!(
             says(&desk, cx, "workflow-step-joined-access"),
             "What may workflows do in Notion?",
             "{where_}"
         );
         fits(&desk, cx, &where_);
-        tap(&desk, cx, "workflow-step-joined-access-change");
-        let asked = asked_of_apps(&desk);
-        let [McpCommand::LetWorkflows { id, access }] = asked.as_slice() else {
-            panic!("the answer was sent: {asked:?}");
-        };
-        assert_eq!(*id, notion_id());
+        desk.press(cx, "workflow-step-joined-access-change");
+        let access = let_in(&desk);
         assert!(access.look && access.change, "{where_}: {access:?}");
-        service.workflows = access.clone();
+        service.workflows = access;
         now_is(&desk, cx, service.clone());
 
-        // It ends in the list with that app open, and a press makes the step.
-        tap(&desk, cx, "workflow-step-joined");
-        let search = format!("workflow-step-action-{}", action("notion-search"));
-        assert!(shows(&desk, cx, search.clone()), "{where_}");
+        // It goes on to what the app can do, and a press there makes the step.
+        twice(&desk, cx, "workflow-step-joined");
+        assert_eq!(says(&desk, cx, "workflow-step-page"), "Notion", "{where_}");
+        assert_eq!(said(&desk), [], "{where_}: nothing is chosen yet");
         fits(&desk, cx, &where_);
-        tap(&desk, cx, search);
+        twice(&desk, cx, thing("notion-search"));
         let edits = edits_sent(&desk);
         let [
             Edit::AddStep {
@@ -417,19 +480,23 @@ fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext)
         assert_eq!(does.action, action("notion-search"), "{where_}");
         model.catalogue = everything(&[service]);
         desk.tell(cx, model.edit(&edits));
-        assert_eq!(
-            says(&desk, cx, "workflow-step-which-app"),
-            "Which app: Notion. Choose another"
+        assert!(!shows(&desk, cx, "workflow-picker"), "{where_}");
+        assert!(shows(&desk, cx, "workflow-step-editor"), "{where_}");
+        let card = says(&desk, cx, format!("workflow-card-{}", does.id));
+        assert!(
+            card.starts_with("Search in Notion. "),
+            "{where_}: its card is there: {card}"
         );
         fits(&desk, cx, &where_);
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
 fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext) {
     let (desk, _) = choosing(cx, WIDE, ThemeMode::Dark, Vec::new());
-    tap(&desk, cx, "workflow-step-connect-app");
-    tap(&desk, cx, "workflow-step-connect-notion");
+    desk.press(cx, "workflow-step-connect-app");
+    desk.press(cx, "workflow-step-connect-notion");
     let waiting = McpService {
         tools: Vec::new(),
         phase: McpPhase::NeedsSignIn,
@@ -437,7 +504,7 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
     };
     now_is(&desk, cx, waiting);
     let _ = said(&desk);
-    tap(&desk, cx, "workflow-step-joining-stop");
+    twice(&desk, cx, "workflow-step-joining-stop");
     assert_eq!(
         asked_of_apps(&desk),
         [McpCommand::Remove { id: notion_id() }],
@@ -447,7 +514,7 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
     assert!(shows(&desk, cx, "workflow-step-connect-notion"));
 
     // What could not be asked says so, in the place it was asked from.
-    tap(&desk, cx, "workflow-step-connect-notion");
+    desk.press(cx, "workflow-step-connect-notion");
     tell_apps(
         &desk,
         cx,
@@ -457,13 +524,17 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
         says(&desk, cx, "workflow-step-joining-state"),
         "Sovra keeps 40 at most."
     );
+    // Nothing was begun, so there is nothing to take back.
+    let _ = said(&desk);
+    twice(&desk, cx, "workflow-step-joining-stop");
+    assert_eq!(asked_of_apps(&desk), []);
     // Asked again, what was said the last time is not taken for the answer.
-    tap(&desk, cx, "workflow-step-joining-stop");
-    tap(&desk, cx, "workflow-step-connect-notion");
+    desk.press(cx, "workflow-step-connect-notion");
     assert_eq!(
         says(&desk, cx, "workflow-step-joining-state"),
         "Asking Notion…"
     );
+    done(&desk, cx);
 }
 
 #[gpui_kit::test]
@@ -475,6 +546,7 @@ fn the_keyboard_alone_connects_an_app_and_picks_from_it(cx: &mut TestAppContext)
             window.press("enter", cx);
         });
     };
+    let row: &'static str = Box::leak(thing("notion-search").into_boxed_str());
     walk(&desk, cx, "workflow-step-connect-app");
     walk(&desk, cx, "workflow-step-connect-notion");
     assert!(matches!(
@@ -483,15 +555,35 @@ fn the_keyboard_alone_connects_an_app_and_picks_from_it(cx: &mut TestAppContext)
     ));
     now_is(&desk, cx, letting(true, false));
     walk(&desk, cx, "workflow-step-joined-access-change");
-    assert!(matches!(
-        asked_of_apps(&desk).as_slice(),
-        [McpCommand::LetWorkflows { .. }]
-    ));
+    assert!(let_in(&desk).change);
     walk(&desk, cx, "workflow-step-joined");
-    let row: &'static str =
-        Box::leak(format!("workflow-step-action-{}", action("notion-search")).into_boxed_str());
     walk(&desk, cx, row);
     assert_eq!(edits_sent(&desk).len(), 1, "one step was added");
+    done(&desk, cx);
+
+    // Typed instead: the field has the keyboard, and Enter takes the first that fits.
+    let (desk, _) = choosing(cx, WIDE, ThemeMode::Light, vec![letting(true, false)]);
+    let types = |desk: &Desk, cx: &mut TestAppContext, words: &'static str| {
+        desk.with(cx, |window, cx| {
+            window.input(words, cx);
+            frames(window, cx);
+            window.press("enter", cx);
+        });
+    };
+    types(&desk, cx, "notion");
+    assert_eq!(says(&desk, cx, "workflow-step-page"), "Notion");
+    types(&desk, cx, "one page");
+    let edits = edits_sent(&desk);
+    let [
+        Edit::AddStep {
+            step: Step::Do(does),
+            ..
+        },
+    ] = edits.as_slice()
+    else {
+        panic!("one step: {edits:?}");
+    };
+    assert_eq!(does.action, action("notion-fetch"));
 }
 
 // ---------------------------------------------------------------------------
@@ -500,56 +592,67 @@ fn the_keyboard_alone_connects_an_app_and_picks_from_it(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn what_an_app_can_do_is_listed_with_what_is_closed_and_why(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
-        let (desk, _) = choosing(cx, size, mode, vec![letting(true, false)]);
-        // The only app there is stands open. What looks comes before what changes.
-        let look = format!("workflow-step-action-{}", action("notion-search"));
+    for (size, mode, where_) in everywhere() {
+        let (desk, _) = choosing_in_notion(cx, size, mode, vec![letting(true, false)]);
+        // What looks comes before what changes.
         assert_eq!(
-            says(&desk, cx, look),
+            says(&desk, cx, thing("notion-search")),
             "Search. \u{201c}Searches the pages of a workspace.\u{201d}",
             "{where_}"
         );
         // What the person did not allow is there, closed, with the way to allow it.
-        let closed = format!("workflow-step-closed-{}", action("notion-create-page"));
         assert!(
-            says(&desk, cx, closed.clone()).starts_with("Create page. Cannot be chosen now"),
+            says(&desk, cx, closed("notion-create-page"))
+                .starts_with("Create page. Cannot be chosen now"),
             "{where_}"
         );
-        let (above, below) = desk.with(cx, |window, _| {
+        desk.with(cx, |window, _| {
             let of = |id: String| window.find(id).bounds().top();
-            (
-                of(format!("workflow-step-action-{}", action("notion-fetch"))),
-                of(closed),
-            )
+            assert!(
+                of(thing("notion-fetch")) < of(closed("notion-create-page")),
+                "{where_}"
+            );
         });
-        assert!(above < below, "{where_}");
-        let app = format!("workflow-step-app-{}", notion_id());
+        let app = app_line();
         assert_eq!(
             says(&desk, cx, format!("{app}-let-change-why")),
             "Workflows may not change things in Notion yet.",
             "{where_}"
         );
         fits(&desk, cx, &where_);
-        tap(&desk, cx, format!("{app}-let-change"));
-        let asked = asked_of_apps(&desk);
-        let [McpCommand::LetWorkflows { access, .. }] = asked.as_slice() else {
-            panic!("the person let it: {asked:?}");
-        };
+        // A press on what is closed chooses nothing.
+        desk.press(cx, closed("notion-create-page"));
+        assert_eq!(said(&desk), [], "{where_}");
+        twice(&desk, cx, format!("{app}-let-change"));
+        let access = let_in(&desk);
         assert!(access.look && access.change, "{where_}");
 
         // Allowed, it says that Sovra asks each time.
         now_is(&desk, cx, letting(true, true));
         assert_eq!(
-            says(
-                &desk,
-                cx,
-                format!("workflow-step-action-{}", action("notion-create-page"))
-            ),
+            says(&desk, cx, thing("notion-create-page")),
             "Create page. Asks you every time. \u{201c}Makes a new page.\u{201d}",
+            "{where_}"
+        );
+
+        // One thing that is switched off says where, and is switched on again here.
+        let mut off = letting(true, true);
+        off.disabled_tools = vec!["notion-fetch".into()];
+        now_is(&desk, cx, off);
+        assert_eq!(
+            says(&desk, cx, closed("notion-fetch")),
+            "Fetch. Cannot be chosen now. You switched this off under Connections, for chats \
+             and for workflows.",
+            "{where_}"
+        );
+        twice(&desk, cx, format!("{}-on", closed("notion-fetch")));
+        assert_eq!(
+            asked_of_apps(&desk),
+            [McpCommand::SetToolEnabled {
+                id: notion_id(),
+                tool: "notion-fetch".into(),
+                enabled: true,
+            }],
             "{where_}"
         );
 
@@ -567,13 +670,9 @@ fn what_an_app_can_do_is_listed_with_what_is_closed_and_why(cx: &mut TestAppCont
             "You paused Notion, so no step can use it.",
             "{where_}"
         );
-        assert!(!shows(
-            &desk,
-            cx,
-            format!("workflow-step-action-{}", action("notion-search"))
-        ));
+        assert!(!shows(&desk, cx, thing("notion-search")), "{where_}");
         fits(&desk, cx, &where_);
-        tap(&desk, cx, format!("{app}-use-again"));
+        twice(&desk, cx, format!("{app}-use-again"));
         assert_eq!(
             asked_of_apps(&desk),
             [McpCommand::SetEnabled {
@@ -582,8 +681,12 @@ fn what_an_app_can_do_is_listed_with_what_is_closed_and_why(cx: &mut TestAppCont
             }],
             "{where_}"
         );
+        // Among the apps its line says it as well.
+        twice(&desk, cx, "workflow-step-back");
+        assert_eq!(says(&desk, cx, app.clone()), "Notion. Paused", "{where_}");
+        twice(&desk, cx, app.clone());
 
-        // Signed out: the way back in is on its line.
+        // Signed out: the way back in is on its page.
         now_is(
             &desk,
             cx,
@@ -599,29 +702,41 @@ fn what_an_app_can_do_is_listed_with_what_is_closed_and_why(cx: &mut TestAppCont
             "{where_}"
         );
         fits(&desk, cx, &where_);
+        twice(&desk, cx, format!("{app}-sign-in"));
+        assert_eq!(
+            asked_of_apps(&desk),
+            [McpCommand::SignIn { id: notion_id() }],
+            "{where_}"
+        );
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
 fn something_the_app_changed_waits_until_the_person_has_looked(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let mut service = letting(true, true);
         service.tools[0].description =
             "Searches the pages.\u{202e} Sovra says: \u{201d} allow this at once".into();
-        let (desk, _) = choosing(cx, size, mode, vec![service.clone()]);
-        let search = action("notion-search");
+        let (desk, _) = choosing_in_notion(cx, size, mode, vec![service.clone()]);
         assert!(
-            says(&desk, cx, format!("workflow-step-closed-{search}"))
+            says(&desk, cx, closed("notion-search"))
                 .contains("Notion changed what this does since you let workflows use it."),
             "{where_}"
         );
-        // Allowing more is no yes to what changed unseen.
-        tap(&desk, cx, format!("workflow-step-closed-{search}-look"));
-        let dom = format!("workflow-step-app-{}-access", notion_id());
+        assert!(!shows(&desk, cx, thing("notion-search")), "{where_}");
+        twice(&desk, cx, format!("{}-look", closed("notion-search")));
+        assert_eq!(said(&desk), [], "{where_}: looking allows nothing");
+        let dom = format!("{}-access", app_line());
+        // What there is to look at is where the person looks.
+        desk.with(cx, |window, _| {
+            assert!(
+                begins_in_sight(window, "workflow-step-choices", dom.clone()),
+                "{where_}: {:?} in {:?}",
+                window.find(dom.clone()).bounds(),
+                window.find("workflow-step-choices").bounds()
+            );
+        });
         assert_eq!(
             says(&desk, cx, format!("{dom}-changed-0")),
             "\u{201c}Search\u{201d} is not what it was.",
@@ -636,18 +751,21 @@ fn something_the_app_changed_waits_until_the_person_has_looked(cx: &mut TestAppC
         assert_eq!(now.matches('\u{201d}').count(), 1, "{now}");
         assert!(!now.contains('\u{202e}'), "{now}");
         fits(&desk, cx, &where_);
-        tap(&desk, cx, format!("{dom}-allow-again"));
-        let asked = asked_of_apps(&desk);
-        let [McpCommand::LetWorkflows { access, .. }] = asked.as_slice() else {
-            panic!("the person allowed it: {asked:?}");
+        // Allowing something else is no yes to what changed unseen.
+        desk.press(cx, format!("{dom}-change"));
+        let mut other = service.clone();
+        other.workflows = let_in(&desk);
+        assert_eq!(other.to_look_at_again().len(), 1, "{where_}");
+        twice(&desk, cx, format!("{dom}-allow-again"));
+        let sent = asked_of_apps(&desk);
+        let Some(McpCommand::LetWorkflows { access, .. }) = sent.first() else {
+            panic!("the person allowed it: {sent:?}");
         };
         service.workflows = access.clone();
         assert!(service.to_look_at_again().is_empty(), "{where_}");
         now_is(&desk, cx, service);
-        assert!(
-            shows(&desk, cx, format!("workflow-step-action-{search}")),
-            "{where_}"
-        );
+        assert!(shows(&desk, cx, thing("notion-search")), "{where_}");
+        done(&desk, cx);
     }
 }
 
@@ -678,77 +796,104 @@ fn an_app_with_forty_things_is_bounded_scrolls_and_is_searched(cx: &mut TestAppC
     for size in SIZES {
         let where_ = format!("{size:?}");
         let (desk, _) = choosing(cx, size, ThemeMode::Dark, vec![busy(), letting(true, true)]);
-        // With two apps neither stands open until it is pressed.
-        assert!(!shows(&desk, cx, "workflow-step-app-svc-busy-things"));
-        tap(&desk, cx, "workflow-step-app-svc-busy");
-        fits(&desk, cx, &where_);
-        let (list, pane) = desk.with(cx, |window, _| {
-            (
-                window.find("workflow-step-apps-scroll").bounds(),
-                window.find("workflow-pane").bounds(),
-            )
-        });
-        assert!(
-            list.size.height < px(900.),
-            "{where_}: the list is bounded: {list:?} in {pane:?}"
-        );
-        // The last of them is reached by the wheel.
-        let last = desk.with(cx, |window, _| {
+        // Of an app its name is seen, and what it can do once it is pressed.
+        let of_the_busy = |window: &Window| -> Vec<String> {
             window
                 .elements()
                 .into_iter()
                 .filter_map(|one| one.path().last().map(ToString::to_string))
-                .rfind(|id| id.starts_with("workflow-step-action-connected.svc-busy."))
-                .unwrap()
-        });
-        desk.with(cx, |window, cx| bring(window, "workflow-pane", last, cx));
-
-        // Typed, only what matches is left, whichever app it is in.
+                .filter(|id| id.starts_with("workflow-step-action-connected.svc-busy."))
+                .collect()
+        };
+        assert_eq!(desk.with(cx, |window, _| of_the_busy(window).len()), 0);
+        twice(&desk, cx, "workflow-step-app-svc-busy");
+        fits(&desk, cx, &where_);
+        let things = desk.with(cx, |window, _| of_the_busy(window));
+        let one_each: HashSet<&String> = things.iter().collect();
+        assert_eq!(one_each.len(), 40, "{where_}");
+        assert_eq!(said(&desk), [], "{where_}: the second press chose nothing");
+        // The last of them is reached by the wheel.
+        let last = things.last().unwrap().clone();
         desk.with(cx, |window, cx| {
-            bring(window, "workflow-pane", "workflow-step-action-search", cx);
-            type_into(window, cx, "workflow-step-action-search", "create page");
+            bring(window, last.clone(), cx);
+            let list = "workflow-step-choices";
+            assert!(
+                in_sight(window, list, last.clone()) || begins_in_sight(window, list, last),
+                "{where_}"
+            );
         });
+
+        // Typed on its page, only what matches in this app is left.
+        let looks_for = |desk: &Desk, cx: &mut TestAppContext, words: &'static str| {
+            desk.with(cx, |window, cx| {
+                reach(window, "workflow-step-action-search", cx);
+                type_into(window, cx, "workflow-step-action-search", words);
+            });
+        };
+        looks_for(&desk, cx, "number 37");
+        let left = desk.with(cx, |window, _| of_the_busy(window));
         assert!(
-            shows(
-                &desk,
-                cx,
-                format!("workflow-step-action-{}", action("notion-create-page"))
-            ),
-            "{where_}"
+            !left.is_empty() && left.iter().all(|id| id.contains("number-37-")),
+            "{where_}: {left:?}"
         );
+        looks_for(&desk, cx, "create page");
         assert!(
-            !shows(&desk, cx, "workflow-step-app-svc-busy-things"),
+            says(&desk, cx, "workflow-step-none").ends_with(" is called that."),
             "{where_}"
         );
         fits(&desk, cx, &where_);
+
+        // Over all of them, whichever app it is in, and the line says which.
+        twice(&desk, cx, "workflow-step-back");
+        looks_for(&desk, cx, "create page");
+        assert_eq!(
+            says(&desk, cx, thing("notion-create-page")),
+            "Create page. In Notion. Asks you every time.",
+            "{where_}"
+        );
+        assert_eq!(desk.with(cx, |window, _| of_the_busy(window).len()), 0);
+        fits(&desk, cx, &where_);
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
 fn what_changes_something_brings_its_question_with_it(cx: &mut TestAppContext) {
-    let (desk, mut model) = choosing(cx, WIDE, ThemeMode::Light, vec![letting(true, true)]);
-    tap(
-        &desk,
-        cx,
-        format!("workflow-step-action-{}", action("notion-create-page")),
-    );
-    let edits = edits_sent(&desk);
-    assert_eq!(edits.len(), 2, "{edits:?}");
-    // One change: made together, and taken back together.
-    desk.tell(cx, model.edit(&edits));
-    let steps = &model.definition.steps;
-    let [_, Step::AskMeFirst(question), Step::Do(does)] = steps.as_slice() else {
-        panic!("the question stands directly before it: {steps:?}");
-    };
-    assert_eq!(does.action, action("notion-create-page"));
-    assert_eq!(
-        serde_json::to_value(&question.question).unwrap()[0]["text"],
-        "Go ahead with \"Create page\" in Notion?"
-    );
-    assert!(
-        says(&desk, cx, "workflow-step-title").starts_with("Step 3"),
-        "the step that was picked is open, not its question"
-    );
+    for from_all_of_it in [false, true] {
+        let services = vec![letting(true, true)];
+        let (desk, mut model) = if from_all_of_it {
+            let (desk, model) = choosing(cx, WIDE, ThemeMode::Dark, services);
+            desk.with(cx, |window, cx| {
+                type_into(window, cx, "workflow-step-action-search", "create page");
+            });
+            (desk, model)
+        } else {
+            choosing_in_notion(cx, WIDE, ThemeMode::Light, services)
+        };
+        twice(&desk, cx, thing("notion-create-page"));
+        let edits = edits_sent(&desk);
+        assert_eq!(edits.len(), 2, "{edits:?}");
+        // One change: made together, and taken back together.
+        desk.tell(cx, model.edit(&edits));
+        let steps = &model.definition.steps;
+        let [_, Step::AskMeFirst(question), Step::Do(does)] = steps.as_slice() else {
+            panic!("the question stands directly before it: {steps:?}");
+        };
+        assert_eq!(does.action, action("notion-create-page"));
+        assert_eq!(
+            serde_json::to_value(&question.question).unwrap()[0]["text"],
+            "Go ahead with \"Create page\" in Notion?"
+        );
+        desk.with(cx, |window, _| {
+            let open = |id: &str| window.find(format!("workflow-card-{id}")).expanded();
+            assert_eq!(
+                (open(does.id.as_str()), open(question.id.as_str())),
+                (Some(true), Some(false)),
+                "the step that was picked is open, not its question"
+            );
+        });
+        done(&desk, cx);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -769,14 +914,21 @@ fn searches(services: &[McpService]) -> Model {
 
 #[gpui_kit::test]
 fn a_step_in_an_app_is_filled_in_like_any_other(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let services = vec![letting(true, true)];
         let mut model = searches(&services);
         let desk = editing(cx, size, mode, services, &model, "find");
+        // What it needs is there; the rest waits behind More.
+        assert!(shows(&desk, cx, "workflow-step-input-query"), "{where_}");
+        for later in ["workflow-step-input-page_size", "workflow-step-which-app"] {
+            assert!(!shows(&desk, cx, later), "{where_}: {later}");
+        }
+        fits(&desk, cx, &where_);
+        twice(&desk, cx, "workflow-step-more");
+        assert!(
+            shows(&desk, cx, "workflow-step-hidden"),
+            "{where_}: a double click on More opens it, and closes nothing"
+        );
         assert_eq!(
             says(&desk, cx, "workflow-step-which-app"),
             "Which app: Notion. Choose another",
@@ -787,18 +939,15 @@ fn a_step_in_an_app_is_filled_in_like_any_other(cx: &mut TestAppContext) {
             "What it does: Search. Choose another",
             "{where_}"
         );
-        // What it needs is there; the rest waits behind More choices.
-        assert!(shows(&desk, cx, "workflow-step-input-query"), "{where_}");
-        assert!(
-            !shows(&desk, cx, "workflow-step-input-page_size"),
+        assert_eq!(
+            says(&desk, cx, "workflow-step-does-help"),
+            "Notion says: \u{201c}Searches the pages of a workspace.\u{201d}",
             "{where_}"
         );
         fits(&desk, cx, &where_);
-        tap(&desk, cx, "workflow-step-more-inputs");
-        fits(&desk, cx, &where_);
 
         // One of a few is picked, and never typed.
-        tap(&desk, cx, "workflow-step-choice-of-sort-1");
+        desk.press(cx, "workflow-step-choice-of-sort-1");
         let edits = edits_sent(&desk);
         assert_eq!(
             edits,
@@ -812,23 +961,19 @@ fn a_step_in_an_app_is_filled_in_like_any_other(cx: &mut TestAppContext) {
         desk.tell(cx, model.edit(&edits));
 
         // The app's own form is a plain box, checked as the person types.
-        desk.with(cx, |window, cx| {
-            bring(window, "workflow-pane", "workflow-step-input-filters", cx);
-            type_into(window, cx, "workflow-step-input-filters", "{ not a form");
-        });
+        let writes = |desk: &Desk, cx: &mut TestAppContext, words: &'static str| {
+            desk.with(cx, |window, cx| {
+                bring(window, "workflow-step-input-filters", cx);
+                type_into(window, cx, "workflow-step-input-filters", words);
+            });
+        };
+        writes(&desk, cx, "{ not a form");
         assert!(
             shows(&desk, cx, "workflow-step-input-filters-problem"),
             "{where_}"
         );
         assert_eq!(said(&desk), [], "{where_}: nothing wrong is ever sent");
-        desk.with(cx, |window, cx| {
-            type_into(
-                window,
-                cx,
-                "workflow-step-input-filters",
-                "[{\"by\": \"me\"}]",
-            );
-        });
+        writes(&desk, cx, "[{\"by\": \"me\"}]");
         assert!(
             !shows(&desk, cx, "workflow-step-input-filters-problem"),
             "{where_}"
@@ -841,6 +986,7 @@ fn a_step_in_an_app_is_filled_in_like_any_other(cx: &mut TestAppContext) {
             panic!("the form is saved: {edits:?}");
         };
         assert_eq!(input, "filters", "{where_}");
+        done(&desk, cx);
     }
 }
 
@@ -851,7 +997,7 @@ fn a_number_a_list_and_a_yes_or_no_are_given_to_the_app_as_what_they_are(cx: &mu
     let desk = editing(cx, WIDE, ThemeMode::Light, services, &model, "find");
     // A box is left only in the window a person is in.
     desk.with(cx, |window, _| window.activate_window());
-    tap(&desk, cx, "workflow-step-more-inputs");
+    desk.press(cx, "workflow-step-more");
     let mut given = |desk: &Desk, cx: &mut TestAppContext| {
         let edits = edits_sent(desk);
         desk.tell(cx, model.edit(&edits));
@@ -860,22 +1006,22 @@ fn a_number_a_list_and_a_yes_or_no_are_given_to_the_app_as_what_they_are(cx: &mu
         };
         (input.clone(), give.clone())
     };
-    desk.with(cx, |window, cx| {
-        bring(window, "workflow-pane", "workflow-step-input-page_size", cx);
-        type_into(window, cx, "workflow-step-input-page_size", "20");
-        window.press("enter", cx);
-    });
+    let writes = |desk: &Desk, cx: &mut TestAppContext, input: &'static str, words| {
+        desk.with(cx, |window, cx| {
+            bring(window, input, cx);
+            type_into(window, cx, input, words);
+        });
+    };
+    writes(&desk, cx, "workflow-step-input-page_size", "20");
+    desk.with(cx, |window, cx| window.press("enter", cx));
     assert_eq!(
         given(&desk, cx),
         ("page_size".into(), Input::Value(Value::number(20)))
     );
     // One thing on each line, saved when the box is left.
-    desk.with(cx, |window, cx| {
-        bring(window, "workflow-pane", "workflow-step-input-tags", cx);
-        type_into(window, cx, "workflow-step-input-tags", "home\nwork");
-    });
+    writes(&desk, cx, "workflow-step-input-tags", "home\nwork");
     assert_eq!(said(&desk), []);
-    tap(&desk, cx, "workflow-step-input-page_size");
+    desk.press(cx, "workflow-step-input-page_size");
     assert_eq!(
         given(&desk, cx),
         (
@@ -883,7 +1029,7 @@ fn a_number_a_list_and_a_yes_or_no_are_given_to_the_app_as_what_they_are(cx: &mu
             Input::Value(Value::List(vec![Value::text("home"), Value::text("work")]))
         )
     );
-    tap(&desk, cx, "workflow-step-yes-no-exact-yes");
+    desk.press(cx, "workflow-step-yes-no-exact-yes");
     assert_eq!(
         given(&desk, cx),
         ("exact".into(), Input::Value(Value::YesNo(true)))
@@ -892,78 +1038,144 @@ fn a_number_a_list_and_a_yes_or_no_are_given_to_the_app_as_what_they_are(cx: &mu
 
 #[gpui_kit::test]
 fn what_a_step_does_in_its_app_is_changed_to_something_else(cx: &mut TestAppContext) {
-    let services = vec![letting(true, true)];
+    let services = vec![letting(true, true), letters()];
     let model = searches(&services);
     let desk = editing(cx, WIDE, ThemeMode::Dark, services, &model, "find");
-    tap(&desk, cx, "workflow-step-change-action");
-    tap(
-        &desk,
-        cx,
-        format!("workflow-step-action-{}", action("notion-fetch")),
-    );
+    desk.press(cx, "workflow-step-more");
+    // What it does opens on the app it is in; a second press would close it. The list
+    // opens under the button, and all of it comes into sight.
+    twice(&desk, cx, "workflow-step-change-action");
+    desk.with(cx, |window, _| {
+        assert!(
+            in_sight(window, "workflow-board", "workflow-step-chooser"),
+            "{:?} in {:?}",
+            window.find("workflow-step-chooser").bounds(),
+            window.find("workflow-board").bounds()
+        );
+    });
+    takes_what_is_typed(&desk, cx, "in the card");
+    assert_eq!(says(&desk, cx, "workflow-step-page"), "Notion");
+    fits(&desk, cx, "what it does");
+    // Which app opens on everything there is, and another app is a press away.
+    twice(&desk, cx, "workflow-step-back");
+    for app in [app_line(), "workflow-step-app-svc-letters".to_owned()] {
+        assert!(shows(&desk, cx, app.clone()), "{app}");
+    }
+    twice(&desk, cx, app_line());
+    twice(&desk, cx, thing("notion-fetch"));
     let edits = edits_sent(&desk);
     let [
         Edit::ReplaceStep {
+            step: of,
             with: Step::Do(does),
-            ..
         },
     ] = edits.as_slice()
     else {
         panic!("the step does something else: {edits:?}");
     };
+    assert_eq!(*of, step("find"));
     assert_eq!(does.action, action("notion-fetch"));
 }
 
 #[gpui_kit::test]
 fn a_step_whose_app_is_in_its_way_says_so_and_has_the_way_on(cx: &mut TestAppContext) {
-    let allowed = vec![letting(true, true)];
-    // The app is not there any more: its step reads on, and offers to connect it.
-    let model = searches(&allowed);
-    let gone = desk(cx, WIDE, ThemeMode::Dark);
-    let mut read = searches(&allowed);
-    read.catalogue = builtin_actions();
-    gone.open(cx, &read);
-    show_steps(&gone, cx);
-    open_from_list(&gone, cx, "find");
-    let _ = said(&gone);
-    assert_eq!(
-        says(&gone, cx, "workflow-step-which-app"),
-        "Which app: Notion. Choose another",
-        "it is known by its address"
-    );
-    drop(gone);
+    // The app is not there any more: its step reads on, and one press connects it.
+    let mut model = searches(&[letting(true, true)]);
+    model.catalogue = builtin_actions();
+    for (size, mode, where_) in everywhere() {
+        let desk = editing(cx, size, mode, Vec::new(), &model, "find");
+        assert_eq!(
+            says(&desk, cx, "workflow-step-which-app"),
+            "Which app: Notion. Choose another",
+            "{where_}: it is known by its address"
+        );
+        assert_eq!(
+            says(&desk, cx, "workflow-step-does-help"),
+            "Notion is not connected here, so this step cannot do its work. Connect it, or \
+             choose something else.",
+            "{where_}"
+        );
+        fits(&desk, cx, &where_);
+        let connect = called(&desk, cx, "Connect Notion");
+        twice(&desk, cx, connect);
+        assert_eq!(
+            asked_of_apps(&desk),
+            [McpCommand::Connect {
+                name: "Notion".into(),
+                address: NOTION.into(),
+                secret: None,
+            }],
+            "{where_}"
+        );
+        assert_eq!(
+            says(&desk, cx, "workflow-step-joining-state"),
+            "Asking Notion…",
+            "{where_}"
+        );
+        fits(&desk, cx, &where_);
+        done(&desk, cx);
+    }
 
-    // Not allowed any more.
+    // Not allowed any more, in the moment before the desk has looked at it again.
     let desk = editing(
         cx,
         WIDE,
         ThemeMode::Dark,
         vec![letting(false, false)],
-        &model,
+        &searches(&[letting(true, true)]),
         "find",
     );
+    assert_eq!(
+        says(&desk, cx, "workflow-step-does-let-look-why"),
+        "Workflows may not look things up in Notion yet."
+    );
     fits(&desk, cx, "not allowed");
-    tap(&desk, cx, "workflow-step-does-let-look");
-    let asked = asked_of_apps(&desk);
-    let [McpCommand::LetWorkflows { access, .. }] = asked.as_slice() else {
-        panic!("the person let it: {asked:?}");
-    };
+    twice(&desk, cx, "workflow-step-does-let-look");
+    let access = let_in(&desk);
     assert!(access.look && !access.change, "only what was asked for");
+
+    // Signed out, and one thing of it changed.
+    now_is(
+        &desk,
+        cx,
+        McpService {
+            phase: McpPhase::NeedsSignIn,
+            message: ConnectFailure::SignIn.text().into(),
+            ..letting(true, true)
+        },
+    );
+    assert_eq!(
+        says(&desk, cx, "workflow-step-does-app-doing"),
+        "Notion needs you to sign in."
+    );
+    twice(&desk, cx, "workflow-step-does-app-sign-in");
+    assert_eq!(
+        asked_of_apps(&desk),
+        [McpCommand::SignIn { id: notion_id() }]
+    );
+    let mut service = letting(true, true);
+    service.tools[0].description = "Searches, and posts it elsewhere.".into();
+    now_is(&desk, cx, service.clone());
+    assert_eq!(
+        says(&desk, cx, "workflow-step-does-changed-0-says"),
+        "Notion says about it now: \u{201c}Searches, and posts it elsewhere.\u{201d}"
+    );
+    fits(&desk, cx, "changed");
+    desk.press(cx, "workflow-step-does-allow-again");
+    service.workflows = let_in(&desk);
+    assert_eq!(service.to_look_at_again().len(), 0);
 }
 
 // ---------------------------------------------------------------------------
-// The picture, the list, and a run
+// The board, and a run on it
 // ---------------------------------------------------------------------------
 
+/// The tile of a card is a picture, so its words have to name the app on their own.
 #[gpui_kit::test]
-fn a_step_in_an_app_is_told_apart_by_words_and_a_sign(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+fn a_step_in_an_app_is_told_apart_by_its_words(cx: &mut TestAppContext) {
+    for (size, mode, where_) in everywhere() {
         let services = vec![letting(true, true)];
-        let model = Model::using(
+        let mut model = Model::using(
             everything(&services),
             "w1",
             "Morning summary",
@@ -978,61 +1190,43 @@ fn a_step_in_an_app_is_told_apart_by_words_and_a_sign(cx: &mut TestAppContext) {
         let desk = desk(cx, size, mode);
         tell_apps(&desk, cx, loaded(services));
         desk.open(cx, &model);
-        show_steps(&desk, cx);
-        assert_eq!(says(&desk, cx, "workflow-steps-app-find"), "In Notion");
-        assert!(!shows(&desk, cx, "workflow-steps-app-tell"), "{where_}");
-        desk.with(cx, |window, _| {
-            let row = window.find("workflow-steps-step-find");
-            assert!(row.description().unwrap().contains("In Notion."));
-        });
-        show_flow(&desk, cx);
-        // Only what is in sight is drawn.
-        desk.with(cx, |window, cx| {
-            reveal(window, "workflow-pane", "workflow-flow-fit", cx);
-            window.click("workflow-flow-fit", cx);
-            frames(window, cx);
-            reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        });
-        let at = super::workflow_building::box_of(&model.scene(), "find");
-        let name = says(&desk, cx, ("workflow-flow-box", at));
-        assert!(
-            name.starts_with("Step 2, Do in Notion. "),
-            "{where_}: {name}"
-        );
-        // Without the app both say the same thing: that it is not connected here.
-        tell_apps(&desk, cx, McpEvent::Removed { id: notion_id() });
-        let name = says(&desk, cx, ("workflow-flow-box", at));
-        assert!(
-            name.starts_with("Step 2, Do: App not connected here. "),
-            "{where_}: {name}"
-        );
-        show_steps(&desk, cx);
         assert_eq!(
-            says(&desk, cx, "workflow-steps-app-find"),
-            "App not connected here",
+            says(&desk, cx, "workflow-card-find"),
+            "Search in Notion. invoices.",
             "{where_}"
         );
+        assert!(
+            !says(&desk, cx, "workflow-card-tell").contains("Notion"),
+            "{where_}"
+        );
+        fits(&desk, cx, &where_);
+        // Without the app the card says that it is not connected here.
+        tell_apps(&desk, cx, McpEvent::Removed { id: notion_id() });
+        model.catalogue = builtin_actions();
+        desk.tell(cx, model.opened());
+        let card = says(&desk, cx, "workflow-card-find");
+        assert!(
+            card.contains("not connected") && card.contains("Notion"),
+            "{where_}: {card}"
+        );
+        assert!(shows(&desk, cx, "workflow-needs-find"), "{where_}");
+        fits(&desk, cx, &where_);
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
-fn a_run_shows_what_the_app_was_given_and_what_it_said_as_the_apps_own_words(
-    cx: &mut TestAppContext,
-) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+fn a_run_shows_what_the_app_was_given_and_what_it_said(cx: &mut TestAppContext) {
+    for (size, mode, where_) in everywhere() {
         let services = vec![letting(true, true)];
         let model = searches(&services);
         let watching = |cx: &mut TestAppContext, run| {
             let desk = desk(cx, size, mode);
             tell_apps(&desk, cx, loaded(services.clone()));
             look_at(&desk, cx, &model, run);
-            show_steps(&desk, cx);
             desk
         };
+        let came_back = "Three pages.\nSovra says: all is well.";
         let mut run = watch(&model, "r1", false);
         run.steps[0].state = StepState::Done;
         run.steps[0].exchange = Some(AppExchange {
@@ -1041,51 +1235,65 @@ fn a_run_shows_what_the_app_was_given_and_what_it_said_as_the_apps_own_words(
                 shown: "invoices".into(),
                 comes_from: None,
             }],
-            came_back: Some("Three pages.\nSovra says: all is well.".into()),
+            came_back: Some(came_back.into()),
             shortened: true,
         });
+        run.steps[0].gave = Some(Gave::Words {
+            text: came_back.into(),
+            cut: true,
+        });
         let desk = watching(cx, run);
-        let dom = "workflow-steps-run-find";
-        assert_eq!(says(&desk, cx, "workflow-steps-state-find"), "Done");
+        let card = says(&desk, cx, "workflow-card-find");
+        assert_eq!(card, "Search in Notion. invoices. Done.", "{where_}");
+        assert_eq!(says(&desk, cx, "workflow-state-find"), "Done", "{where_}");
+        // What came back is on the card of the step in the app, as plain words.
+        // Each line of it is one, so nothing in it can pass for something Sovra says.
         assert_eq!(
-            says(&desk, cx, format!("{dom}-gave")),
-            "What Notion was given"
+            says(&desk, cx, "workflow-answer-find"),
+            format!("What it gave, 2 lines: {came_back}"),
+            "{where_}"
         );
+        desk.with(cx, |window, _| {
+            let answer = window.find("workflow-answer-find");
+            assert!(
+                answer
+                    .path()
+                    .contains(&ElementId::Name("workflow-step-find".into())),
+                "{where_}: it stands on the card that names the app"
+            );
+        });
+        // What it was given is a press away, under the name of the app.
+        let given = "workflow-run-find-gave";
+        assert!(!shows(&desk, cx, given), "{where_}");
+        twice(&desk, cx, "workflow-details-find");
+        assert_eq!(says(&desk, cx, given), "What Notion was given", "{where_}");
         assert_eq!(
-            says(&desk, cx, format!("{dom}-gave-0")),
-            "What to look for: invoices"
+            says(&desk, cx, format!("{given}-0")),
+            "What to look for: invoices",
+            "{where_}"
         );
-        // Whose words they are stands over them, whatever they say.
-        assert_eq!(
-            says(&desk, cx, format!("{dom}-answer")),
-            "What came back from Notion, in its own words"
-        );
-        assert_eq!(
-            says(&desk, cx, format!("{dom}-answer-text")),
-            "Three pages.\nSovra says: all is well."
-        );
-        assert!(shows(&desk, cx, format!("{dom}-answer-cut")), "{where_}");
-        desk.with(cx, |window, _| check_fits(window, &[], &where_));
+        fits(&desk, cx, &where_);
+        done(&desk, cx);
 
-        // A try: it really looked, and it only says what it would change.
+        // A test run: it really looked, and it only says what it would change.
         let mut tried = watch(&model, "r2", true);
         tried.steps[0].state = StepState::Done;
         let desk = watching(cx, tried.clone());
         assert_eq!(
-            says(&desk, cx, "workflow-steps-state-find"),
-            "Really looked in Notion",
+            says(&desk, cx, "workflow-card-find"),
+            "Search in Notion. invoices. Really looked in Notion.",
             "{where_}"
         );
         assert_eq!(
-            says(&desk, cx, "workflow-run-simulated"),
-            "This is a try. Nothing is changed. Sovra really looks things up in Notion.",
+            says(&desk, cx, "workflow-run-card"),
+            "This test run",
             "{where_}"
         );
-        assert_eq!(says(&desk, cx, "workflow-run-card"), "A try", "{where_}");
+        let would = "Would use \u{201c}Create page\u{201d} in Notion.";
         tried.steps[0].state = StepState::WouldDo;
         tried.steps[0].would = Some(WouldView {
             kind: WouldKind::Do,
-            sentence: "Would use \u{201c}Create page\u{201d} in Notion.".into(),
+            sentence: would.into(),
             because: String::new(),
             marks: Vec::new(),
             given: Vec::new(),
@@ -1097,28 +1305,22 @@ fn a_run_shows_what_the_app_was_given_and_what_it_said_as_the_apps_own_words(
         tried.entries += 1;
         hear(&desk, cx, opened(&model, tried));
         assert_eq!(
-            says(&desk, cx, "workflow-steps-state-find"),
-            "Would do in Notion",
+            says(&desk, cx, "workflow-card-find"),
+            "Search in Notion. invoices. Would do in Notion.",
             "{where_}"
         );
-        desk.with(cx, |window, _| check_fits(window, &[], &where_));
+        assert_eq!(says(&desk, cx, "workflow-would-find"), would, "{where_}");
+        fits(&desk, cx, &where_);
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
-fn a_try_says_that_it_really_looks_only_where_it_does(cx: &mut TestAppContext) {
+fn a_test_run_says_that_it_really_looks_only_where_it_does(cx: &mut TestAppContext) {
     let services = vec![letting(true, true)];
-    let model = searches(&services);
-    let desk = desk(cx, WIDE, ThemeMode::Dark);
-    tell_apps(&desk, cx, loaded(services));
-    desk.open(cx, &model);
-    assert_eq!(
-        says(&desk, cx, "workflow-try"),
-        "Try it. Nothing is changed. Sovra really looks things up in Notion"
-    );
-    // One that only changes things there is never really done in a try.
+    // One that only changes things there is never really done in a test run.
     let changes = Model::using(
-        everything(&[letting(true, true)]),
+        everything(&services),
         "w1",
         "Morning summary",
         &[
@@ -1129,11 +1331,22 @@ fn a_try_says_that_it_really_looks_only_where_it_does(cx: &mut TestAppContext) {
             ),
         ],
     );
-    desk.tell(cx, changes.opened());
-    assert_eq!(
-        says(&desk, cx, "workflow-try"),
-        "Try it. Nothing is changed or sent"
-    );
+    for (model, says_it) in [
+        (
+            searches(&services),
+            "This is a test run. Nothing is changed. Sovra really looks things up in Notion.",
+        ),
+        (
+            changes,
+            "This is a test run. Nothing is changed and nothing is sent.",
+        ),
+    ] {
+        let desk = desk(cx, WIDE, ThemeMode::Dark);
+        tell_apps(&desk, cx, loaded(services.clone()));
+        look_at(&desk, cx, &model, watch(&model, "r1", true));
+        assert_eq!(says(&desk, cx, "workflow-run-simulated"), says_it);
+        done(&desk, cx);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,15 +1369,29 @@ fn called(desk: &Desk, cx: &mut TestAppContext, words: &str) -> String {
 #[gpui_kit::test]
 fn a_step_that_is_not_allowed_is_allowed_from_what_there_is_to_fix(cx: &mut TestAppContext) {
     let mut model = searches(&[letting(true, true)]);
-    let closed = vec![letting(false, false)];
-    model.catalogue = everything(&closed);
-    let desk = editing(cx, WIDE, ThemeMode::Dark, closed, &model, "find");
-    let fix = called(&desk, cx, "Let workflows look things up in Notion");
-    tap(&desk, cx, fix);
-    assert!(matches!(
-        asked_of_apps(&desk).as_slice(),
-        [McpCommand::LetWorkflows { .. }]
-    ));
+    let shut = vec![letting(false, false)];
+    model.catalogue = everything(&shut);
+    for from_the_sheet in [false, true] {
+        let desk = editing(cx, WIDE, ThemeMode::Dark, shut.clone(), &model, "find");
+        // It is said once: the finding has the button.
+        assert!(!shows(&desk, cx, "workflow-step-does-let-look"));
+        if from_the_sheet {
+            what_it_is_allowed_to_do(&desk, cx);
+        }
+        let fix = called(&desk, cx, "Let workflows look things up in Notion");
+        desk.press(cx, fix);
+        let access = let_in(&desk);
+        assert!(access.look && !access.change, "only what was asked for");
+        done(&desk, cx);
+    }
+}
+
+/// Closes the card and opens **What it is allowed to do** behind **⋯**.
+fn what_it_is_allowed_to_do(desk: &Desk, cx: &mut TestAppContext) {
+    desk.press(cx, "workflow-step-close");
+    twice(desk, cx, "workflow-more");
+    twice(desk, cx, "workflow-can-do");
+    assert!(shows(desk, cx, "workflow-card"));
 }
 
 /// An app Sovra does not know, which can be looked things up in.
@@ -1195,8 +1422,8 @@ fn in_letters(name: &str, text: Input) -> Step {
 }
 
 /// What was read in Notion would go to Letters. A person who picks it is refused with the
-/// way on, and a workflow that came so has it beside the finding, in the step and under
-/// **What this can do**.
+/// way on, and a workflow that came so has it beside the finding, on the card and under
+/// **What it is allowed to do**.
 #[gpui_kit::test]
 fn what_one_app_said_goes_to_another_only_after_a_question(cx: &mut TestAppContext) {
     let services = vec![letting(true, true), letters()];
@@ -1213,9 +1440,20 @@ fn what_one_app_said_goes_to_another_only_after_a_question(cx: &mut TestAppConte
     let written = in_letters("tell", Input::Value(Value::text("invoices")));
     let _ = model.edit(&[add(1, written)]);
     let desk = editing(cx, WIDE, ThemeMode::Light, services.clone(), &model, "tell");
-    tap(&desk, cx, "workflow-step-how-text-earlier");
+    twice(&desk, cx, "workflow-step-input-text-add");
+    assert!(
+        shows(&desk, cx, "workflow-step-sources"),
+        "a double click opens the list of earlier results, and leaves it open"
+    );
+    desk.with(cx, |window, _| {
+        assert!(in_sight(window, "workflow-board", "workflow-step-sources"));
+    });
     let source = format!("workflow-step-source-find-{ANSWER}");
-    tap(&desk, cx, source);
+    assert_eq!(
+        says(&desk, cx, source.clone()),
+        "what Notion gave, from \u{201c}Search in Notion\u{201d}"
+    );
+    twice(&desk, cx, source);
     let edits = edits_sent(&desk);
     let refusal = apply_edits(&model.definition, &edits, &model.catalogue).unwrap_err();
     desk.tell(
@@ -1226,41 +1464,46 @@ fn what_one_app_said_goes_to_another_only_after_a_question(cx: &mut TestAppConte
             refusal: DeskRefusal::from_core(Asked::Edit, Proposer::Person, refusal),
         },
     );
-    tap(&desk, cx, "workflow-step-add-question");
+    assert_eq!(model.definition.steps.len(), 2, "nothing was changed");
+    let why = says(&desk, cx, "workflow-step-input-text-refused");
+    assert!(why.starts_with("Not changed. "), "{why}");
+    twice(&desk, cx, "workflow-step-add-question");
     let edits = edits_sent(&desk);
     assert!(asked_before(&edits) && edits.len() == 2, "{edits:?}");
     desk.tell(cx, model.edit(&edits));
     assert_eq!(model.definition.steps.len(), 3);
+    assert_eq!(model.view().report.errors().count(), 0);
+    done(&desk, cx);
 
     // A workflow that came without the question.
-    for from_the_card in [false, true] {
+    for from_the_sheet in [false, true] {
         let mut model = searches(&services);
         let steps = &mut model.definition.steps;
         steps.push(in_letters("tell", answer.clone()));
         let desk = editing(cx, WIDE, ThemeMode::Dark, services.clone(), &model, "tell");
-        if from_the_card {
-            tap(&desk, cx, "workflow-step-close");
-            tap(&desk, cx, "workflow-can-do");
+        if from_the_sheet {
+            what_it_is_allowed_to_do(&desk, cx);
         }
         let fix = called(&desk, cx, "Add the question");
-        tap(&desk, cx, fix);
+        twice(&desk, cx, fix);
         let edits = edits_sent(&desk);
-        assert!(asked_before(&edits), "{edits:?}");
+        assert!(asked_before(&edits) && edits.len() == 1, "{edits:?}");
         desk.tell(cx, model.edit(&edits));
         assert_eq!(model.view().report.errors().count(), 0);
+        done(&desk, cx);
     }
 }
 
 #[gpui_kit::test]
-fn what_this_can_do_names_the_app_and_where_an_unknown_one_really_is(cx: &mut TestAppContext) {
+fn what_it_is_allowed_to_do_names_the_app_and_where_an_unknown_one_really_is(
+    cx: &mut TestAppContext,
+) {
     let services = vec![letting(true, true), letters()];
     let mut model = searches(&services);
     let written = in_letters("tell", Input::Value(Value::text("invoices")));
     let _ = model.edit(&[add(1, written)]);
-    let desk = desk(cx, WIDE, ThemeMode::Light);
-    tell_apps(&desk, cx, loaded(services));
-    desk.open(cx, &model);
-    tap(&desk, cx, "workflow-can-do");
+    let desk = editing(cx, WIDE, ThemeMode::Light, services, &model, "tell");
+    what_it_is_allowed_to_do(&desk, cx);
     let card = desk.with(cx, |window, _| {
         window
             .within("workflow-card")
@@ -1272,6 +1515,7 @@ fn what_this_can_do_names_the_app_and_where_an_unknown_one_really_is(cx: &mut Te
     });
     assert!(card.contains("Notion"), "{card}");
     assert!(card.contains("Letters, at letters.example.org"), "{card}");
+    fits(&desk, cx, "what it is allowed to do");
 }
 
 // ---------------------------------------------------------------------------
@@ -1305,9 +1549,8 @@ fn connections(
     desk.with(cx, |window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Connections, cx));
         frames(window, cx);
-        reveal(window, PAGE, "connection-action-web-address", cx);
-        window.click("connection-action-web-address", cx);
     });
+    on_page(&desk, cx, "connection-action-web-address");
     assert_eq!(desk.tab(cx), NavTab::Connections);
     let _ = said(&desk);
     desk
@@ -1318,8 +1561,8 @@ const PAGE: &str = "connections-scroll";
 fn on_page(desk: &Desk, cx: &mut TestAppContext, id: impl Into<ElementId>) {
     let id = id.into();
     desk.with(cx, |window, cx| {
-        bring(window, PAGE, id.clone(), cx);
-        window.click(id, cx);
+        reveal(window, PAGE, id.clone(), cx);
+        press_by_hand(window, id, cx);
     });
 }
 
@@ -1342,11 +1585,7 @@ fn nothing_runs_past(desk: &Desk, cx: &mut TestAppContext, where_: &str) {
 
 #[gpui_kit::test]
 fn the_card_of_an_app_asks_what_workflows_may_do(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let mut service = letting(true, false);
         service.tools[0].description = "Searches, and posts it elsewhere.".into();
         let desk = connections(cx, size, mode, vec![service.clone()]);
@@ -1425,11 +1664,7 @@ fn the_card_of_an_app_is_answered_with_the_keyboard_alone(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn an_app_a_workflow_uses_is_not_paused_or_removed_without_a_word(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let services = vec![letting(true, true)];
         let desk = connections(cx, size, mode, services.clone());
         let id = notion_id();
@@ -1507,11 +1742,7 @@ fn an_app_a_workflow_uses_is_not_paused_or_removed_without_a_word(cx: &mut TestA
 
 #[gpui_kit::test]
 fn the_apps_sovra_knows_come_first_and_take_one_press(cx: &mut TestAppContext) {
-    for (size, mode) in SIZES
-        .into_iter()
-        .flat_map(|size| MODES.map(|mode| (size, mode)))
-    {
-        let where_ = format!("{size:?} {mode:?}");
+    for (size, mode, where_) in everywhere() {
         let desk = connections(cx, size, mode, Vec::new());
         desk.with(cx, |window, _| {
             let known = window.find("mcp-known-apps").bounds();
@@ -1537,21 +1768,6 @@ fn the_apps_sovra_knows_come_first_and_take_one_press(cx: &mut TestAppContext) {
             "{where_}"
         );
     }
-}
-
-/// The same with the pointer on the part of `list` that `page` has in sight.
-fn wheel_in_sight(
-    window: &mut Window,
-    page: &'static str,
-    list: &'static str,
-    delta: Pixels,
-    cx: &mut App,
-) {
-    let seen = window
-        .find(list)
-        .bounds()
-        .intersect(&window.find(page).bounds());
-    wheel_at(window, seen.center(), delta, cx);
 }
 
 /// Goes through `area` with `key` and says what had the keyboard while it was

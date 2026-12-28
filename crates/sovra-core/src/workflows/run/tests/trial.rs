@@ -15,7 +15,7 @@ use crate::workflows::actions::{ActionCall, ActionOutcome, ActionRunner};
 use crate::workflows::builtin::builtin_actions;
 use crate::workflows::definition::{Budgets, EditorOnly, Number, SCHEMA_VERSION};
 use crate::workflows::effects::{ActionSpec, TextRule};
-use crate::workflows::flow::Mark;
+use crate::workflows::marks::Mark;
 use crate::workflows::start_time::StartTime;
 use crate::workflows::trial_report::{TrialNoteKind, TryEnd, WhyEarly, trial_notes, trial_result};
 use crate::workflows::view::{
@@ -2144,7 +2144,7 @@ impl Maker<'_> {
 
     /// What a step is given for an input: a fixed value, an earlier result
     /// of the same kind, or text with earlier results dropped in.
-    fn input(&mut self, spec: &InputSpec, known: &[(Reference, Shape)]) -> Input {
+    fn input(&mut self, spec: &InputSpec, order: bool, known: &[(Reference, Shape)]) -> Input {
         let same: Vec<&Reference> = known
             .iter()
             .filter(|(_, shape)| *shape == spec.shape)
@@ -2155,9 +2155,10 @@ impl Maker<'_> {
             .filter(|(_, shape)| shape.is_plain())
             .map(|(reference, _)| reference)
             .collect();
-        // A place is written in the workflow. Once in a while it is not,
-        // which the checker refuses and a run must refuse too.
-        let roll = if spec.place.is_some() {
+        // A place is written in the workflow, and so is mostly what the AI is told to
+        // do. Once in a while it is not, which the checker refuses and a run must
+        // refuse too.
+        let roll = if spec.place.is_some() || order {
             3 + self.dice.roll(20)
         } else {
             self.dice.roll(5)
@@ -2188,7 +2189,8 @@ impl Maker<'_> {
                     let mut inputs = BTreeMap::new();
                     for (input, described) in spec.iter().flat_map(|spec| &spec.inputs) {
                         if described.required || self.dice.roll(2) == 0 {
-                            inputs.insert(input.clone(), self.input(described, known));
+                            let order = asks_the_ai(&name) && input == "question";
+                            inputs.insert(input.clone(), self.input(described, order, known));
                         }
                     }
                     let facts = self.actions.facts(&name);

@@ -145,6 +145,7 @@ impl Fix {
             | FindingKind::Connection
             | FindingKind::Input
             | FindingKind::PlaceFromEarlierStep
+            | FindingKind::ReadAsInstruction
             | FindingKind::Blank
             | FindingKind::Reference
             | FindingKind::Comparison

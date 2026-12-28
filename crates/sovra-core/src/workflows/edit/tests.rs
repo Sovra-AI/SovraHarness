@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::time_zone::LocalZone;
+use crate::workflows::builtin_actions;
 use crate::workflows::definition::Template;
 use crate::workflows::definition::{
     Budgets, Comparison, IfStep, Number, Reference, StopStep, Value, WaitFor, WaitStep,
@@ -11,7 +12,6 @@ use crate::workflows::start_time::StartTime;
 use crate::workflows::testing::{
     self, approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
 };
-use crate::workflows::{builtin_actions, layout, slot_at};
 
 // ---------------------------------------------------------------------------
 // Building workflows and edits
@@ -133,7 +133,7 @@ fn sam() -> Who {
     }
 }
 
-/// A place, a label and a note on every step.
+/// A label and a note on every step.
 fn decorated(mut definition: Definition) -> Definition {
     let names: Vec<StepId> = definition
         .outline()
@@ -141,14 +141,6 @@ fn decorated(mut definition: Definition) -> Definition {
         .map(|row| row.step.id().clone())
         .collect();
     for (index, name) in names.into_iter().enumerate() {
-        let across = i32::try_from(index).unwrap();
-        definition.editor.places.insert(
-            name.clone(),
-            Place {
-                x: 30 * across,
-                y: -4 * across,
-            },
-        );
         definition
             .editor
             .labels
@@ -248,9 +240,6 @@ fn kind_of(edit: &Edit) -> &'static str {
         Edit::SetWhen { .. } => "set_when",
         Edit::SetLimits { .. } => "set_limits",
         Edit::Rename { .. } => "rename",
-        Edit::PlaceBox { .. } => "place_box",
-        Edit::ClearPlace { .. } => "clear_place",
-        Edit::Tidy => "tidy",
         Edit::SetLabel { .. } => "set_label",
         Edit::ClearLabel { .. } => "clear_label",
         Edit::SetNote { .. } => "set_note",
@@ -259,7 +248,7 @@ fn kind_of(edit: &Edit) -> &'static str {
     }
 }
 
-const EVERY_KIND: [&str; 17] = [
+const EVERY_KIND: [&str; 14] = [
     "add_step",
     "remove_step",
     "move_step",
@@ -269,9 +258,6 @@ const EVERY_KIND: [&str; 17] = [
     "set_when",
     "set_limits",
     "rename",
-    "place_box",
-    "clear_place",
-    "tidy",
     "set_label",
     "clear_label",
     "set_note",
@@ -355,12 +341,6 @@ fn edits_for_invoices() -> Vec<Edit> {
             title: None,
             description: None,
         },
-        Edit::PlaceBox {
-            step: id("approve"),
-            place: Place { x: 400, y: -9 },
-        },
-        Edit::ClearPlace { step: id("tell") },
-        Edit::Tidy,
         Edit::SetLabel {
             step: id("read"),
             label: "Read the post".to_owned(),
@@ -373,7 +353,6 @@ fn edits_for_invoices() -> Vec<Edit> {
         Edit::ClearNote { step: id("read") },
         Edit::SetEditor {
             editor: EditorOnly {
-                places: BTreeMap::from([(id("tell"), Place { x: 1, y: 2 })]),
                 labels: BTreeMap::new(),
                 notes: BTreeMap::from([(id("no-such-step"), "Left behind".to_owned())]),
             },
@@ -464,18 +443,6 @@ fn the_saved_form_of_every_kind_of_edit_is_pinned() {
             r#"{"rename":{"title":"Morning news","description":"What happened overnight."}}"#,
         ),
         (
-            Edit::PlaceBox {
-                step: id("read"),
-                place: Place { x: 4, y: -2 },
-            },
-            r#"{"place_box":{"step":"read","place":{"x":4,"y":-2}}}"#,
-        ),
-        (
-            Edit::ClearPlace { step: id("read") },
-            r#"{"clear_place":{"step":"read"}}"#,
-        ),
-        (Edit::Tidy, r#""tidy""#),
-        (
             Edit::SetLabel {
                 step: id("read"),
                 label: "Read the post".to_owned(),
@@ -500,12 +467,11 @@ fn the_saved_form_of_every_kind_of_edit_is_pinned() {
         (
             Edit::SetEditor {
                 editor: EditorOnly {
-                    places: BTreeMap::from([(id("read"), Place { x: 1, y: 2 })]),
                     labels: BTreeMap::from([(id("read"), "Read".to_owned())]),
                     notes: BTreeMap::new(),
                 },
             },
-            r#"{"set_editor":{"editor":{"places":{"read":{"x":1,"y":2}},"labels":{"read":"Read"}}}}"#,
+            r#"{"set_editor":{"editor":{"labels":{"read":"Read"}}}}"#,
         ),
     ];
     let edits: Vec<Edit> = cases.iter().map(|(edit, _)| edit.clone()).collect();
@@ -516,10 +482,10 @@ fn the_saved_form_of_every_kind_of_edit_is_pinned() {
         assert!(saved.contains(kind_of(&edit)));
     }
     // A list of edits is a plain list.
-    let list = vec![remove("tell"), Edit::Tidy];
+    let list = vec![remove("tell"), rename("Morning news")];
     assert_eq!(
         serde_json::to_string(&list).unwrap(),
-        r#"[{"remove_step":{"step":"tell"}},"tidy"]"#
+        r#"[{"remove_step":{"step":"tell"}},{"rename":{"title":"Morning news"}}]"#
     );
 }
 
@@ -531,18 +497,20 @@ fn an_edit_that_is_not_understood_in_full_is_not_read() {
         r#"{"add_step":{"at":{"sequence":"top","index":0,"after":"x"},"step":{"wait":{"id":"p","wait":{"duration":{"ms":1}}}}}}"#,
         r#"{"set_editor":{"editor":{"wires":{}}}}"#,
         r#"{"rename":{"name":"New"}}"#,
-        // A kind this Sovra does not know.
+        // A kind this Sovra does not know, those that placed the boxes among them.
+        r#""tidy""#,
+        r#"{"place_box":{"step":"read","place":{"x":4,"y":-2}}}"#,
         r#"{"delete_step":{"step":"tell"}}"#,
         r#"{"RemoveStep":{"step":"tell"}}"#,
         r#""tidy_up""#,
         // A part that is missing.
         r#"{"set_input":{"step":"file","input":"label"}}"#,
         r#"{"move_step":{"step":"file"}}"#,
-        r#"{"place_box":{"step":"read"}}"#,
+        r#"{"set_label":{"step":"read"}}"#,
         // A step of a kind that is not known, inside an edit.
         r#"{"add_step":{"at":{"sequence":"top","index":0},"step":{"run_code":{"id":"x"}}}}"#,
         // Two edits in one.
-        r#"{"remove_step":{"step":"a"},"tidy":null}"#,
+        r#"{"remove_step":{"step":"a"},"clear_note":{"step":"a"}}"#,
     ];
     for text in bad {
         assert!(serde_json::from_str::<Edit>(text).is_err(), "{text}");
@@ -728,7 +696,6 @@ fn the_way_back_is_exact_on_the_morning_workflows() {
             },
         ),
         add(otherwise("wet", 0), act("dry", "notify.show")),
-        Edit::Tidy,
         Edit::SetNote {
             step: id("send"),
             note: "The family group".to_owned(),
@@ -749,23 +716,21 @@ fn the_way_back_is_exact_on_the_morning_workflows() {
 }
 
 #[test]
-fn removing_an_if_takes_its_steps_and_their_places_labels_and_notes_and_gives_them_all_back() {
+fn removing_an_if_takes_its_steps_and_their_labels_and_notes_and_gives_them_all_back() {
     let definition = decorated(morning_with_a_yes());
     let made = there_and_back(&definition, &[remove("wet")]);
     assert_eq!(names(&made.definition), ["1 weather", "2 pause", "3 done"]);
     let editor = &made.definition.editor;
     for gone in ["wet", "plan", "go", "send"] {
-        assert!(definition.editor.places.contains_key(&id(gone)));
-        assert!(!editor.places.contains_key(&id(gone)), "{gone}");
+        assert!(definition.editor.labels.contains_key(&id(gone)));
         assert!(!editor.labels.contains_key(&id(gone)), "{gone}");
         assert!(!editor.notes.contains_key(&id(gone)), "{gone}");
     }
     for kept in ["weather", "pause", "done"] {
         assert_eq!(
-            editor.places.get(&id(kept)),
-            definition.editor.places.get(&id(kept))
+            editor.labels.get(&id(kept)),
+            definition.editor.labels.get(&id(kept))
         );
-        assert!(editor.labels.contains_key(&id(kept)));
         assert!(editor.notes.contains_key(&id(kept)));
     }
     // The way back puts the If where it was, then everything the editor kept.
@@ -783,7 +748,7 @@ fn removing_an_if_takes_its_steps_and_their_places_labels_and_notes_and_gives_th
 }
 
 #[test]
-fn replacing_a_step_keeps_its_own_place_label_and_note_and_drops_those_of_steps_it_held() {
+fn replacing_a_step_keeps_its_own_label_and_note_and_drops_those_of_steps_it_held() {
     let definition = decorated(invoices());
     let made = there_and_back(&definition, &[replace(wait("large"))]);
     assert_eq!(names(&made.definition), ["1 read", "2 large", "3 file"]);
@@ -793,8 +758,8 @@ fn replacing_a_step_keeps_its_own_place_label_and_note_and_drops_those_of_steps_
         definition.editor.labels.get(&id("large"))
     );
     assert_eq!(
-        editor.places.get(&id("large")),
-        definition.editor.places.get(&id("large"))
+        editor.notes.get(&id("large")),
+        definition.editor.notes.get(&id("large"))
     );
     for gone in ["approve", "tell"] {
         assert!(!editor.notes.contains_key(&id(gone)));
@@ -978,25 +943,9 @@ fn a_gap_is_named_as_the_lists_stand_before_the_move() {
 }
 
 #[test]
-fn a_drag_in_the_picture_ends_as_the_same_edit() {
-    let catalogue = catalogue();
-    let zone = LocalZone::utc();
+fn a_step_that_is_carried_moves_as_one_that_is_named_in_chat() {
     let definition = invoices();
-    let scene = layout(&definition, &catalogue, &zone);
-    // The person drags "tell" out of the Otherwise column and lets go just
-    // off the gap under the question in the Then column.
-    let gap = scene
-        .drop_targets
-        .iter()
-        .find(|target| target.slot == under("large", 1))
-        .expect("there is a gap under the question");
-    let (x, y) = (
-        gap.rect.x + gap.rect.width / 2 + 2,
-        gap.rect.y + gap.rect.height / 2 + 1,
-    );
-    let slot = slot_at(&scene, x, y).expect("the pointer is near a gap");
-    assert_eq!(slot, under("large", 1));
-    let made = there_and_back(&definition, &[move_to("tell", slot)]);
+    let made = there_and_back(&definition, &[move_to("tell", under("large", 1))]);
     assert_eq!(
         names(&made.definition),
         ["1 read", "2 large", "2.1 approve", "2.2 tell", "3 file"]
@@ -1006,27 +955,17 @@ fn a_drag_in_the_picture_ends_as_the_same_edit() {
     };
     assert_eq!(large.then.len(), 2);
     assert_eq!(large.otherwise, []);
-    // The same move typed in chat is the same edit, and gives the same workflow.
     let typed: Edit = serde_json::from_str(
         r#"{"move_step":{"step":"tell","to":{"sequence":{"then":{"of":"large"}},"index":1}}}"#,
     )
     .unwrap();
     assert_eq!(applied(&definition, &typed).definition, made.definition);
 
-    // A drag the checker refuses snaps back, with a note that says why.
+    // One the checker refuses leaves it where it was, and says why.
     let sending = asked_first("message.send");
-    let scene = layout(&sending, &catalogue, &zone);
-    let end = scene
-        .drop_targets
-        .iter()
-        .find(|target| target.slot == top(2))
-        .expect("there is a gap after the last step");
-    let slot = slot_at(&scene, end.rect.x, end.rect.y).expect("the pointer is on the gap");
-    let refusal = refused(&sending, &[move_to("ask", slot)]);
+    let refusal = refused(&sending, &[move_to("ask", top(2))]);
     assert_eq!(refusal.kind, RefusalKind::NeedsAskFirst);
     assert_eq!(refusal.steps, [id("only")]);
-    // Nowhere near a gap is no edit at all.
-    assert_eq!(slot_at(&scene, 10_000, 10_000), None);
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,7 +999,11 @@ fn several_edits_are_made_together_or_not_at_all() {
     // One edit that cannot be made stops them all, and says which it was.
     let refusal = refused(
         &definition,
-        &[rename("Renamed"), remove("nobody"), Edit::Tidy],
+        &[
+            rename("Renamed"),
+            remove("nobody"),
+            Edit::ClearNote { step: id("read") },
+        ],
     );
     assert_eq!(refusal.kind, RefusalKind::NoSuchStep);
     assert_eq!(refusal.edit, Some(1));
@@ -1143,11 +1086,6 @@ fn an_edit_that_names_something_that_is_not_there_is_refused() {
             step: id("ghost"),
             input: "label".to_owned(),
         },
-        Edit::PlaceBox {
-            step: id("ghost"),
-            place: Place { x: 0, y: 0 },
-        },
-        Edit::ClearPlace { step: id("ghost") },
         Edit::SetLabel {
             step: id("ghost"),
             label: "x".to_owned(),
@@ -1741,16 +1679,16 @@ fn a_way_back_is_only_for_the_workflow_it_was_made_for() {
     assert_plain(&refusal.to_string());
     let moved_on = applied(&made.definition, &rename("Later"));
     assert!(apply_reverse(&moved_on.definition, &made.reverse, &catalogue).is_err());
-    // What only the editor uses is outside the hash, so the picture may have
-    // been tidied in between.
-    let tidied = applied(
+    // What only the editor uses is outside the hash, so a note may have been
+    // pinned in between.
+    let noted = applied(
         &made.definition,
-        &Edit::PlaceBox {
+        &Edit::SetNote {
             step: id("read"),
-            place: Place { x: 3, y: 3 },
+            note: "Ask Sam".to_owned(),
         },
     );
-    assert!(apply_reverse(&tidied.definition, &made.reverse, &catalogue).is_ok());
+    assert!(apply_reverse(&noted.definition, &made.reverse, &catalogue).is_ok());
 }
 
 #[test]
@@ -1958,7 +1896,6 @@ fn a_fault_that_was_already_there_blocks_nothing_and_can_be_mended() {
             step: id("only"),
             note: "Needs a question".to_owned(),
         },
-        Edit::Tidy,
     ];
     for edit in unrelated {
         let made = there_and_back(&unsafe_one, std::slice::from_ref(&edit));
@@ -2028,25 +1965,23 @@ fn an_edit_to_the_picture_never_changes_the_hash() {
             assert_ne!(made.definition.hash(), definition.hash(), "{edit:?}");
         }
     }
-    assert_eq!(editor_only, 8);
+    assert_eq!(editor_only, 5);
 
-    let tidied = applied(&definition, &Edit::Tidy);
-    assert!(tidied.definition.editor.places.is_empty());
-    assert_eq!(tidied.definition.editor.labels, definition.editor.labels);
-    assert_eq!(tidied.definition.editor.notes, definition.editor.notes);
-    let cleared = applied(&definition, &Edit::ClearPlace { step: id("tell") });
-    assert_eq!(cleared.definition.editor.places.len(), 4);
+    let clear = Edit::ClearLabel { step: id("tell") };
+    let cleared = applied(&definition, &clear);
+    assert_eq!(cleared.definition.editor.labels.len(), 4);
+    assert_eq!(cleared.definition.editor.notes, definition.editor.notes);
     assert_eq!(
         cleared.reverse.edits(),
-        [Edit::PlaceBox {
+        [Edit::SetLabel {
             step: id("tell"),
-            place: definition.editor.places[&id("tell")],
+            label: definition.editor.labels[&id("tell")].clone(),
         }]
     );
-    // A box that is where the tidy layout puts it has nothing to clear.
-    let plain = applied(&invoices(), &Edit::Tidy);
+    // A step with no label has nothing to clear.
+    let plain = applied(&invoices(), &clear);
     assert_eq!(plain.definition, invoices());
-    assert_eq!(plain.reverse.edits(), [Edit::Tidy]);
+    assert_eq!(plain.reverse.edits(), [clear]);
 }
 
 // ---------------------------------------------------------------------------
@@ -2190,13 +2125,6 @@ fn random_workflow(seed: u64, risky: bool) -> Definition {
         .collect();
     for name in names {
         if rng.below(3) == 0 {
-            let place = Place {
-                x: i32::try_from(rng.below(200)).unwrap() - 100,
-                y: i32::try_from(rng.below(200)).unwrap(),
-            };
-            definition.editor.places.insert(name.clone(), place);
-        }
-        if rng.below(3) == 0 {
             definition
                 .editor
                 .labels
@@ -2285,18 +2213,7 @@ fn random_edit(definition: &Definition, rng: &mut Seeded, next: &mut usize) -> E
             title: (rng.below(2) == 0).then(|| format!("Title {}", rng.below(9))),
             description: (rng.below(2) == 0).then(|| format!("About {}", rng.below(9))),
         },
-        15 => match rng.below(3) {
-            0 => Edit::ClearPlace { step },
-            1 => Edit::Tidy,
-            _ => Edit::PlaceBox {
-                step,
-                place: Place {
-                    x: i32::try_from(rng.below(50)).unwrap(),
-                    y: -i32::try_from(rng.below(50)).unwrap(),
-                },
-            },
-        },
-        16 => match rng.below(2) {
+        15 | 16 => match rng.below(2) {
             0 => Edit::ClearLabel { step },
             _ => Edit::SetLabel {
                 step,
@@ -2312,8 +2229,7 @@ fn random_edit(definition: &Definition, rng: &mut Seeded, next: &mut usize) -> E
         },
         18 => Edit::SetEditor {
             editor: EditorOnly {
-                places: BTreeMap::from([(step, Place { x: 5, y: 5 })]),
-                labels: BTreeMap::new(),
+                labels: BTreeMap::from([(step, "Mine".to_owned())]),
                 notes: BTreeMap::from([(id("left-behind"), "Kept".to_owned())]),
             },
         },
@@ -2538,8 +2454,9 @@ fn a_history_holds_a_bounded_number_of_changes() {
     assert!(!history.can_undo());
     // A history always holds at least one change.
     let mut least = EditHistory::new(0);
-    let made = apply_edits(&start, &[Edit::Tidy], &catalogue).unwrap();
-    least.record(vec![Edit::Tidy], made.reverse.clone());
+    let edits = vec![rename("The only one")];
+    let made = apply_edits(&start, &edits, &catalogue).unwrap();
+    least.record(edits, made.reverse.clone());
     assert_eq!(least.undo(), Some(made.reverse));
     assert_eq!(
         EditHistory::default(),
@@ -3362,13 +3279,12 @@ fn a_change_that_tightens_or_only_rewords_widens_nothing() {
                     step: id("file"),
                     note: "Ask Sam".to_owned(),
                 },
-                Edit::PlaceBox {
-                    step: id("read"),
-                    place: Place { x: 9, y: 9 },
-                },
             ],
         ),
-        (decorated(invoices()), vec![Edit::Tidy]),
+        (
+            decorated(invoices()),
+            vec![Edit::ClearNote { step: id("read") }],
+        ),
         // What a step that stays on this computer is told to say.
         (
             invoices(),
@@ -3561,7 +3477,6 @@ fn the_largest_workflow_takes_an_edit_quickly() {
             step: id("top3"),
             note: "A note".to_owned(),
         },
-        Edit::Tidy,
     ];
     for edit in &edits {
         // The best of a few goes, so another program busy at the same moment

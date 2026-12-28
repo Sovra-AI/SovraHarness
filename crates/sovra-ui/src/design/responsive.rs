@@ -179,6 +179,17 @@ pub(crate) fn low_pane_probe<V: 'static>(
     })
 }
 
+/// Whether a pane is so narrow that the buttons beside its title are signs alone, so
+/// that all of it stays one row.
+pub(crate) fn narrow_pane_probe<V: 'static>(
+    view: &Context<V>,
+    narrow: fn(&mut V) -> &mut bool,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, narrow, |size, window| {
+        size.width / window.rem_size() < 22.
+    })
+}
+
 /// Whether the window has room for the sidebar, a chat at its full reading
 /// width and as much again beside it. Only the shell reads the window.
 pub(crate) fn has_room_beside_a_whole_chat(window: &Window, cx: &App) -> bool {

@@ -1628,10 +1628,12 @@ async fn watch(
             .map(|standing| standing.title);
     }
     let made_from = MadeFrom::of(snapshot.definition.clone(), snapshot.trial);
-    Ok((
-        watched_as(run, &snapshot, title.unwrap_or_default()),
-        made_from,
-    ))
+    let title = title.unwrap_or_default();
+    let title = match snapshot.state.workflow() {
+        Some(workflow) => parts.desk.called(workflow, &title),
+        None => title,
+    };
+    Ok((watched_as(run, &snapshot, title), made_from))
 }
 
 fn watched_as(run: &RunId, snapshot: &RunSnapshot, title: String) -> RunWatch {
@@ -1924,7 +1926,7 @@ async fn latest(
 }
 
 /// The open questions as rows, at most [`MAX_QUESTIONS_SHOWN`], and how many
-/// more there are. A row carries its workflow's title as it is now.
+/// more there are. A row carries what the list calls its workflow now.
 async fn question_rows(
     parts: &Parts,
     open: &[OpenWait],

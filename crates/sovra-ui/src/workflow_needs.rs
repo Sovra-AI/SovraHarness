@@ -288,10 +288,20 @@ pub(crate) fn render(
         Place::Plan(..) => "What it needs",
         Place::Chat => "Your apps",
     };
+    // One button of a card is the loud one. Build it cannot be pressed while an
+    // app is missing, so until then it is the one that gets the first of them.
+    let next = match place {
+        Place::Plan(..) => needs.iter().position(|need| button_of(need).is_some()),
+        Place::Chat => None,
+    }
+    .filter(|_| needs.why_it_waits().is_some());
     let rows: Vec<AnyElement> = needs
         .iter()
         .enumerate()
-        .map(|(at, need)| app(need, (place, at), shell, cx))
+        .map(|(at, need)| {
+            let loud = matches!(place, Place::Chat) || next == Some(at);
+            app(need, (place, at), loud, shell, cx)
+        })
         .collect();
     v_flex()
         .id(place.id("all", 0))
@@ -311,6 +321,7 @@ pub(crate) fn render(
 fn app(
     need: &AppNeed,
     (place, at): (&Place, usize),
+    loud: bool,
     shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -373,7 +384,7 @@ fn app(
             problem
                 .map(|why| parts::said(place.id("problem", at), why, Role::Alert, Tone::Plain, cx)),
         )
-        .children(buttons(need, (place, at), cx))
+        .children(buttons(need, (place, at), loud, cx))
         .children(
             service
                 .filter(|_| need.can_choose())
@@ -453,12 +464,8 @@ fn where_it_is(need: &AppNeed) -> Option<String> {
     })
 }
 
-fn buttons(
-    need: &AppNeed,
-    (place, at): (&Place, usize),
-    cx: &mut Context<Shell>,
-) -> Option<AnyElement> {
-    let t = design::tokens(cx);
+/// What gets an app further: the id of its button, its words, and what it does.
+fn button_of(need: &AppNeed) -> Option<(&'static str, String, Press)> {
     let name = &need.name;
     let service = need.service.clone().unwrap_or_default();
     let look = || {
@@ -468,7 +475,7 @@ fn buttons(
             Press::Connections,
         )
     };
-    let main = match &need.state {
+    match &need.state {
         NeedState::NotConnected(app) => {
             Some(("connect", format!("Connect {name}"), Press::Connect(app)))
         }
@@ -493,13 +500,23 @@ fn buttons(
         NeedState::Changed => Some(look()),
         NeedState::Ready if need.changed > 0 => Some(look()),
         NeedState::Connecting | NeedState::MayDoNothing | NeedState::Ready => None,
-    };
-    let main = main.map(|(id, label, press)| {
-        // One button of a card is the loud one, and with a plan that is Build it.
+    }
+}
+
+fn buttons(
+    need: &AppNeed,
+    (place, at): (&Place, usize),
+    loud: bool,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    let t = design::tokens(cx);
+    let name = &need.name;
+    let main = button_of(need).map(|(id, label, press)| {
         let id = place.id(id, at);
-        let button = match place {
-            Place::Plan(..) => design::calm_button(id, label.clone(), cx),
-            Place::Chat => design::action_button(id, label.clone(), cx),
+        let button = if loud {
+            design::action_button(id, label.clone(), cx)
+        } else {
+            design::calm_button(id, label.clone(), cx)
         };
         let (app, to) = (need.app.clone(), place.clone());
         let label = if label.contains(name.as_str()) {
@@ -533,6 +550,7 @@ fn buttons(
         h_flex()
             .w_full()
             .min_w_0()
+            .pt(t.space.compact)
             .flex_wrap()
             .items_center()
             .gap(t.space.small)

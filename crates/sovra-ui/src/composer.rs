@@ -779,7 +779,9 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
             .outbound_messages
             .iter()
             .any(|message| message.session_id == state.session_id)
-        || state.terminal.calls_for(&state.session_id).next().is_some();
+        || state.terminal.calls_for(&state.session_id).next().is_some()
+        // What a workflow asks is a line of the conversation, also of an empty one.
+        || shell.asks_in_chat(cx).is_some();
     if (shell.short_window && conversation || state.chat_project().is_some()) && !has_files {
         return None;
     }

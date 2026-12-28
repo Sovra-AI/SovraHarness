@@ -281,7 +281,15 @@ fn workflows(c: &mut Criterion<CpuTime>) {
             ..RunsBeside::default()
         };
         group.bench_function(id("phone_page"), |b| {
-            b.iter(|| pages::workflow(&shown, RunsNow::Ready(&beside), &catalogue, &zone));
+            b.iter(|| {
+                pages::workflow(
+                    &shown,
+                    "Morning papers",
+                    RunsNow::Ready(&beside),
+                    &catalogue,
+                    &zone,
+                )
+            });
         });
         // What is written for every change: the workflow with all its versions.
         for versions in [1_usize, 100] {
@@ -309,7 +317,13 @@ fn workflows(c: &mut Criterion<CpuTime>) {
                 b.iter(|| serde_json::to_string(black_box(&kept)));
             });
         }
-        let page = pages::workflow(&shown, RunsNow::Ready(&beside), &catalogue, &zone);
+        let page = pages::workflow(
+            &shown,
+            "Morning papers",
+            RunsNow::Ready(&beside),
+            &catalogue,
+            &zone,
+        );
         group.bench_function(id("phone_view_name"), |b| {
             b.iter(|| pages::with_view(page.clone(), Some("0000000000000000")));
         });

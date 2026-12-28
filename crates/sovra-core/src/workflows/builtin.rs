@@ -957,7 +957,6 @@ mod tests {
     };
     use crate::workflows::edit::{Edit, RefusalKind, apply_edit};
     use crate::workflows::effects::MAX_FOLDER_LOCATION_BYTES;
-    use crate::workflows::flow::layout;
     use crate::workflows::run::{
         Answer, Covered, Effect, JournalEntry, Occurrence, Outcome, RunEvent, RunId, RunState,
         StartedBy, StepPlanned, TriggerEventId, UndoStarted, fold, next, start, undo_key,
@@ -1738,7 +1737,7 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_the_card_and_the_yes_say_what_the_sentence_says() {
+    fn the_card_and_the_yes_say_what_the_sentence_says() {
         let catalogue = builtin_actions();
         let zone = LocalZone::utc();
         let mut definition = one_step(BuiltinAction::FilesMove);
@@ -1750,11 +1749,6 @@ mod tests {
                     already there";
         // The step list.
         assert_eq!(lines(&definition).remove(2), format!("2. Do: {said}."));
-        // The box in the picture: the same words without the kind, which the
-        // box shows as its heading.
-        let scene = layout(&definition, &catalogue, &zone);
-        let in_box = &scene.boxes[2].sentence;
-        assert_eq!(in_box.to_lowercase(), format!("{said}.").to_lowercase());
         // The card: the step cannot be put back.
         let card = can_do_card(&definition, &catalogue, &zone);
         assert!(
@@ -2308,35 +2302,6 @@ mod tests {
     }
 
     #[test]
-    fn the_way_back_reads_as_a_sentence_beside_its_step() {
-        let cases = [
-            (
-                BuiltinAction::NoteSave,
-                "The way back: remove the note from step 1.",
-            ),
-            (
-                BuiltinAction::FilesCopy,
-                "The way back: remove the copy \"a-copy.pdf\" from \"Archive\".",
-            ),
-            (
-                BuiltinAction::FilesMove,
-                "The way back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
-            ),
-        ];
-        for (action, expected) in cases {
-            let scene = layout(&one_step(action), &builtin_actions(), &LocalZone::utc());
-            let lane = scene.undo_lane.expect("the step can be put back");
-            let texts: Vec<&str> = lane.items.iter().map(|item| item.text.as_str()).collect();
-            assert_eq!(texts, [expected], "{}", action.name());
-        }
-        // A step that reads, or is safe to repeat, has nothing to put back.
-        for action in [BuiltinAction::FilesList, BuiltinAction::NotifyShow] {
-            let scene = layout(&one_step(action), &builtin_actions(), &LocalZone::utc());
-            assert_eq!(scene.undo_lane, None, "{}", action.name());
-        }
-    }
-
-    #[test]
     fn a_move_that_replaces_is_final_and_needs_a_yes_first() {
         let facts = BuiltinAction::FilesMove.spec().facts();
         let call = |replace: Option<bool>| {
@@ -2373,8 +2338,6 @@ mod tests {
               an \"Ask me first\". Add one directly before step 1."
             ]
         );
-        let scene = layout(&definition, &builtin_actions(), &LocalZone::utc());
-        assert_eq!(scene.undo_lane, None);
 
         // With a yes-or-no question directly before it, it may be turned on,
         // and the try is written down as final, with no undo, on that yes.

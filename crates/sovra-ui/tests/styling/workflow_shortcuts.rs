@@ -790,6 +790,8 @@ fn a_name_asks_once_about_what_is_new(cx: &mut TestAppContext) {
                 goes_live: false,
                 sentences: vec!["Look for \"Tasks due\" in Notion.".to_owned()],
                 places: Vec::new(),
+                shortened: false,
+                whole_in: std::collections::BTreeMap::new(),
             }),
             "The first time it runs, this will:",
             true,

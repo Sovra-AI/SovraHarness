@@ -21,7 +21,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use rust_decimal::Decimal;
-use serde::de::{Error as _, MapAccess, Visitor};
+use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::WorkflowError;
@@ -889,44 +889,44 @@ impl Limits {
     }
 }
 
-/// Where a step's box sits in the picture, in grid units.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Place {
-    pub x: i32,
-    pub y: i32,
-}
-
-/// What only the editor uses: where boxes sit, and the labels and notes a
-/// person pins to steps. It is saved with the workflow and is never part of
-/// its canonical form, so tidying the picture cannot change what was approved
-/// or disturb a run.
+/// What only the editor uses: the labels and notes a person pins to steps. It
+/// is saved with the workflow and is never part of its canonical form, so a
+/// note cannot change what was approved or disturb a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "SavedEditor")]
 pub struct EditorOnly {
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "unique_map"
-    )]
-    pub places: BTreeMap<StepId, Place>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "unique_map"
-    )]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<StepId, String>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "unique_map"
-    )]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<StepId, String>,
 }
 
 impl EditorOnly {
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty() && self.labels.is_empty() && self.notes.is_empty()
+        self.labels.is_empty() && self.notes.is_empty()
+    }
+}
+
+/// [`EditorOnly`] as it can stand in a file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedEditor {
+    /// Where boxes sat, from before the picture laid itself out. It is read, so
+    /// that a workflow from then still opens, and goes with its next change.
+    #[serde(default, rename = "places")]
+    _places: IgnoredAny,
+    #[serde(default, deserialize_with = "unique_map")]
+    labels: BTreeMap<StepId, String>,
+    #[serde(default, deserialize_with = "unique_map")]
+    notes: BTreeMap<StepId, String>,
+}
+
+impl From<SavedEditor> for EditorOnly {
+    fn from(saved: SavedEditor) -> Self {
+        Self {
+            labels: saved.labels,
+            notes: saved.notes,
+        }
     }
 }
 
@@ -1342,7 +1342,7 @@ mod tests {
             // What the editor keeps for itself is not in it.
             let mut moved = definition.clone();
             let id = moved.steps[0].id().clone();
-            moved.editor.places.insert(id, Place { x: 40, y: -7 });
+            moved.editor.labels.insert(id, "Mine".to_owned());
             assert_ne!(moved, definition);
             assert_eq!(moved.canonical_json(), before);
         }
@@ -1414,13 +1414,9 @@ mod tests {
     }
 
     #[test]
-    fn layout_and_editor_labels_are_outside_the_hash() {
+    fn labels_and_notes_are_outside_the_hash() {
         let plain = invoices();
         let mut tidied = plain.clone();
-        tidied
-            .editor
-            .places
-            .insert(StepId::from("read"), Place { x: 4, y: -2 });
         tidied
             .editor
             .labels
@@ -1432,21 +1428,39 @@ mod tests {
         assert_ne!(tidied, plain);
         assert_eq!(tidied.hash(), plain.hash());
         assert_eq!(tidied.canonical_json(), plain.canonical_json());
-        // The picture is still saved with the workflow and read back.
+        // They are still saved with the workflow and read back.
         let saved = serde_json::to_string(&tidied).unwrap();
         assert!(saved.contains(r#""editor""#));
         let back = Definition::from_json(&saved).unwrap();
         assert_eq!(back, tidied);
-        // Moving a box again changes nothing that was approved.
-        let mut moved = back;
-        moved
-            .editor
-            .places
-            .insert(StepId::from("read"), Place { x: 40, y: 7 });
-        assert_eq!(moved.hash(), plain.hash());
         // The editor's part refuses what it does not know, like the rest.
-        let odd = saved.replacen(r#""places""#, r#""wires""#, 1);
+        let odd = saved.replacen(r#""labels""#, r#""wires""#, 1);
         assert!(Definition::from_json(&odd).is_err());
+    }
+
+    /// Boxes once stood where a person had put them.
+    #[test]
+    fn a_workflow_saved_with_the_places_of_its_boxes_opens_as_before() {
+        let mut now = invoices();
+        now.editor
+            .notes
+            .insert(StepId::from("large"), "Ask Sam about this".to_owned());
+        let saved = serde_json::to_string(&now).unwrap();
+        let then = saved.replacen(
+            r#""editor":{"#,
+            r#""editor":{"places":{"read":{"x":4,"y":-2},"gone":{"x":0,"y":9}},"#,
+            1,
+        );
+        assert_ne!(then, saved);
+        let opened = Definition::from_json(&then).unwrap();
+        assert_eq!(opened, now);
+        assert_eq!(opened.hash(), invoices().hash());
+        // Nothing else was pinned, so nothing of the editor's is left.
+        let only = then.replacen(r#","notes":{"large":"Ask Sam about this"}"#, "", 1);
+        assert_ne!(only, then);
+        assert_eq!(Definition::from_json(&only).unwrap(), invoices());
+        // It is not written again.
+        assert_eq!(serde_json::to_string(&opened).unwrap(), saved);
     }
 
     #[test]

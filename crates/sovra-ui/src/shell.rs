@@ -1708,9 +1708,11 @@ impl Shell {
                 crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
             })
         };
+        let chat = ChatPresentation::new(window, cx);
         let workflow_questions = {
             let shell = shell_handle.clone();
-            cx.new(|cx| crate::workflow_panel::questions::Questions::new(shell, cx))
+            let chat = chat.list.clone();
+            cx.new(|cx| crate::workflow_panel::questions::Questions::new(shell, chat, cx))
         };
         // Like the sidebar, the pane is built when it is told of a change. It says how the
         // chat, the workflow and its runs stand, which AI answers here, and what is asked.
@@ -1785,7 +1787,7 @@ impl Shell {
             state: WorkspaceState::new_at(session_namespace, wall_time()),
             file_picker: None,
             next_attachment_id: 0,
-            chat: ChatPresentation::new(window, cx),
+            chat,
             preparation: crate::project_prep::PreparationView::default(),
             _composer_events: composer_events,
             _history_search_events: history_search_events,
@@ -4584,8 +4586,8 @@ impl Render for Shell {
             design::WidthClass::of_window(window),
             design::has_room_beside_a_whole_chat(window, cx),
         );
-        self.nav_keys.follow(window);
-        self.drawer_keys.follow(window);
+        self.nav_keys.follow(self.state.active_tab, window);
+        self.drawer_keys.follow(self.state.active_tab, window);
         self.short_window = design::is_short_window(window);
         self.read_aloud = window.is_a11y_active();
         self.window_rems = design::window_room(window);

@@ -489,6 +489,7 @@ impl Shared {
         let runs = self.runs_now().await?;
         Ok(pages::workflow(
             &view,
+            &self.desk.called(&id, &view.definition.title),
             runs.now(),
             &self.desk.catalogue(),
             &zone(),
@@ -521,7 +522,7 @@ impl Shared {
         Ok(pages::workflow_runs(
             &RunsShown {
                 workflow: &page.workflow,
-                title: &view.definition.title,
+                title: &self.desk.called(&id, &view.definition.title),
                 runs: &page.runs,
                 next: page.next.as_ref(),
                 older: page.older,
