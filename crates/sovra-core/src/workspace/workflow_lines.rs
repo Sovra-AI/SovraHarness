@@ -192,7 +192,7 @@ impl WorkspaceState {
         let text = words(&about);
         let written = self.in_conversation(&sent.chat, |state| {
             let line = line_of_a_press(&sent.press, about, text, state.observed_at);
-            state.put_line(line)
+            state.put_line(line, None)
         });
         if written == Some(true) {
             self.workflow_lines.changed.insert(sent.chat.clone());
@@ -205,17 +205,23 @@ impl WorkspaceState {
     /// Shows a line a workflow wrote, in the chat it stands in and nowhere when
     /// that chat is not there. It is saved already, so nothing is kept for it.
     pub(super) fn write_workflow_line(&mut self, written: &WorkflowLine) {
-        self.in_conversation(&written.chat, |state| state.put_line(written.line.clone()));
+        self.in_conversation(&written.chat, |state| {
+            state.put_line(written.line.clone(), written.after.as_deref())
+        });
     }
 
-    /// Puts a line of a workflow's into the open chat, once. Returns whether it
-    /// was put there now.
-    fn put_line(&mut self, line: ChatMessage) -> bool {
+    /// Puts a line of a workflow's into the open chat, once: under the line
+    /// `after` when that is there, and else at the end. Returns whether it was
+    /// put there now.
+    fn put_line(&mut self, line: ChatMessage, after: Option<&str>) -> bool {
         if self.messages.iter().any(|message| message.id == line.id) {
             return false;
         }
+        let under = after.and_then(|after| self.messages.iter().position(|line| line.id == after));
         // A reply that is being written goes on at the end of the chat.
-        let at = if self.is_generating && self.last_reply().is_some() {
+        let at = if let Some(under) = under {
+            under + 1
+        } else if self.is_generating && self.last_reply().is_some() {
             self.messages.len() - 1
         } else {
             self.messages.len()

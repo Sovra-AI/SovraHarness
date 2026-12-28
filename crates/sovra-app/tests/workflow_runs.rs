@@ -24,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
+use sovra_core::projects::{ProjectCommand, ProjectEvent};
 use sovra_core::workflow_chat::workflow_chat_id;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
 use sovra_core::workflow_files::WorkflowFiles;
@@ -38,7 +39,9 @@ use sovra_core::workflows::{
     StepState, StoredJournal, Template, TriggerEventId, Value, WaitFor, WaitStep, Who,
     WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
 };
-use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
+use sovra_core::{
+    AgentConfig, ChatMessage, ChatThread, Command, Event, MemoryStore, Timestamp, WorkspaceState,
+};
 use sovra_files::LocalWorkflowFiles;
 use sovra_runtime::workflows::DriverSettings;
 use sovra_runtime::{
@@ -520,10 +523,10 @@ impl Sovra {
             .ok()?
             .expect("the runtime is running");
         match &event {
-            Event::AgUi {
-                session_id,
-                event: AgUiEvent::TextMessageContent { delta, .. },
-            } => self.said.push((session_id.clone(), delta.clone())),
+            Event::WorkflowLine(written) => {
+                self.said
+                    .push((written.chat.clone(), written.line.text.clone()));
+            }
             Event::Artifacts(ArtifactEvent::Loaded(artifacts)) => {
                 self.artifacts = Some(artifacts.clone());
             }
@@ -542,7 +545,7 @@ impl Sovra {
         Some(event)
     }
 
-    fn until<T>(&mut self, what: &str, look: impl Fn(&Event, &Self) -> Option<T>) -> T {
+    fn until<T>(&mut self, what: &str, mut look: impl FnMut(&Event, &Self) -> Option<T>) -> T {
         loop {
             let event = self
                 .take(EVENT_WAIT)
@@ -588,12 +591,17 @@ impl Sovra {
     /// Makes a workflow as a person would, a draft and then its steps as
     /// checked edits. Nobody has run it or tried it.
     fn make(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
+        self.make_in(None, title, steps)
+    }
+
+    /// The same, built in this chat.
+    fn make_in(&mut self, chat: Option<&str>, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let DeskEvent::Created { view, .. } = self.desk(DeskCommand::CreateDraft {
             request_id: 1,
             title: title.into(),
             description: String::new(),
             by: Proposer::Person,
-            chat: None,
+            chat: chat.map(str::to_owned),
         }) else {
             panic!("a workflow is made");
         };
@@ -697,7 +705,7 @@ impl Sovra {
         self.build_of("Morning note", steps)
     }
 
-    fn press(&self, view: &WorkflowView, press: &str) {
+    fn press(&self, view: &WorkflowView, press: &str, chat: Option<&str>) {
         self.send(WorkflowCommand::RunNow {
             workflow: view.id.clone(),
             seen: view.hash,
@@ -705,7 +713,7 @@ impl Sovra {
             by: PersonAt::ThisComputer,
             scheduled_too: false,
             agreed: false,
-            chat: None,
+            chat: chat.map(str::to_owned),
         });
     }
 
@@ -713,10 +721,22 @@ impl Sovra {
     /// just started may still be reading back what the last one left: it
     /// says so, and the same press is made again.
     fn pressed(&mut self, view: &WorkflowView, press: &str) -> StartAnswer {
+        self.pressed_in(None, view, press, |_| {})
+    }
+
+    /// The same in this chat, with everything that is told meanwhile.
+    fn pressed_in(
+        &mut self,
+        chat: Option<&str>,
+        view: &WorkflowView,
+        press: &str,
+        mut told: impl FnMut(&Event),
+    ) -> StartAnswer {
         loop {
             let (starts, refused) = (self.starts.len(), self.refused.len());
-            self.press(view, press);
-            let answer = self.until("the press to be answered", |_, sovra| {
+            self.press(view, press, chat);
+            let answer = self.until("the press to be answered", |event, sovra| {
+                told(event);
                 sovra
                     .starts
                     .get(starts)
@@ -728,7 +748,9 @@ impl Sovra {
                 Ok(answer) => return answer,
                 Err(reason) => {
                     assert_eq!(reason, sovra_core::workflow_runs::STARTING_UP);
-                    self.take(Duration::from_millis(100));
+                    if let Some(event) = self.take(Duration::from_millis(100)) {
+                        told(&event);
+                    }
                 }
             }
         }
@@ -974,7 +996,7 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
 
         let life = Life::until_entry(entry);
         let mut sovra = computer.start_for(&life);
-        sovra.press(&on, "press-1");
+        sovra.press(&on, "press-1", None);
         // This Sovra lives until the entry is on the disk. Whatever it asks
         // before then is answered.
         let mut answered = false;
@@ -990,7 +1012,7 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
             // try again, and is made again. It is the same press.
             if sovra.refused.len() > refusals {
                 refusals = sovra.refused.len();
-                sovra.press(&on, "press-1");
+                sovra.press(&on, "press-1", None);
             }
             let run = sovra.starts.first().and_then(StartAnswer::run).cloned();
             if let Some(question) = run.and_then(|run| sovra.question(&run))
@@ -1198,6 +1220,147 @@ fn the_apps_own_runner_makes_a_folder_saves_a_note_and_writes_a_line_for_real() 
     sovra.close();
 }
 
+/// What is said in the chat of the test below, from top to bottom. An answer
+/// stands under its question, whatever was typed while it was open.
+const WHAT_WAS_SAID: [&str; 5] = [
+    "Hello",
+    "Are you okay?",
+    "You said yes.",
+    "When do we move?",
+    "Good!",
+];
+
+/// Every line that says something: a reply that has not begun is empty.
+fn said_in(messages: &[ChatMessage]) -> Vec<&str> {
+    let lines = messages.iter().map(|line| line.text.as_str());
+    lines.filter(|text| !text.is_empty()).collect()
+}
+
+/// What the open chat of this window shows, line by line.
+fn on_screen(window: &WorkspaceState) -> Vec<&str> {
+    let lines = window.messages.iter();
+    lines.map(|line| line.text.as_str()).collect()
+}
+
+/// Lets the window hear everything until it shows `text` in its open chat.
+fn shows(sovra: &mut Sovra, window: &mut WorkspaceState, text: &str) {
+    while !on_screen(window).contains(&text) {
+        let event = sovra
+            .take(EVENT_WAIT)
+            .unwrap_or_else(|| panic!("gave up waiting for \"{text}\""));
+        // Nothing a workflow says sends the person's next message.
+        assert_eq!(window.apply_event(&event), None);
+    }
+}
+
+/// Somebody is in a chat of their own project, still typing their first words,
+/// has a workflow built there that says Hello and presses **Run**. It talks
+/// where they are, and neither its lines nor theirs are lost or change places
+/// while both are saved.
+#[test]
+fn a_run_talks_in_the_chat_of_a_project_the_person_is_typing_in() {
+    let computer = Computer::new("office-move");
+    let mut sovra = computer.start_as_the_app_does();
+    let mut window = WorkspaceState::new_at(1, Timestamp(1));
+    window.has_active_llm = true;
+    let chat = window.session_id.clone();
+    sovra
+        .client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "office".into(),
+            name: "Office move".into(),
+            chat: Some(chat.clone()),
+        }))
+        .unwrap();
+    sovra.until("the project to be made", |event, _| match event {
+        Event::Projects(ProjectEvent::Changed(project)) => {
+            assert_eq!(project.chats, std::slice::from_ref(&chat));
+            Some(())
+        }
+        _ => None,
+    });
+    let okay = Step::AskMeFirst(AskStep {
+        id: StepId::from("ask"),
+        question: Template::plain("Are you okay?"),
+        answer: AskKind::Approval,
+        who: vec![Who::Me],
+        expires_after_ms: 10 * 60_000,
+        on_expiry: OnExpiry::Refuse,
+    });
+    let made = sovra.make_in(
+        Some(&chat),
+        "Say hello",
+        vec![
+            act("hello", "chat.say", &[("text", "Hello")]),
+            okay,
+            act("good", "chat.say", &[("text", "Good!")]),
+        ],
+    );
+
+    // Nothing was sent in this chat yet, so nobody has saved it.
+    let started = sovra.pressed_in(Some(&chat), &made, "press-1", |event| {
+        assert_eq!(window.apply_event(event), None);
+    });
+    shows(&mut sovra, &mut window, "Are you okay?");
+    assert_eq!(on_screen(&window), ["Hello", "Are you okay?"]);
+    assert!(!window.is_generating, "nobody is writing a reply");
+
+    // They send what they typed, and the AI begins to answer. The window saves
+    // the chat as it has it, again and again, while the run goes on in it.
+    assert!(window.submit_prompt("When do we move?").is_some());
+    let copy = |window: &WorkspaceState| {
+        let mut threads = window.threads.iter();
+        let thread = threads.find(|thread| thread.id == chat);
+        Box::new(thread.expect("the open chat is among them").clone())
+    };
+    let save = |sovra: &Sovra, thread: &ChatThread| {
+        let thread = Box::new(thread.clone());
+        let saves = Command::SaveChatThread { thread };
+        sovra.client.send(saves).unwrap();
+    };
+    let old = copy(&window);
+    save(&sovra, &old);
+    let run = started.run().cloned().expect("it started");
+    let question = sovra.until("the question", |_, sovra| sovra.question(&run));
+    assert_eq!(question.chat.as_deref(), Some(chat.as_str()));
+    sovra.go_on(&question);
+    for _ in 0..20 {
+        save(&sovra, &old);
+        clock().block_on(async { tokio::time::sleep(Duration::from_millis(2)).await });
+    }
+    shows(&mut sovra, &mut window, "Good!");
+    shows(&mut sovra, &mut window, "You said yes.");
+    save(&sovra, &old);
+    assert!(window.is_generating, "the reply goes on");
+    let watched = sovra.see_through(&run);
+    let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::Done; 3], "{}", watched.status);
+    let shown = said_in(&window.messages);
+    assert_eq!(shown, WHAT_WAS_SAID);
+    sovra.close();
+
+    // Opened again, everything is there once and in order, and nowhere else.
+    let mut sovra = computer.start_as_the_app_does();
+    sovra.client.send(Command::LoadChatHistory).unwrap();
+    let threads = sovra.until("the saved chats", |event, _| match event {
+        Event::ChatHistoryLoaded { threads } => Some(threads.clone()),
+        _ => None,
+    });
+    assert_eq!(threads.len(), 1, "it has no chat of its own");
+    assert_eq!(threads[0].id, chat);
+    assert_eq!(said_in(&threads[0].messages), WHAT_WAS_SAID);
+
+    // Run from somewhere that is no chat, it talks where it was built.
+    sovra.pressed(&made, "press-2");
+    let question = sovra.until("the question to stand in a chat", |_, sovra| {
+        let mut asked = sovra.runs.questions.iter();
+        asked.find(|asked| asked.chat.is_some()).cloned()
+    });
+    assert_eq!(question.chat.as_deref(), Some(chat.as_str()));
+    sovra.go_on(&question);
+    sovra.close();
+}
+
 #[test]
 fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
     let computer = Computer::new("own-folder");
@@ -1262,8 +1425,8 @@ fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
     });
     assert_eq!(watched.steps[1].state, StepState::NotReached);
 
-    // Nothing was made in Sovra's folder, nothing was said, and the person's
-    // own folder was not touched.
+    // Nothing was made in Sovra's folder, the workflow only asked, and the
+    // person's own folder was not touched.
     assert!(!own.join("Mine now").exists());
     assert!(
         !everything_in(&own)
@@ -1271,7 +1434,8 @@ fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
             .any(|inside| inside.contains("Mine now")),
         "something of that name is inside Sovra's folder"
     );
-    assert_eq!(sovra.said, Vec::<(String, String)>::new());
+    assert_eq!(sovra.said[0].1, question.words);
+    assert!(sovra.said.iter().all(|(_, line)| line != "Made it."));
     assert_eq!(everything_in(&documents), Vec::<String>::new());
     sovra.close();
 }

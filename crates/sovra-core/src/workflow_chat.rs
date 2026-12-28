@@ -8,6 +8,7 @@
 //!
 //! Pure: no store is asked and no clock is read.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 mod by_name;
@@ -15,11 +16,14 @@ mod places;
 
 pub use by_name::RunByName;
 pub(crate) use by_name::line_of_a_press;
-pub use places::{WorkflowLine, answer_line_id, chat_to_talk_in, question_line_id};
+pub use places::{
+    WorkflowLine, answer_line_id, chat_to_talk_in, is_open_to_workflows, places_to_talk_in,
+    question_line_id,
+};
 
 use crate::chat_history::{ChatThread, ConversationKind};
 use crate::workflows::WorkflowId;
-use crate::{AgUiEvent, ChatMessage, Event, MessageRole, Speaker, Timestamp};
+use crate::{ChatMessage, Event, MessageRole, Speaker, Timestamp};
 
 /// What every workflow chat's id starts with, and no other chat's does.
 ///
@@ -166,63 +170,32 @@ pub fn is_workflow_line(line: &ChatMessage) -> bool {
 }
 
 /// The events that show a window that is open a line a workflow has just
-/// written, in the order they are sent. No event is made for this: a line
-/// nobody typed for already reaches a window through these, as a helper's
-/// line in a team chat does.
+/// written, in the order they are sent.
 ///
 /// `before` is the chat as it was saved before the line was added, or as
-/// [`workflow_chat_thread`] makes it when the line is its first.
+/// [`workflow_chat_thread`] makes it when the line is its first. `after` is the
+/// id of the line it stands under, or `None` for the end of the chat.
 ///
 /// 1. `ChatHistoryLoaded` with `before` makes the chat known to a window that
 ///    has never heard of it. A window that already holds the chat ignores it.
-/// 2. The AG-UI events of one short run then add the line under its own id,
-///    written by its own speaker, to the chat whether or not it is the one on
-///    screen, and fold it into the window's copy of the thread. The window's
-///    next save of that thread therefore holds the line.
-///
-/// These are sent once, for a line that was added. Sending them again for a
-/// line the window already holds would write its words a second time into
-/// the same line.
-pub fn workflow_line_events(before: ChatThread, line: &ChatMessage) -> Vec<Event> {
-    let session = before.id.clone();
-    let run = format!("workflow-say:{}", line.id);
-    let in_chat = |event: AgUiEvent| Event::AgUi {
-        session_id: session.clone(),
-        event,
+/// 2. `WorkflowLine` puts the line there, once, whether or not the chat is the
+///    one on screen. A reply that is being written goes on under it.
+pub fn workflow_line_events(
+    before: ChatThread,
+    line: &ChatMessage,
+    after: Option<&str>,
+) -> [Event; 2] {
+    let line = WorkflowLine {
+        chat: before.id.clone(),
+        line: line.clone(),
+        after: after.map(str::to_owned),
     };
-    let mut events = vec![
+    [
         Event::ChatHistoryLoaded {
             threads: vec![before],
         },
-        // A chat that is not on screen keeps what arrives only while a run
-        // is going in it.
-        in_chat(AgUiEvent::RunStarted {
-            run_id: run.clone(),
-        }),
-    ];
-    if let Some(speaker) = &line.speaker {
-        events.push(in_chat(AgUiEvent::SubagentStarted {
-            subagent_run_id: run.clone(),
-            name: speaker.name.clone(),
-            description: speaker.role.clone(),
-            speaker: speaker.clone(),
-        }));
-    }
-    events.extend([
-        in_chat(AgUiEvent::TextMessageStart {
-            message_id: line.id.clone(),
-            subagent_run_id: line.speaker.as_ref().map(|_| run.clone()),
-        }),
-        in_chat(AgUiEvent::TextMessageContent {
-            message_id: line.id.clone(),
-            delta: line.text.clone(),
-        }),
-        in_chat(AgUiEvent::TextMessageEnd {
-            message_id: line.id.clone(),
-        }),
-        in_chat(AgUiEvent::RunFinished { run_id: run }),
-    ]);
-    events
+        Event::WorkflowLine(Box::new(line)),
+    ]
 }
 
 /// What is saved when a window saves `snapshot` of a workflow's chat that is
@@ -235,14 +208,36 @@ pub fn workflow_line_events(before: ChatThread, line: &ChatMessage) -> Vec<Event
 /// that is in both is kept as it was stored: a window cannot change one.
 /// Everything else, the person's lines and a helper's, the title, the pin, is
 /// taken from `snapshot` as it is.
-pub fn keep_workflow_lines(stored: &ChatThread, mut snapshot: ChatThread) -> ChatThread {
+pub fn keep_workflow_lines(stored: &ChatThread, snapshot: ChatThread) -> ChatThread {
+    // The line about a run that was started by name is written by the window,
+    // which alone knows how it reads now.
+    keep(stored, snapshot, |line| {
+        is_workflow_line(line) && RunByName::of(line).is_none()
+    })
+}
+
+/// The same for a chat that is the person's and not a workflow's, where only
+/// the lines in `not_seen` are kept: those that were written and that no copy a
+/// window saved has held yet. A line a window has held and holds no more was
+/// taken out there, by the person whose chat it is, and stays out.
+pub fn keep_lines_not_seen(
+    stored: &ChatThread,
+    snapshot: ChatThread,
+    not_seen: &BTreeSet<String>,
+) -> ChatThread {
+    keep(stored, snapshot, |line| not_seen.contains(&line.id))
+}
+
+fn keep(
+    stored: &ChatThread,
+    mut snapshot: ChatThread,
+    keeps: impl Fn(&ChatMessage) -> bool,
+) -> ChatThread {
     let written: Vec<(usize, &ChatMessage)> = stored
         .messages
         .iter()
         .enumerate()
-        // The line about a run that was started by name is written by the
-        // window, which alone knows how it reads now.
-        .filter(|(_, line)| is_workflow_line(line) && RunByName::of(line).is_none())
+        .filter(|(_, line)| keeps(line))
         .collect();
     if written.is_empty() {
         return snapshot;
@@ -450,7 +445,7 @@ mod tests {
 
     /// The window's own state, sent the events a line makes.
     fn show(window: &mut crate::WorkspaceState, before: ChatThread, line: &ChatMessage) {
-        for event in workflow_line_events(before, line) {
+        for event in workflow_line_events(before, line, None) {
             assert_eq!(window.apply_event(&event), None);
         }
     }

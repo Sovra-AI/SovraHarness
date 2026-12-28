@@ -109,6 +109,11 @@ enum Message {
         hash: DefinitionHash,
         reply: oneshot::Sender<Result<Option<Definition>, String>>,
     },
+    /// The chat a workflow was built in or last run from.
+    HomeChat {
+        id: WorkflowId,
+        reply: oneshot::Sender<Option<String>>,
+    },
     /// Which of these workflows a person turned off.
     OffAmong {
         ids: BTreeSet<WorkflowId>,
@@ -562,6 +567,16 @@ impl DeskReader {
         .await?
     }
 
+    /// The chat this workflow was built in or last run from, when there is one.
+    /// It reads only the desk's record, so a run that talks a lot costs little.
+    pub(crate) async fn home_chat(&self, id: &WorkflowId) -> Option<String> {
+        let id = id.clone();
+        self.asked(|reply| Message::HomeChat { id, reply })
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Which of these workflows a person turned off, where and when. One that
     /// is not on for any other reason, as one that is run by hand never is, is
     /// not among them, and neither is one the desk does not have. It needs only
@@ -1013,6 +1028,13 @@ impl Worker {
                 }
                 Message::Version { id, hash, reply } => {
                     let _ = reply.send(self.version(&id, hash).await);
+                }
+                Message::HomeChat { id, reply } => {
+                    let home = match self.load().await {
+                        Ok(()) => self.entry(&id).ok(),
+                        Err(_) => None,
+                    };
+                    let _ = reply.send(home.and_then(|entry| entry.record.home_chat.clone()));
                 }
                 Message::Pressed { press, reply } => {
                     let _ = reply.send(self.pressed(press).await);

@@ -40,7 +40,7 @@ use sovra_core::Timestamp;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
-    WORKFLOW_WRITER, lines_stay_apart, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
+    WORKFLOW_WRITER, lines_stay_apart, workflow_chat_id, workflow_chat_line,
 };
 use sovra_core::workflow_files::{
     CallWatch, StoppedWhen, WorkflowFiles, inputs_refused, is_held_to_its_file,
@@ -53,8 +53,9 @@ use sovra_core::workflows::{
 pub(crate) use ask_ai::{ChosenForChats, QuestionsToAi};
 
 use crate::artifacts::{ArtifactRuntime, NotKept};
-use crate::chat_history::{ChatLines, NotSaid, Said};
+use crate::chat_history::NotSaid;
 use crate::notifications::NotificationPoster;
+use crate::workflow_talk::{Saying, WorkflowTalk};
 
 pub(crate) use connected::ConnectedRunner;
 
@@ -183,7 +184,7 @@ type Titles = Arc<dyn Fn(&WorkflowId) -> Option<String> + Send + Sync>;
 /// `Arc<dyn ActionRunner>`.
 pub struct BuiltinActionRunner {
     notifications: NotificationPoster,
-    chats: ChatLines,
+    talk: WorkflowTalk,
     notes: ArtifactRuntime,
     files: Arc<dyn WorkflowFiles>,
     ai: Arc<dyn QuestionsToAi>,
@@ -199,18 +200,18 @@ impl std::fmt::Debug for BuiltinActionRunner {
 }
 
 impl BuiltinActionRunner {
-    /// `notifications` posts to the inbox, `chats` adds lines to saved chats,
+    /// `notifications` posts to the inbox, `talk` adds lines to saved chats,
     /// `notes` is the artifact library, and `files` carries out the file
     /// actions (the composition root supplies the one over local disks).
     pub(crate) fn new(
         notifications: NotificationPoster,
-        chats: ChatLines,
+        talk: WorkflowTalk,
         notes: ArtifactRuntime,
         files: Arc<dyn WorkflowFiles>,
     ) -> Self {
         Self {
             notifications,
-            chats,
+            talk,
             notes,
             files,
             ai: Arc::new(ask_ai::NoAi),
@@ -381,7 +382,7 @@ impl BuiltinActionRunner {
         }
     }
 
-    /// `chat.say`: one line in the workflow's own chat, written as the
+    /// `chat.say`: one line in the chat the run talks in, written as the
     /// workflow and not as the person or a helper.
     async fn say(
         &self,
@@ -390,33 +391,44 @@ impl BuiltinActionRunner {
         time_left: Duration,
     ) -> ActionOutcome {
         let now = (self.now)();
-        // Which chat, how it starts and how its lines are marked are the
-        // core's rules, so the screen that opens a workflow's chat finds the
-        // one this writes into.
+        // Which chat, how a workflow's own one starts and how its lines are
+        // marked are the core's rules, so a screen finds the one this writes
+        // into.
         let words = lines_stay_apart(text(call, "text"));
         let line = workflow_chat_line(&call.workflow, line_id(&call.key), words, now);
         let title = (self.titles)(&call.workflow).unwrap_or_default();
-        let first = workflow_chat_thread(&call.workflow, &title, now);
-        let Some(heard) = self.chats.say(first, line, now) else {
-            return did_not_happen(
-                "Sovra's chats are not taking anything in right now, so the line was not written.",
-            );
-        };
-        match tokio::time::timeout(time_left, heard).await {
-            Ok(Ok(Ok(Said::Added | Said::AlreadyThere))) => {
-                ActionOutcome::happened(spec, nothing())
+        let saying = self.talk.say(Saying {
+            workflow: call.workflow.clone(),
+            title,
+            started_from: call.chat.clone(),
+            line,
+            under: None,
+            at: now,
+        });
+        let written = async {
+            match saying.await {
+                Some(heard) => Some(heard.await),
+                None => None,
             }
-            Ok(Ok(Err(NotSaid::NowhereToKeep))) => did_not_happen(
+        };
+        match tokio::time::timeout(time_left, written).await {
+            // New, or there already from a try before: either way it is
+            // written once.
+            Ok(Some(Ok(Ok(_)))) => ActionOutcome::happened(spec, nothing()),
+            Ok(None) => did_not_happen(
+                "Sovra's chats are not taking anything in right now, so the line was not written.",
+            ),
+            Ok(Some(Ok(Err(NotSaid::NowhereToKeep)))) => did_not_happen(
                 "Sovra has nowhere to keep chats on this computer right now, so the line was not \
                  written.",
             ),
-            Ok(Ok(Err(NotSaid::CouldNotOpen))) => did_not_happen(
-                "Sovra could not open this workflow's chat, so the line was not written.",
+            Ok(Some(Ok(Err(NotSaid::CouldNotOpen | NotSaid::NothingToFollow)))) => did_not_happen(
+                "Sovra could not open the chat this belongs in, so the line was not written.",
             ),
-            Ok(Ok(Err(NotSaid::NotConfirmed))) => cannot_tell(
-                "Sovra could not confirm that the line was written into this workflow's chat.",
-            ),
-            Ok(Err(_)) => {
+            Ok(Some(Ok(Err(NotSaid::NotConfirmed)))) => {
+                cannot_tell("Sovra could not confirm that the line was written into the chat.")
+            }
+            Ok(Some(Err(_))) => {
                 cannot_tell("Sovra's chats stopped before they said whether the line was written.")
             }
             Err(_) => cannot_tell(
