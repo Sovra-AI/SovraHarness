@@ -15,7 +15,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{CanDoCard, Definition, Finding, FindingKind, Hue, Severity};
+use sovra_core::workflows::{CanDo, Definition, Finding, FindingKind, Hue, Severity};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole};
@@ -60,6 +60,18 @@ pub(super) fn sheet_row(id: impl Into<ElementId>, cx: &App) -> Button {
         .items_start()
         .justify_start()
         .whitespace_normal()
+}
+
+/// A part of what a workflow can do: its sign, with room for its words beside it.
+fn card_part(from_the_one_above: bool, icon: IconName, hue: Hue, cx: &App) -> Div {
+    let t = design::tokens(cx);
+    parted(from_the_one_above, cx)
+        .flex()
+        .items_center()
+        .gap(t.space.medium)
+        .px(t.space.small)
+        .py(t.space.medium)
+        .child(look::tile(&Face::Icon(icon), hue, TileSize::Small, cx).self_start())
 }
 
 /// What stands in such a row: its sign, its title, and a quieter line.
@@ -186,58 +198,33 @@ impl WorkflowPane {
     }
 
     /// What the workflow reads, changes and sends, and when it asks, in the
-    /// card's own words; then what stops it being turned on, and what is
+    /// card's own words; then what stops it from running, and what is
     /// worth knowing. None of the sentences is written here.
     fn card(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         let being_built = self.is_being_built();
         let t = design::tokens(cx);
         let mut card = v_flex().w_full().min_w_0();
-        // The four headings are written here and nowhere else, and each entry
-        // is one line under its own. An entry can hold a question's own
-        // words, so what it says never decides how it is drawn.
-        let CanDoCard {
-            reads,
-            changes,
-            sends,
-            asks,
-        } = &view.card;
-        for (part, (heading, entries, none, icon, hue)) in [
-            ("It reads", reads, "Nothing", IconName::Eye, Hue::File),
-            (
-                "It can change",
-                changes,
-                "Nothing",
-                IconName::Pencil,
-                Hue::Talk,
-            ),
-            ("It can send to", sends, "Nowhere", IconName::Send, Hue::App),
-            (
-                "It will ask",
-                asks,
-                "Never",
-                IconName::MessageCircleQuestionMark,
-                Hue::Ask,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let part = part + 1;
-            let nothing = [none.to_owned()];
-            let tone = if entries.is_empty() {
+        // Each entry is one line under its heading. An entry can hold a question's
+        // own words, so what it says never decides how it is drawn.
+        let parts = view.card.parts();
+        for (at, shown) in parts.iter().enumerate() {
+            let part = at + 1;
+            let (icon, hue) = match shown.about {
+                CanDo::Read => (IconName::Eye, Hue::File),
+                CanDo::LookUp => (IconName::Search, Hue::App),
+                CanDo::Change => (IconName::Pencil, Hue::Talk),
+                CanDo::Send => (IconName::Send, Hue::App),
+                CanDo::Ask => (IconName::MessageCircleQuestionMark, Hue::Ask),
+            };
+            let tone = if shown.is_nothing {
                 Tone::Quiet
             } else {
                 Tone::Plain
             };
-            let entries = if entries.is_empty() {
-                &nothing[..]
-            } else {
-                entries
-            };
-            let lines = entries.iter().enumerate().map(|(item, entry)| {
+            let lines = shown.lines.iter().enumerate().map(|(item, entry)| {
                 parts::words(
                     named(format!("workflow-card-line-{part}-{item}")),
-                    entry.clone(),
+                    entry,
                     Role::ListItem,
                     TextRole::Body,
                     tone,
@@ -245,30 +232,40 @@ impl WorkflowPane {
                 )
             });
             card = card.child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap(t.space.medium)
-                    .px(t.space.small)
-                    .py(t.space.medium)
-                    .when(part > 1, |row| row.border_t_1().border_color(t.board.line))
-                    .child(look::tile(&Face::Icon(icon), hue, TileSize::Small, cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(t.space.hair)
-                            .child(parts::words(
-                                ("workflow-card-part", part),
-                                heading,
-                                Role::Heading,
-                                TextRole::Detail,
-                                Tone::Quiet,
+                card_part(at > 0, icon, hue, cx).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(t.space.hair)
+                        .child(parts::words(
+                            ("workflow-card-part", part),
+                            shown.heading,
+                            Role::Heading,
+                            TextRole::Detail,
+                            Tone::Quiet,
+                            cx,
+                        ))
+                        .children(lines),
+                ),
+            );
+        }
+        let closing = view.card.closing();
+        if !closing.is_empty() {
+            card = card.child(
+                card_part(!parts.is_empty(), IconName::MessageCircle, Hue::Talk, cx).child(
+                    v_flex().flex_1().min_w_0().gap(t.space.hair).children(
+                        closing.into_iter().enumerate().map(|(at, sentence)| {
+                            parts::words(
+                                ("workflow-card-closing", at),
+                                sentence,
+                                Role::Note,
+                                TextRole::Body,
+                                Tone::Plain,
                                 cx,
-                            ))
-                            .children(lines),
+                            )
+                        }),
                     ),
+                ),
             );
         }
         let mut errors = view

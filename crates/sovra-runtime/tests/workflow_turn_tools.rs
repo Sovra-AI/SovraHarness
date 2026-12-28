@@ -14,7 +14,9 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use sovra_core::workflow_builder::{AssumptionAnswer, BUILD_IT, PlanCommand, PlanStanding};
+use sovra_core::workflow_builder::{
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, PlanCommand, PlanStanding,
+};
 use sovra_core::{Command, Event};
 
 use crate::http::Request;
@@ -25,6 +27,9 @@ const CHAT: &str = "chat-1";
 const COMMAND: &str = "run_terminal_command";
 /// How a reply ends that was asked for a plan and shows one. Sovra says it itself.
 const ON_THE_CARD: &str = "The plan is on the card. Press Build it to start.";
+
+/// Asks for a workflow and to see the plan of it first. Without that it is built at once.
+const ASKED: &str = "/workflows Count my invoices. Show me the plan for this again.";
 
 fn the_six() -> BTreeSet<String> {
     TOOLS.iter().map(|name| (*name).to_owned()).collect()
@@ -121,7 +126,11 @@ async fn a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_
     for (chat_id, shortcut) in [("chat-2", "/workflows"), ("chat-3", "/automate")] {
         let before = chat.requests().len();
         let told = chat
-            .person_says(chat_id, &format!("{shortcut} {task}"), vec![look(), plan()])
+            .person_says(
+                chat_id,
+                &format!("{shortcut} {task}. {ASK_AGAIN}"),
+                vec![look(), plan()],
+            )
             .await;
         assert!(told[0].to_string().contains("not found"), "{told:?}");
         // The plan is on its card, and Sovra says so without another request.
@@ -150,7 +159,8 @@ async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
     window
         .says(
             &chat,
-            "/workflows Count my invoices, and ask me whether the number is right",
+            "/workflows Count my invoices, and ask me whether the number is right. Show me the \
+             plan for this again.",
             vec![Says::Words("There are 12 files. Is that right?"), plan()],
         )
         .await;
@@ -176,7 +186,7 @@ async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
     let told = chat
         .person_says(
             "chat-2",
-            "/workflows Count my invoices",
+            ASKED,
             vec![
                 Says::Words("Sure!"),
                 Says::Words("Which folder holds your invoices?"),
@@ -204,8 +214,7 @@ async fn an_ai_that_only_talks_is_asked_once_more_for_its_plan() {
 #[tokio::test]
 async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     let (chat, _folder) = beside_a_folder().await;
-    chat.person_says(CHAT, "/workflows Count my invoices", vec![plan()])
-        .await;
+    chat.person_says(CHAT, ASKED, vec![plan()]).await;
     let approved = chat
         .person_presses_build(CHAT, vec![AssumptionAnswer::AsItWas; 2])
         .await;
@@ -271,7 +280,7 @@ async fn the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_
         window
             .says(
                 &chat,
-                "/workflows Count my invoices",
+                ASKED,
                 vec![actions(), Says::Words("Which folder holds them?")],
             )
             .await;
@@ -333,12 +342,11 @@ async fn another_shortcut_and_a_new_chat_leave_the_planning() {
     let (chat, _folder) = beside_a_folder().await;
     let mut window = Window::new(24);
     let asks = || vec![actions(), Says::Words("Which folder holds them?")];
-    let asked = "/workflows Count my invoices";
-    window.says(&chat, asked, asks()).await;
+    window.says(&chat, ASKED, asks()).await;
     with_every_tool(&mut window, &chat, "/terminal count my invoices").await;
     with_every_tool(&mut window, &chat, "How many are there now?").await;
 
-    window.says(&chat, asked, asks()).await;
+    window.says(&chat, ASKED, asks()).await;
     let _ = window.state.start_new_chat();
     with_every_tool(&mut window, &chat, "How many are there now?").await;
     chat.stop().await;
@@ -360,8 +368,7 @@ async fn a_reply_with_neither_a_plan_nor_a_question_says_that_there_is_no_plan()
         }
         script
     };
-    let asked = "/workflows Count my invoices";
-    window.says(&chat, asked, says("I can count them.")).await;
+    window.says(&chat, ASKED, says("I can count them.")).await;
     assert_eq!(
         read_last(&window),
         format!("I can count them.\n\n{NO_PLAN}")

@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use sovra_core::chat_history::ChatThread;
 use sovra_core::projects::{ProjectCommand, ProjectEvent};
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace,
+    PlanStanding,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
@@ -151,6 +152,19 @@ impl Window {
             .send(self.state.prompt_command(&prompt))
             .unwrap();
         self.until_the_reply_ends(chat).await;
+    }
+
+    /// The person says to go on with a workflow that was left unfinished, right after they
+    /// stopped a reply. The end of that reply may come only now, so what the card says is
+    /// what tells the two apart: it goes on, and then it is over.
+    async fn carries_on(&mut self, chat: &Chat, script: Vec<Says>) {
+        *chat.script.lock().unwrap() = script.into();
+        let prompt = self.state.submit_prompt(BUILD_IT).expect("it is sent");
+        chat.client
+            .send(self.state.prompt_command(&prompt))
+            .unwrap();
+        self.until_it_is_being_built(chat).await;
+        self.until_the_building_ends(chat).await;
     }
 
     /// The person presses **Build it**, and nothing else.
@@ -329,7 +343,11 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     // words, told what they are for, and answers with a plan.
     let before = chat.requests().len();
     window
-        .says(&chat, &format!("/workflows {WORDS}"), vec![plan()])
+        .says(
+            &chat,
+            &format!("/workflows {WORDS} {ASK_AGAIN}"),
+            vec![plan()],
+        )
         .await;
     let asked = read_by_the_model(&chat.requests()[before]);
     assert!(asked.contains(WORDS) && !asked.contains("/workflows"));
@@ -365,7 +383,10 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         .filter(|message| message.role == sovra_core::MessageRole::User)
         .map(|message| message.text.as_str())
         .collect();
-    assert_eq!(sent, [&*format!("/workflows {WORDS}"), BUILD_IT]);
+    assert_eq!(
+        sent,
+        [&*format!("/workflows {WORDS} {ASK_AGAIN}"), BUILD_IT]
+    );
 
     // The model was given the plan as the person left it, the workflow Sovra
     // made for it, and how its steps are written, before it called anything.
@@ -386,7 +407,10 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
 
     // The answer to the first call says what is left to do.
     let applied = read_by_the_model(&requests[before + 1]);
-    assert!(applied.contains("Then end your reply"), "{applied}");
+    assert!(
+        applied.contains("Otherwise your whole reply is the word Done"),
+        "{applied}"
+    );
 
     // The draft is there with its steps, off, and the card says which it is.
     window.until_the_building_ends(&chat).await;
@@ -419,7 +443,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         )
         .await;
     let told = read_by_the_model(&chat.requests()[before]);
-    assert!(told.contains("You made the workflow below from the plan in this chat."));
+    assert!(told.contains("You made the workflow below in this chat."));
     assert!(told.contains(&format!("\"workflow\":\"{}\"", rows[0].id)));
     assert!(
         told.contains("\"text\":\"Counting\""),
@@ -631,9 +655,8 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
     // failed, so the helper has the plan and the workflow's id only from what
     // it is told now. It adds what is left.
     window
-        .says(
+        .carries_on(
             &chat,
-            BUILD_IT,
             vec![
                 change(json!({
                     "workflow": rows[0].id.as_str(),
@@ -643,7 +666,6 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
             ],
         )
         .await;
-    window.until_the_building_ends(&chat).await;
     let told = chat.requests()[before..]
         .iter()
         .map(read_by_the_model)
@@ -1167,7 +1189,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
 #[tokio::test]
 async fn a_folder_the_person_only_named_is_a_blank_for_them_in_what_is_built() {
     const WISH: &str = "/workflows Every weekday at nine, count the files in my Invoices folder \
-                        and tell me how many there are.";
+                        and tell me how many there are. Show me the plan for this again.";
     let chat = Chat::start().await;
     let mut window = Window::new(1);
     window
@@ -1287,7 +1309,7 @@ async fn a_chat_with_files_still_plans_and_an_ai_without_tools_says_it_cannot() 
         .send(Command::RunWithFiles {
             context: None,
             session_id: "chat-files".into(),
-            prompt: format!("/automate {WORDS}"),
+            prompt: format!("/automate {WORDS} {ASK_AGAIN}"),
             attachment_ids: vec!["a-file".into()],
         })
         .unwrap();

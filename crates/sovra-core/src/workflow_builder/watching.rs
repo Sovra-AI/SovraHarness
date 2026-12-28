@@ -11,10 +11,11 @@
 
 use super::{ApprovedPlan, MAX_LINE_CHARS, PlanFace};
 use crate::agui::{ChatMessage, MessageRole};
-use crate::workflow_desk::{NextStep, StaysOff, WorkflowRow, WorkflowView};
+use crate::time_zone::LocalZone;
+use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
     ActionCatalogue, Definition, Finding, FindingKind, Input, Step, StepId, When, in_quotes,
-    unused_results,
+    in_short, step_in_short, unused_results,
 };
 
 /// How long nothing new comes before the pane says that this can take a while.
@@ -183,14 +184,20 @@ impl FallsShort {
 
     /// What the card of the plan says of it.
     pub fn said_of(self, made: &WorkflowRow) -> String {
+        // One that is run by hand is neither on nor off.
+        let (off, use_it) = if made.when == Some(When::ByHand) {
+            ("", "run it")
+        } else {
+            (" It is off.", "turn it on")
+        };
         let way_on = if self.known {
-            "Press Carry on to have the rest added, or read its steps before you turn it on."
+            format!("Press Carry on to have the rest added, or read its steps before you {use_it}.")
         } else {
             "To go on, open it and tell Sovra's helper in the chat beside it what is missing."
+                .to_owned()
         };
         format!(
-            "Sovra's helper ended its work on {}, and it may not be finished. {} It is off. \
-             {way_on}",
+            "Sovra's helper ended its work on {}, and it may not be finished. {}{off} {way_on}",
             in_quotes(&made.shown_as),
             self.counts()
         )
@@ -242,7 +249,6 @@ pub enum FirstThing<'a> {
     CarryOn,
     /// Choose what the helper left open, or put something right.
     Finish(&'a Finding),
-    Try,
     TurnOn,
     /// Whatever the workflow itself says.
     Nothing,
@@ -257,9 +263,10 @@ pub struct FirstLook<'a> {
 }
 
 const OFF: &str = "It is off until you turn it on.";
+const NOT_LIVE: &str = "This is not live yet. Press Make it live to use it.";
 
 /// The first thing to say of the workflow in `view`. `None` when the workflow
-/// speaks for itself: it was turned on before, or the helper had no part in it.
+/// speaks for itself: it was put to use before, or the helper had no part in it.
 ///
 /// `face` is what the plan's card says, where the workflow stands beside the chat
 /// it was built in. `short` is what [`FallsShort`] says there, and `carry_on` is
@@ -290,82 +297,178 @@ pub fn first_look<'a>(
             next: FirstThing::CarryOn,
         });
     }
-    if !view.helper_built || view.on {
+    if !view.helper_built || view.on || view.put_to_use() {
         return None;
     }
     let start = if stopped {
         "Building stopped. What was made is kept. To go on, tell Sovra's helper in the chat what \
-         is missing."
+         is missing. "
+            .to_owned()
+    } else if let Some(short) = short {
+        format!("{short} ")
     } else {
-        short.as_deref().unwrap_or(OFF)
+        String::new()
     };
-    let (rest, next) = match view.next {
-        Some(NextStep::Finish) => {
-            // What only the person can know comes before what is wrong, and a
-            // limit is neither theirs to know nor the first thing to read.
-            let choose = |finding: &&Finding| finding.kind == FindingKind::Blank;
-            let choices = view.report.errors().filter(choose).count();
-            let first = view
-                .report
-                .errors()
-                .find(choose)
-                .or_else(|| view.report.errors().next())?;
-            let rest = match (choices, view.report.errors().count()) {
-                (0, 1) => "One thing has to be put right first.".to_owned(),
-                (0, more) => format!("{more} things have to be put right first."),
-                (1, _) => "One thing is left for you to choose.".to_owned(),
-                (more, _) => format!("{more} things are left for you to choose."),
-            };
-            (rest, FirstThing::Finish(first))
-        }
-        Some(NextStep::Try) => {
-            let went_wrong = view.turn_on_blockers.iter().find(|reason| {
-                matches!(
-                    reason.kind,
-                    StaysOff::TryFailed | StaysOff::TryEndedEarly | StaysOff::CannotTry
-                )
-            });
-            let rest = went_wrong.map_or_else(
-                || "Read its steps, then try it. A try changes nothing.".to_owned(),
-                |reason| reason.text.clone(),
-            );
-            (rest, FirstThing::Try)
-        }
-        Some(NextStep::TurnOn) => (
-            "Read its steps, then turn it on.".to_owned(),
-            FirstThing::TurnOn,
-        ),
-        None => return None,
+    let unfinished = !start.is_empty();
+    // One that is run by hand is neither on nor off.
+    let by_hand = view.definition.when == When::ByHand;
+    let (rest, next) = if view.next == Some(NextStep::Finish) {
+        // What only the person can know comes before what is wrong, and a
+        // limit is neither theirs to know nor the first thing to read.
+        let choose = |finding: &&Finding| finding.kind == FindingKind::Blank;
+        let choices = view.report.errors().filter(choose).count();
+        let first = view
+            .report
+            .errors()
+            .find(choose)
+            .or_else(|| view.report.errors().next())?;
+        let rest = match (choices, view.report.errors().count()) {
+            (0, 1) => "One thing has to be put right first.".to_owned(),
+            (0, more) => format!("{more} things have to be put right first."),
+            (1, _) => "One thing is left for you to choose.".to_owned(),
+            (more, _) => format!("{more} things are left for you to choose."),
+        };
+        let off = if by_hand || unfinished {
+            String::new()
+        } else {
+            format!("{OFF} ")
+        };
+        (format!("{off}{rest}"), FirstThing::Finish(first))
+    } else {
+        // Nothing is left to do but to use it. The desk names no next thing for one that is
+        // run by hand, and it is still said that it is there.
+        let (rest, next) = match (by_hand, unfinished) {
+            (true, false) => ("It is ready. Press Run to start it.", FirstThing::Nothing),
+            (true, true) => ("You can run it as it is.", FirstThing::Nothing),
+            (false, false) => (
+                "It is ready. Turn it on, and it starts by itself.",
+                FirstThing::TurnOn,
+            ),
+            (false, true) => (OFF, FirstThing::TurnOn),
+        };
+        (rest.to_owned(), next)
     };
     Some(FirstLook {
-        says: format!("{start} {rest}"),
+        says: format!("{start}{rest}"),
         next,
     })
 }
 
-/// The end of a reply that built an approved plan. The plan says what the workflow does
-/// and the workflow stands beside the chat, so what is left to say is what the person has
-/// to choose, and that nothing runs yet.
-pub fn built_words(view: &WorkflowView) -> String {
-    let name = in_quotes(view.definition.title.trim());
-    let blanks: Vec<&str> = view
-        .report
-        .findings
+/// The most steps that are gone said one by one.
+const MAX_GONE_TOLD: usize = 2;
+
+/// What is left for the person to choose in `now`, as a sentence. `None` when nothing is.
+fn still_open(now: &Definition) -> Option<String> {
+    let blanks = to_choose(now);
+    let asks: Vec<String> = blanks
         .iter()
-        .filter(|finding| finding.kind == FindingKind::Blank)
-        .map(|finding| finding.message.trim())
+        .filter(|blank| !blank.asks.is_empty())
+        .map(|blank| in_quotes(&blank.asks))
         .collect();
-    let steps = match view.definition.outline().len() {
-        1 => "one step".to_owned(),
-        steps => format!("{steps} steps"),
-    };
-    let mut said = format!("The workflow {name} is made, with {steps}.");
-    if !blanks.is_empty() {
-        said.push_str(" Still for you to fill in: ");
-        said.push_str(&blanks.join(" "));
+    if !asks.is_empty() {
+        Some(format!("Still for you to fill in: {}.", asks.join(", ")))
+    } else if !blanks.is_empty() {
+        Some("Something in it is still for you to fill in.".to_owned())
+    } else {
+        None
     }
-    said.push_str(" It is off until you turn it on, on the Workflows page.");
-    said
+}
+
+/// The steps of `before` that `now` does not have, as a sentence. `None` when it has all.
+fn gone(
+    before: &Definition,
+    now: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> Option<String> {
+    let gone: Vec<String> = before
+        .outline()
+        .iter()
+        .filter(|row| now.find(row.step.id()).is_none())
+        .map(|row| step_in_short(row.step, before, catalogue, zone))
+        .collect();
+    match gone.len() {
+        0 => None,
+        1..=MAX_GONE_TOLD => Some(format!("It will no longer {}.", gone.join(" or "))),
+        many => Some(format!("{many} steps are taken out.")),
+    }
+}
+
+/// Whether nothing but the name of `before` is another one in `now`.
+fn only_the_name_is_new(before: &Definition, now: &Definition) -> bool {
+    !before.steps.is_empty() && before.steps == now.steps && before.when == now.when
+}
+
+/// The end of a reply that made or changed a workflow, in Sovra's own words: what the
+/// workflow in `view` does now, what is left for the person to choose, and what is gone
+/// since `before`. All of it is read from what is saved. An AI on the person's own computer
+/// was seen to say that a question leads two ways when it did not.
+///
+/// One that is run by hand is neither on nor off, so nothing is said of that.
+pub fn built_words(
+    before: &Definition,
+    view: &WorkflowView,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> String {
+    let now = &view.definition;
+    let name = in_quotes(now.title.trim());
+    if only_the_name_is_new(before, now) {
+        return format!("Done. It is called {name} now.");
+    }
+    let open = still_open(now);
+    let fault = view
+        .report
+        .errors()
+        .find(|finding| finding.kind != FindingKind::Blank);
+    let mut said = vec![if !before.steps.is_empty() {
+        "Done.".to_owned()
+    } else if open.is_none() && fault.is_none() {
+        format!("{name} is ready.")
+    } else {
+        format!("{name} is made.")
+    }];
+    said.push(in_short(now, catalogue, zone));
+    said.extend(gone(before, now, catalogue, zone));
+    said.extend(open);
+    if let Some(fault) = fault {
+        let fault = fault.message.trim();
+        said.push(format!("Something still has to be put right. {fault}"));
+    }
+    match now.when {
+        When::AtATime { .. } if !view.on => said.push(OFF.to_owned()),
+        // What starts by itself is still the version from before.
+        When::AtATime { .. } if view.waits_to_go_live => said.push(NOT_LIVE.to_owned()),
+        When::AtATime { .. } | When::ByHand => {}
+    }
+    said.join(" ")
+}
+
+/// The end of a reply whose change waits for the person: what the workflow does once they
+/// keep it (`would_be`), and that nothing is changed until then.
+pub fn waiting_words(
+    before: &Definition,
+    would_be: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> String {
+    let mut said = vec!["This change waits for you, and nothing is changed yet.".to_owned()];
+    if only_the_name_is_new(before, would_be) {
+        let name = in_quotes(would_be.title.trim());
+        said.push(format!("Press Keep to call it {name}."));
+        return said.join(" ");
+    }
+    let does = in_short(would_be, catalogue, zone);
+    let mut letters = does.chars();
+    let first = letters.next().map(|first| first.to_ascii_lowercase());
+    said.push(format!(
+        "Once you press Keep: {}{}",
+        first.map(String::from).unwrap_or_default(),
+        letters.as_str()
+    ));
+    said.extend(gone(before, would_be, catalogue, zone));
+    said.extend(still_open(would_be));
+    said.join(" ")
 }
 
 /// The last words of the helper, for a pane that covers the chat.

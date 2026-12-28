@@ -148,6 +148,7 @@ const TO_PLAN: Given = Given::OnlyWorkflows {
 };
 
 const TO_FILL: Given = Given::ToFillOne { empty: true };
+const TO_MAKE: Given = Given::ToMakeOne;
 
 #[test]
 fn a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown() {
@@ -165,6 +166,10 @@ fn a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown() {
         // The person has said yes already.
         (TO_FILL, EDIT, says("Shall I build it now?")),
         (TO_FILL, EDIT, Reply::NotRead),
+        // The steps as text are no workflow.
+        (TO_MAKE, EDIT, says("1. Say hello\n\nShall I make it?")),
+        (TO_MAKE, EDIT, says("I made the workflow.")),
+        (TO_MAKE, EDIT, says("")),
     ] {
         let turn = Turn::new(given, vec![first, call(tool)]);
         assert_eq!(turn.next(person()), format!("call {tool}"));
@@ -193,6 +198,8 @@ fn what_needs_no_second_ask_is_left_as_it_is() {
             "Which folder holds your invoices?",
         ),
         (TO_FILL, call(EDIT), "call workflow_edit"),
+        (TO_MAKE, call(EDIT), "call workflow_edit"),
+        (TO_MAKE, says("What should it do?"), "What should it do?"),
         // It has steps already, and may have all of them.
         (
             Given::ToFillOne { empty: false },
@@ -477,6 +484,89 @@ fn words_of_sovras_own_end_a_reply_without_another_question_to_the_ai() {
     assert_eq!(answered("read_page", done), ("From the AI.".into(), 1));
     let open = json!({ "result": "applied" });
     assert_eq!(answered(EDIT, open), ("From the AI.".into(), 1));
+}
+
+/// Seen live with `qwen3-coder:30b`: it said that the question leads two ways, and nothing
+/// in the workflow did.
+#[test]
+fn what_the_ai_says_of_a_change_is_not_shown_but_for_a_question_only_the_person_can_answer() {
+    let after = |answers: Vec<Value>, reply: Reply| {
+        let model = Arc::new(Scripted {
+            replies: Mutex::new(vec![reply]),
+            asked: Mutex::default(),
+            alone: Mutex::default(),
+        });
+        let turn = Turn {
+            llm: SaidBySovra::wrap(Arc::clone(&model) as _),
+            model,
+        };
+        let mut contents = person();
+        contents.extend(answers.into_iter().map(|one| answer(EDIT, one)));
+        turn.next(contents)
+    };
+    let made = |says: &str| json!({ "result": "applied", "changed": true, SOVRA_SAYS: says });
+    let refused = json!({ "result": "refused", "changed": false });
+    let claims = "Done! If you say yes it asks \"Why?\" and expands on it.";
+    assert_eq!(after(vec![made("It asks.")], says(claims)), "It asks.");
+    assert_eq!(
+        after(
+            vec![made("It asks.")],
+            says("It branches now. What should happen after a no?")
+        ),
+        "It asks. What should happen after a no?"
+    );
+    // The last change counts, and one that was refused after it is no secret.
+    assert_eq!(
+        after(vec![made("One."), made("Two.")], says(claims)),
+        "Two."
+    );
+    assert_eq!(
+        after(vec![refused.clone(), made("Two.")], says(claims)),
+        "Two."
+    );
+    assert_eq!(
+        after(vec![made("One."), refused.clone()], says(claims)),
+        "One. I could not make the rest of the change."
+    );
+    // What is still blank is asked for already.
+    let mut blank = made("Still for you to fill in: \"Which folder?\".");
+    blank["quoted"] = json!({ "still_blank": [{ "ask": "Which folder?" }] });
+    assert_eq!(
+        after(vec![blank], says("Which folder is it?")),
+        "Still for you to fill in: \"Which folder?\"."
+    );
+    // It goes on by itself, and where nothing was changed its words are the reply.
+    assert_eq!(after(vec![made("One.")], call(EDIT)), "call workflow_edit");
+    assert_eq!(after(vec![refused], says("I cannot.")), "I cannot.");
+    assert_eq!(after(Vec::new(), says("It counts.")), "It counts.");
+}
+
+/// "I have made it so" beside a call that is then refused would stay on the screen.
+#[test]
+fn words_beside_a_call_are_not_shown() {
+    let beside = Part::Text {
+        text: "I have made it.".into(),
+    };
+    let calls_it = Part::FunctionCall {
+        name: EDIT.into(),
+        args: json!({}),
+        id: None,
+        thought_signature: None,
+    };
+    let chunk = |parts: Vec<Part>, partial| LlmResponse {
+        content: Some(Content {
+            role: "model".into(),
+            parts,
+        }),
+        partial,
+        ..LlmResponse::default()
+    };
+    let left = only_calls(vec![
+        chunk(vec![beside.clone()], true),
+        chunk(vec![beside, calls_it.clone()], false),
+    ]);
+    assert_eq!(left.len(), 1);
+    assert_eq!(parts(&left).collect::<Vec<_>>(), [&calls_it]);
 }
 
 /// Seen live with `qwen2.5-coder:7b`: asked to put a question before the notification of

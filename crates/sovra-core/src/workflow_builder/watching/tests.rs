@@ -151,10 +151,8 @@ fn what_only_the_person_knows_comes_first_and_only_that_is_counted() {
     let view = from_the_helper(&definition);
     assert!(view.report.errors().count() > 1, "{:?}", view.report);
     let look = first_look(&view, None, None, false).unwrap();
-    assert_eq!(
-        look.says,
-        "It is off until you turn it on. One thing is left for you to choose."
-    );
+    // It starts when it is run, so it is neither on nor off.
+    assert_eq!(look.says, "One thing is left for you to choose.");
     let FirstThing::Finish(finding) = look.next else {
         panic!("{look:?}");
     };
@@ -179,27 +177,56 @@ fn what_is_wrong_is_never_called_something_to_choose() {
     assert!(matches!(look.next, FirstThing::Finish(_)));
 }
 
+/// No try comes first: one that is run by hand is run, and one that starts by itself is
+/// turned on. The desk names no next thing for a finished one that is run by hand.
 #[test]
-fn a_finished_draft_is_run_and_one_with_a_time_is_turned_on() {
-    // Run is there for it, and nothing has to come first.
+fn a_finished_draft_is_ready_to_be_used() {
     let by_hand = from_the_helper(&built(&[add(0, tell("say"))]));
-    assert_eq!(first_look(&by_hand, None, None, false), None);
+    for next in [None, Some(NextStep::TurnOn)] {
+        let view = WorkflowView {
+            next,
+            ..by_hand.clone()
+        };
+        let look = first_look(&view, None, None, false).unwrap();
+        assert_eq!(look.says, "It is ready. Press Run to start it.");
+        assert_eq!(look.next, FirstThing::Nothing);
 
-    let mut view = from_the_helper(&built(&[
-        add(0, tell("say")),
-        Edit::SetWhen {
-            when: When::AtATime {
-                cadence: StartTime::Daily { hour: 8, minute: 0 },
-            },
-        },
-    ]));
-    let look = first_look(&view, None, None, false).unwrap();
-    assert_eq!(look.next, FirstThing::TurnOn);
-    assert!(look.says.ends_with("then turn it on."), "{}", look.says);
+        let mut timed = view;
+        timed.definition.when = When::AtATime {
+            cadence: StartTime::Daily { hour: 9, minute: 0 },
+        };
+        let look = first_look(&timed, None, None, false).unwrap();
+        assert_eq!(
+            look.says,
+            "It is ready. Turn it on, and it starts by itself."
+        );
+        assert_eq!(look.next, FirstThing::TurnOn);
+    }
+    // One whose building stopped is not called ready.
+    let stopped = PlanFace::StoppedShort {
+        workflow: made(),
+        known: false,
+    };
+    let look = first_look(&by_hand, Some(&stopped), None, false).unwrap();
+    assert!(!look.says.contains("ready"), "{}", look.says);
+    assert!(look.says.ends_with("You can run it as it is."));
 
-    // On, or built by the person alone: the workflow speaks for itself.
-    view.on = true;
-    assert_eq!(first_look(&view, None, None, false), None);
+    // On, put to use before, or built by the person alone: it speaks for itself.
+    let on = WorkflowView {
+        on: true,
+        ..by_hand.clone()
+    };
+    assert_eq!(first_look(&on, None, None, false), None);
+    let used = WorkflowView {
+        in_use: Some(crate::workflow_desk::InUse {
+            hash: by_hand.hash,
+            version: 1,
+            by: crate::workflow_desk::PersonAt::ThisComputer,
+            at: crate::Timestamp(1),
+        }),
+        ..by_hand
+    };
+    assert_eq!(first_look(&used, None, None, false), None);
     let own = seen(&built(&[add(0, tell("say"))]));
     assert_eq!(first_look(&own, None, None, false), None);
 }
@@ -251,6 +278,10 @@ fn a_build_that_ended_far_from_its_plan_says_so_and_offers_to_go_on() {
         "{said}"
     );
     assert!(said.contains("Press Carry on"), "{said}");
+    assert!(
+        said.ends_with("before you run it.") && !said.contains("off"),
+        "it is run by hand: {said}"
+    );
     let look = first_look(&view, Some(&face(true)), Some(short), true).unwrap();
     assert_eq!(
         look.says,
@@ -407,4 +438,211 @@ fn a_plan_is_compared_when_something_may_be_missing() {
     assert_eq!(compared(2, &daily), None);
     // A workflow with nothing in it is told of by itself.
     assert_eq!(compared(3, &built(&[])), None);
+}
+
+// ---------------------------------------------------------------------------
+// The end of a reply
+// ---------------------------------------------------------------------------
+
+/// The workflow after a call of the easy form, and what is said of it.
+fn said_after(before: &Definition, call: &serde_json::Value) -> (Definition, String) {
+    let catalogue = crate::workflows::builtin_actions();
+    let zone = LocalZone::utc();
+    let on = super::super::On {
+        workflow: before,
+        catalogue: &catalogue,
+        now: crate::Timestamp(1),
+        zone: &zone,
+        steps_are_all: false,
+        told: None,
+    };
+    let asked = super::super::ChangeAsked::of(call.as_object().unwrap());
+    let edits = super::super::edits_asked(&asked, &on).expect("read").edits;
+    let applied = crate::workflows::apply_edits(before, &edits, &catalogue).expect("applied");
+    let view = from_the_helper(&applied.definition);
+    let said = built_words(before, &view, &catalogue, &zone);
+    (applied.definition, said)
+}
+
+fn nothing_yet() -> Definition {
+    Definition::draft(made(), "New workflow")
+}
+
+/// The two requests of a real person, as they are to be answered.
+#[test]
+fn a_reply_ends_with_what_the_saved_steps_do() {
+    let hello = serde_json::json!({ "name": "Hello", "steps": [
+        { "do": "chat.say", "text": "Hello" }
+    ] });
+    let (hello, said) = said_after(&nothing_yet(), &hello);
+    assert_eq!(
+        said,
+        "\"Hello\" is ready. When you press Run, it will say \"Hello\" in the chat."
+    );
+    let okay = serde_json::json!({ "steps": [{ "ask": "Are you okay?", "yes": [
+        { "do": "chat.say", "text": "Good!" },
+        { "ask": "Why?", "id": "why", "answer": "text" },
+        { "do": "ai.answer", "id": "more", "question": "Say more about this.",
+          "text": "{why.answer}" },
+        { "do": "chat.say", "text": "{more.answer}" },
+    ] }] });
+    let (_, said) = said_after(&hello, &okay);
+    assert_eq!(
+        said,
+        "Done. When you press Run, it will say \"Hello\" and ask \"Are you okay?\". After \
+         \"Yes\" it will say \"Good!\", ask \"Why?\", ask the AI \"Say more about this.\" and say \
+         the AI's answer; after \"No\" it ends."
+    );
+}
+
+#[test]
+fn an_answer_that_is_kept_is_said_as_that() {
+    let lunch = serde_json::json!({ "name": "Lunch", "steps": [
+        { "ask": "What did you have for lunch?", "id": "ask", "answer": "text" },
+        { "do": "note.save", "title": "Lunch", "text": "{ask.answer}" },
+    ] });
+    let (_, said) = said_after(&nothing_yet(), &lunch);
+    assert_eq!(
+        said,
+        "\"Lunch\" is ready. When you press Run, it will ask \"What did you have for lunch?\" and \
+         save your answer as a note called \"Lunch\"."
+    );
+}
+
+#[test]
+fn only_one_that_starts_by_itself_is_called_off() {
+    let water = serde_json::json!({ "name": "Water", "when": "every day at 15:00", "steps": [
+        { "do": "notify.show", "title": "Water", "text": "Drink some water." }
+    ] });
+    let (water, said) = said_after(&nothing_yet(), &water);
+    assert!(
+        said.starts_with("\"Water\" is ready. Every day at 15:00, it will show"),
+        "{said}"
+    );
+    assert!(said.ends_with("It is off until you turn it on."), "{said}");
+    // The same of what stands over it.
+    let look = |workflow: &Definition| {
+        first_look(&from_the_helper(workflow), None, None, false)
+            .unwrap()
+            .says
+    };
+    assert!(look(&water).contains("Turn it on"));
+    let by_hand = serde_json::json!({ "when": "by hand" });
+    let (by_hand, said) = said_after(&water, &by_hand);
+    assert!(!said.contains("off"), "{said}");
+    assert!(!look(&by_hand).contains("off") && !look(&by_hand).contains("on,"));
+    // One of the two that still has a blank.
+    let open = serde_json::json!({ "steps": [
+        { "do": "files.list", "folder": { "blank": "Which folder?" } }
+    ] });
+    let (timed, _) = said_after(&water, &open);
+    assert_eq!(
+        look(&timed),
+        "It is off until you turn it on. One thing is left for you to choose."
+    );
+    let (by_hand, _) = said_after(&by_hand, &open);
+    assert_eq!(look(&by_hand), "One thing is left for you to choose.");
+}
+
+/// On, with something new in it: what starts by itself is the version from before, so the
+/// reply does not sound as if the change were in use.
+#[test]
+fn a_change_that_is_not_live_yet_is_said_to_be_so() {
+    let water = serde_json::json!({ "name": "Water", "when": "every day at 15:00", "steps": [
+        { "do": "chat.say", "text": "Drink some water." }
+    ] });
+    let (water, _) = said_after(&nothing_yet(), &water);
+    let said = |waits_to_go_live| {
+        let view = WorkflowView {
+            on: true,
+            waits_to_go_live,
+            ..from_the_helper(&water)
+        };
+        let catalogue = crate::workflows::builtin_actions();
+        built_words(&nothing_yet(), &view, &catalogue, &LocalZone::utc())
+    };
+    assert!(said(true).ends_with("This is not live yet. Press Make it live to use it."));
+    let live = said(false);
+    assert!(!live.contains("live") && !live.contains("off"), "{live}");
+}
+
+/// A change to one that is on and sends something waits. It is said as what it would be,
+/// and never as done.
+#[test]
+fn a_change_that_waits_is_said_as_what_it_would_be() {
+    let water = serde_json::json!({ "name": "Water", "when": "every day at 15:00", "steps": [
+        { "do": "notify.show", "id": "show", "title": "Water", "text": "Drink some water." },
+        { "do": "chat.say", "id": "bye", "text": "Bye" },
+    ] });
+    let (water, _) = said_after(&nothing_yet(), &water);
+    let waits = |call: &serde_json::Value| {
+        let (would_be, _) = said_after(&water, call);
+        let catalogue = crate::workflows::builtin_actions();
+        waiting_words(&water, &would_be, &catalogue, &LocalZone::utc())
+    };
+    let call = serde_json::json!({ "edits": [{ "remove": "bye" }], "when": "every day at 16:00" });
+    assert_eq!(
+        waits(&call),
+        "This change waits for you, and nothing is changed yet. Once you press Keep: every day \
+         at 16:00, it will show a notification called \"Water\" saying \"Drink some water.\". \
+         It will no longer say \"Bye\" in the chat."
+    );
+    assert_eq!(
+        waits(&serde_json::json!({ "name": "Tea" })),
+        "This change waits for you, and nothing is changed yet. Press Keep to call it \"Tea\"."
+    );
+}
+
+#[test]
+fn what_is_gone_or_still_open_is_said_and_a_new_name_is_all_there_is_to_a_new_name() {
+    let two = serde_json::json!({ "name": "Two", "steps": [
+        { "do": "files.list", "folder": { "blank": "Which folder holds your invoices?" } },
+        { "do": "chat.say", "text": "Bye" },
+    ] });
+    let (two, said) = said_after(&nothing_yet(), &two);
+    assert!(said.starts_with("\"Two\" is made."), "{said}");
+    assert!(
+        said.ends_with("Still for you to fill in: \"Which folder holds your invoices?\"."),
+        "{said}"
+    );
+    let bye = two.steps[1].id().clone();
+    let (_, said) = said_after(&two, &serde_json::json!({ "edits": [{ "remove": bye }] }));
+    assert!(
+        said.contains("It will no longer say \"Bye\" in the chat."),
+        "{said}"
+    );
+    let (_, said) = said_after(&two, &serde_json::json!({ "name": "Three" }));
+    assert_eq!(said, "Done. It is called \"Three\" now.");
+}
+
+/// Many steps are counted, a question that ends the workflow on a no says so, and what an
+/// earlier step gave is called by its name.
+#[test]
+fn a_long_workflow_is_said_shortly() {
+    let say = |text: &str| serde_json::json!({ "do": "chat.say", "text": text });
+    let steps: Vec<_> = (1..=7)
+        .map(|number| say(&format!("Line {number}")))
+        .collect();
+    let (_, said) = said_after(&nothing_yet(), &serde_json::json!({ "steps": steps }));
+    assert!(
+        said.ends_with(
+            "it will say \"Line 1\", say \"Line 2\", say \"Line 3\", say \"Line 4\" and do 3 \
+             more things."
+        ),
+        "{said}"
+    );
+    let asks = serde_json::json!({ "steps": [
+        { "do": "files.list", "id": "list", "folder": "/home/sam/Invoices" },
+        { "ask": "Is that right?" },
+        { "if": "{list.count}", "is_more_than": 5,
+          "then": [{ "do": "chat.say", "text": "There are {list.count}." }] },
+    ] });
+    let (_, said) = said_after(&nothing_yet(), &asks);
+    assert!(
+        said.contains(
+            "ask \"Is that right?\" and after a yes say \"There are [the number of files].\" in \
+             the chat if the number of files is more than 5."
+        ),
+        "{said}"
+    );
 }

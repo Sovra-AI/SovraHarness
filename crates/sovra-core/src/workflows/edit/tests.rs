@@ -668,7 +668,7 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     let card: CanDoCard = can_do_card(&asked_first("message.send"), &catalogue, &zone);
     assert_eq!(
         saved(&card),
-        r#"{"reads":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\""],"asks":["At step 1, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the workflow stops."]}"#
+        r#"{"reads":[],"looks_up":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\". What goes there: text"],"asks":["\"Go ahead?\" waits up to 10 minutes"],"gives_ai":[]}"#
     );
 
     // A run read back.

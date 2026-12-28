@@ -36,7 +36,7 @@ use super::{
 use crate::mcp::McpService;
 use crate::shown_words::visible;
 use crate::workflow_desk::WorkflowRow;
-use crate::workflows::{WorkflowId, in_quotes};
+use crate::workflows::{When, WorkflowId, in_quotes};
 
 /// The longest a person may make one assumption. Longer than the helper may
 /// write one, so the full location of a folder fits.
@@ -337,6 +337,17 @@ impl ApprovedPlan {
         format!("{}…", whole.trim_end_matches(['.', ':', ',', ' ']))
     }
 
+    /// What the person asked for in their own message, with a line for each thing in it. It
+    /// is as good as a plan they approved: nobody else wrote a word of it.
+    pub fn from_the_person(request: &str) -> Self {
+        Self {
+            lines: things_asked(request),
+            assumptions: Vec::new(),
+            changed_by_the_person: Vec::new(),
+            taken_out_by_the_person: Vec::new(),
+        }
+    }
+
     /// What it needs of the person's apps, with the ones they named when they asked.
     fn needs(&self, apps: &[String], services: &[McpService]) -> Needs {
         let lines: Vec<&str> = self
@@ -547,6 +558,31 @@ struct Latest {
     at: At,
 }
 
+/// What the person's own message asks for, when it is built without showing a plan first.
+/// Its first change that Sovra takes makes the workflow, so a reply that only asks
+/// something leaves nothing behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    id: PlanId,
+    asks: ApprovedPlan,
+    /// As for [`Latest`].
+    apps: Vec<String>,
+    noted: u64,
+    /// The turn that answers the message. No other makes the workflow.
+    turn: u64,
+}
+
+impl Request {
+    /// What was asked for, as the plan it stands for.
+    pub fn asks(&self) -> &ApprovedPlan {
+        &self.asks
+    }
+
+    pub fn id(&self) -> &PlanId {
+        &self.id
+    }
+}
+
 /// Where one conversation stands on the way to a new workflow.
 ///
 /// | The plan | `workflow_create` |
@@ -558,11 +594,15 @@ struct Latest {
 /// | **Not now** | Refused |
 /// | Replaced by a newer plan | The newer plan's row |
 ///
+/// Beside it stands what the person's own message asks for ([`Planning::asked_for`]): the
+/// first change of the reply to that message makes one workflow, and no plan is shown.
+///
 /// Only [`Planning::approve`] leads to the third row, and only a
 /// [`PlanCommand`] leads to it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Planning {
     latest: Option<Latest>,
+    asked: Option<Request>,
 }
 
 impl Planning {
@@ -589,6 +629,95 @@ impl Planning {
             At::Making(_) | At::Built(_) | At::Declined => return None,
         };
         Some((older.id, now))
+    }
+
+    /// Turn `turn` answers a message in which the person asks for a workflow themselves, and
+    /// nothing keeps it from being built at once. Whoever calls this answers for both. A plan
+    /// that is on its card comes first.
+    pub fn asked_for(
+        &mut self,
+        id: PlanId,
+        request: &str,
+        apps: Vec<String>,
+        noted: u64,
+        turn: u64,
+    ) {
+        self.asked = (!self.open()).then(|| Request {
+            id,
+            asks: ApprovedPlan::from_the_person(request),
+            apps,
+            noted,
+            turn,
+        });
+    }
+
+    /// Takes what the person asked for in the message turn `turn` answers, to make its one
+    /// workflow. While that is under way nothing else can take it. `None` when there is
+    /// nothing: the message asked for none, its workflow is made, or a plan is open.
+    pub fn take_request(&mut self, turn: u64) -> Option<Request> {
+        if self.open() {
+            return None;
+        }
+        self.asked.take_if(|asked| asked.turn == turn)
+    }
+
+    /// No workflow was made of `request`, so its turn can try again.
+    pub fn put_back(&mut self, request: Request) {
+        self.asked.get_or_insert(request);
+    }
+
+    /// `workflow` was made of `request`. From here on it is as if a plan was approved and
+    /// built, so that building it can be watched, broken off and gone on with. `going` and
+    /// what this gives back are as for [`Self::made`].
+    pub fn made_as_asked(
+        &mut self,
+        request: Request,
+        workflow: WorkflowId,
+        going: bool,
+    ) -> PlanStanding {
+        let is_newer = |latest: &Latest| latest.noted > request.noted;
+        if self.latest.as_ref().is_some_and(is_newer) {
+            return PlanStanding::Built {
+                workflow,
+                reply: BuildReply::Ended,
+            };
+        }
+        let made = Made {
+            workflow,
+            approved: request.asks.clone(),
+            reply: if going {
+                BuildReply::Going
+            } else {
+                BuildReply::BrokeOff
+            },
+            turn: request.turn,
+            filled: false,
+        };
+        let standing = made.standing();
+        self.latest = Some(Latest {
+            id: request.id,
+            plan: Plan {
+                lines: request.asks.lines,
+                assumptions: Vec::new(),
+            },
+            apps: request.apps,
+            noted: request.noted,
+            at: At::Built(made),
+        });
+        standing
+    }
+
+    /// The workflow that was made, or is being gone on with, in turn `turn`.
+    pub fn made_in(&self, turn: u64) -> Option<&WorkflowId> {
+        match &self.latest.as_ref()?.at {
+            At::Built(made) if made.turn == turn => Some(&made.workflow),
+            At::Built(_) | At::Waiting | At::Approved(_) | At::Making(_) | At::Declined => None,
+        }
+    }
+
+    /// Whether there is nothing here to remember.
+    pub fn is_empty(&self) -> bool {
+        self.latest.is_none() && self.asked.is_none()
     }
 
     /// Keeps the apps the person named when they asked for the latest plan. What it needs
@@ -782,6 +911,8 @@ impl Planning {
     /// back where the plan then stands, when that reply was building its
     /// workflow.
     pub fn turn_over(&mut self, turn: u64, well: bool) -> Option<(PlanId, PlanStanding)> {
+        // What a message asks for is asked of the reply to it, and of no later one.
+        self.asked.take_if(|asked| asked.turn <= turn);
         let latest = self.latest.as_mut()?;
         let At::Built(made) = &mut latest.at else {
             return None;
@@ -901,7 +1032,8 @@ impl Planning {
 
     /// When the latest plan was noted, for forgetting the oldest.
     pub fn noted_at(&self) -> Option<u64> {
-        self.latest.as_ref().map(|latest| latest.noted)
+        let plan = self.latest.as_ref().map(|latest| latest.noted);
+        plan.max(self.asked.as_ref().map(|asked| asked.noted))
     }
 }
 
@@ -1025,10 +1157,10 @@ impl PlanCard {
 const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
 /// Said where the workflow itself is not at hand. It claims nothing of it.
 const MADE: &str = "You pressed Build it, and Sovra's helper made a workflow. Sovra does not \
-                    check whether it matches the plan, so read its steps before you turn it on.";
+                    check whether it matches the plan, so read its steps before you use it.";
 const STOPPED_SHORT: &str = "You pressed Build it, and Sovra's helper stopped before the workflow \
                              was finished. Sovra does not check whether it matches the plan, so \
-                             read its steps before you turn it on.";
+                             read its steps before you use it.";
 /// Sovra knows what the workflow does. Whether that is what the plan said is
 /// for the person to see, so it is always said.
 const NOT_COMPARED: &str = "Sovra does not check whether it matches the plan";
@@ -1078,8 +1210,8 @@ impl PlanFace {
     pub const fn said(&self) -> &'static str {
         match self {
             Self::Waiting => {
-                "Nothing is built until you press Build it. What it makes is a draft, and it \
-                 stays off until you turn it on."
+                "Nothing is built until you press Build it. What is built does nothing until you \
+                 run it or turn it on."
             }
             Self::Building { .. } => BUILDING,
             Self::NotMadeYet => "You pressed Build it, but the workflow has not been made yet.",
@@ -1120,24 +1252,34 @@ impl PlanFace {
             | Self::StoppedBefore
             | Self::Forgotten => return self.said().to_owned(),
         };
-        let has = match row.steps {
-            None => String::new(),
-            Some(0) => "has no steps yet, and it ".to_owned(),
-            Some(1) => format!("has 1 step{so_far}, and it "),
-            Some(more) => format!("has {more} steps{so_far}, and it "),
-        };
-        if row.on {
-            return format!("{opening} It {has}is on. {NOT_COMPARED}.");
-        }
-        // Without **Carry on**: after Sovra was closed, or a newer plan.
-        let way_on = if matches!(self, Self::StoppedShort { known: false, .. }) {
+        let has = row.steps.map(|steps| match steps {
+            0 => "It has no steps yet".to_owned(),
+            1 => format!("It has 1 step{so_far}"),
+            more => format!("It has {more} steps{so_far}"),
+        });
+        let and_it = has
+            .as_ref()
+            .map_or_else(|| "It".to_owned(), |has| format!("{has}, and it"));
+        // Without **Carry on**: after Sovra was closed, or a newer plan. A workflow that is
+        // in use was finished since.
+        let way_on = if !row.on && matches!(self, Self::StoppedShort { known: false, .. }) {
             GO_ON_THERE
         } else {
             ""
         };
+        // One that is run by hand is neither on nor off.
+        if row.when == Some(When::ByHand) {
+            let has = has.map(|has| format!("{has}. ")).unwrap_or_default();
+            return format!(
+                "{opening} {has}{way_on}{NOT_COMPARED}, so read its steps before you run it."
+            );
+        }
+        if row.on {
+            return format!("{opening} {and_it} is on. {NOT_COMPARED}.");
+        }
         format!(
-            "{opening} It {has}is off. {way_on}{NOT_COMPARED}, so read its steps before you turn \
-             it on."
+            "{opening} {and_it} is off. {way_on}{NOT_COMPARED}, so read its steps before you \
+             turn it on."
         )
     }
 
@@ -1356,6 +1498,9 @@ pub struct TurnFacts {
     /// workflow: one of theirs that asks for a plan, or an answer on the way
     /// to it ([`super::asks_for_a_plan`]).
     pub plans: Option<PlanAsk>,
+    /// What the person asked for in their own words, when this turn makes the workflow at
+    /// once and shows no plan first ([`Planning::asked_for`]).
+    pub request: Option<String>,
     /// This message is the press on **Build it**, or asks to carry on after
     /// one. An approval whose workflow is not made yet outlives the reply it
     /// was for, and a later message about something else is not a request to
@@ -1421,7 +1566,14 @@ impl TurnFacts {
     /// it: what the helper saw in an earlier turn is not sent again.
     #[must_use]
     pub fn planning(&self) -> Option<PlanAsk> {
-        self.plans.filter(|_| !self.build_now)
+        self.plans
+            .filter(|_| !self.build_now && self.makes().is_none())
+    }
+
+    /// What the person asked for, when this turn is there to make a workflow of it at once.
+    #[must_use]
+    pub fn makes(&self) -> Option<&str> {
+        self.request.as_deref().filter(|_| !self.build_now)
     }
 
     /// Whether this turn is there to fill a workflow Sovra has made for it. No
@@ -1442,7 +1594,10 @@ impl TurnFacts {
     /// off it.
     #[must_use]
     pub fn say_it_all(&self) -> bool {
-        self.fills() || self.changes().is_some() || (self.planning().is_some() && !self.is_made())
+        self.fills()
+            || self.makes().is_some()
+            || self.changes().is_some()
+            || (self.planning().is_some() && !self.is_made())
     }
 
     /// Whether this turn is there to end with a plan, and with nothing that is made or
@@ -1463,7 +1618,8 @@ impl TurnFacts {
                     it. Do not write the steps as text, and do not ask whether to go on: the \
                     person has said yes. When the answer says that the change is made, tell the \
                     person in one or two short sentences what the workflow does and what is still \
-                    blank, and that it is off until they turn it on, on the Workflows page."
+                    blank. One that starts at a time is off until they turn it on, on the \
+                    Workflows page: say so."
                 .to_owned();
         }
         let mut words =
@@ -1477,7 +1633,7 @@ impl TurnFacts {
              again, do not write the steps out for the person, and do not ask whether to build \
              it. When the answer says that the change is made, tell the person in one or two \
              short sentences what the workflow does and what is still blank, and end your reply. \
-             It is off: only they can turn it on, on the Workflows page.",
+             One that starts at a time is off until they turn it on, on the Workflows page.",
         );
         words
     }
@@ -1522,7 +1678,7 @@ impl TurnFacts {
             ),
             (
                 &self.made_here,
-                "You made the workflow below from the plan in this chat. When the person says \
+                "You made the workflow below in this chat. When the person says \
                  \"it\" or asks for a change, they mean this workflow unless they name another.",
             ),
         ];
@@ -1563,6 +1719,16 @@ impl TurnFacts {
             standing.extend(self.guide.as_ref().map(|guide| guide.words(!short)));
             let undone = if workflow.undone { UNDONE } else { "" };
             now.push(format!("{ABOUT_THIS}\n{}{undone}", named(workflow, is)));
+            now.extend(self.of_the_apps());
+            return Told::of(&standing, &now);
+        }
+        if let Some(request) = self.makes() {
+            standing.push(MAKE_IT.to_owned());
+            standing.extend(self.guide.as_ref().map(|guide| guide.words(false)));
+            now.push(format!(
+                "What the person asked for, in their own words:\n{}",
+                json!({ "asked_for": request })
+            ));
             now.extend(self.of_the_apps());
             return Told::of(&standing, &now);
         }
@@ -1759,12 +1925,138 @@ const PLAN_IT: &str = "The person asked for a workflow in this chat: something S
      \"assumptions\":[\"Morning is 8:00\"]}}\n\
      Only when you cannot tell what the person wants done, ask one short question instead. If a \
      workflow cannot do it, say so plainly.";
+/// What a turn is there for that makes the workflow the person asks for.
+const MAKE_IT: &str = "The person asks for a new workflow: something Sovra does for them the same \
+     way every time. Sovra makes it from your call, so your whole reply is one call of \
+     workflow_edit that writes it: \"name\" (a few plain words), \"when\" (what starts it) and \
+     \"steps\" (every step, in order).\n\
+     - Write what they asked for under asked_for, and nothing more: no step, time, ending or \
+     question that is not in it.\n\
+     - \"when\" is \"by hand\", unless they said when.\n\
+     - What only they can know, such as a folder, is a blank with a question.\n\
+     Do not do the task yourself, do not write the steps as text and do not ask whether to go \
+     on. Only when you cannot tell what the workflow is to do, ask one short question instead. If \
+     a workflow cannot do it, say so plainly in one sentence. If they no longer want a workflow, \
+     say that this chat is making one and that a new chat leaves it.";
 const CHANGE_IT: &str = "The person asked for a change to the plan in this chat. Your whole reply \
      is one call of workflow_plan with the whole plan as it is to be: \"lines\" with every line, \
      also those that stay the same, and \"assumptions\" with what you still take for granted. Do \
      not do the task yourself, do not write the plan as text and do not ask whether it is right: \
      Sovra shows it to the person, who says yes or no to it. Only when you cannot tell what to \
      change, ask one short question instead. If a workflow cannot do it, say so plainly.";
+
+/// Words that begin one more thing to do.
+const DOES: [&str; 46] = [
+    "add",
+    "answer",
+    "ask",
+    "check",
+    "clean",
+    "copy",
+    "count",
+    "create",
+    "download",
+    "expand",
+    "fetch",
+    "find",
+    "get",
+    "give",
+    "go",
+    "let",
+    "list",
+    "look",
+    "make",
+    "mark",
+    "message",
+    "move",
+    "note",
+    "notify",
+    "open",
+    "post",
+    "put",
+    "read",
+    "remind",
+    "remove",
+    "rename",
+    "reply",
+    "save",
+    "say",
+    "send",
+    "show",
+    "sort",
+    "stop",
+    "summarise",
+    "summarize",
+    "take",
+    "tell",
+    "translate",
+    "wait",
+    "warn",
+    "write",
+];
+/// Words that may stand before one of them.
+const LEADS_IN: [&str; 14] = [
+    "and",
+    "then",
+    "also",
+    "after",
+    "that",
+    "finally",
+    "please",
+    "if",
+    "yes",
+    "no",
+    "so",
+    "it",
+    "to",
+    "otherwise",
+];
+
+/// The things `request` asks for, each as it was written: a new one begins after a comma, an
+/// "and" or an "if yes" when a word follows that tells to do something. Only ever used to see
+/// whether steps may be missing, so one too few does no harm.
+fn things_asked(request: &str) -> Vec<String> {
+    let request = on_one_line(request);
+    let mut things: Vec<String> = Vec::new();
+    let mut now: Vec<&str> = Vec::new();
+    let plain = |word: &str| {
+        word.trim_matches(|letter: char| !letter.is_alphanumeric())
+            .to_lowercase()
+    };
+    for word in request.split_whitespace() {
+        let does = DOES.contains(&plain(word).as_str());
+        if does && things.len() + 1 < MAX_PLAN_LINES {
+            // Back over "and then", up to the word before it.
+            let leads = now
+                .iter()
+                .rev()
+                .take_while(|word| {
+                    LEADS_IN.contains(&plain(word).as_str()) && !word.ends_with([',', '.', ';'])
+                })
+                .count();
+            let at = now.len() - leads;
+            let before = at.checked_sub(1).map(|at| now[at]);
+            let ends = before.is_some_and(|word| word.ends_with([',', '.', ';', ':', '!', '?']));
+            let joined = now[at..]
+                .iter()
+                .any(|word| ["and", "then"].contains(&plain(word).as_str()));
+            // "every day at 3, tell me" is one thing: nothing was to be done yet.
+            let has_one = now[..at]
+                .iter()
+                .any(|word| DOES.contains(&plain(word).as_str()));
+            if has_one && (ends || joined) {
+                let rest = now.split_off(at);
+                things.push(now.join(" "));
+                now = rest;
+            }
+        }
+        now.push(word);
+    }
+    if !now.is_empty() {
+        things.push(now.join(" "));
+    }
+    things
+}
 
 /// How to read what the person did to a plan before they approved it.
 fn left_by_the_person(approved: &ApprovedPlan) -> String {

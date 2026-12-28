@@ -18,8 +18,8 @@ use super::builtin::{BuiltinAction, OutputLabel};
 use super::connected::{ANSWER, connected_tool, input_words, unknown_words};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep,
-    FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor,
-    When, Who,
+    FieldKind, FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value,
+    WaitFor, When, Who,
 };
 use super::effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, EffectClass, InputSpec, Phrase,
@@ -29,6 +29,12 @@ use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line, shortened};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Timestamp, Weekday};
+
+mod card;
+mod in_short;
+
+pub use card::{CanDo, CanDoCard, CardPart, can_do_card};
+pub use in_short::{in_short, step_in_short};
 
 /// One line of a workflow read aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -54,44 +60,6 @@ impl fmt::Display for Sentence {
             write!(f, "{number}. ")?;
         }
         f.write_str(&self.text)
-    }
-}
-
-/// What a workflow may read, change and send, and when it asks.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct CanDoCard {
-    pub reads: Vec<String>,
-    pub changes: Vec<String>,
-    pub sends: Vec<String>,
-    pub asks: Vec<String>,
-}
-
-impl CanDoCard {
-    /// The card as text, one heading per part.
-    pub fn text(&self) -> String {
-        let mut text = String::from("What this can do\n");
-        let parts = [
-            ("It reads:", &self.reads, "Nothing"),
-            ("It can change:", &self.changes, "Nothing"),
-            ("It can send to:", &self.sends, "Nowhere"),
-            ("It will ask:", &self.asks, "Never"),
-        ];
-        for (heading, lines, none) in parts {
-            text.push('\n');
-            text.push_str(heading);
-            text.push('\n');
-            if lines.is_empty() {
-                text.push_str("- ");
-                text.push_str(none);
-                text.push('\n');
-            }
-            for line in lines {
-                text.push_str("- ");
-                text.push_str(line);
-                text.push('\n');
-            }
-        }
-        text
     }
 }
 
@@ -128,115 +96,6 @@ pub fn sentences(
         });
     }
     lines
-}
-
-/// The "What this can do" card for a workflow.
-pub fn can_do_card(
-    definition: &Definition,
-    catalogue: &ActionCatalogue,
-    zone: &LocalZone,
-) -> CanDoCard {
-    let writer = Writer::new(definition, catalogue, zone);
-    let mut card = CanDoCard::default();
-    let add = |lines: &mut Vec<String>, line: String| {
-        let line = on_one_line(&line);
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
-    };
-    for row in definition.outline() {
-        match row.step {
-            Step::Do(step) => {
-                let Some(spec) = catalogue
-                    .get(&step.action)
-                    .filter(|spec| spec.declared_class.is_some())
-                else {
-                    // Nobody has said what this does, so the card says the
-                    // most it could do.
-                    let called = unknown_words(&step.action)
-                        .unwrap_or_else(|| in_quotes(step.action.as_str()));
-                    add(
-                        &mut card.changes,
-                        format!(
-                            "Whatever {called} changes. Sovra does not know what it does, so \
-                             it treats it as something that cannot be put back"
-                        ),
-                    );
-                    add(
-                        &mut card.sends,
-                        format!(
-                            "Wherever {called} sends. Sovra does not know what it does, so \
-                             it treats it as sending information out"
-                        ),
-                    );
-                    continue;
-                };
-                // What is touched, and each place the step names for it in
-                // full: `Files in a folder: "/home/sam/Paid"`. An
-                // action that names no place is listed by what it touches.
-                let listed = |what: &str, kind: PlaceKind, ending: &str| -> Vec<String> {
-                    let what = capitalised(what);
-                    let places = places_named(spec, &step.inputs, kind);
-                    if places.is_empty() {
-                        return vec![format!("{what}{ending}")];
-                    }
-                    places
-                        .into_iter()
-                        .map(|place| format!("{what}: {place}{ending}"))
-                        .collect()
-                };
-                // The card says the most this step could do as it is written.
-                let facts = spec.facts();
-                let class = facts.strictest_class(&step.inputs);
-                let way_back = match class {
-                    EffectClass::Reads => None,
-                    EffectClass::RepeatSafe | EffectClass::CanBeUndone
-                        if facts.undo_of_call(class).is_some() =>
-                    {
-                        Some(HAS_A_WAY_BACK)
-                    }
-                    EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
-                        Some(HAS_NO_WAY_BACK)
-                    }
-                };
-                match way_back.map(|says| format!(". {says}")) {
-                    None => {
-                        for line in listed(&spec.touches, PlaceKind::ReadsFrom, "") {
-                            add(&mut card.reads, line);
-                        }
-                    }
-                    Some(ending) => {
-                        // A step that changes one place may read from
-                        // another: a copy reads the folder it copies from.
-                        let touches = capitalised(&spec.touches);
-                        for place in places_named(spec, &step.inputs, PlaceKind::ReadsFrom) {
-                            add(&mut card.reads, format!("{touches}: {place}"));
-                        }
-                        for line in listed(&spec.touches, PlaceKind::Changes, &ending) {
-                            add(&mut card.changes, line);
-                        }
-                    }
-                }
-                if let Some(sends_to) = &spec.sends_to {
-                    for line in listed(sends_to, PlaceKind::SendsTo, "") {
-                        add(&mut card.sends, line);
-                    }
-                }
-            }
-            Step::AskMeFirst(step) => add(
-                &mut card.asks,
-                format!(
-                    "At step {}, it asks {}: {} {}",
-                    row.number,
-                    any_of(&step.who),
-                    writer.template(&step.question),
-                    expiry_words(step)
-                ),
-            ),
-            Step::If(_) | Step::Wait(_) | Step::Stop(_) => {}
-        }
-    }
-    card
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +198,9 @@ impl Called {
     /// nobody can tell any more what stood beside it.
     fn answer(asked: &AskKind, name: &str) -> Self {
         let in_a_box = match asked {
+            AskKind::Form { fields } if is_one_answer(fields) && fields[0].name == name => {
+                Some("the answer".to_owned())
+            }
             AskKind::Form { fields } => box_words(fields, name),
             AskKind::Approval | AskKind::Choice { .. } => None,
         };
@@ -391,6 +253,15 @@ impl Called {
         }
         words
     }
+}
+
+/// The words beside the box of a question that is answered in one box. They say nothing the
+/// question does not, so no sentence repeats them.
+pub const YOUR_ANSWER: &str = "Your answer";
+
+/// Whether `fields` are the one box a person writes their answer to the question in.
+fn is_one_answer(fields: &[FormField]) -> bool {
+    matches!(fields, [only] if only.label.trim() == YOUR_ANSWER)
 }
 
 /// What was put into the box of `fields` that is saved as `name`: `the answer to
@@ -683,7 +554,8 @@ fn without_lead(sentence: String, lead: &str) -> String {
 pub(super) struct Writer<'a> {
     catalogue: &'a ActionCatalogue,
     zone: &'a LocalZone,
-    numbers: BTreeMap<StepId, String>,
+    /// `None` where no step is shown with its number.
+    numbers: Option<BTreeMap<StepId, String>>,
     steps: BTreeMap<&'a StepId, &'a Step>,
     /// The most one run may take.
     run_time_ms: u64,
@@ -702,9 +574,18 @@ impl<'a> Writer<'a> {
         Self {
             catalogue,
             zone,
-            numbers: definition.numbers(),
+            numbers: Some(definition.numbers()),
             steps,
             run_time_ms: definition.limits.run_time_ms,
+        }
+    }
+
+    /// For words that stand where no step has a number: an earlier result goes by its own
+    /// name, "the text" and not "the text from step 1".
+    fn without_numbers(self) -> Self {
+        Self {
+            numbers: None,
+            ..self
         }
     }
 
@@ -819,6 +700,11 @@ impl<'a> Writer<'a> {
             AskKind::Choice { options } => {
                 format!("The answer is one of: {}.", any_of_words(&quoted(options)))
             }
+            AskKind::Form { fields } if is_one_answer(fields) => match fields[0].kind {
+                FieldKind::Text => "The answer is in my own words.".to_owned(),
+                FieldKind::Number => "The answer is a number.".to_owned(),
+                FieldKind::YesNo => "The answer is yes or no.".to_owned(),
+            },
             AskKind::Form { fields } => {
                 let labels: Vec<String> =
                     fields.iter().map(|field| own_words(&field.label)).collect();
@@ -886,8 +772,13 @@ impl<'a> Writer<'a> {
     }
 
     fn reference(&self, reference: &Reference) -> String {
-        let made_by = MadeBy::step(self.steps.get(&reference.step).copied());
-        reference_words(&self.numbers, made_by, reference)
+        let step = self.steps.get(&reference.step).copied();
+        let made_by = MadeBy::step(step);
+        match &self.numbers {
+            Some(numbers) => reference_words(numbers, made_by, reference),
+            None if step.is_some() => Called::of(made_by, &reference.field).alone(),
+            None => Called::of(made_by, &reference.field).with_step(REMOVED_STEP),
+        }
     }
 }
 
@@ -1387,15 +1278,19 @@ What this can do
 It reads:
 - Email in your Google account
 
+It looks things up in:
+- Your Google account. The words it looks for go there
+
 It can change:
-- Notifications on this computer. This cannot be put back
 - Email in your Google account. There is a way back, but Sovra cannot do it for you yet
 
 It can send to:
-- Your Google account
+- Your Google account. What goes there: label and subject
 
 It will ask:
-- At step 2.1, it asks me: \"Pay [the sender from step 1] [the total from step 1]?\" If nobody answers within 1 day, the workflow stops.
+- \"Pay [the sender] [the total]?\" waits up to 1 day
+
+It shows you notifications.
 "
         );
     }
@@ -1488,22 +1383,19 @@ It will ask:
             card.changes,
             ["Messages in your WhatsApp. This cannot be put back"]
         );
-        // Looking the weather up hands the place to another computer, so it
-        // is listed beside the message.
+        // Looking the weather up hands the place to another computer.
+        assert_eq!(card.looks_up, ["The weather service"]);
         assert_eq!(
             card.sends,
-            [
-                "The weather service",
-                "People you message on WhatsApp: \"Family\""
-            ]
+            ["People you message on WhatsApp: \"Family\". What goes there: text"]
         );
         assert_eq!(card.asks.len(), 2);
-        assert!(card.asks[0].starts_with("At step 2.1, it asks me or \"Sam\": "));
-        assert_eq!(
-            card.asks[1],
-            "At step 2.2, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the \
-             workflow stops."
+        assert!(
+            card.asks[0].contains(" for an answer from you or \"Sam\""),
+            "{}",
+            card.asks[0]
         );
+        assert_eq!(card.asks[1], "\"Go ahead?\" waits up to 10 minutes");
     }
 
     #[test]
@@ -1556,8 +1448,7 @@ It will ask:
         let zone = LocalZone::fixed_offset(240);
         assert_eq!(
             can_do_card(&definition, &catalogue(), &zone).text(),
-            "What this can do\n\nIt reads:\n- Nothing\n\nIt can change:\n- Nothing\n\nIt can send \
-             to:\n- Nowhere\n\nIt will ask:\n- Never\n"
+            "What this can do\n\nIt changes nothing and nothing leaves this computer.\n"
         );
         // The moment is read out on the person's own clock.
         let lines = sentences(&definition, &catalogue(), &zone);

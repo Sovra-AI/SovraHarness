@@ -82,9 +82,24 @@ fn other_steps() -> Vec<EasyLine> {
         EasyLine::new(
             "Ask the person, and go on after a yes",
             json!({ "ask": "Shall I copy the letter?" }),
+            Some("A no ends the workflow. To show an earlier result, put it in the question."),
+        ),
+        EasyLine::new(
+            "Ask the person, and do other things after a yes than after a no",
+            json!({
+                "ask": "Are you okay?",
+                "yes": [
+                    { "do": "chat.say", "text": "Good!" },
+                    { "ask": "Why?", "id": "why", "answer": "text" },
+                    { "do": "ai.answer", "id": "more", "question": "Say more about this.",
+                      "text": "{why.answer}" },
+                    { "do": "chat.say", "text": "{more.answer}" },
+                ],
+            }),
             Some(
-                "A no ends the workflow by itself, so write no \"if\" for the answer. To show an \
-                 earlier result, put it in the question.",
+                "With \"answer\":\"text\" they answer in their own words, as for any why, what \
+                 or how. \"no\" takes steps as \"yes\" does: write it only when they said what a \
+                 no does.",
             ),
         ),
         EasyLine::new(
@@ -100,8 +115,8 @@ fn other_steps() -> Vec<EasyLine> {
                 "otherwise": [{ "stop": "Nothing is urgent." }],
             }),
             Some(
-                "Only where an \"if\" is asked for. In place of \"contains\" it can have \"equals\", \"is_more_than\", \"is_one_of\" or \
-                 \"is_empty\":true.",
+                "Only where one is asked for, and never for a yes or no. In place of \"contains\" it \
+                 can have \"equals\", \"is_more_than\", \"is_one_of\" or \"is_empty\":true.",
             ),
         ),
         EasyLine::new("Wait", json!({ "wait": "10 minutes" }), None),
@@ -387,12 +402,19 @@ pub fn easy_step_schema(
         |what: &str| json!({ "type": "array", "items": { "type": "object" }, "description": what });
     say(
         "ask",
-        text("A question for the person. A no ends the workflow."),
+        text("A question for the person. Alone, a no ends the workflow."),
+    );
+    say("yes", steps("The steps after a yes."));
+    say("no", steps("The steps after a no."));
+    say(
+        "answer",
+        json!({ "type": "string", "enum": ["text"],
+                "description": "For a why, what or how: they type the answer." }),
     );
     say(
         "choices",
         json!({ "type": "array", "items": { "type": "string" },
-                "description": "The answers to pick from, when it is not yes or no." }),
+                "description": "The answers to pick from." }),
     );
     say("if", text("One earlier result, like {list.count}."));
     say("contains", json!({ "type": "string" }));

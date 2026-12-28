@@ -23,6 +23,8 @@ const MAX_SAID_CHARS: usize = 4_000;
 
 const NO_PLAN: &str = "Note: No plan was made yet. Say more about what the workflow should do, \
                        or start a new chat for something else.";
+const NOT_MADE: &str = "Note: No workflow was made yet. Say more about what it should do, or start \
+                        a new chat for something else.";
 const NO_CHANGE: &str = "Note: The plan was not changed. Say more about what should be \
                          different, or start a new chat for something else.";
 
@@ -147,6 +149,47 @@ pub fn asks_for_a_plan(message: &str, open: Option<PlanAsk>) -> Option<PlanAsk> 
     }
 }
 
+/// What the person asks to have made in `message`, in their own words, `open` being what the
+/// chat before it is still to have. `None` when it asks for no new workflow, and when they
+/// want to see a plan of it first.
+pub fn asks_to_make(message: &str, open: Option<&OpenAsk>) -> Option<String> {
+    let words = |text: &str| {
+        let ours = leading_shortcut(text).map(|(_, words)| words);
+        ours.unwrap_or(text).trim().to_owned()
+    };
+    let request = match (Message::of(message), open) {
+        (Message::AsksFor(PlanAsk::New), _) => words(message),
+        (Message::Words, Some(open)) if open.ask == PlanAsk::New => {
+            format!("{}\n{}", words(&open.said), message.trim())
+        }
+        (Message::Words, None) if asks_in_plain_words(message) => words(message),
+        (Message::AsksFor(PlanAsk::Changed) | Message::CallsASkill | Message::Words, _) => {
+            return None;
+        }
+    };
+    (!request.contains(ASK_AGAIN)).then_some(request)
+}
+
+/// The part of `message` that the person wrote themselves, as far as it can be told: up to
+/// an empty line, a piece of code or a line that quotes somebody. What was copied from a
+/// page, a file or an email comes after one, and nothing in it asks for a workflow.
+fn typed(message: &str) -> &str {
+    let is_not_theirs = |line: &str| {
+        let line = line.trim();
+        line.is_empty() || line.starts_with("```") || line.starts_with('>')
+    };
+    let message = message.trim();
+    let end = message
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line))
+        })
+        .find(|(_, line)| is_not_theirs(line));
+    end.map_or(message, |(start, _)| message[..start].trim_end())
+}
+
 /// Whether `message` is only words: it calls no skill by its shortcut, and does not
 /// ask for a plan. Beside the mark that says which workflow a message is about,
 /// such a message is about that workflow.
@@ -192,7 +235,7 @@ pub fn asks_in_plain_words(message: &str) -> bool {
     if !is_only_words(message) {
         return false;
     }
-    let lower = message.to_lowercase();
+    let lower = typed(message).to_lowercase();
     let words: Vec<&str> = lower
         .split(|letter: char| !letter.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -348,7 +391,11 @@ pub fn still_planning(chat: &[ChatMessage]) -> Option<OpenAsk> {
         }
         let message = &chat[at];
         said.push(message.text.as_str());
-        match Message::of(&message.text) {
+        let kind = match Message::of(&message.text) {
+            Message::Words if asks_in_plain_words(&message.text) => Message::AsksFor(PlanAsk::New),
+            other => other,
+        };
+        match kind {
             Message::CallsASkill => return None,
             Message::Words => end = at,
             Message::AsksFor(ask) => {
@@ -432,6 +479,71 @@ pub fn only_asks(reply: &str) -> bool {
         && !reply.lines().any(is_listed)
 }
 
+/// The longest question that is said after Sovra's own words.
+const MAX_LAST_QUESTION_CHARS: usize = 200;
+
+/// The question for the person in `reply`, when there is one only they can answer: "What
+/// should happen after a no?" The rest of the reply is not looked at. A question a workflow
+/// asks, which stands in quotes, is none, and neither is an offer such as "Shall I turn it
+/// on?" or "Would you like anything else?".
+pub fn asks_the_person(reply: &str) -> Option<String> {
+    const OFFERS: [&str; 22] = [
+        "turn it on",
+        "turn it off",
+        "turn on",
+        "turned on",
+        "run it",
+        "run this",
+        "try it",
+        "test it",
+        "test this",
+        "anything else",
+        "something else",
+        "any other",
+        "any changes",
+        "other changes",
+        "any adjustments",
+        "look right",
+        "look good",
+        "sound good",
+        "is this correct",
+        "is that correct",
+        "help you",
+        "need help",
+    ];
+    let mut quoted = false;
+    let mut now = String::new();
+    let mut found = None;
+    for letter in reply.chars() {
+        match letter {
+            '\u{201c}' => quoted = true,
+            '\u{201d}' => quoted = false,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        if letter != '\n' {
+            now.push(letter);
+        }
+        if quoted {
+            continue;
+        }
+        if asks_something(letter.encode_utf8(&mut [0; 4])) {
+            found = Some(std::mem::take(&mut now));
+        } else if matches!(letter, '.' | '!' | '\n' | ':') {
+            now.clear();
+        }
+    }
+    let question = found?;
+    let question = question
+        .trim()
+        .trim_start_matches(['*', '-', '#', '>', ' '])
+        .replace("**", "");
+    let lower = question.to_lowercase();
+    let is_an_offer = OFFERS.iter().any(|offer| lower.contains(offer));
+    let is_short = question.chars().count() <= MAX_LAST_QUESTION_CHARS;
+    (is_short && !is_an_offer && question.chars().any(char::is_alphabetic)).then_some(question)
+}
+
 fn latest_plan(chat: &[ChatMessage]) -> Option<&PlanCard> {
     chat.iter()
         .rev()
@@ -461,6 +573,11 @@ pub fn note_without_a_plan(ask: PlanAsk, reply: &str) -> Option<String> {
         PlanAsk::Changed => NO_CHANGE,
     };
     Some(format!("{}{note}", before_note(reply)))
+}
+
+/// The same after the reply of a turn that was there to make a workflow and made none.
+pub fn note_without_a_workflow(reply: &str) -> Option<String> {
+    (!asks_something(reply)).then(|| format!("{}{NOT_MADE}", before_note(reply)))
 }
 
 #[cfg(test)]

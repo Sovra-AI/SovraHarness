@@ -244,7 +244,7 @@ pub(crate) fn tag(
 /// own word, so the colour is never the only sign.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sign {
-    /// Has to be dealt with before the workflow can be turned on.
+    /// Has to be dealt with before the workflow can run.
     ToFix,
     /// A value nobody has given yet.
     ToFillIn,

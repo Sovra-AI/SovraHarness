@@ -329,10 +329,10 @@ impl Skill {
                 "Lets you pause, resume, run now or delete any task from Schedules.",
             ],
             "workflows" => &[
-                "Turns what you describe into a short plan. Nothing is built until you press Build it.",
+                "Builds what you describe and tells you what it does. If an app has to be connected first, you see a short plan.",
                 "Used by itself, it opens the Workflows page, where yours are kept and can be built by hand.",
-                "What it makes is a draft that stays off. You try it without changing anything, turn it on, then run it.",
-                "Each one that is on also stands on Skills, and runs when you send its name in chat, like /morning-summary.",
+                "Press Run to start one. One that has a start time begins by itself once you turn it on. Sovra asks you once about anything new it may do.",
+                "Each one you have used also stands on Skills, and runs when you send its name in chat, like /morning-summary.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",
