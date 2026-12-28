@@ -1915,7 +1915,7 @@ has no other. This is what the desktop reports.
 | --- | --- | --- |
 | The pane | `Group` | `Workflow` |
 | Its name | `Button`, `TextInput` | `<name>. Press to rename this workflow`, then the box `Name of this workflow. Enter saves it` |
-| How it stands | `Status` | Under the name, in a few words: `Starting…`, `Running`, `Waiting for you in the chat`, `Test run. Nothing changes`, `Finished <when>`, `Did not finish <when>` and the like |
+| How it stands | `Status` | Under the name, in a few words: `Starting…`, `Running`, `Waiting for you in the chat` or `Waiting for you in another chat`, `Test run. Nothing changes`, `Finished <when>`, `Did not finish <when>` and the like |
 | Starts by itself | `Switch` | Only with a set time: `It starts by itself. Switch that off` or `It does not start by itself now. Switch that on`; `checked` while on |
 | Run and Stop | `Button` | `Run this workflow now`. While something of it runs, `Stop this run` or `Stop all <n> runs` is in its place |
 | More | `Button`, `Menu`, `MenuItem` | `More you can do with this workflow`, then `Undo`, `Redo`, `Test run, nothing changes`, `Past runs`, `Earlier versions`, `What it is allowed to do`, `Make a copy` and `Delete` |

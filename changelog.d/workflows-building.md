@@ -1,23 +1,14 @@
-- **You can build a workflow by hand.** The **Workflows** page lists your
-  workflows, each with **On** or **Off** and where it stands, and **Start an
-  empty workflow** makes a new one. Opening a workflow shows it beside the chat
-  as a picture: add a step from a **+**, drag a step to move it, rename it,
-  **Undo** and **Redo**, read **What this can do**, keep and restore
-  **Versions**, and turn it on or off. Every change is saved as you make it.
-  See [Workflows](docs/workflows.md).
-- **A draft Sovra's helper built is on the Workflows page.** Open it there to
-  see it and change it. Before a workflow the helper built parts
-  of is turned on for the first time, Sovra shows everything it can do and
-  asks. A change the helper suggests to a workflow that has been on waits at
-  the top of the workflow for **Accept** or **Decline**.
-- **Each workflow has a chat of its own.** Opening a workflow opens that chat,
-  listed under **Scheduled** in the chat list, with the workflow beside it.
-  Another chat does not show the workflow.
-- **The pane you just opened beside the chat is the one you see.** A screen,
-  a workflow and the code panel share one place beside the chat. Opening one
-  now brings it in front of the others, which come back when it is closed.
-- **Skills and the tour say what Workflows can do now.** The **Automate a
-  task** card, its help and the tour's Workflows stop said Sovra could not
-  build a workflow. They now say you can build one by hand on the Workflows
-  page or ask Sovra's helper in chat to draft one, then try it, turn it on and
-  run it.
+- **A workflow is one picture.** Each step is a card, read from top to bottom, and the cards
+  split where it can go two ways, such as **Yes** and **No**. Press a card and it opens where
+  it is, with only what it needs. Press a **+** between two cards to add a step there. Drag a
+  card to move it. See [Change it](docs/workflows.md#change-it).
+- **Everything else is behind ⋯**: undo, a test run, past runs, earlier versions, what the
+  workflow is allowed to do, a copy, and delete. Delete asks twice.
+- **Build one with your own hands**, step by step, from the Workflows page. The list there
+  says how each workflow stands and has one button for each: **Run**, **Answer**, or a switch
+  when it starts by itself.
+- **Nothing is lost.** Every change is saved as you make it, and earlier versions can be
+  brought back.
+- **The pane you just opened beside the chat is the one you see.** A screen, a workflow and
+  the code panel share one place beside the chat. Opening one now brings it in front of the
+  others, which come back when it is closed.

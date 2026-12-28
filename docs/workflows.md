@@ -81,7 +81,8 @@ it from top to bottom.
 - A card that needs something from you says **To fill in**.
 
 Under the name, one line says how things stand, such as **Ready**, **1 thing to fill
-in**, **Running**, **Waiting for you in the chat** or **Finished yesterday**.
+in**, **Running**, **Waiting for you in the chat** or **Finished yesterday**. When
+it waits for you, **Answer** beside that line leads to the question.
 
 In a small window the workflow covers the chat, and **Back to chat** leads back. **Make
 it fill the window** gives it all the room. **Show the chat beside it** undoes that.
@@ -377,7 +378,7 @@ runs when you send `/morning-summary` in a chat. Type `/` and the first letters 
 it. It also stands on **Skills** under **Your workflows**.
 
 Sending the name is the same as pressing Run. The workflow opens beside the chat, runs as
-it is now, and asks about what is new. A line in the chat says how it goes, with **Open
+it is now, and asks about what is new. A line in the chat says how it goes, with **Show
 the run**.
 
 - The shortcut uses the letters a to z, digits and hyphens. A name in another alphabet
