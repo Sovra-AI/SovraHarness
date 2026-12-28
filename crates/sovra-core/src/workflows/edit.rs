@@ -1,9 +1,9 @@
 //! The small checked edits a workflow is built and changed through.
 //!
-//! A person builds a workflow by chatting, and by dragging boxes in a picture.
-//! Both end as the same [`Edit`]. The helper in chat never writes a whole
-//! workflow: it proposes edits. A drag is a [`Slot`] from
-//! [`slot_at`](super::slot_at) put into [`Edit::MoveStep`]. [`apply_edits`]
+//! A person builds a workflow by chatting, and by adding and moving cards on a
+//! board. Both end as the same [`Edit`]. The helper in chat never writes a whole
+//! workflow: it proposes edits. A card that is carried to another place is that
+//! place's [`Slot`] put into [`Edit::MoveStep`]. [`apply_edits`]
 //! makes the edits on a copy, has the checker read the result, and either
 //! accepts them all or refuses them all with a reason a person can read.
 //!

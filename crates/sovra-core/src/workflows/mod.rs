@@ -57,10 +57,7 @@
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
 //! - `trial_report.rs`: whether a trial run worked ([`trial_result`]) and
 //!   what it could not show ([`trial_notes`]);
-//! - `flow.rs`: where everything in a picture of a workflow goes
-//!   ([`layout`]);
-//! - `newest.rs`: which step a change was about, for a person who watches a
-//!   workflow being built ([`newest`]);
+//! - `marks.rs`: what to know about a call before it is made ([`Mark`]);
 //! - `edit.rs`: the small checked edits a workflow is built and changed
 //!   through ([`apply_edits`]), the way back from each, and what a change
 //!   widens ([`widenings`]);
@@ -94,11 +91,10 @@ mod details;
 mod earlier;
 mod edit;
 mod effects;
-mod flow;
 mod gate;
 mod gave;
 mod history;
-mod newest;
+mod marks;
 mod run;
 mod seen;
 mod shown;
@@ -160,15 +156,10 @@ pub use effects::{
     MAX_FOLDER_LOCATION_BYTES, Phrase, PlaceKind, StricterCall, TextRule, UndoDeclaration,
     UndoSource,
 };
-pub use flow::{
-    BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
-    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowShape, FlowTail, LineEnd, Mark, Moves,
-    Neighbours, StepApp, UndoItem, UndoLane, layout, layout_as, slot_at,
-};
 pub use gate::{GateAnswer, REACHES_SOMETHING_ELSE, decide};
 pub use gave::{Gave, readable_answer};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
-pub use newest::{Came, Newest, newest};
+pub use marks::{Mark, marks};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, KnownVersion, LimitHit, Lost, NotDone, NotRunReason, Occurrence,

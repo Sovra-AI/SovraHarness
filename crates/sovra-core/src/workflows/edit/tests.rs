@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::time_zone::LocalZone;
+use crate::workflows::builtin_actions;
 use crate::workflows::definition::Template;
 use crate::workflows::definition::{
     Budgets, Comparison, IfStep, Number, Reference, StopStep, Value, WaitFor, WaitStep,
@@ -11,7 +12,6 @@ use crate::workflows::start_time::StartTime;
 use crate::workflows::testing::{
     self, approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
 };
-use crate::workflows::{builtin_actions, layout, slot_at};
 
 // ---------------------------------------------------------------------------
 // Building workflows and edits
@@ -978,25 +978,9 @@ fn a_gap_is_named_as_the_lists_stand_before_the_move() {
 }
 
 #[test]
-fn a_drag_in_the_picture_ends_as_the_same_edit() {
-    let catalogue = catalogue();
-    let zone = LocalZone::utc();
+fn a_step_that_is_carried_moves_as_one_that_is_named_in_chat() {
     let definition = invoices();
-    let scene = layout(&definition, &catalogue, &zone);
-    // The person drags "tell" out of the Otherwise column and lets go just
-    // off the gap under the question in the Then column.
-    let gap = scene
-        .drop_targets
-        .iter()
-        .find(|target| target.slot == under("large", 1))
-        .expect("there is a gap under the question");
-    let (x, y) = (
-        gap.rect.x + gap.rect.width / 2 + 2,
-        gap.rect.y + gap.rect.height / 2 + 1,
-    );
-    let slot = slot_at(&scene, x, y).expect("the pointer is near a gap");
-    assert_eq!(slot, under("large", 1));
-    let made = there_and_back(&definition, &[move_to("tell", slot)]);
+    let made = there_and_back(&definition, &[move_to("tell", under("large", 1))]);
     assert_eq!(
         names(&made.definition),
         ["1 read", "2 large", "2.1 approve", "2.2 tell", "3 file"]
@@ -1006,27 +990,17 @@ fn a_drag_in_the_picture_ends_as_the_same_edit() {
     };
     assert_eq!(large.then.len(), 2);
     assert_eq!(large.otherwise, []);
-    // The same move typed in chat is the same edit, and gives the same workflow.
     let typed: Edit = serde_json::from_str(
         r#"{"move_step":{"step":"tell","to":{"sequence":{"then":{"of":"large"}},"index":1}}}"#,
     )
     .unwrap();
     assert_eq!(applied(&definition, &typed).definition, made.definition);
 
-    // A drag the checker refuses snaps back, with a note that says why.
+    // One the checker refuses leaves it where it was, and says why.
     let sending = asked_first("message.send");
-    let scene = layout(&sending, &catalogue, &zone);
-    let end = scene
-        .drop_targets
-        .iter()
-        .find(|target| target.slot == top(2))
-        .expect("there is a gap after the last step");
-    let slot = slot_at(&scene, end.rect.x, end.rect.y).expect("the pointer is on the gap");
-    let refusal = refused(&sending, &[move_to("ask", slot)]);
+    let refusal = refused(&sending, &[move_to("ask", top(2))]);
     assert_eq!(refusal.kind, RefusalKind::NeedsAskFirst);
     assert_eq!(refusal.steps, [id("only")]);
-    // Nowhere near a gap is no edit at all.
-    assert_eq!(slot_at(&scene, 10_000, 10_000), None);
 }
 
 // ---------------------------------------------------------------------------

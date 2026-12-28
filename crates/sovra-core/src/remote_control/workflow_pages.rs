@@ -33,7 +33,7 @@ use crate::workflow_runs::{
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Definition, EndedEarly, FieldKind, Finding, FindingKind, MAX_STEPS,
     Mark, RunCursor, RunId, SequenceRef, Severity, StartedBy, StepId, StepView, WhenExpired, Who,
-    WorkflowId, WouldView, layout, sentences, that_fit,
+    WorkflowId, WouldView, marks, sentences, that_fit,
 };
 use crate::{LocalZone, Timestamp};
 
@@ -162,7 +162,7 @@ fn put_to_use_words(by: &PersonAt) -> String {
     format!("You said yes to it{from}.")
 }
 
-fn marks(marks: &[Mark]) -> Vec<Value> {
+fn marks_page(marks: &[Mark]) -> Vec<Value> {
     marks
         .iter()
         .map(|mark| json!({ "mark": mark, "words": mark.words() }))
@@ -199,11 +199,11 @@ fn lines_of(
     catalogue: &ActionCatalogue,
     zone: &LocalZone,
 ) -> (String, Vec<StepLine>) {
-    let scene = layout(definition, catalogue, zone);
-    let placed: BTreeMap<&StepId, _> = scene
-        .boxes
+    let marked = marks(definition, catalogue);
+    let placed: BTreeMap<StepId, SequenceRef> = definition
+        .outline()
         .iter()
-        .filter_map(|one| Some((one.step.as_ref()?, one)))
+        .map(|row| (row.step.id().clone(), row.sequence()))
         .collect();
     let mut when = String::new();
     let mut steps = Vec::new();
@@ -216,17 +216,14 @@ fn lines_of(
             }
             continue;
         };
-        let drawn = placed.get(&step);
-        let under = drawn
-            .and_then(|drawn| drawn.slot.as_ref())
-            .and_then(|slot| {
-                let (of, part, words) = match &slot.sequence {
-                    SequenceRef::Top => return None,
-                    SequenceRef::Then { of } => (of, "then", "Then"),
-                    SequenceRef::Otherwise { of } => (of, "otherwise", "Otherwise"),
-                };
-                Some(json!({ "step": of, "part": part, "words": words }))
-            });
+        let under = placed.get(&step).and_then(|sequence| {
+            let (of, part, words) = match sequence {
+                SequenceRef::Top => return None,
+                SequenceRef::Then { of } => (of, "then", "Then"),
+                SequenceRef::Otherwise { of } => (of, "otherwise", "Otherwise"),
+            };
+            Some(json!({ "step": of, "part": part, "words": words }))
+        });
         let (text, was_cut) = cut(&sentence.text, MAX_LINE_CHARS);
         steps.push(StepLine {
             line: json!({
@@ -237,7 +234,9 @@ fn lines_of(
                 "text": text,
                 "cut": was_cut,
             }),
-            marks: drawn.map_or_else(Vec::new, |drawn| marks(&drawn.marks)),
+            marks: marked
+                .get(&step)
+                .map_or_else(Vec::new, |marks| marks_page(marks)),
             step,
         });
     }
@@ -738,7 +737,7 @@ fn would(would: &WouldView) -> Value {
             .collect::<Vec<_>>(),
         "put_back": would.put_back,
         "covers": would.covers,
-        "marks": marks(&would.marks),
+        "marks": marks_page(&would.marks),
         "cut": would.shortened || assumed_before > 0,
     })
 }

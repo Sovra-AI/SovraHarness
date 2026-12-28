@@ -1303,8 +1303,8 @@ pub struct VersionRow {
 
 /// Everything a screen shows about one open workflow.
 ///
-/// The picture is not here: a screen calls
-/// [`layout`](crate::workflows::layout) on `definition` itself.
+/// The board is not here: a screen calls
+/// [`board`](crate::workflows::board()) on `definition` itself.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent facts a screen reads; one enum would mix unrelated states"

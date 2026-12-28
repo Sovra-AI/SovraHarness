@@ -170,17 +170,18 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
 }
 
 #[test]
-fn no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane() {
+fn no_word_of_a_workflow_starts_a_line_on_its_board() {
     let definition = hostile();
-    let scene = layout(&definition, &catalogue(), &LocalZone::utc());
-    for flow_box in &scene.boxes {
-        assert_plain_line(&flow_box.sentence);
-    }
-    let lane = scene.undo_lane.expect("the move has a way back");
-    assert_ne!(lane.items, []);
-    for item in lane.items {
-        assert_plain_line(&item.text);
-        assert!(item.text.contains("Tidy up? ↵"), "{}", item.text);
+    let board = board(
+        &definition,
+        &catalogue(),
+        &check(&definition, &catalogue()),
+        &LocalZone::utc(),
+    );
+    assert_plain_line(&board.start.words);
+    for card in board.cards() {
+        assert_plain_line(&card.title);
+        assert_plain_line(&line_words(&card.line));
     }
 }
 
@@ -1006,10 +1007,6 @@ fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<Strin
         ] {
             said.extend(lines);
         }
-        let scene = layout(definition, &actions, &zone);
-        said.extend(scene.boxes.into_iter().map(|flow_box| flow_box.sentence));
-        let undone = scene.undo_lane.into_iter().flat_map(|lane| lane.items);
-        said.extend(undone.map(|item| item.text));
         let findings = check(definition, &actions).findings;
         said.extend(findings.into_iter().map(|finding| finding.message));
         for (was, now) in [(before, definition), (definition, before)] {
