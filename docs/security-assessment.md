@@ -1240,19 +1240,23 @@ and those in an app were written and tested on 27 December 2026.
   `a_workflow_that_starts_by_itself_never_puts_other_words_to_use_by_itself`,
   `other_words_never_go_live_by_themselves`,
   `a_suggestion_says_other_words_that_would_leave_sovra`.
-- **Another question is new when its answer leaves Sovra.** An answer is the person's, but a
-  choice hands over words the workflow wrote, and a step looks an answer up by the name of the
-  question and of the box, which nobody is shown. So the same look-up could be handed the answer
-  to something else than was agreed to. Compared with the version last agreed to are what a
-  question asks, its choices, and the words, name and kind of each box
-  ([`questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). For a choice or a
-  form, a change is new when the answer goes on to something outside Sovra, through however many
-  steps, or decides in an **If** whether that is done. For a yes-or-no question it is enough that
-  something outside Sovra comes after it. What another question shows counts as well when the
-  answer to that one goes on. This holds wherever other words are asked about: before a run by
-  the button or by its name, for the switch, **Make it live**, a suggestion, a test run and a
-  phone. Only a question the person wrote on its card themselves needs none, and its words are
-  judged apart from its choices or boxes. Tests:
+- **Another question is new when something outside Sovra comes after it.** Any answer but a no
+  lets the run go on, so what a person is told there counts whether or not the answer is used. A
+  choice also hands over words the workflow wrote, and a step looks an answer up by the name of
+  the question and of the box, which nobody is shown. So the same look-up could be handed the
+  answer to something else than was agreed to. Compared with the version last agreed to are what
+  a question asks, its choices, and the words, name and kind of each box
+  ([`questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). One rule holds for
+  every kind of question. "After" goes by the list of steps, so a step on the other path of an
+  **If** counts too. What the AI is told to write counts in the same way when a question shows
+  it. This holds wherever other words are asked about: before a run by the button or by its
+  name, for the switch, **Make it live**, a suggestion, a test run and a phone. Only a question
+  the person wrote on its card themselves needs none, and its words are judged apart from its
+  choices or boxes. Tests:
+  `every_kind_of_question_is_asked_about_when_something_outside_comes_after_it`,
+  `the_order_behind_any_question_is_asked_about_when_something_outside_comes_after`,
+  `another_box_beside_the_one_a_step_is_handed_is_said_too`,
+  `a_test_run_says_another_question_its_own_steps_do_not_say`,
   `a_choice_the_helper_wrote_is_asked_about_before_it_can_be_pressed`,
   `a_choice_is_asked_about_however_far_it_goes`,
   `a_box_that_becomes_a_choice_is_asked_about`,
@@ -1269,14 +1273,20 @@ and those in an app were written and tested on 27 December 2026.
   named with its address ([`answered.rs`](../crates/sovra-core/src/workflows/answered.rs)).
   Tests: `a_question_says_which_app_gets_the_answer`,
   `of_more_boxes_it_says_which_one_goes`,
-  `a_choice_that_goes_to_an_app_says_so_and_another_one_is_asked_about_first`.
+  `a_choice_that_goes_to_an_app_says_so_and_another_one_is_asked_about_first`,
+  `who_may_answer_on_a_phone_is_told_there_where_the_answer_goes`.
 - **Nobody is asked for a yes to words they were not shown.** Of a long text that changed, the
   question has the part that is new. When something new is still left out, it says how many
-  letters or things are missing, and the card has all of it. A paired phone is then given no
-  question, and a run or the switch is refused from there, also with a yes. The same holds for a
-  question longer than 2,000 letters. Tests:
+  letters or things are missing, and the card has all of it. In the sentence of a step, "as
+  before" is said only of words that the step or the question handed on in the version agreed to,
+  because those are the ones a person was shown. Words that stayed in Sovra until now, such as a
+  choice, the words beside a box or an order to the AI, are new as a whole. When something new was
+  left out, a paired phone is given no question, and a run or the switch is refused from there,
+  also with a yes. The same holds for a question longer than 2,000 letters. Tests:
   `a_change_cannot_hide_behind_what_was_there_before`,
   `nothing_that_has_to_be_judged_is_cut_without_saying_so`,
+  `words_of_a_question_nobody_was_shown_are_never_called_as_before`,
+  `an_order_to_the_ai_nobody_was_shown_is_never_called_as_before`,
   `a_phone_is_never_asked_for_a_yes_to_words_it_was_not_shown`,
   `a_yes_from_a_phone_to_more_than_it_can_show_is_refused`.
 - **The helper's change to what starts by itself waits.** While a workflow is on, every change
@@ -1610,16 +1620,17 @@ online or shared folder is treated as an ordinary folder.
 - **What stays in Sovra may say anything.** The words of a line in the chat, a notice or a note
   can be changed without a question. A line in the chat reaches the AI of that chat later, in
   the quote described above. The cards of the picture show the words (test:
-  `what_stays_in_sovra_may_say_anything`). The same holds for a question whose answer stays in
-  Sovra (test: `questions_that_only_lead_to_the_chat_never_ask_anything_new`), for the name of
-  the workflow, and for a line written in the chat just before a question.
+  `what_stays_in_sovra_may_say_anything`). The same holds for a question with
+  nothing outside Sovra after it (tests: `questions_that_only_lead_to_the_chat_never_ask_anything_new`,
+  `a_chat_with_questions_and_the_ai_is_never_asked_about`), for the name of the workflow, and for
+  a line written in the chat just before a question. A question that is added is asked about only
+  when its answer goes on to something outside Sovra.
 - **What a question shows from a file, an app or the AI is different in each run.** Nobody is
-  asked about that. When the answer leaves Sovra, only another place it is taken from, or another
-  task for the AI that writes it, is new.
+  asked about that. When something outside Sovra comes after the question, only another place it
+  is taken from, or another task for the AI that writes it, is new.
 - **The sentence about where an answer goes names apps only.** It says nothing when only the AI
   or a file step is given the answer, when an **If** looks at it, or of a yes or a no. A phone
-  gets it at the end of `who_may_answer`. The computer cannot see whether a phone app shows it,
-  and one that shows that field only to someone who may not answer does not.
+  gets it at the start of `then.words`. The computer cannot see whether the phone app shows it.
 - **A long text in the question before a run can be cut on the computer.** It then says how much
   is missing, and the person can say yes without opening the card. Sovra cannot see whether a
   phone app showed the question it was sent.
