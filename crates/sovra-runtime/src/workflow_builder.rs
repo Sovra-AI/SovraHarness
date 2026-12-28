@@ -51,8 +51,8 @@ use sovra_core::workflow_builder::{
     EasyWorkflow, EditsAsked, Gone, LeftOut, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan,
     PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, TurnFacts,
     WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan, asks_in_plain_words,
-    connected_apps, easy_guide, easy_step_schema, edits_asked, guide, is_only_words, left_out,
-    place_faults, sounds_like_every_time, steps_gone, steps_twice,
+    built_words, connected_apps, easy_guide, easy_step_schema, edits_asked, guide, is_only_words,
+    left_out, place_faults, sounds_like_every_time, steps_gone, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
@@ -1191,9 +1191,11 @@ impl ChatPort {
             taken_out,
             asked_first,
             filled,
+            says,
             ..
         } = &mut told
         {
+            *says = built_words(&view.definition, now, &catalogue, &zone);
             *asked_first = questions;
             *compare = self.to_compare(now, &catalogue).map(Box::new);
             *filled = compare.is_none() && self.is_filled(&view, now);

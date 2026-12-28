@@ -432,6 +432,71 @@ pub fn only_asks(reply: &str) -> bool {
         && !reply.lines().any(is_listed)
 }
 
+/// The longest question that is said after Sovra's own words.
+const MAX_LAST_QUESTION_CHARS: usize = 200;
+
+/// The question for the person in `reply`, when there is one only they can answer: "What
+/// should happen after a no?" The rest of the reply is not looked at. A question a workflow
+/// asks, which stands in quotes, is none, and neither is an offer such as "Shall I turn it
+/// on?" or "Would you like anything else?".
+pub fn asks_the_person(reply: &str) -> Option<String> {
+    const OFFERS: [&str; 22] = [
+        "turn it on",
+        "turn it off",
+        "turn on",
+        "turned on",
+        "run it",
+        "run this",
+        "try it",
+        "test it",
+        "test this",
+        "anything else",
+        "something else",
+        "any other",
+        "any changes",
+        "other changes",
+        "any adjustments",
+        "look right",
+        "look good",
+        "sound good",
+        "is this correct",
+        "is that correct",
+        "help you",
+        "need help",
+    ];
+    let mut quoted = false;
+    let mut now = String::new();
+    let mut found = None;
+    for letter in reply.chars() {
+        match letter {
+            '\u{201c}' => quoted = true,
+            '\u{201d}' => quoted = false,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        if letter != '\n' {
+            now.push(letter);
+        }
+        if quoted {
+            continue;
+        }
+        if asks_something(letter.encode_utf8(&mut [0; 4])) {
+            found = Some(std::mem::take(&mut now));
+        } else if matches!(letter, '.' | '!' | '\n' | ':') {
+            now.clear();
+        }
+    }
+    let question = found?;
+    let question = question
+        .trim()
+        .trim_start_matches(['*', '-', '#', '>', ' '])
+        .replace("**", "");
+    let lower = question.to_lowercase();
+    let is_an_offer = OFFERS.iter().any(|offer| lower.contains(offer));
+    let is_short = question.chars().count() <= MAX_LAST_QUESTION_CHARS;
+    (is_short && !is_an_offer && question.chars().any(char::is_alphabetic)).then_some(question)
+}
+
 fn latest_plan(chat: &[ChatMessage]) -> Option<&PlanCard> {
     chat.iter()
         .rev()

@@ -78,8 +78,8 @@ pub use plan::{
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_in_plain_words,
-    asks_something, is_only_words, note_without_a_plan, only_asks, sounds_like_every_time,
-    still_planning,
+    asks_something, asks_the_person, is_only_words, note_without_a_plan, only_asks,
+    sounds_like_every_time, still_planning,
 };
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
@@ -209,6 +209,9 @@ pub enum BuilderAnswer {
         /// The workflow was empty, and this one call put in a step for every line of its
         /// plan and nothing to mend: nothing is left for the helper to do.
         filled: bool,
+        /// What Sovra says of the workflow as it is now: [`built_words`]. Empty when that
+        /// is left to the helper.
+        says: String,
     },
     /// The change lets the workflow do more, so it was not made. It has been
     /// put in front of the person to accept or decline.
@@ -244,6 +247,7 @@ impl BuilderAnswer {
                 taken_out: Vec::new(),
                 asked_first: Vec::new(),
                 filled: false,
+                says: String::new(),
             },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),

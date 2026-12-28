@@ -485,3 +485,25 @@ fn a_workflow_asked_for_in_plain_words_is_told_from_everything_else() {
         assert!(!asks_in_plain_words(other), "{other}");
     }
 }
+
+#[test]
+fn only_a_question_that_is_the_persons_to_answer_goes_after_sovras_words() {
+    for (reply, question) in [
+        (
+            "The workflow now says hello. What should happen after a no?",
+            Some("What should happen after a no?"),
+        ),
+        (
+            "Done!\n\n**Which folder** holds your invoices?",
+            Some("Which folder holds your invoices?"),
+        ),
+        ("It now asks \"Are you okay?\" and says good.", None),
+        ("It now asks \u{201c}Why?\u{201d}", None),
+        ("The change is made. Would you like to turn it on?", None),
+        ("Is there anything else you would like to change?", None),
+        ("Done.", None),
+        ("", None),
+    ] {
+        assert_eq!(asks_the_person(reply).as_deref(), question, "{reply}");
+    }
+}

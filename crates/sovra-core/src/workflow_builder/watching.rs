@@ -11,10 +11,11 @@
 
 use super::{ApprovedPlan, MAX_LINE_CHARS, PlanFace};
 use crate::agui::{ChatMessage, MessageRole};
+use crate::time_zone::LocalZone;
 use crate::workflow_desk::{NextStep, StaysOff, WorkflowRow, WorkflowView};
 use crate::workflows::{
     ActionCatalogue, Definition, Finding, FindingKind, Input, Step, StepId, When, in_quotes,
-    unused_results,
+    in_short, step_in_short, unused_results,
 };
 
 /// How long nothing new comes before the pane says that this can take a while.
@@ -295,9 +296,16 @@ pub fn first_look<'a>(
     }
     let start = if stopped {
         "Building stopped. What was made is kept. To go on, tell Sovra's helper in the chat what \
-         is missing."
+         is missing. "
+            .to_owned()
+    } else if let Some(short) = short {
+        format!("{short} ")
     } else {
-        short.as_deref().unwrap_or(OFF)
+        match view.definition.when {
+            // One that is run by hand is neither on nor off.
+            When::ByHand => String::new(),
+            When::AtATime { .. } => format!("{OFF} "),
+        }
     };
     let (rest, next) = match view.next {
         Some(NextStep::Finish) => {
@@ -338,34 +346,74 @@ pub fn first_look<'a>(
         None => return None,
     };
     Some(FirstLook {
-        says: format!("{start} {rest}"),
+        says: format!("{start}{rest}"),
         next,
     })
 }
 
-/// The end of a reply that built an approved plan. The plan says what the workflow does
-/// and the workflow stands beside the chat, so what is left to say is what the person has
-/// to choose, and that nothing runs yet.
-pub fn built_words(view: &WorkflowView) -> String {
-    let name = in_quotes(view.definition.title.trim());
-    let blanks: Vec<&str> = view
-        .report
-        .findings
-        .iter()
-        .filter(|finding| finding.kind == FindingKind::Blank)
-        .map(|finding| finding.message.trim())
-        .collect();
-    let steps = match view.definition.outline().len() {
-        1 => "one step".to_owned(),
-        steps => format!("{steps} steps"),
-    };
-    let mut said = format!("The workflow {name} is made, with {steps}.");
-    if !blanks.is_empty() {
-        said.push_str(" Still for you to fill in: ");
-        said.push_str(&blanks.join(" "));
+/// The most steps that are gone said one by one.
+const MAX_GONE_TOLD: usize = 2;
+
+/// The end of a reply that made or changed a workflow, in Sovra's own words: what the
+/// workflow in `view` does now, what is left for the person to choose, and what is gone
+/// since `before`. All of it is read from what is saved. An AI on the person's own computer
+/// was seen to say that a question leads two ways when it did not.
+///
+/// One that is run by hand is neither on nor off, so nothing is said of that.
+pub fn built_words(
+    before: &Definition,
+    view: &WorkflowView,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> String {
+    let now = &view.definition;
+    let name = in_quotes(now.title.trim());
+    if !before.steps.is_empty() && before.steps == now.steps && before.when == now.when {
+        return format!("Done. It is called {name} now.");
     }
-    said.push_str(" It is off until you turn it on, on the Workflows page.");
-    said
+    let blanks = to_choose(now);
+    let fault = view
+        .report
+        .errors()
+        .find(|finding| finding.kind != FindingKind::Blank);
+    let mut said = vec![if !before.steps.is_empty() {
+        "Done.".to_owned()
+    } else if blanks.is_empty() && fault.is_none() {
+        format!("{name} is ready.")
+    } else {
+        format!("{name} is made.")
+    }];
+    said.push(in_short(now, catalogue, zone));
+    let gone: Vec<String> = before
+        .outline()
+        .iter()
+        .filter(|row| now.find(row.step.id()).is_none())
+        .map(|row| step_in_short(row.step, before, catalogue, zone))
+        .collect();
+    match gone.len() {
+        0 => {}
+        1..=MAX_GONE_TOLD => said.push(format!("It will no longer {}.", gone.join(" or "))),
+        many => said.push(format!("{many} steps were taken out.")),
+    }
+    let asks: Vec<String> = blanks
+        .iter()
+        .filter(|blank| !blank.asks.is_empty())
+        .map(|blank| in_quotes(&blank.asks))
+        .collect();
+    if !asks.is_empty() {
+        said.push(format!("Still for you to fill in: {}.", asks.join(", ")));
+    } else if !blanks.is_empty() {
+        said.push("Something in it is still for you to fill in.".to_owned());
+    }
+    if let Some(fault) = fault {
+        let fault = fault.message.trim();
+        said.push(format!("Something still has to be put right. {fault}"));
+    }
+    match now.when {
+        When::AtATime { .. } if !view.on => said.push(OFF.to_owned()),
+        When::AtATime { .. } | When::ByHand => {}
+    }
+    said.join(" ")
 }
 
 /// The last words of the helper, for a pane that covers the chat.

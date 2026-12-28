@@ -152,10 +152,8 @@ fn what_only_the_person_knows_comes_first_and_only_that_is_counted() {
     let view = from_the_helper(&definition);
     assert!(view.report.errors().count() > 1, "{:?}", view.report);
     let look = first_look(&view, None, None, false).unwrap();
-    assert_eq!(
-        look.says,
-        "It is off until you turn it on. One thing is left for you to choose."
-    );
+    // It starts when it is run, so it is neither on nor off.
+    assert_eq!(look.says, "One thing is left for you to choose.");
     let FirstThing::Finish(finding) = look.next else {
         panic!("{look:?}");
     };
@@ -418,4 +416,138 @@ fn a_plan_is_compared_when_something_may_be_missing() {
     assert_eq!(compared(2, &daily), None);
     // A workflow with nothing in it is told of by itself.
     assert_eq!(compared(3, &built(&[])), None);
+}
+
+// ---------------------------------------------------------------------------
+// The end of a reply
+// ---------------------------------------------------------------------------
+
+/// The workflow after a call of the easy form, and what is said of it.
+fn said_after(before: &Definition, call: &serde_json::Value) -> (Definition, String) {
+    let catalogue = crate::workflows::builtin_actions();
+    let zone = LocalZone::utc();
+    let on = super::super::On {
+        workflow: before,
+        catalogue: &catalogue,
+        now: crate::Timestamp(1),
+        zone: &zone,
+        steps_are_all: false,
+        told: None,
+    };
+    let asked = super::super::ChangeAsked::of(call.as_object().unwrap());
+    let edits = super::super::edits_asked(&asked, &on).expect("read").edits;
+    let applied = crate::workflows::apply_edits(before, &edits, &catalogue).expect("applied");
+    let view = from_the_helper(&applied.definition);
+    let said = built_words(before, &view, &catalogue, &zone);
+    (applied.definition, said)
+}
+
+fn nothing_yet() -> Definition {
+    Definition::draft(made(), "New workflow")
+}
+
+/// The two requests of a real person, as they are to be answered.
+#[test]
+fn a_reply_ends_with_what_the_saved_steps_do() {
+    let hello = serde_json::json!({ "name": "Hello", "steps": [
+        { "do": "chat.say", "text": "Hello" }
+    ] });
+    let (hello, said) = said_after(&nothing_yet(), &hello);
+    assert_eq!(
+        said,
+        "\"Hello\" is ready. When you press Run, it will say \"Hello\" in this \
+         workflow's chat."
+    );
+    let okay = serde_json::json!({ "steps": [{ "ask": "Are you okay?", "yes": [
+        { "do": "chat.say", "text": "Good!" },
+        { "ask": "Why?", "id": "why", "answer": "text" },
+        { "do": "ai.answer", "id": "more", "question": "Say more about this.",
+          "text": "{why.answer}" },
+        { "do": "chat.say", "text": "{more.answer}" },
+    ] }] });
+    let (_, said) = said_after(&hello, &okay);
+    assert_eq!(
+        said,
+        "Done. When you press Run, it will say \"Hello\" and ask \"Are you okay?\". After \
+         \"Yes\" it will say \"Good!\", ask \"Why?\", ask the AI \"Say more about this.\" and say \
+         the AI's answer; after \"No\" it ends."
+    );
+}
+
+#[test]
+fn only_one_that_starts_by_itself_is_called_off() {
+    let water = serde_json::json!({ "name": "Water", "when": "every day at 15:00", "steps": [
+        { "do": "notify.show", "title": "Water", "text": "Drink some water." }
+    ] });
+    let (water, said) = said_after(&nothing_yet(), &water);
+    assert!(
+        said.starts_with("\"Water\" is ready. Every day at 15:00, it will show"),
+        "{said}"
+    );
+    assert!(said.ends_with("It is off until you turn it on."), "{said}");
+    // The same of what stands over it.
+    let look = |workflow: &Definition| {
+        first_look(&from_the_helper(workflow), None, None, false)
+            .unwrap()
+            .says
+    };
+    assert!(look(&water).contains("It is off"));
+    let by_hand = serde_json::json!({ "when": "by hand" });
+    let (by_hand, said) = said_after(&water, &by_hand);
+    assert!(!said.contains("off"), "{said}");
+    assert!(!look(&by_hand).contains("off"));
+}
+
+#[test]
+fn what_is_gone_or_still_open_is_said_and_a_new_name_is_all_there_is_to_a_new_name() {
+    let two = serde_json::json!({ "name": "Two", "steps": [
+        { "do": "files.list", "folder": { "blank": "Which folder holds your invoices?" } },
+        { "do": "chat.say", "text": "Bye" },
+    ] });
+    let (two, said) = said_after(&nothing_yet(), &two);
+    assert!(said.starts_with("\"Two\" is made."), "{said}");
+    assert!(
+        said.ends_with("Still for you to fill in: \"Which folder holds your invoices?\"."),
+        "{said}"
+    );
+    let bye = two.steps[1].id().clone();
+    let (_, said) = said_after(&two, &serde_json::json!({ "edits": [{ "remove": bye }] }));
+    assert!(
+        said.contains("It will no longer say \"Bye\" in this workflow's chat."),
+        "{said}"
+    );
+    let (_, said) = said_after(&two, &serde_json::json!({ "name": "Three" }));
+    assert_eq!(said, "Done. It is called \"Three\" now.");
+}
+
+/// Many steps are counted, a question that ends the workflow on a no says so, and what an
+/// earlier step gave is called by its name.
+#[test]
+fn a_long_workflow_is_said_shortly() {
+    let say = |text: &str| serde_json::json!({ "do": "chat.say", "text": text });
+    let steps: Vec<_> = (1..=7)
+        .map(|number| say(&format!("Line {number}")))
+        .collect();
+    let (_, said) = said_after(&nothing_yet(), &serde_json::json!({ "steps": steps }));
+    assert!(
+        said.ends_with(
+            "it will say \"Line 1\", say \"Line 2\", say \"Line 3\", say \"Line 4\" and do 3 \
+             more things."
+        ),
+        "{said}"
+    );
+    let asks = serde_json::json!({ "steps": [
+        { "do": "files.list", "id": "list", "folder": "/home/sam/Invoices" },
+        { "ask": "Is that right?" },
+        { "if": "{list.count}", "is_more_than": 5,
+          "then": [{ "do": "chat.say", "text": "There are {list.count}." }] },
+    ] });
+    let (_, said) = said_after(&nothing_yet(), &asks);
+    assert!(
+        said.contains(
+            "ask \"Is that right?\" and after a yes say \"There are [the number of files].\" in \
+             this workflow's chat if the number of files is more than 5."
+        ),
+        "{said}"
+    );
 }

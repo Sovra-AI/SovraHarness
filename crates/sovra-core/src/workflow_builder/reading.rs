@@ -16,8 +16,8 @@ use crate::connected_text::clip_text;
 use crate::text_search::Needle;
 use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
-    Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId, in_quotes,
-    that_fit,
+    Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId, When,
+    in_quotes, that_fit,
 };
 
 /// Which part of a workflow is asked for.
@@ -93,6 +93,9 @@ fn standing(view: &WorkflowView) -> &'static str {
              put them into use, on the Workflows page."
         }
         (true, _) => "This workflow is on.",
+        (false, _) if view.definition.when == When::ByHand => {
+            "This workflow starts when the person presses Run. Do not call it on or off."
+        }
         (false, true) => {
             "This workflow is off. It has been on before. Only the person can turn it on, on \
              the Workflows page."

@@ -15,7 +15,7 @@ use crate::workflows::{
     ANSWER, ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition,
     DoStep, EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number,
     OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor,
-    WaitStep, Who, connected_tool, in_quotes,
+    WaitStep, Who, YOUR_ANSWER, connected_tool, in_quotes,
 };
 
 /// The word each kind of step is written with. Its value is the main thing
@@ -48,7 +48,7 @@ const APPROVED: &str = "approved";
 const CHOICE: &str = "choice";
 const ANSWERED: &str = "answered";
 /// What the person's own words are saved under, and what stands beside their box.
-const IN_WORDS: (&str, &str) = ("answer", "Your answer");
+const IN_WORDS: (&str, &str) = ("answer", YOUR_ANSWER);
 /// How long a question waits when nothing is said about it.
 pub(super) const ASKED_FOR_MS: u64 = 3_600_000;
 /// What a **Stop** says that was given nothing to say.

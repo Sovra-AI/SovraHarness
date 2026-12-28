@@ -1463,7 +1463,8 @@ impl TurnFacts {
                     it. Do not write the steps as text, and do not ask whether to go on: the \
                     person has said yes. When the answer says that the change is made, tell the \
                     person in one or two short sentences what the workflow does and what is still \
-                    blank, and that it is off until they turn it on, on the Workflows page."
+                    blank. One that starts at a time is off until they turn it on, on the \
+                    Workflows page: say so."
                 .to_owned();
         }
         let mut words =
@@ -1477,7 +1478,7 @@ impl TurnFacts {
              again, do not write the steps out for the person, and do not ask whether to build \
              it. When the answer says that the change is made, tell the person in one or two \
              short sentences what the workflow does and what is still blank, and end your reply. \
-             It is off: only they can turn it on, on the Workflows page.",
+             One that starts at a time is off until they turn it on, on the Workflows page.",
         );
         words
     }
@@ -1522,7 +1523,7 @@ impl TurnFacts {
             ),
             (
                 &self.made_here,
-                "You made the workflow below from the plan in this chat. When the person says \
+                "You made the workflow below in this chat. When the person says \
                  \"it\" or asks for a change, they mean this workflow unless they name another.",
             ),
         ];

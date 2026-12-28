@@ -176,7 +176,10 @@ pub use store::{
     RunCursor, RunEnding, RunIndex, RunListing, RunProgress, RunSummary, StartClaim, StoredJournal,
     WorkflowStore,
 };
-pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
+pub use summary::{
+    CanDoCard, Sentence, YOUR_ANSWER, can_do_card, in_short, people_words, result_words, sentences,
+    step_in_short,
+};
 pub use timetable::{
     CLOCK_SETTLES, ClockIs, ClockWatch, EVERYTHING_WAS_STOPPED, Look, MAX_NOT_STARTED_KEPT,
     NextStart, NotStarted, SetTime, TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look,

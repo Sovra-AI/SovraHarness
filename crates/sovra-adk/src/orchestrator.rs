@@ -282,13 +282,18 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
     };
     let parent_llm = SourcesFooter::wrap(parent_llm);
     let parent_llm = match parts.given.wanted() {
-        Some(wanted) => SaidBySovra::wrap(AskedAgain::wrap(parent_llm, wanted, parts.claims)),
+        Some(wanted) => AskedAgain::wrap(parent_llm, wanted, parts.claims),
         None => RequiredFirstCall::wrap_checking_records(
             parent_llm,
             FirstCall::Delegate { procedure_requests },
             parts.own_records,
             parts.earlier_requests,
         ),
+    };
+    let parent_llm = if parts.given.is_everything() {
+        parent_llm
+    } else {
+        SaidBySovra::wrap(parent_llm)
     };
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(ORCHESTRATOR_ID)

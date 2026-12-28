@@ -18,8 +18,8 @@ use super::builtin::{BuiltinAction, OutputLabel};
 use super::connected::{ANSWER, connected_tool, input_words, unknown_words};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep,
-    FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor,
-    When, Who,
+    FieldKind, FormField, IfStep, Input, OnExpiry, Part, Reference, Step, StepId, Template, Value,
+    WaitFor, When, Who,
 };
 use super::effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, EffectClass, InputSpec, Phrase,
@@ -29,6 +29,10 @@ use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line, shortened};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Timestamp, Weekday};
+
+mod in_short;
+
+pub use in_short::{in_short, step_in_short};
 
 /// One line of a workflow read aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -339,6 +343,9 @@ impl Called {
     /// nobody can tell any more what stood beside it.
     fn answer(asked: &AskKind, name: &str) -> Self {
         let in_a_box = match asked {
+            AskKind::Form { fields } if is_one_answer(fields) && fields[0].name == name => {
+                Some("the answer".to_owned())
+            }
             AskKind::Form { fields } => box_words(fields, name),
             AskKind::Approval | AskKind::Choice { .. } => None,
         };
@@ -391,6 +398,15 @@ impl Called {
         }
         words
     }
+}
+
+/// The words beside the box of a question that is answered in one box. They say nothing the
+/// question does not, so no sentence repeats them.
+pub const YOUR_ANSWER: &str = "Your answer";
+
+/// Whether `fields` are the one box a person writes their answer to the question in.
+fn is_one_answer(fields: &[FormField]) -> bool {
+    matches!(fields, [only] if only.label.trim() == YOUR_ANSWER)
 }
 
 /// What was put into the box of `fields` that is saved as `name`: `the answer to
@@ -819,6 +835,11 @@ impl<'a> Writer<'a> {
             AskKind::Choice { options } => {
                 format!("The answer is one of: {}.", any_of_words(&quoted(options)))
             }
+            AskKind::Form { fields } if is_one_answer(fields) => match fields[0].kind {
+                FieldKind::Text => "The answer is in my own words.".to_owned(),
+                FieldKind::Number => "The answer is a number.".to_owned(),
+                FieldKind::YesNo => "The answer is yes or no.".to_owned(),
+            },
             AskKind::Form { fields } => {
                 let labels: Vec<String> =
                     fields.iter().map(|field| own_words(&field.label)).collect();

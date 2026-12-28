@@ -14,9 +14,10 @@ use adk_core::{
     Part, SchemaAdapter,
 };
 use futures::stream::{self, StreamExt as _};
+use serde_json::Value;
 use sovra_core::code::retry::Failure;
 use sovra_core::models::{Authentication, ModelConnection, ModelInfo};
-use sovra_core::workflow_builder::{asks_something, is_one_step, only_asks};
+use sovra_core::workflow_builder::{asks_something, asks_the_person, is_one_step, only_asks};
 
 use crate::admission::ModelSize;
 use crate::code_retry::classify;
@@ -55,7 +56,7 @@ pub(crate) const LOOK_AGAIN: &str = "look_again";
 /// with qwen3-coder:30b: it made the step that counts, and then told the person that the
 /// workflow will let them know how many there are.
 const FALLS_SHORT: &str = "Sovra: your reply added no step, and the workflow may not do everything \
-     on the approved plan yet. What you write to the person is no step: a workflow tells them \
+     under quoted.plan yet. What you write to the person is no step: a workflow tells them \
      something only with a step such as chat.say or notify.show. Send one call of workflow_edit \
      with only the missing steps in \"steps\", and nothing else. When every line is done by a \
      step that is there, say so in one short sentence.";
@@ -158,13 +159,7 @@ impl AskedAgain {
     }
 
     async fn reply(&self, request: LlmRequest, stream: bool) -> adk_core::Result<Vec<LlmResponse>> {
-        self.inner
-            .generate_content(request, stream)
-            .await?
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect()
+        gathered(&*self.inner, request, stream).await
     }
 }
 
@@ -267,16 +262,24 @@ fn ask(request: &mut LlmRequest, words: &str, say: &str) {
 fn falls_short(request: &LlmRequest) -> bool {
     let last = request.contents.last().and_then(|last| last.parts.last());
     matches!(last, Some(Part::FunctionResponse { function_response: answer, .. })
-        if answer.name == EDIT && answer.response.get(LOOK_AGAIN) == Some(&serde_json::Value::Bool(true)))
+        if answer.name == EDIT && answer.response.get(LOOK_AGAIN) == Some(&Value::Bool(true)))
 }
 
 /// Under this name a tool's answer holds the words that end the reply, when nothing is
 /// left for the model to say or do.
 pub(crate) const CLOSING: &str = "closing";
 
-/// Ends a reply with Sovra's own words where a tool's answer holds them. A plan is on its
-/// card and a workflow stands beside the chat: one more question to the model would only
-/// have it say so.
+/// Under this name a tool's answer holds what Sovra says of a workflow that was changed.
+/// The model may go on: call once more, or ask what only the person can decide.
+pub(crate) const SOVRA_SAYS: &str = "sovra_says";
+
+/// Tells the person what was made in Sovra's own words, where a tool's answer holds them.
+///
+/// A plan is on its card and a workflow stands beside the chat, so most often one more
+/// question to the model would only have it say so ([`CLOSING`]). After a change it may
+/// have more to do. What it writes then is not shown, but for a question it asks the
+/// person: small AIs say that a workflow does what was asked, whatever is in it. Nor is
+/// what it writes beside a call, before anything is made.
 pub(crate) struct SaidBySovra(Arc<dyn Llm>);
 
 impl SaidBySovra {
@@ -295,6 +298,47 @@ fn closing(request: &LlmRequest) -> Option<&str> {
         } if [PLAN, EDIT].contains(&answer.name.as_str()) => answer.response.get(CLOSING)?.as_str(),
         _ => None,
     }
+}
+
+/// Said after what was made, when a call after it was refused.
+const NOT_THE_REST: &str = "I could not make the rest of the change.";
+
+/// What Sovra says of the workflow as this turn has left it, and whether something is
+/// asked of the person in it already.
+fn says_now(request: &LlmRequest) -> Option<(String, bool)> {
+    let mut now = None;
+    for answer in answers_in(request).filter(|answer| answer.name == EDIT) {
+        if let Some(says) = answer.response.get(SOVRA_SAYS).and_then(Value::as_str) {
+            let blanks = answer.response.pointer("/quoted/still_blank");
+            let asks = blanks
+                .and_then(Value::as_array)
+                .is_some_and(|blanks| !blanks.is_empty());
+            now = Some((says, asks, true));
+        } else if let Some((_, _, all)) = &mut now {
+            *all = went(EDIT, &answer.response) == Went::Well;
+        }
+    }
+    let (says, asks, all) = now?;
+    let rest = if all {
+        String::new()
+    } else {
+        format!(" {NOT_THE_REST}")
+    };
+    Some((format!("{says}{rest}"), asks))
+}
+
+/// `chunks` without the words beside a call.
+fn only_calls(mut chunks: Vec<LlmResponse>) -> Vec<LlmResponse> {
+    for content in chunks.iter_mut().filter_map(|chunk| chunk.content.as_mut()) {
+        content
+            .parts
+            .retain(|part| !matches!(part, Part::Text { .. }));
+    }
+    chunks.retain(|chunk| {
+        let is_empty = |content: &Content| content.parts.is_empty();
+        !(chunk.partial && chunk.content.as_ref().is_some_and(is_empty))
+    });
+    chunks
 }
 
 #[async_trait::async_trait]
@@ -316,11 +360,37 @@ impl Llm for SaidBySovra {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        match closing(&request) {
-            Some(words) => Ok(given(vec![in_words(words)])),
-            None => self.0.generate_content(request, stream).await,
+        if let Some(words) = closing(&request) {
+            return Ok(given(vec![in_words(words)]));
         }
+        let says = says_now(&request);
+        let reply = gathered(&*self.0, request, stream).await?;
+        if calls(&reply) {
+            return Ok(given(only_calls(reply)));
+        }
+        let Some((mut says, asks_already)) = says else {
+            return Ok(given(reply));
+        };
+        if let Some(question) = asks_the_person(&text_of(&reply)).filter(|_| !asks_already) {
+            says.push(' ');
+            says.push_str(&question);
+        }
+        Ok(given(vec![in_words(&says)]))
     }
+}
+
+/// Everything `llm` replies, before any of it is shown.
+async fn gathered(
+    llm: &dyn Llm,
+    request: LlmRequest,
+    stream: bool,
+) -> adk_core::Result<Vec<LlmResponse>> {
+    llm.generate_content(request, stream)
+        .await?
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect()
 }
 
 /// A whole reply that is `words`.

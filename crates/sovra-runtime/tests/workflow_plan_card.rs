@@ -399,7 +399,10 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
 
     // The answer to the first call says what is left to do.
     let applied = read_by_the_model(&requests[before + 1]);
-    assert!(applied.contains("Then end your reply"), "{applied}");
+    assert!(
+        applied.contains("Otherwise your whole reply is the word Done"),
+        "{applied}"
+    );
 
     // The draft is there with its steps, off, and the card says which it is.
     window.until_the_building_ends(&chat).await;
@@ -432,7 +435,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         )
         .await;
     let told = read_by_the_model(&chat.requests()[before]);
-    assert!(told.contains("You made the workflow below from the plan in this chat."));
+    assert!(told.contains("You made the workflow below in this chat."));
     assert!(told.contains(&format!("\"workflow\":\"{}\"", rows[0].id)));
     assert!(
         told.contains("\"text\":\"Counting\""),
