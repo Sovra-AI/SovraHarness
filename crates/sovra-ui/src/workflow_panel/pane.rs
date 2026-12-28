@@ -1698,8 +1698,8 @@ impl Shell {
     }
 
     /// The pane, when a workflow is open beside the chat on screen, or is being
-    /// built for it. Another chat does not show it; it is there again when its
-    /// own chat is.
+    /// built for it. Another chat does not show it; it is there again when the
+    /// person is back in the chat it was opened beside.
     pub(crate) fn render_workflow(&self, cx: &App) -> Option<AnyElement> {
         let pane = self.workflow_pane.read(cx);
         (pane.beside() == self.state.session_id

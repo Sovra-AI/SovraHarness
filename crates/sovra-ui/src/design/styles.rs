@@ -2,17 +2,21 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon,
+    ActiveTheme as _, Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    Window, div, relative, rems,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 
 use super::tokens;
+
+/// How wide the library draws a switch. It is in pixels there as well, and
+/// does not follow the text size.
+const SWITCH: Pixels = px(36.);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Surface {
@@ -311,6 +315,29 @@ pub fn calm_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx:
         .text_color(cx.theme().foreground)
 }
 
+/// `button` while it `rests`: it cannot be pressed yet, or any more, and looks
+/// so. Our own fill lies over the look the library has for that, so without
+/// this a button that does nothing asks to be pressed.
+pub(crate) fn resting(button: Button, rests: bool, cx: &App) -> Button {
+    button.disabled(rests).when(rests, |button| {
+        button
+            .shadow(Vec::new())
+            .opacity(tokens(cx).board.rests)
+            .cursor_not_allowed()
+    })
+}
+
+/// What stands under the words of a switch, and starts where they do.
+pub(crate) fn under_switch(what: impl IntoElement) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_2()
+        .child(div().flex_shrink_0().w(SWITCH))
+        .child(div().flex_1().min_w_0().child(what))
+}
+
 /// A press among small words: "See all 5", "Details". It has no box of its own.
 pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> Button {
     let t = tokens(cx);
@@ -504,5 +531,28 @@ mod tests {
             assert!(height > px(80.), "{height:?}");
         })
         .expect("the window is open");
+    }
+
+    /// Seen in a picture: **Build it** glowed while the line above it said that
+    /// it waits. A person presses that, and nothing happens.
+    #[gpui_kit::test]
+    fn a_button_that_cannot_be_pressed_does_not_look_like_one_that_can(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| {
+            crate::init(client, cx);
+            for make in [action_button, calm_button] {
+                let looks = |rests: bool| {
+                    let mut button = resting(make("one", "Build it", cx), rests, cx);
+                    let style = button.style();
+                    (style.opacity, style.box_shadow.clone())
+                };
+                let (seen, shadow) = looks(true);
+                assert!(seen.is_some_and(|seen| seen < 0.7), "{seen:?}");
+                assert_eq!(shadow.as_deref(), Some(&[][..]));
+                assert_eq!(looks(false).0, None);
+            }
+        });
     }
 }

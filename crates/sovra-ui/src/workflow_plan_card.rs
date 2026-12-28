@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
@@ -741,7 +741,7 @@ fn actions(
         let row = row
             .child(
                 design::action_button(("workflow-plan-build", place.widget), "Build it", cx)
-                    .disabled(waits.is_some())
+                    .map(|button| design::resting(button, waits.is_some(), cx))
                     .when_some(waits, |button, why| {
                         button.accessibility_label(format!("Build it. {why}"))
                     })

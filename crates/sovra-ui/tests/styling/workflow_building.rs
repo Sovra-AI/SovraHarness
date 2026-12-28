@@ -991,6 +991,42 @@ fn what_it_is_allowed_to_do_is_said_in_the_cards_own_words(cx: &mut TestAppConte
 // A change that waits for a yes
 // ---------------------------------------------------------------------------
 
+/// Seen in a picture of the lowest window: "Sovra changed this. Keep it?" over a
+/// board on which nothing was changed, as far as one could see.
+#[gpui_kit::test]
+fn a_change_that_waits_for_a_yes_is_in_sight(cx: &mut TestAppContext) {
+    for size in [(1600., 1000., 100), (640., 420., 100)] {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let steps: Vec<Edit> = (0..12)
+            .map(|at| add(at, notify(&format!("step{at}"))))
+            .collect();
+        let mut model = Model::new("w1", "Count my invoices", &steps);
+        desk.open(cx, &model);
+        desk.with(cx, |window, _| {
+            assert!(window.find("workflow-start").visible(), "{size:?}");
+        });
+        let waits = model.proposed(vec![add(12, note("keep", "Today", "All is well"))]);
+        desk.tell(cx, waits);
+        for _ in 0..4 {
+            desk.with(cx, |window, cx| window.render_frame(cx));
+        }
+        desk.with(cx, |window, _| {
+            assert!(window.find("workflow-card-keep").visible(), "{size:?}");
+        });
+
+        // Who looks round the rest is left there, whatever else is told.
+        desk.with(cx, |window, cx| bring(window, "workflow-start", cx));
+        desk.tell(cx, model.opened());
+        for _ in 0..4 {
+            desk.with(cx, |window, cx| window.render_frame(cx));
+        }
+        desk.with(cx, |window, _| {
+            assert!(window.find("workflow-start").visible(), "{size:?}");
+            window.remove_window();
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn a_change_sovra_made_is_shown_on_the_board_and_kept_or_undone(cx: &mut TestAppContext) {
     for size in SIZES {

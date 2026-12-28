@@ -276,6 +276,7 @@ fn examples(cx: &mut Context<Shell>) -> AnyElement {
                 .p(t.space.compact)
                 .pr(t.space.medium)
                 .bg(b.surface)
+                .shadow(b.card_shadow.clone())
                 .text_color(t.text_secondary)
                 .accessibility_label(format!("{}: {}", example.name, example.says))
                 .child(

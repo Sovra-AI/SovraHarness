@@ -3417,6 +3417,18 @@ fn the_editor_fits_every_size_in_both_themes_and_every_control_is_reached(cx: &m
                 let context = format!("{subject:?} at {width}, {scale}% in {mode:?}");
                 let _runtime = start(cx, scale, mode);
                 let stage = Stage::open(cx, &family, subject.clone(), width, 6000.);
+                // Seen in a picture: with More closed the word broke, "Remov"
+                // and under it "e".
+                stage.with(cx, |window, _| {
+                    if there(window, "workflow-step-remove") {
+                        let height = |id: &'static str| window.find(id).bounds().size.height;
+                        assert_eq!(
+                            height("workflow-step-remove"),
+                            height("workflow-step-more"),
+                            "{context}"
+                        );
+                    }
+                });
                 stage.more(cx);
                 stage.with(cx, |window, cx| {
                     // It is as wide as it is let, and as high as it has to

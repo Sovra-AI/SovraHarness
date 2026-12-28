@@ -49,7 +49,8 @@ pub use styles::{
     title_button,
 };
 pub(crate) use styles::{
-    announced, quiet_button, says, slash_pill, text_with_slash_pills, with_soft_corners,
+    announced, quiet_button, resting, says, slash_pill, text_with_slash_pills, under_switch,
+    with_soft_corners,
 };
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,

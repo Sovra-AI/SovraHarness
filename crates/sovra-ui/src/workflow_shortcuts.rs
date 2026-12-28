@@ -9,7 +9,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+    Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -440,7 +440,7 @@ pub(crate) fn card(
                     design::primary_button(("workflow-card-run", index), run, cx)
                         .small()
                         .icon(IconName::Play)
-                        .disabled(cannot.is_some())
+                        .map(|button| design::resting(button, cannot.is_some(), cx))
                         .accessibility_label(format!("{run}: {title}"))
                         .on_click(cx.listener(move |shell, event: &ClickEvent, _, cx| {
                             // A double click is one press.

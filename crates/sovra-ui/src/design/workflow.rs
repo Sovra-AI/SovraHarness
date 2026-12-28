@@ -118,6 +118,9 @@ pub struct BoardTokens {
     pub dot: Pixels,
     /// How visible the path is that a run did not take.
     pub faded: f32,
+    /// How visible a button is that cannot be pressed now. Its words can still
+    /// be read.
+    pub rests: f32,
     /// How far the pointer moves with the button held before a press is a drag.
     pub drag_slop: Rems,
     pub drag_origin_opacity: f32,
@@ -434,6 +437,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         dot_step: rem(24.),
         dot: px(2.),
         faded: 0.42,
+        rests: 0.5,
         drag_slop: rem(4.),
         drag_origin_opacity: 0.35,
         field_radius: rem(11.),

@@ -31,9 +31,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
@@ -1023,8 +1021,7 @@ impl Questions {
         let t = design::tokens(cx);
         let presses = |button: Button, answer: Answer| {
             let question = question.clone();
-            button
-                .disabled(waiting || !(read || only_stops(&answer)))
+            design::resting(button, waiting || !(read || only_stops(&answer)), cx)
                 .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                     // The second press of a double click can land on the card
                     // that moved up. It answers nothing.
@@ -1097,9 +1094,8 @@ impl Questions {
             QuestionKind::Form { fields } => {
                 let (asked, asks) = (question.clone(), fields.clone());
                 let sends = move |button: Button| {
-                    button
+                    design::resting(button, waiting || !read, cx)
                         .accessibility_label("Send this as your answer")
-                        .disabled(waiting || !read)
                         .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                             if event.click_count() == 1 {
                                 view.answer_form(&asked, &asks, cx);
@@ -1188,7 +1184,7 @@ impl Questions {
                                 format!("{word}: {label}"),
                                 cx,
                             )
-                            .disabled(waiting)
+                            .map(|button| design::resting(button, waiting, cx))
                             .when(chosen, |button| button.icon(IconName::Check))
                             .selected(chosen)
                             .toggled(chosen)
@@ -1259,7 +1255,7 @@ impl Questions {
                         None,
                         cx,
                     )
-                    .disabled(waiting)
+                    .map(|button| design::resting(button, waiting, cx))
                     .tooltip("The test run goes on as if the time to answer had run out")
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let command = WorkflowCommand::FinishWaitNow {

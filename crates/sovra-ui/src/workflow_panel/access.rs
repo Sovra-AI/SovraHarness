@@ -148,7 +148,12 @@ fn choice<V: 'static>(
                     say(view, *checked, cx);
                 })),
         )
-        .child(note(format!("{id}-means"), means, Role::Note, cx))
+        .child(design::under_switch(note(
+            format!("{id}-means"),
+            means,
+            Role::Note,
+            cx,
+        )))
         .map(design::group_in_sight)
         .into_any_element()
 }
