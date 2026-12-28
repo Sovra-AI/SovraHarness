@@ -328,11 +328,13 @@ one Linux development machine, with far rows drawn and put away:
 ## Building a workflow by chat
 
 `workflow_live::a_whole_building_is_timed` sends one chat through a real AI in Ollama: a
-question, the wish for a workflow, **Build it**, three changes, and two more questions in
-between. It prints what the person waits for in each turn, and for each request how many
+question, the wish for a workflow, **Build it** on its plan, three changes, and two more
+questions in between. It prints what the person waits for in each turn, and for each request how many
 tokens the AI still had and how many it read. `workflow_live::a_real_ai_plans_and_builds`
 does 20 tasks and says how many workflows came out right. The first lines of
 [`workflow_live.rs`](../crates/sovra-runtime/tests/workflow_live.rs) say how to run them.
+The numbers below are of a workflow that is built from a plan on a card. One that is built
+at once has no turn for the plan.
 
 qwen2.5-coder 7B on one development machine, the middle of three runs. "Before" is the
 same program with the changes below switched off:
@@ -436,31 +438,31 @@ closed; it has no public way to stop it.
 The pane beside the chat and the **Workflows** page, in headless tests of a development
 build on one Linux machine. The first four rows are how often something was built, which
 does not depend on the machine. The times are processor time, one after the other on the
-same machine.
+same machine. They were taken before the pane became one picture and were not taken again
+since. How often something is built is held by the tests in `workflow_panel/redraws.rs`.
 
 | While | Before | After |
 | --- | --- | --- |
-| A step runs in sight on **Flow**: windows built in a second | 44 | 13 |
+| A step runs in sight: windows built in a second | 44 | 13 |
 | A letter is typed in the message box: panes built | 1 | 0 |
 | A word of an answer arrives: panes built | 2 | 0 |
-| Nothing happens, on any tab, after a run, or with 500 workflows on the page: windows built | 0 | 0 |
-| A step runs in sight on **Flow**, for a second | 282 ms | 105 ms |
+| Nothing happens, also after a run, or with 500 workflows on the page: windows built | 0 | 0 |
+| A step runs in sight, for a second | 282 ms | 105 ms |
 | A letter in the message box | 10 to 16 ms | 3 to 5 ms |
 | A word of an answer | 16 to 20 ms | 8 to 10 ms |
 
-The edge that slides along a running step had a clock of its own beside that of the
-turning icons. It now moves with them (`design::sliding`). While a run waits for an answer
-nothing is built. The tests in `workflow_panel/redraws.rs` hold these numbers.
+Whatever moves on a running step moves with the turning icons, on their clock. While a run
+waits for an answer nothing is built.
 
 What was measured and left as it is:
 
-- The picture and the steps build only what is in sight: 5, 50 and 200 steps take about
+- The picture builds only what is in sight: 5, 50 and 200 steps take about
   the same time for one frame of scrolling, zooming or dragging (9 to 14 ms). The layout
   is worked out once for each change of the workflow (7 ms for 200 steps), never for a
   frame.
 - Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
-- **Runs**, the **Workflows** page, **Skills** and the menu under `/` build every row, also
-  those out of sight, which a phone or a testing tool can read. One redraw of **Runs**
+- **Past runs**, the **Workflows** page, **Skills** and the menu under `/` build every row,
+  also those out of sight, which a phone or a testing tool can read. One redraw of the runs
   takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
   page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
   to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
@@ -524,7 +526,7 @@ How often each part runs for one change of a person: the workflow is read twice 
 where it is kept, and once more to see that what will be written reads back the same),
 checked twice (before the change is accepted and for the screen), hashed three times and
 written once, with one more write for the desk's record when who changed it is new. When
-the workflow is on, the version in use is read and hashed too. None of that grows with the
+another version of it is in use, that one is read and hashed too. None of that grows with the
 number of workflows. What is written does grow with the versions that are kept, because
 they are saved together: 6 KB for one version of 5 steps and 2.4 MB for 100
 versions of 50 steps. That takes 0.1 seconds for each change in a development build,
@@ -615,7 +617,7 @@ time is Sovra's own. Each figure is the middle of several rounds taken in turns.
   started program had the database open after 0.9 to 2.4 s, with 1,000 runs kept as with
   100. The rows of the list followed within 0.1 s for one workflow, and mostly within
   0.5 s for 100.
-- **At rest** with 20 workflows on, ten of them with set times, one question a minute goes
+- **At rest** with 20 workflows, ten of them switched on, one question a minute goes
   to the database and nothing is written.
 
 The tests `a_run_that_is_shown_as_it_grows_is_read_on_from_where_it_was` and

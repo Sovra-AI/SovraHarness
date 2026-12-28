@@ -296,7 +296,8 @@ before the reply was finished, or no answer was saved. A step that Sovra was clo
 in the middle of reads **Not finished**, and the list of steps is open. The step may
 have done its work or not. The AI gets the words of the chat with your next message,
 and not those steps. So read them first, then say what is left to do. When the reply
-was building a workflow, go on from [its plan](workflows.md#describe-a-task) instead.
+was building a [workflow](workflows.md#say-what-you-want), what was made is kept. Open the
+workflow and say in the chat beside it what is missing.
 The steps read the same when you press **Stop** in the middle of one. Sovra saves the chat at each
 step, so words written after the last one are not kept. Leaving a chat and coming
 back to it stops nothing.

@@ -1,2 +1,2 @@
-- **A helper named after its job is signed once.** Over the messages of a
-  workflow stood “Workflow · Workflow”.
+- **A helper named after its job is signed once** over its messages, and not with the same
+  word twice.
