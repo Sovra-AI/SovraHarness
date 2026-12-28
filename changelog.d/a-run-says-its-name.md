@@ -1,0 +1,2 @@
+- **Each run of a workflow says its name first.** When a workflow is run again in the same chat, its name stands over the first thing the new run says, so two runs do not read as one.
+- **Two workflows of one name have the same number everywhere.** The menu under `/` and Skills call the second one "Say Hello (2)", as the list does.

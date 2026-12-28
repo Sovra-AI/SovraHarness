@@ -40,7 +40,7 @@ use sovra_core::Timestamp;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
-    WORKFLOW_WRITER, lines_stay_apart, workflow_chat_id, workflow_chat_line,
+    WORKFLOW_WRITER, lines_stay_apart, said_line_id, workflow_chat_id, workflow_chat_line,
 };
 use sovra_core::workflow_files::{
     CallWatch, StoppedWhen, WorkflowFiles, inputs_refused, is_held_to_its_file,
@@ -247,11 +247,6 @@ fn note_id(key: &RepeatKey) -> String {
     format!("workflow-note-{key}")
 }
 
-/// The id of the line a `chat.say` adds, made from the call's key.
-fn line_id(key: &RepeatKey) -> String {
-    format!("workflow-line-{key}")
-}
-
 /// What a note's record holds to say which run saved it.
 fn saved_by(run: &RunId) -> String {
     format!("workflow-run:{run}")
@@ -395,7 +390,12 @@ impl BuiltinActionRunner {
         // marked are the core's rules, so a screen finds the one this writes
         // into.
         let words = lines_stay_apart(text(call, "text"));
-        let line = workflow_chat_line(&call.workflow, line_id(&call.key), words, now);
+        let line = workflow_chat_line(
+            &call.workflow,
+            said_line_id(&call.run, &call.key),
+            words,
+            now,
+        );
         let title = (self.titles)(&call.workflow).unwrap_or_default();
         let saying = self.talk.say(Saying {
             workflow: call.workflow.clone(),

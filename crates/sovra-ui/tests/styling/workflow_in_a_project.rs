@@ -17,14 +17,14 @@ use sovra_core::group::ContentHash;
 use sovra_core::projects::{Project, ProjectBook, ProjectCommand, ProjectEvent};
 use sovra_core::workflow_builder::{BuildReply, PlanId, PlanStanding};
 use sovra_core::workflow_chat::{
-    answer_line_id, is_workflow_chat, is_workflow_line, workflow_chat_id, workflow_chat_line,
-    workflow_chat_thread, workflow_line_events,
+    answer_line_id, is_workflow_chat, is_workflow_line, said_line_id, workflow_chat_id,
+    workflow_chat_line, workflow_chat_thread, workflow_line_events,
 };
 use sovra_core::workflow_desk::{DeskEvent, PersonAt};
 use sovra_core::workflow_runs::{
     QuestionKind, QuestionRow, RunRow, StartAnswer, WorkflowCommand, WorkflowEvent,
 };
-use sovra_core::workflows::{Answer, Occurrence, RunId, WaitAbout, WaitId, Who};
+use sovra_core::workflows::{Answer, Occurrence, RepeatKey, RunId, WaitAbout, WaitId, Who};
 use sovra_core::{ChatMessage, Command, Event, NavTab, Timestamp};
 
 use super::workflow_building::{self, Model, add, notify, press_at, press_by_hand, step, wait};
@@ -574,6 +574,38 @@ fn a_run_talks_in_the_projects_chat_it_was_started_from(cx: &mut TestAppContext)
     assert_eq!(held(&build.desk, cx), "And tomorrow I want");
     assert_eq!(build.desk.session(cx), build.chat, "nobody was moved");
     assert_eq!(project(&build.desk, cx).as_deref(), Some("kitchen"));
+    build.close(cx);
+}
+
+/// A workflow says its name once, over all that one run says. The next run starts anew, or
+/// its first words would read as the end of the run before.
+#[gpui_kit::test]
+fn every_run_starts_with_the_name_of_its_workflow(cx: &mut TestAppContext) {
+    let build = built_in_the_project(cx);
+    let _ = runs_from(&build, cx);
+    let talk = Talk {
+        build: &build,
+        run: RunId::from("r1"),
+    };
+    let chat = build.chat.as_str();
+    for (run, step) in [
+        ("r1", "hello"),
+        ("r1", "bye"),
+        ("r2", "hello"),
+        ("r2", "bye"),
+    ] {
+        let key = RepeatKey(ContentHash::of(step.as_bytes()));
+        let line = said_line_id(&RunId::from(run), &key);
+        talk.line(cx, (chat, line), step, None);
+    }
+    let first = {
+        let shell = build.desk.shell.clone();
+        cx.update(|cx| shell.read(cx).workspace().messages.len()) - 4
+    };
+    build.desk.with(cx, |window, _| {
+        let named = |line: usize| there(window, ("team-speaker", first + line));
+        assert_eq!([0, 1, 2, 3].map(named), [true, false, true, false]);
+    });
     build.close(cx);
 }
 

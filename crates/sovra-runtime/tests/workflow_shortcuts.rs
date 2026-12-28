@@ -178,6 +178,9 @@ fn a_workflow_that_was_put_to_use_has_a_name_and_keeps_it_over_a_restart() {
             ("morning-summary-2", &Standing::On)
         ]
     );
+    // And they are called what the list calls them, so nobody runs the wrong one.
+    let titles: Vec<&str> = told.iter().map(|one| one.title.as_str()).collect();
+    assert_eq!(titles, ["Morning summary", "Morning summary (2)"]);
 
     // Its name runs the workflow as it is now, and never something the person did not
     // see: a press for what it was a moment ago starts nothing.

@@ -8,7 +8,7 @@
 
 use super::workflow_chat_id;
 use crate::workflow_runs::QuestionRow;
-use crate::workflows::{OwnAnswer, RunId, WaitId, WorkflowId, own_answer};
+use crate::workflows::{OwnAnswer, RepeatKey, RunId, WaitId, WorkflowId, own_answer};
 use crate::{ChatMessage, ChatThread, channel_of_session};
 
 /// A line a workflow wrote into a chat, for a window that is open.
@@ -62,10 +62,20 @@ pub fn chat_to_talk_in(
         .map_or_else(|| workflow_chat_id(workflow), str::to_owned)
 }
 
+const SAID_LINE: &str = "workflow-line-";
+
+/// The id of the line a step of a run says. It is made from the key of that step, so one
+/// said again after a crash is the same line.
+pub fn said_line_id(run: &RunId, key: &RepeatKey) -> String {
+    format!("{SAID_LINE}{run}:{key}")
+}
+
+const QUESTION_LINE: &str = "workflow-question-";
+
 /// The id of the line that asks a question. It is made from the question, so
 /// one asked again after a crash is the same line.
 pub fn question_line_id(run: &RunId, wait: &WaitId) -> String {
-    format!("workflow-question-{run}:{}", wait.key())
+    format!("{QUESTION_LINE}{run}:{}", wait.key())
 }
 
 const ANSWER_LINE: &str = "workflow-answer-";
@@ -73,6 +83,23 @@ const ANSWER_LINE: &str = "workflow-answer-";
 /// The id of the line that says how a question was answered.
 pub fn answer_line_id(run: &RunId, wait: &WaitId) -> String {
     format!("{ANSWER_LINE}{run}:{}", wait.key())
+}
+
+/// Whether both lines are a workflow's, and of two runs. A chat then says again who talks:
+/// what the next run says is not the end of what the one before it said.
+///
+/// A line that does not name its run, as one saved by an older Sovra, is of any.
+pub fn are_of_two_runs(one: &ChatMessage, other: &ChatMessage) -> bool {
+    let run = |line: &ChatMessage| {
+        if !super::is_workflow_line(line) {
+            return None;
+        }
+        let of = [SAID_LINE, QUESTION_LINE, ANSWER_LINE]
+            .iter()
+            .find_map(|kind| line.id.strip_prefix(kind))?;
+        Some(of.split_once(':')?.0.to_owned())
+    };
+    matches!((run(one), run(other)), (Some(one), Some(other)) if one != other)
 }
 
 /// What the person answered, when `line` is the one that says so.
@@ -138,6 +165,39 @@ mod tests {
         let second = WaitId::question(&StepId::from("ask"), 2);
         assert_ne!(asked, question_line_id(&run, &second));
         assert_ne!(asked, question_line_id(&RunId::from("run-2"), &wait));
+    }
+
+    #[test]
+    fn the_lines_of_two_runs_are_told_apart() {
+        let workflow = WorkflowId::from("w");
+        let line = |id: String| {
+            super::super::workflow_chat_line(&workflow, id, "Hello", crate::Timestamp(1))
+        };
+        let (first, second) = (RunId::from("run-1"), RunId::from("run-2"));
+        let key = |of: &str| RepeatKey(crate::group::ContentHash::of(of.as_bytes()));
+        let (hello, bye) = (key("hello"), key("bye"));
+        let wait = WaitId::question(&StepId::from("ask"), 1);
+        let says = line(said_line_id(&first, &hello));
+        for same in [
+            said_line_id(&first, &bye),
+            question_line_id(&first, &wait),
+            answer_line_id(&first, &wait),
+            // Saved by an older Sovra, or about something else.
+            "workflow-line-a1".to_owned(),
+            "workflow-press:7".to_owned(),
+        ] {
+            assert!(!are_of_two_runs(&says, &line(same.clone())), "{same}");
+        }
+        for next in [
+            said_line_id(&second, &hello),
+            question_line_id(&second, &wait),
+            answer_line_id(&second, &wait),
+        ] {
+            assert!(are_of_two_runs(&says, &line(next.clone())), "{next}");
+        }
+        // The person's words are of no run, whatever they are called.
+        let typed = ChatMessage::user(said_line_id(&second, &hello), "Hello", "Just now");
+        assert!(!are_of_two_runs(&says, &typed));
     }
 
     #[test]

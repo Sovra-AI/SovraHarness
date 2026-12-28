@@ -17,7 +17,9 @@ use sovra_core::group::ContentHash;
 use sovra_core::notifications::{
     Inbox, NotificationCommand, NotificationEvent, NotificationKind, Priority, workflow_notice_key,
 };
-use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line, workflow_chat_thread};
+use sovra_core::workflow_chat::{
+    is_workflow_chat, is_workflow_line, said_line_id, workflow_chat_thread,
+};
 use sovra_core::workflows::{
     EffectClass, FileSeen, Occurrence, StepId, builtin_actions, runner_gaps,
 };
@@ -880,7 +882,7 @@ async fn a_line_is_written_once_into_the_workflows_own_chat() {
     assert_eq!(thread.last_message_preview, "Found 3 invoices");
     assert_eq!(thread.messages.len(), 1);
     let line = &thread.messages[0];
-    assert_eq!(line.id, format!("workflow-line-{}", key(1)));
+    assert_eq!(line.id, said_line_id(&say(1, "").run, &key(1)));
     assert_eq!(line.text, "Found 3 invoices");
     // Written as the workflow: not by the person, and not as a helper.
     assert!(is_workflow_line(line));

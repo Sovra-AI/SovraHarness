@@ -209,7 +209,8 @@ impl Worker {
                         .iter()
                         .map(|before| before.name.clone())
                         .collect(),
-                    title: read.title.clone(),
+                    // Two of one name are told apart as they are in the list.
+                    title: self.titles.called(id, &read.title),
                     version: read.now.unwrap_or(read.of.hash),
                     standing: match &read.broken {
                         Some(why) => Standing::CannotRun(why.clone()),

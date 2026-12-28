@@ -26,7 +26,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
-use sovra_core::workflow_chat::{RunByName, is_workflow_line, own_answer_in};
+use sovra_core::workflow_chat::{RunByName, are_of_two_runs, is_workflow_line, own_answer_in};
 use sovra_core::workflows::OwnAnswer;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
@@ -1691,12 +1691,12 @@ fn render_assistant_segment(
         )));
     }
     let by_a_workflow = is_workflow_line(msg);
-    // Several lines of one workflow are one thing it says.
+    // Several lines of one run are one thing it says, and the next run starts anew.
     let goes_on = by_a_workflow
         && index
             .checked_sub(1)
             .and_then(|before| state.messages.get(before))
-            .is_some_and(|before| writer(before) == writer(msg));
+            .is_some_and(|before| writer(before) == writer(msg) && !are_of_two_runs(before, msg));
     if first
         && !goes_on
         && let Some(speaker) = &msg.speaker
