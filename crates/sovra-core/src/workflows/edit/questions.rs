@@ -85,25 +85,53 @@ impl<'a> Questions<'a> {
                 })
     }
 
-    /// Whether `ask` is another question than before, and what it decides is outside
-    /// Sovra, while no step's own sentence says so.
+    /// Whether `ask` is another question than before while something outside Sovra comes
+    /// after it, and no step's own sentence says so.
+    ///
+    /// One rule for every kind of question: whatever is answered lets the run go on to
+    /// what comes after, and silence stops it. So what a person was told there counts,
+    /// whether or not the answer itself is used.
     pub(super) fn is_another(&self, ask: &StepId, reach: &Reach) -> bool {
         let (Some(old), Some(now)) = (self.was.get(ask), self.now.get(ask)) else {
             return false;
         };
-        if !self.asks_otherwise(old, now) && !self.takes_otherwise(old, now) {
+        (self.asks_otherwise(old, now) || self.takes_otherwise(old, now))
+            && reach.reaches_from(ask)
+            && !self.is_said_by_a_step(old, now, reach)
+    }
+
+    /// Whether the steps that are handed the answer say all that is another one in the
+    /// question. They say the question, its choices, and of its boxes the one they are
+    /// handed.
+    fn is_said_by_a_step(&self, old: &AskStep, now: &AskStep, reach: &Reach) -> bool {
+        let handed = reach.handed(&now.id);
+        // What an **If** makes of the answer is in no step's sentence.
+        if reach.is_decided_by(&now.id) || !handed.iter().any(|one| self.is_another_answer(one)) {
             return false;
         }
-        match now.answer {
-            // A no ends the run, so a yes lets through whatever comes after.
-            AskKind::Approval => reach.reaches_from(ask),
-            AskKind::Choice { .. } | AskKind::Form { .. } => {
-                reach.is_decided_by(ask)
-                    || (reach.goes_on(ask)
-                        && !reach
-                            .handed(ask)
-                            .iter()
-                            .any(|reference| self.is_another_answer(reference)))
+        match (&old.answer, &now.answer) {
+            (_, AskKind::Approval) => false,
+            (_, AskKind::Choice { .. }) => true,
+            (old, AskKind::Form { fields }) => {
+                let old = match old {
+                    AskKind::Form { fields } => fields.as_slice(),
+                    AskKind::Approval | AskKind::Choice { .. } => &[],
+                };
+                // By what a person sees of a box. Its name is shown to nobody, and that
+                // two have traded theirs is in the sentence of the step.
+                let shown_in = |boxes: &[FormField], one: &FormField| {
+                    let same =
+                        |other: &FormField| other.label == one.label && other.kind == one.kind;
+                    boxes.iter().any(same)
+                };
+                let mut others = fields.iter().filter(|one| !shown_in(old, one));
+                others.all(|one| handed.iter().any(|from| is_of_box(from, &one.name)))
+                    && old.iter().all(|one| {
+                        shown_in(fields, one) || {
+                            // Its box is there with other words, which are said.
+                            fields.iter().any(|now| now.name == one.name)
+                        }
+                    })
             }
         }
     }
@@ -125,6 +153,11 @@ fn asked_in(definition: &Definition) -> BTreeMap<&StepId, &AskStep> {
         }
     }
     asked
+}
+
+/// Whether `from` is what is written in the box called `name`, or all the boxes.
+pub(super) fn is_of_box(from: &Reference, name: &str) -> bool {
+    from.field.first().is_none_or(|field| field == name)
 }
 
 fn box_called<'a>(fields: &'a [FormField], name: &str) -> Option<&'a FormField> {

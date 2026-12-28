@@ -1800,6 +1800,17 @@ fn every_widening(
     after: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Vec<(Widening, bool)> {
+    every_widening_asked(before, after, catalogue, &Reach::of(after))
+}
+
+/// The same for a person who is about to run `after` or to start a test run of it.
+/// `asked` says what that reaches: a question counts by what comes after it then.
+fn every_widening_asked(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+    asked: &Reach,
+) -> Vec<(Widening, bool)> {
     let was = Reading::of(before);
     let now = Reading::of(after);
     let said_before = Says::new(before, catalogue);
@@ -1821,8 +1832,7 @@ fn every_widening(
     let questions = Questions::new(before, after, &|_, _| false);
     let how = (&reach, catalogue, &questions);
     other_words(&was, &now, how, &says, &mut found);
-    let [_, reach] = &reach;
-    other_questions(&now, reach, &questions, (&said_before, &says), &mut found);
+    other_questions(&now, asked, &questions, (&said_before, &says), &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -2144,10 +2154,13 @@ fn other_words(
     let mut new: BTreeSet<&StepId> = BTreeSet::new();
     for (_, step) in now.does().filter(|(_, step)| reach.outside(&step.id)) {
         let is_other = match same_step_before(was, step) {
-            Some(old) => !reach_before.outside(&old.id) || !given_otherwise(old, step).is_empty(),
-            None => !was
-                .does()
-                .any(|(_, old)| reach_before.outside(&old.id) && same_call(old, step)),
+            Some(old) => {
+                reach.tells_more(&step.id, reach_before, &old.id)
+                    || !given_otherwise(old, step).is_empty()
+            }
+            None => !was.does().any(|(_, old)| {
+                same_call(old, step) && !reach.tells_more(&step.id, reach_before, &old.id)
+            }),
         };
         let is_other = is_other
             || questions.hands_another_answer(step)
@@ -2163,8 +2176,8 @@ fn other_words(
     }
 }
 
-/// Every question that is another one than before, where what it decides is outside
-/// Sovra and no sentence of [`other_words`] says so.
+/// Every question that is another one than before, where something outside Sovra comes
+/// after it and no sentence of [`other_words`] says so.
 fn other_questions(
     now: &Reading<'_>,
     reach: &Reach,
