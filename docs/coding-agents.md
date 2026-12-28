@@ -735,7 +735,7 @@ by itself after a crash or a restart of the computer.
   works or it is trying to come back after a sleep, until you turn it off or quit.
 - **A workflow that is on and has a set time keeps Sovra running** until its last time
   is over, you turn it off or quit
-  ([Starting at a set time](workflows.md#starting-at-a-set-time)).
+  ([Starting at a set time](workflows.md#let-it-start-by-itself)).
 - **To stop your sessions**, choose **Quit Sovra** in Settings, or press
   Ctrl+Q (on a Mac ⌘Q, or **Quit** in the menu bar). Both list what will stop and
   what goes on when Sovra is opened again, such as a [workflow](workflows.md) that
