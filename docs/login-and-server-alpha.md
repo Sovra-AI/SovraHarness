@@ -10,38 +10,183 @@ New password accounts require at least 15 characters; existing passwords still
 work. No character-mixture rule is imposed. This adopts current length guidance
 without claiming complete NIST assurance-level compliance.
 
-Local profiles are convenience identities within a shared desktop, not an OS
-security boundary or encryption for the stored workspace.
+Local profiles are convenience identities within a shared desktop profile per
+OS user, not an OS security boundary between people on one computer. To encrypt
+Sovra's local data at rest on this computer, turn on
+[opt-in local data encryption](#opt-in-local-data-encryption) during first-time
+account setup or anytime under **Settings → Account & security**.
 
 ## Start locally, without setup
 
-On first launch, enter your name and choose **Create account & start**. Leave
-email and password blank. This requires no network, server, API key or app
-registration. **Continue as guest** also opens Sovra without creating an account.
-After signing out, choose your saved name to reopen a name-only profile.
+On first launch, Create Account shows your name first, along with two optional
+toggles: **Add an email and password (optional)** and **Encrypt Sovra's local
+data on this computer**. Type your name and choose **Create account & start**
+for a name-only profile, or check **Add an email and password (optional)** to
+add an email and a password (at least 15 characters) with live
+password-strength feedback and **Confirm password**. Check **Encrypt Sovra's
+local data on this computer** to encrypt local data during setup (reusing your
+account password when set, or choosing a dedicated 15+-character encryption
+passphrase for name-only signups). None of this requires a network, server, API
+key or app registration. **Continue as guest** also opens Sovra without
+creating an account. After signing out, choose your saved name to reopen a
+name-only profile.
 
 Email/password accounts are also local: the email is an identifier, not a verified
 mailbox, and there is no email delivery or password-reset service. Keep the password
 safe; Sovra cannot send a reset link. Guest access does not reset a password or
 impersonate the protected account. Saved sessions restore on restart until signed
 out. Use separate operating-system accounts for people who need private workspaces:
-Sovra's chat history, installed plugins and provider connections are shared on this
-desktop, not isolated by the login form.
+Sovra's chat history, installed plugins and provider connections still share one
+profile per OS user, not per-account isolated folders.
+
+Startup does not load workspace data or allow paired-phone remote control while
+Sovra is locked or signed out. Workspace titlebar and statusbar controls stay
+hidden on the Login and Unlock screens, and signing out or locking clears
+sensitive UI state from memory. Local password sign-in, password changes,
+account deletion and vault unlock enforce exponential backoff throttling after
+3 consecutive failed attempts (`1s → 2s → 4s → 8s → 15s`, reset on success).
+
+To manage your local account after signing in, open
+**Settings → Account & security** (or click your account profile in the
+sidebar, or run `/encryption`, `/security`, or `/local-encryption`):
+
+- **Rename** updates your local profile's display name.
+- **Add password** adds an email and password to a name-only profile, and
+  **Change password** updates an existing password.
+- **Sign out** ends the active session explicitly (replacing accidental
+  one-click sidebar logout) and clears sensitive UI state from memory.
 
 The review follows creation, password verification, saved-profile selection,
 restart, sign-out, unreadable storage, failed writes and later storage recovery.
-Account creation must report failure when it cannot save, including when the local
-store could not open at all. Guest access can work
+Account creation and sign-in report failure when local storage cannot save,
+including when the local store could not open at all. Guest access can work
 for the current run without replacing unreadable saved accounts. Recovering the
 store must preserve a guest or signed-out choice instead of reviving an older
-identity. The login form clears its password after sign-in and sign-out.
+identity. Failed sign-ins do not wipe an active Alpha stats server session.
+The login form clears its password after sign-in and sign-out.
 
 On copies configured for Google, choose **Continue with Google** below the local
-account fields. Sign in in your browser and Sovra brings the workspace forward. Server setup is
-separate from local login and is never required to enter Sovra. Future centralized
-identity, password recovery, tenant isolation and enforced enterprise access would
-need an explicit server-backed authentication design; the stats connection below
-does not claim to supply those controls.
+account fields. Sign in in your browser and Sovra brings the workspace forward.
+Native Google App Sign-In refuses to silently merge into an existing local
+password account with the same email, preventing unverified-email collisions.
+When signed in with Google before connecting Gmail, Calendar, Drive, Contacts
+or Tasks, **Connections → Google** shows **Signed in (identity only)** rather
+than **Connected**. Server setup is separate from local login and is never
+required to enter Sovra. Future centralized identity, password recovery, tenant
+isolation and enforced enterprise access would need an explicit server-backed
+authentication design; the stats connection below does not claim to supply
+those controls.
+
+## Opt-in local data encryption
+
+Local data encryption (`SVE1`) protects Sovra's covered local files with
+AES-256-GCM when Sovra is locked or closed. It is off by default and can be
+turned on or off without restarting Sovra.
+
+### Turn it on and save your recovery key
+
+- **During first-time account setup:** On the Create Account screen, check
+  **Encrypt Sovra's local data on this computer**. If you checked **Add an
+  email and password (optional)** and entered an account password above, Sovra
+  reuses it as your encryption passphrase; for a name-only signup, Sovra
+  prompts for a dedicated passphrase of at least 15 characters.
+- **Anytime later:** Open **Settings → Account & security** (also reachable via
+  `/encryption`, `/security`, `/local-encryption`, clicking your account
+  profile in the sidebar, or Stop 15 of the built-in guided tour, **Keep your
+  data private & locked**). The section shows a clean status summary
+  (**Encryption on** or **Off**) and a collapsible **What's protected & what
+  isn't** panel. When encryption is off, select **Turn on encryption**, choose
+  a passphrase of at least 15 characters, pick an unlock mode and optional idle
+  **Auto-lock** period, and confirm.
+
+As soon as encryption is turned on, Sovra shows a one-time **160-bit Crockford
+Base32 recovery key** (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, 8 groups of
+4 characters) with a **Copy** button and a confirmation checkbox. The recovery
+key wraps an independent copy of the encryption key so you can recover your
+data and set a new passphrase if you ever forget your passphrase. It is shown
+only once and is never saved in plaintext on disk. You can replace it anytime
+with **New recovery key** in **Settings → Account & security** (which
+invalidates the previous key).
+
+### Unlock modes, locking and auto-lock
+
+- **Ask for my passphrase when Sovra opens** (default; strongest): the
+  encryption key stays in zeroized RAM only while unlocked and is never stored
+  on disk.
+- **Unlock automatically on this computer (OS keychain)**: wraps the encryption
+  key with a profile-scoped random key in the OS keychain so Sovra unlocks
+  while you are signed in to your computer account. This option is unavailable
+  in `SOVRA_DEV=1` debug launches so plaintext `dev-credentials/` files are
+  never used for vault keys.
+
+While **Encryption on** is active under **Settings → Account & security**, you
+can switch unlock modes, adjust **Auto-lock**, use **Change passphrase**
+(which re-wraps the DEK without re-encrypting every file), generate a
+**New recovery key**, or select **Turn off encryption** after entering your
+current passphrase.
+
+Lock Sovra anytime with **Lock Sovra** in **Settings → Account & security**,
+the **Lock Sovra** button in the sidebar, the `/lock` skill, or optional idle
+**Auto-lock** (**Off**, **15 minutes**, **30 minutes**, or **1 hour**). Locking
+flushes encrypted memory to disk, unmounts the in-memory store, wipes the DEK
+from memory, clears visible UI workspace state, pauses paired-phone remote
+control (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+
+### How encryption works
+
+- **Envelope and key hierarchy:** Sovra generates a random 256-bit Data
+  Encryption Key (DEK) held in zeroized memory (`zeroize`) and wiped on Lock or
+  quit. Each store derives a domain-separated subkey using BLAKE3 KDF
+  (`sovra-local-v1:<domain>`).
+- **Authenticated encryption:** Covered files are encrypted as `SVE1` envelopes
+  using AES-256-GCM with 96-bit random nonces — single-shot for payloads up to
+  64 KiB, and 64 KiB chunked streaming with chunk-index and final-chunk AAD
+  binding for larger files.
+- **Passphrase wrapping:** The passphrase Key Encryption Key (KEK) is derived
+  with Argon2id (`m = 64 MiB`, `t = 3`, `p = 1`, random 16-byte salt) and
+  stored alongside the wrapped DEK slots in owner-only `vault.json` (`0600` on
+  Unix, owner-only DACL on Windows).
+- **Migration:** Turning encryption on or off migrates covered stores
+  atomically with no restart required. On SSDs and copy-on-write filesystems,
+  deleting old plaintext files after turning encryption on later does not
+  guarantee physical erasure of prior disk blocks; turning encryption on during
+  first-time setup avoids writing plaintext first.
+
+### What is encrypted and what stays outside
+
+When local data encryption is enabled, Sovra encrypts:
+
+- `memory/` — `SurrealStore` runs in memory via `kv-mem` while unlocked and
+  persists atomically to `memory/memory.sve1`, leaving zero plaintext SurrealKV
+  files on disk while full BM25 and HNSW vector search continue working.
+- `attachments/` (managed chat attachments) and `code/snapshots/` (file rewind
+  snapshots).
+- `code/` (`sessions.json`, conversation files, and `unfinished/` records).
+- `schedules.json`, `notifications/`, `models/connections.json`,
+  `connected-services/services.json`, `storage/places.json`,
+  `terminal/settings.json`, and `remote-control/phones.json`.
+- `plugins/` (`plugins.json` and plugin workspace data) and `groups/`
+  (`group*.json`).
+
+The following stay **outside** Sovra's local encryption boundary:
+
+- Public downloaded AI model weights (`laya/`, `training/tune/models/`,
+  `voice/installed/`, `screen-packages/`).
+- External-process data managed outside Sovra's cipher: Chrome profile
+  (`chrome-profile`), local MySQL (`local-databases/mysql`), local SQLite MCP
+  databases (`local-databases/sqlite`), WhatsApp SQLite session
+  (`whatsapp/session.sqlite`), and local folder-index (`file-index/`).
+- Training runs (`training/`) and project recordings (`recordings/`).
+- Ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`),
+  application logs (`logs/`, directory tightened to `0700` on Unix; no
+  universal secret-redaction filter), and external project folders
+  (`~/Sovra Projects`).
+- `sovra --code-headless` refuses to run against an encrypted profile (unlock
+  Sovra in the desktop app instead).
+- Data sent to cloud AI models, connected services, or Groups still leaves this
+  computer under those services' own policies. Local accounts still share one
+  workspace profile per OS user; separate OS accounts remain the boundary for
+  multi-person sharing of one computer.
 
 ## Connect a server
 
@@ -137,6 +282,17 @@ output, acceptance of a missing Google email-verification claim, unbounded OAuth
 response reads, raw token-exchange errors, and browser responses superseding a later
 local sign-in choice. Invalid-state callbacks no longer cancel a legitimate
 browser sign-in, and failed account saves are reported instead of looking successful.
+
+Subsequent hardening added refusal to silently merge native Google sign-in into
+an existing local password account with the same email; loopback OAuth callback
+full-header reads (`\r\n\r\n`), duplicate `code`/`state`/`error` rejection,
+explicit `Content-Length`, `Cache-Control: no-store`,
+`Content-Security-Policy` and `Referrer-Policy: no-referrer` headers, and clean
+socket flush/shutdown; exponential backoff throttling (`1s → 2s → 4s → 8s → 15s`)
+after 3 failed local password or vault-unlock attempts; serialized companion
+subprocess calls and `active_setup` cleanup for federated sign-in; preserving
+active Alpha stats sessions across failed sign-ins; and opt-in `SVE1` local data
+encryption with lock/sign-out gating for workspace data and paired phones.
 
 - [RFC 8252: OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html):
   external browser authorization, public clients, PKCE and loopback redirects.

@@ -367,11 +367,14 @@ impl Shared {
         };
         tokio::task::spawn_blocking(move || {
             use std::io::Read as _;
+            if !sovra_core::projects::valid_id(&id) {
+                return Err(UNREADABLE.into());
+            }
             let root = shared.services.directory.as_deref().ok_or(UNREADABLE)?;
-            if !sovra_core::projects::valid_id(&id)
-                || path.parent() != Some(home.as_path())
-                || home != root.join(&id)
-            {
+            // `home()` stores the resolved folder. On macOS that differs from the
+            // path we joined (`/var` is `/private/var`), so compare resolved paths.
+            let expected = std::fs::canonicalize(root.join(&id)).map_err(|_| UNREADABLE)?;
+            if path.parent() != Some(home.as_path()) || home != expected {
                 return Err(UNREADABLE.into());
             }
             let mut options = std::fs::OpenOptions::new();

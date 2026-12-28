@@ -3,6 +3,7 @@
 //! Process setup and wiring only: installer hooks, paths, logging, runtime, UI.
 //! Logic belongs in the library crates.
 
+mod client_env;
 mod logging;
 mod updater;
 
@@ -93,6 +94,14 @@ fn main() -> anyhow::Result<ExitCode> {
     } else {
         data_directory(&dirs)
     };
+    if headless.is_some() && data_dir.join("vault.json").exists() {
+        let mut stderr = std::io::stderr().lock();
+        writeln!(
+            stderr,
+            "Local data encryption is enabled for this Sovra profile. Unlock Sovra in the desktop app instead of running --code-headless."
+        )?;
+        return Ok(ExitCode::from(1));
+    }
     let development_directory = data_dir.as_path().join("development-control");
     if std::env::args_os()
         .nth(1)
@@ -266,10 +275,20 @@ fn main() -> anyhow::Result<ExitCode> {
     agent_config.searxng_base_url = read_searxng_base_url();
     // The composition root picks the memory backend; the runtime opens it on its own
     // executor. Swapping to a remote server (or another backend) happens here only.
+    let vault_cipher = sovra_core::SharedVaultCipher::plaintext();
+    let vault_keychain: Option<Arc<dyn sovra_providers::CredentialStore>> =
+        (!dev_launch).then(|| {
+            Arc::new(sovra_providers::OsCredentialStore)
+                as Arc<dyn sovra_providers::CredentialStore>
+        });
+    let vault_manager = sovra_providers::vault::VaultManager::new(data_dir.clone(), vault_keychain);
+    let encrypted_memory_slot: Arc<std::sync::Mutex<Option<SurrealStore>>> =
+        Arc::new(std::sync::Mutex::new(None));
     let memory_dir = data_dir.as_path().join("memory");
+    let plain_memory_dir = memory_dir.clone();
     let memory: sovra_runtime::MemoryFactory = Box::new(move || {
         Box::pin(async move {
-            let store = SurrealStore::open(StoreConfig::on_disk(memory_dir)).await?;
+            let store = SurrealStore::open(StoreConfig::on_disk(plain_memory_dir)).await?;
             Ok(Arc::new(store) as Arc<dyn MemoryStore>)
         })
     });
@@ -277,7 +296,116 @@ fn main() -> anyhow::Result<ExitCode> {
         data_dir.as_path().join("models"),
         credential_store(&data_dir),
         read_model_keys(),
+    )
+    .with_vault(vault_cipher.clone());
+    let project_files = Arc::new(
+        sovra_files::LocalProjectFiles::new(data_dir.as_path().join("code").join("snapshots"))
+            .with_vault(vault_cipher.clone()),
     );
+    let file_store = Arc::new(
+        sovra_files::LocalFileStore::new(data_dir.as_path().join("attachments"))
+            .with_vault(vault_cipher.clone()),
+    );
+    let plugin_store = Arc::new(
+        sovra_skills::LocalPluginStore::new(data_dir.as_path().join("plugins"))
+            .with_vault(vault_cipher.clone()),
+    );
+    let group_stores = Arc::new(
+        sovra_mesh::FileGroupStores::new(data_dir.as_path().join("groups"))
+            .with_vault(vault_cipher.clone()),
+    );
+    let vault_config = {
+        let open_dir = memory_dir.clone();
+        let open_cipher = vault_cipher.clone();
+        let open_slot = Arc::clone(&encrypted_memory_slot);
+        let open_encrypted_memory: sovra_runtime::VaultMemoryOp = Arc::new(move || {
+            let dir = open_dir.clone();
+            let cipher = open_cipher.clone();
+            let slot = Arc::clone(&open_slot);
+            Box::pin(async move {
+                let store = SurrealStore::open(StoreConfig::encrypted_on_disk(dir, cipher)).await?;
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(store.clone());
+                }
+                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+            })
+        });
+        let enc_dir = memory_dir.clone();
+        let enc_cipher = vault_cipher.clone();
+        let enc_slot = Arc::clone(&encrypted_memory_slot);
+        let migrate_memory_to_encrypted: sovra_runtime::VaultMemoryOp = Arc::new(move || {
+            let dir = enc_dir.clone();
+            let cipher = enc_cipher.clone();
+            let slot = Arc::clone(&enc_slot);
+            Box::pin(async move {
+                let store = SurrealStore::migrate_plaintext_to_encrypted(&dir, &cipher).await?;
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(store.clone());
+                }
+                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+            })
+        });
+        let dec_dir = memory_dir;
+        let dec_cipher = vault_cipher.clone();
+        let dec_slot = Arc::clone(&encrypted_memory_slot);
+        let migrate_memory_to_plaintext: sovra_runtime::VaultMemoryOp = Arc::new(move || {
+            let dir = dec_dir.clone();
+            let cipher = dec_cipher.clone();
+            let slot = Arc::clone(&dec_slot);
+            Box::pin(async move {
+                let store = SurrealStore::migrate_encrypted_to_plaintext(&dir, &cipher).await?;
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = None;
+                }
+                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+            })
+        });
+        let flush_slot = Arc::clone(&encrypted_memory_slot);
+        let flush_encrypted_memory: sovra_runtime::VaultFlushOp = Arc::new(move |_store| {
+            let slot = Arc::clone(&flush_slot);
+            Box::pin(async move {
+                // Take the handle so locking/shutdown drops the in-memory DB right after flushing.
+                let active = slot.lock().ok().and_then(|mut guard| guard.take());
+                if let Some(store) = active {
+                    store.flush_encrypted().await?;
+                }
+                Ok(())
+            })
+        });
+        let migrate_models = model_repository.clone();
+        let migrate_files = Arc::clone(&file_store);
+        let migrate_snapshots = Arc::clone(&project_files);
+        let migrate_plugins = Arc::clone(&plugin_store);
+        let migrate_groups = Arc::clone(&group_stores);
+        let migrate_adapters: sovra_runtime::VaultMigrateAdaptersOp = Arc::new(move |encrypt| {
+            migrate_models
+                .migrate_connections_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            migrate_files
+                .migrate_attachments_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            migrate_snapshots
+                .migrate_snapshots_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            migrate_plugins
+                .migrate_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            migrate_groups
+                .migrate_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        });
+        sovra_runtime::VaultConfig {
+            data_dir: data_dir.clone(),
+            manager: vault_manager,
+            cipher: vault_cipher.clone(),
+            open_encrypted_memory,
+            migrate_memory_to_encrypted,
+            migrate_memory_to_plaintext,
+            flush_encrypted_memory,
+            migrate_adapters,
+        }
+    };
     // One owner for the local model server, shared by chat and by Training's
     // "Add to Ollama", so Ollama is never started twice.
     let local_servers: Arc<dyn sovra_core::models::ModelReadiness> =
@@ -365,9 +493,7 @@ fn main() -> anyhow::Result<ExitCode> {
                         .join("opencode")
                         .join("commands")
                 }),
-                files: Some(Arc::new(sovra_files::LocalProjectFiles::new(
-                    data_dir.as_path().join("code").join("snapshots"),
-                ))),
+                files: Some(project_files),
                 projects: directories::UserDirs::new()
                     .map(|dirs| dirs.home_dir().join("Sovra Projects")),
                 skill_files: Some(Arc::new(sovra_skills::LocalSkillFiles)),
@@ -385,12 +511,8 @@ fn main() -> anyhow::Result<ExitCode> {
             memory_extraction_slots: read_memory_extraction_slots(),
             search_helper: built_in_search_helper(),
             models: Some(models),
-            files: Some(Arc::new(sovra_files::LocalFileStore::new(
-                data_dir.as_path().join("attachments"),
-            ))),
-            plugins: Some(Arc::new(sovra_skills::LocalPluginStore::new(
-                data_dir.as_path().join("plugins"),
-            ))),
+            files: Some(file_store),
+            plugins: Some(plugin_store),
             plugin_hosts: sovra_core::plugins::GitHubHosts::default(),
             plugin_code: Some(Arc::new(sovra_wasm::WasmCodeEngine::default())),
             skills: Some(Arc::new(sovra_skills::LocalSkillStore::new(
@@ -432,10 +554,12 @@ fn main() -> anyhow::Result<ExitCode> {
                     .join("connected-services")
                     .join("services.json"),
             ),
-            groups: Some(group_services(&data_dir)),
-            schedules: Some(Arc::new(sovra_runtime::JsonScheduleStore::new(
-                data_dir.as_path().join("schedules.json"),
-            ))),
+            groups: Some(group_services(&data_dir, &vault_cipher, group_stores)),
+            schedules: Some(Arc::new(
+                sovra_runtime::JsonScheduleStore::new(data_dir.as_path().join("schedules.json"))
+                    .with_vault(vault_cipher.clone()),
+            )),
+            vault: Some(vault_config),
             schedule_search: None,
             notifications: Some(data_dir.as_path().join("notifications")),
             recording_selector: if cfg!(target_os = "macos") {
@@ -720,8 +844,28 @@ fn read_google_sources() -> sovra_google::ClientSources {
         baked: client_config(
             option_env!("SOVRA_GOOGLE_CLIENT_ID").map(str::to_owned),
             option_env!("SOVRA_GOOGLE_CLIENT_SECRET").map(str::to_owned),
-        ),
+        )
+        .or_else(read_dev_google_client_file),
     }
+}
+
+/// Debug-only fallback for `cargo xtask dev`: reads the primary checkout's
+/// `google-client.env` when no client values were baked in at compile time.
+/// Release builds ignore this variable completely.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sovra-app reads development fallback configuration once at startup"
+)]
+fn read_dev_google_client_file() -> Option<sovra_google::ClientConfig> {
+    if !cfg!(debug_assertions) || std::env::var("SOVRA_DEV").as_deref() != Ok("1") {
+        return None;
+    }
+    let file = std::env::var_os("SOVRA_DEV_GOOGLE_CLIENT_FILE")?;
+    let contents = std::fs::read_to_string(file).ok()?;
+    client_config(
+        client_env::lookup(&contents, "SOVRA_GOOGLE_CLIENT_ID"),
+        client_env::lookup(&contents, "SOVRA_GOOGLE_CLIENT_SECRET"),
+    )
 }
 
 /// The public client id of Sovra's GitHub OAuth App (device flow on). The
@@ -805,7 +949,11 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
 /// `relay` forces every packet through a relay). The device key is read from the
 /// credential store on every try, so a locked keychain that is unlocked later
 /// works after Try again, without restarting.
-fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
+fn group_services(
+    data_dir: &std::path::Path,
+    vault_cipher: &sovra_core::SharedVaultCipher,
+    more: Arc<sovra_mesh::FileGroupStores>,
+) -> sovra_runtime::GroupServices {
     let credentials = credential_store(data_dir);
     // `relay` sends everything through a relay, to check a group still works on a
     // network that blocks direct connections. Anything else reaches the internet.
@@ -830,14 +978,15 @@ fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
                     })
             })
         }),
-        store: Arc::new(sovra_mesh::FileGroupStore::new(data_dir.join("groups"))),
+        store: Arc::new(
+            sovra_mesh::FileGroupStore::new(data_dir.join("groups"))
+                .with_vault(vault_cipher.clone()),
+        ),
         // The WhatsApp adapter owns the QR library; invite links reuse its encoder.
         qr: Some(Arc::new(sovra_whatsapp::qr_matrix)),
         helper_model: None,
         // One more file beside `group.json` for each further group.
-        more: Some(Arc::new(sovra_mesh::FileGroupStores::new(
-            data_dir.join("groups"),
-        ))),
+        more: Some(more),
         // "Use my own relay", kept for this computer whichever groups it is in.
         network: Some(data_dir.join("groups").join("network.json")),
     }

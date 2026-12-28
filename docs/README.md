@@ -44,7 +44,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Download plugins or publish a catalog | [Plugin contract and GitHub Pages](plugins.md) |
 | Describe a screen and have Sovra build it | [Screens](screens.md) |
 | Use or build an interactive plugin page | [Plugin workspaces](plugin-workspaces.md) |
-| Prepare an enterprise server connection (Alpha) | [Server sign-in and stats](login-and-server-alpha.md) |
+| Manage your local account, encrypt local data, lock Sovra, or connect an Alpha stats server | [Login, local encryption and server sharing](login-and-server-alpha.md) |
 | Add external tools | [MCP servers](connected-services.md) |
 | Set up or check a Raspberry Pi | [Raspberry Pi plugins](raspberry-pi.md) |
 | Allow local commands | [Terminal](terminal.md) |

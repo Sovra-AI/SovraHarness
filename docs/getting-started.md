@@ -64,30 +64,66 @@ from 75% to 200%. To return to 100%, click the percentage beside **Text size**.
 
 If you see **Continue with Google**, select it and sign in with Google in your
 browser. Sovra brings your workspace forward when sign-in succeeds. Your Google account
-appears under **Connections → Google**. Choose **Choose Google services** there to allow access.
+appears under **Connections → Google** as **Signed in (identity only)**. Choose
+**Choose Google services** there to allow access to Gmail, Calendar, Files, Contacts or To-dos.
 
 To create a local account on a fresh workspace, type your
 name and press **Create account & start**, or choose **Continue as guest** and
-use Sovra without a name, email, or password. Email and password are optional
-and must be supplied together. Press Enter in the password box to sign in or
-finish creating the account. A name-only account can be reopened with
-**Sign in to Sovra** and that name on this computer. A guest visit is
+use Sovra without a name, email, or password. To protect your account with a
+sign-in password, check **Add an email and password (optional)** — email and
+password are supplied together, with live strength feedback and a **Confirm
+password** field. To encrypt Sovra's local data on this computer from the
+start, check **Encrypt Sovra's local data on this computer** (reusing your
+account password when set, or choosing a 15+-character encryption passphrase
+for name-only signups). Press Enter in the password box
+to sign in or finish creating the account. A name-only account can be reopened
+with **Sign in to Sovra** and that name on this computer. A guest visit is
 remembered on the next launch until you sign out. Creating an account or
 signing in replaces that visit. A guest is not a second person for accepting or
 ending a company decision.
-Later launches restore the session or ask you to sign in. Google sign-in needs a
-configured desktop OAuth client; see [Google](google.md). Local accounts do not
-establish separate encrypted data stores or company SSO. The current sign-in
-limits are documented in [development](development.md#sign-in-integration-status).
+Later launches restore the session or ask you to unlock/sign in. To rename your
+account, add or change a password, sign out explicitly, lock Sovra (`/lock`),
+or turn local data encryption on or off later, open **Settings → Account &
+security** (or click your account profile in the sidebar, or run `/encryption`).
+Google sign-in needs a configured desktop OAuth client; see [Google](google.md).
+Local accounts share one workspace profile per OS user (use separate OS
+accounts to isolate people on one computer) and do not provide company SSO;
+see [Login and local encryption](login-and-server-alpha.md) and
+[development](development.md#sign-in-integration-status).
 
 ## The guided tour
 
 The first time you sign in, on an empty Chat page, a guided tour opens above
-the page and walks you through Sovra in 15 short steps: what Sovra is, giving
-it an AI, asking a question, **Projects**, **Skills**, **Plugins**, **Knowledge**,
-**Connections**, the AI **Team**, **Code**, **Schedules**, saved work
-(**Artifacts**), **Groups**, **Training** and **Settings**. Each step says
-what the page is for in everyday words and suggests one thing to try.
+the page and walks you through Sovra in **16 short steps** grouped into
+**4 chapters**. Each step opens the page it is about, explains what it is for
+in everyday words, and suggests one thing to try:
+
+- **Getting started:** **Welcome to Sovra**, **Give Sovra a brain**
+  (OpenRouter, Ollama, plus automatic difficulty sorting in **Models**), and
+  **Ask, speak or drop in a file** (chat, photos and documents, voice dictation
+  and read-aloud).
+- **Everyday work:** **See everything Sovra can do** (**Skills**), **Keep one
+  project together** (**Projects** with meetings, task board, linked code and
+  group sharing), **Sovra remembers & reads your folders** (**Knowledge**,
+  connected folders and file map), **Saved work, custom screens & records**
+  (**Artifacts**, `/build-ui` custom screens, and **Records** for company
+  decisions, suppliers and plans), and **Meet your AI team** (**Team**).
+- **Connect & build:** **Link your apps & storage** (Google, Microsoft 365,
+  GitHub, WhatsApp, Telegram, local databases, online storage and extra tool
+  servers), **Add Chrome, Voice & extra tools** (**Plugins** — **Made by
+  Sovra** Chrome and Voice plus community plugins switched off until approved),
+  **Put jobs on autopilot** (**Schedules** — one-time and repeating jobs, timed
+  messages), **Build and fix software** (**Code** — Sovra, Claude, Codex, Grok,
+  OpenCode or Antigravity, parallel sessions, terminal, Goals, Raspberry Pi,
+  carry on and undo), **Share with family or a team** (**Groups** — invite
+  links, roles, private notes, borrow or lend AI), and **Teach your own AI**
+  (**Training** — small AI, marked folders and **Teach a real AI**).
+- **Privacy & yours:** **Keep your data private & locked** (opens
+  **Settings → Account & security** for your local account, password, optional
+  local encryption and recovery key, and `/lock`), and **Make Sovra yours & use
+  it anywhere** (**Settings** — personal instructions, language, look and text
+  size, **This computer** phone pairing for Android and iPhone, background work
+  when closing the window, bug reports and updates).
 
 Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 
@@ -99,9 +135,10 @@ Step 2, *Give Sovra a brain*, offers two choices with numbered steps:
 
 If an AI already works, the step says so and asks you to press **Next**. If a
 service is connected but no AI is chosen, press **Pick your AI**, then **Use
-this model**. **End tour** leaves at any point and is remembered. Until you
+this model**. Click any segment in the tour progress bar to jump straight to
+that step. **End tour** leaves at any point and is remembered. Until you
 finish or skip it, **Take a guided tour** is at the bottom of the sidebar.
-After that, **Take a tour** in **Settings** is how you watch it again.
+After that, press **Take a tour** in **Settings** anytime to watch it again.
 
 ## Send your first message
 
@@ -145,7 +182,9 @@ under a completed chat reply. Add the question, your company's criteria, quoted
 evidence, a review date and what would end the decision, then save the draft.
 
 A second person signs in with a different local account to review and accept
-it. Continuing as a guest does not count. Use **Sign out**, then **Create another account** if that person is new here.
+it. Continuing as a guest does not count. Open **Settings → Account & security**
+(or click your account profile in the sidebar), choose **Sign out**, then
+**Create another account** if that person is new here.
 The record becomes the company position only after **Confirm acceptance**.
 Edits retain earlier versions and need fresh acceptance. See
 [Decision records](decisions.md) for hard stops, review dates and the limits of
@@ -202,6 +241,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | Work with online files | [Online storage](online-storage.md) |
 | Add tools from another service | [MCP servers](connected-services.md) |
 | Let a helper run a computer command | [Terminal](terminal.md) |
+| Encrypt local data, lock Sovra or manage your account | [Login and local encryption](login-and-server-alpha.md#opt-in-local-data-encryption) |
 
 Memory extraction happens in the background, so a newly stated fact may only be
 available on a later turn. Check its source before relying on it. Save useful

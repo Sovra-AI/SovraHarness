@@ -28,6 +28,11 @@ const KEPT_LOG_FILES: usize = 14;
 pub(crate) fn init(log_dir: &Path) -> anyhow::Result<WorkerGuard> {
     std::fs::create_dir_all(log_dir)
         .with_context(|| format!("failed to create log directory {}", log_dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(log_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let appender = tracing_appender::rolling::RollingFileAppender::builder()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         // The same names as before (`sovra.log.2026-12-08`), so files written by

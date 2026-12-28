@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.68.0] — 2026-12-28
+
+- **Opt-in AES-256 local data encryption (`SVE1`) and locking.** Turn on local encryption during first-time account setup or anytime under **Settings → Account & security** (or with `/encryption`, `/security`, or `/local-encryption`). Covered stores — including the memory database (run in memory while unlocked and saved atomically to `memory/memory.sve1`), chat attachments, coding sessions and rewind snapshots, schedules, notifications, connections, plugin data, groups, terminal settings, and paired-phone lists — are encrypted with AES-256-GCM, BLAKE3 domain-separated subkeys, an Argon2id passphrase KEK in owner-only `vault.json`, and a one-time 160-bit Crockford Base32 recovery key. Choose between asking for your passphrase every launch (default) or OS-keychain auto-unlock (disabled in `SOVRA_DEV=1` debug launches), set optional idle **Auto-lock** (15 min / 30 min / 1 hour), and lock anytime with **Lock Sovra**, the sidebar lock button, or `/lock`. Locking wipes the key from memory, clears visible workspace state, and pauses paired-phone remote control until unlocked. See [Login and local encryption](docs/login-and-server-alpha.md#opt-in-local-data-encryption).
+- **Hardened login, account management, and Google sign-in.** Added **Settings → Account & security** for renaming local profiles, adding or changing passwords, and explicit **Sign out** (replacing accidental one-click sidebar logout), plus live password-strength feedback and password confirmation during account creation. Local password auth and vault unlock enforce exponential backoff after 3 failed attempts (`1s → 2s → 4s → 8s → 15s`); native Google sign-in refuses to silently merge into an existing local password account with the same email and hardens its loopback OAuth callback headers and parameter checks; **Connections → Google** now shows **Signed in (identity only)** until Workspace services are connected; the Login screen surfaces saved organization sign-ins after restart; startup withholds workspace data and paired-phone access while locked or signed out; federated users appear in Company Records pickers; failed sign-ins preserve active Alpha stats server sessions; and Unix `logs/` permissions are tightened to `0700`.
+- **Redesigned 16-step, 4-chapter Guided Tour and simplified Account & security UI.** The guided tour now walks newcomers through 16 steps across 4 chapters (*Getting started*, *Everyday work*, *Connect & build*, and *Privacy & yours*), covering local encryption & locking (Stop 15), phone access, Made by Sovra Chrome & Voice plugins, `/build-ui` custom screens, company records, and project meetings & task boards, with clickable progress-bar segments to jump straight to any step. Create Account now leads with your name plus plain-English toggles for **Add an email and password (optional)** and **Encrypt Sovra's local data on this computer**, and **Settings → Account & security** shows a clean **Encryption on** / **Off** status summary, a collapsible **What's protected & what isn't** panel, and streamlined **Turn on encryption**, **Lock Sovra**, **Change passphrase**, **Auto-lock**, **New recovery key**, and **Turn off encryption** controls. See [Getting started](docs/getting-started.md#the-guided-tour).
+- **Local Google and GitHub sign-in packaging in linked worktrees.** Builds from linked Git worktrees automatically read the primary checkout's `google-client.env` and `github-client.env` (without copying ignored files into the worktree) so **Continue with Google** stays available in local dev builds, `cargo xtask dev` passes `SOVRA_DEV_GOOGLE_CLIENT_FILE` as a debug fallback, and saving a Google desktop client in **Connections** immediately refreshes the sign-in screen in the same session. See [Google](docs/google.md) and [Configuration](docs/configuration.md).
+
+- **Project notes open when the folder path is a shortcut.** Reading a saved project note now compares the project folder with its real path. A note stored under a shortcut, including macOS `/var`, opens instead of saying the file could not be read safely.
+
+- **Known D-Bus limit kept on record.** `zbus` 5.19.0 can stop reading a connection when a message header contains a field it does not know. The patched release is 6.9.0, and the portal crate Sovra pins still requires the 5.x line, which is already the version on main. A local program that can talk on that bus can freeze the connection. It does not unlock local encryption.
+
 ## [0.67.0] — 2026-12-27
 
 - **Continue a project from a paired phone.** Open project chats, look up documents and meeting notes, and link saved work with confirmation. Recording details are visible on the phone while playback stays on your computer.
@@ -6019,7 +6030,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...HEAD
+[0.68.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
 [0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0
