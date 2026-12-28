@@ -913,11 +913,8 @@ fn question(row: &QuestionRow) -> Value {
         })),
         "answer": answer_kind(&row.kind),
         "you_may_answer": row.who.contains(&Who::Me),
-        // For the same reason as above, where the answer goes ends this sentence.
-        "who_may_answer": match &row.answer_goes_to {
-            Some(goes_to) => format!("{} {}", row.who_words(), visible(goes_to)),
-            None => row.who_words(),
-        },
+        // A phone shows this only to somebody who may not answer.
+        "who_may_answer": row.who_words(),
         "expires_at_ms": ms(row.expires_at),
         "then": row.when_expired.zip(row.if_nobody_words()).map(|(then, words)| json!({
             "kind": match then {
@@ -925,7 +922,13 @@ fn question(row: &QuestionRow) -> Value {
                 WhenExpired::CarryOn => "carry_on",
                 WhenExpired::AskSomeoneElse => "ask_someone_else",
             },
-            "words": words,
+            // Where the answer goes stands here for the same reason as above: a phone
+            // shows this above the answers, whoever may give one. A question of a
+            // workflow always has it, since each has a time limit.
+            "words": match &row.answer_goes_to {
+                Some(goes_to) => format!("{} {words}", visible(goes_to)),
+                None => words,
+            },
         })),
     })
 }

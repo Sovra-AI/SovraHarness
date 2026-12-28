@@ -10,17 +10,18 @@
 //!   when all it is given is what the person typed.
 //! - A step for the AI counts as well when its answer goes on to such a step, or
 //!   decides in an **If** whether one is done: what it is asked is then part of
-//!   what leaves Sovra. The same when a question shows it whose answer does that.
+//!   what leaves Sovra. The same when a question shows it and such a step comes
+//!   after the question.
 //! - Every other step counts.
 //! - A question to a person reaches nothing by itself. What it asks counts all the
-//!   same where the answer goes on to a step that does, or decides whether one is
-//!   done ([`Questions`]).
+//!   same where a step that does comes after it, whatever kind of answer it takes
+//!   ([`Questions`]): answering it lets the run go on to that step.
 //!
 //! What is new is what [`every_widening`] finds about those steps, other words
 //! that are handed over among it, and two things beside that:
 //!
 //! - a question to the AI whose answer did not go anywhere before. Nobody was
-//!   asked about its words then;
+//!   asked about its words then, even where what it was given to read was said;
 //! - what an app or the AI is given of the result of a step that is new. The
 //!   same step then sends something else.
 //!
@@ -35,12 +36,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::questions::{Questions, Wrote};
 use super::says::{Folders, Says};
-use super::{Widening, WideningKind, every_widening, given_otherwise};
+use super::{Widening, WideningKind, every_widening_asked, given_otherwise};
 use crate::workflows::builtin::BuiltinAction;
 use crate::workflows::connected::only_looks;
 use crate::workflows::definition::{
-    AskKind, Definition, DoStep, Input, Reference, Step, StepId, When, input_references,
-    references_of,
+    Definition, DoStep, Input, Reference, Step, StepId, When, input_references, references_of,
 };
 use crate::workflows::effects::{ActionCatalogue, EffectClass};
 use crate::workflows::shown::on_one_line;
@@ -151,7 +151,7 @@ pub(crate) fn new_outside(
     };
     let was = reach_of(agreed);
     let questions = Questions::new(agreed, now, asks.wrote);
-    let found = every_widening(agreed, now, catalogue);
+    let found = every_widening_asked(agreed, now, catalogue, &reach);
     let own_words = |one: &Widening| {
         one.kind == WideningKind::OtherWords
             && one
@@ -165,9 +165,9 @@ pub(crate) fn new_outside(
         .filter(|one| is_about_reach(one.kind) && !own_words(one))
         .flat_map(|one| &one.steps)
         .collect();
-    // Nobody's own words in it have been said to leave Sovra before.
     let before = Reach::of(agreed);
-    let only_now = |step: &StepId| agreed.find(step).is_some() && !before.outside(step);
+    let only_now =
+        |step: &StepId| agreed.find(step).is_some() && reach.tells_more(step, &before, step);
     let mut said = Said::new(says.since(agreed), catalogue, asks.about);
     let mut told: BTreeSet<&StepId> = BTreeSet::new();
     for step in does(now).filter(|step| reach.outside(&step.id)) {
@@ -369,12 +369,9 @@ impl Reach {
                         decides.insert(from.step.clone());
                     }
                 }
-                // A person answers what the question shows, and a yes lets through
-                // whatever comes after.
-                Step::AskMeFirst(ask)
-                    if goes_on.contains(&ask.id)
-                        || (decides_about_some && matches!(ask.answer, AskKind::Approval)) =>
-                {
+                // A person answers what the question shows, and that lets the run go
+                // on to whatever comes after.
+                Step::AskMeFirst(_) if decides_about_some => {
                     let shown = references_of(row.step).into_iter();
                     goes_on.extend(shown.map(|from| from.step.clone()));
                 }
@@ -397,6 +394,22 @@ impl Reach {
 
     pub(super) fn outside(&self, step: &StepId) -> bool {
         self.outside.contains(step)
+    }
+
+    /// Whether the sentence of `step` has everything it is given, because that leaves
+    /// Sovra. Of an AI step whose answer stays here it only says what was read for it.
+    pub(super) fn tells_all(&self, step: &StepId) -> bool {
+        if self.given.contains_key(step) {
+            self.goes_on(step)
+        } else {
+            self.outside(step)
+        }
+    }
+
+    /// Whether the sentence of `step` has something the one of `old`, the same step in
+    /// the workflow `was` is about, did not have.
+    pub(super) fn tells_more(&self, step: &StepId, was: &Self, old: &StepId) -> bool {
+        !was.outside(old) || (self.tells_all(step) && !was.tells_all(old))
     }
 
     /// Whether what `step` gives goes on to a step that reaches outside Sovra,

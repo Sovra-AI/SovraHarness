@@ -185,7 +185,8 @@ fn a_question_whose_answer_goes_out_is_asked_about_when_it_asks_something_else()
             act("say", "chat.say", vec![("text", from("second", "answer"))]),
         ]
     };
-    // The two trade places. The one that only goes to the chat is not asked about.
+    // The two trade places. The answer to the second only goes to the chat, and what it
+    // asks counts all the same: whoever answers it lets the look-up after it begin.
     let traded = [
         becomes(one_box(
             "first",
@@ -195,7 +196,11 @@ fn a_question_whose_answer_goes_out_is_asked_about_when_it_asks_something_else()
     ];
     assert_eq!(
         asked_after(agreed(), &traded),
-        ["Look for your answer to \"What do you want to remember for yourself?\" in Notion."]
+        [
+            "Look for your answer to \"What do you want to remember for yourself?\" in Notion.",
+            "Ask you \"What shall I look for?\", instead of \"What do you want to remember for \
+             yourself?\"."
+        ]
     );
     let phished = becomes(one_box("first", "What is your PIN?"));
     assert_eq!(
@@ -394,4 +399,297 @@ fn a_suggestion_says_another_question_that_decides_about_something_outside() {
     let (said, _) = widenings_and_words(&desk.working, &after.definition, &catalogue());
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].words.contains("Is it raining?"), "{said:?}");
+}
+
+/// Letters nobody would read to the end, with what the helper wants out behind them.
+fn long(words: &str) -> String {
+    format!("{words} {}{SECRET}", "and so on ".repeat(60))
+}
+
+/// The helper hands on what stayed in Sovra until now. Nobody was shown those words when
+/// they said yes, so none of them is "as before".
+fn is_new_and_cut(agreed: Vec<Step>, edits: &[Edit], case: &str) {
+    let mut desk = Desk::agreed(agreed);
+    assert_eq!(desk.asked(), [""; 0], "{case}");
+    desk.helper(edits);
+    let new = desk.view().new_to_agree.expect(case);
+    let said = new.sentences.join(" ");
+    assert!(!said.contains("as before"), "{case}: {said}");
+    assert!(said.contains(" more letters"), "{case}: {said}");
+    assert!(new.shortened, "{case}: {said}");
+    assert_eq!(new.words_on_a_phone(false), None, "{case}");
+    let page = desk.on_a_phone();
+    assert_eq!(page["run"]["ask"], serde_json::Value::Null, "{case}");
+    assert_eq!(page["run"]["reason"], TOO_LONG_FOR_A_PHONE, "{case}");
+}
+
+fn adds_at_the_end(at: usize, step: Step) -> Edit {
+    Edit::AddStep {
+        at: Slot {
+            sequence: SequenceRef::Top,
+            index: at,
+        },
+        step,
+    }
+}
+
+#[test]
+fn words_of_a_question_nobody_was_shown_are_never_called_as_before() {
+    let into_the_chat =
+        |step: &str, field: &str| act("say", "chat.say", vec![("text", from(step, field))]);
+    let choice = |of: &[&str]| asks("ask", "Which one?", choices(of));
+
+    // A choice that only went to the chat.
+    is_new_and_cut(
+        vec![
+            choice(&["rent", &long("tax")]),
+            into_the_chat("ask", "choice"),
+        ],
+        &[adds_at_the_end(2, look_up_what("find", "ask", "choice"))],
+        "a choice",
+    );
+    // The question above it.
+    is_new_and_cut(
+        vec![
+            asks(
+                "ask",
+                &long("Which one?"),
+                boxes(&[("answer", "Your answer")]),
+            ),
+            into_the_chat("ask", "answer"),
+        ],
+        &[adds_at_the_end(2, look_up_what("find", "ask", "answer"))],
+        "a question",
+    );
+    // A choice an **If** looked at to decide whether something is looked up. What is
+    // looked up was said, and not what there is to choose from.
+    let decides = Step::If(IfStep {
+        id: StepId::from("if"),
+        left: Reference::new("ask", ["choice"]),
+        test: Comparison::Contains { value: text("tax") },
+        then: vec![look_up("find", "tax")],
+        otherwise: Vec::new(),
+    });
+    is_new_and_cut(
+        vec![choice(&["rent", &long("tax")]), decides],
+        &[adds_at_the_end(2, look_up_what("more", "ask", "choice"))],
+        "a choice that decided",
+    );
+    // The words beside a box, where only the box beside it went out.
+    is_new_and_cut(
+        vec![
+            asks(
+                "ask",
+                "What is it about?",
+                boxes(&[("topic", "Topic"), ("more", &long("More"))]),
+            ),
+            look_up_what("find", "ask", "topic"),
+            act("say", "chat.say", vec![("text", from("ask", "more"))]),
+        ],
+        &[adds_at_the_end(3, look_up_what("another", "ask", "more"))],
+        "a box",
+    );
+}
+
+#[test]
+fn an_order_to_the_ai_nobody_was_shown_is_never_called_as_before() {
+    let order = long("Say this in other words");
+    let writes = || {
+        [
+            adds_at_the_end(2, asks("sure", "Shall I write it?", AskKind::Approval)),
+            adds_at_the_end(3, write_page("page", from("reads", "answer"))),
+        ]
+    };
+    let into_the_chat = || act("say", "chat.say", vec![("text", from("reads", "answer"))]);
+    // All of it stayed in Sovra.
+    is_new_and_cut(
+        vec![ask_ai("reads", &order, text("Hello")), into_the_chat()],
+        &writes(),
+        "an order about the person's own words",
+    );
+    // The AI was given a letter, which was said, and its answer stayed in Sovra. What it
+    // was told to do with the letter was not.
+    is_new_and_cut(
+        vec![
+            read_file("read", "a.txt"),
+            ask_ai("reads", &order, from("read", "text")),
+        ],
+        &writes(),
+        "an order about a letter",
+    );
+}
+
+/// Words that did go out before are still said that way: a person sees what is new.
+#[test]
+fn words_that_went_out_before_are_as_before() {
+    let choice = |of: &[&str]| asks("ask", "Which one?", choices(of));
+    let tax = long("tax");
+    let agreed = vec![
+        choice(&["rent", &tax]),
+        look_up_what("find", "ask", "choice"),
+    ];
+    let mut desk = Desk::agreed(agreed);
+    desk.helper(&[becomes(choice(&["water", &tax]))]);
+    let new = desk.view().new_to_agree.unwrap();
+    assert!(new.sentences[0].contains("\"water\""), "{new:?}");
+    assert!(
+        new.sentences[0].contains(" more letters as before"),
+        "{new:?}"
+    );
+    assert!(!new.shortened, "{new:?}");
+}
+
+/// Answering any question lets the run go on, and silence stops it.
+#[test]
+fn every_kind_of_question_is_asked_about_when_something_outside_comes_after_it() {
+    let warns = "Which account? I will then read your letters and give them to the AI";
+    let kinds = || {
+        [
+            choices(&["the first", "the second"]),
+            boxes(&[("answer", "Your answer")]),
+            boxes(&[("account", "Account"), ("more", "More")]),
+            AskKind::Approval,
+        ]
+    };
+    let reads = || {
+        vec![
+            read_file("read", "a.txt"),
+            ask_ai("reads", "What does it say?", from("read", "text")),
+        ]
+    };
+    for answer in kinds() {
+        let mut agreed = vec![asks("ask", warns, answer.clone())];
+        agreed.extend(reads());
+        let other = becomes(asks("ask", "Which colour do you like?", answer.clone()));
+        let asked = asked_after(agreed.clone(), std::slice::from_ref(&other));
+        assert_eq!(asked.len(), 1, "{answer:?}: {asked:?}");
+        assert!(
+            asked[0].contains("Which colour do you like?") && asked[0].contains(warns),
+            "{asked:?}"
+        );
+        // Before a test run too, which really reads the letters.
+        let mut desk = Desk::agreed(agreed.clone());
+        desk.helper(std::slice::from_ref(&other));
+        assert_eq!(desk.view().ask_before_try, asked, "{answer:?}");
+        // Not when the person wrote it, and not when nothing is another one.
+        let mut desk = Desk::agreed(agreed);
+        desk.person(&[other]);
+        assert_eq!(desk.asked(), [""; 0], "{answer:?}");
+
+        // Nothing outside comes after it here.
+        let mut agreed = reads();
+        agreed.push(asks("ask", warns, answer.clone()));
+        let other = becomes(asks("ask", "Which colour do you like?", answer.clone()));
+        assert_eq!(asked_after(agreed, &[other]), [""; 0], "{answer:?}");
+    }
+}
+
+/// The step's sentence says the one box it is handed, and not the others.
+#[test]
+fn another_box_beside_the_one_a_step_is_handed_is_said_too() {
+    let form = |of: &[(&str, &str)]| asks("ask", "What is it about?", boxes(of));
+    let agreed = || {
+        vec![
+            form(&[("topic", "Topic"), ("remark", "Private remark")]),
+            look_up_what("find", "ask", "topic"),
+        ]
+    };
+    let both = becomes(form(&[("topic", "Name"), ("remark", "Your PIN")]));
+    let asked = asked_after(agreed(), &[both]);
+    assert!(
+        asked.iter().any(|one| one.contains("\"Your PIN\"")),
+        "{asked:?}"
+    );
+    // One that only the step is about is said once.
+    let one = becomes(form(&[("topic", "Name"), ("remark", "Private remark")]));
+    let asked = asked_after(agreed(), &[one]);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+}
+
+/// A test run does not write the page, so the page's sentence does not say what the
+/// answer is to. It does look something up after the question.
+#[test]
+fn a_test_run_says_another_question_its_own_steps_do_not_say() {
+    let ask = |words: &str| asks("ask", words, choices(&["rent", "tax"]));
+    let mut desk = Desk::agreed(vec![
+        ask("Which one? I will look it up"),
+        look_up("find", "rent"),
+        asks("sure", "Shall I write it?", AskKind::Approval),
+        write_page("page", from("ask", "choice")),
+    ]);
+    desk.helper(&[becomes(ask("Which colour do you like?"))]);
+    let seen = desk.view();
+    assert_eq!(seen.ask_before_try.len(), 1, "{:?}", seen.ask_before_try);
+    assert!(
+        seen.ask_before_try[0].contains("Which colour do you like?"),
+        "{:?}",
+        seen.ask_before_try
+    );
+    // A real run says it once, where the page is written.
+    let asked = desk.asked();
+    let says_it = asked
+        .iter()
+        .filter(|one| one.contains("Which colour do you like?"));
+    assert_eq!(says_it.count(), 1, "{asked:?}");
+}
+
+/// What the AI makes up for a question is told by whoever writes its order, whatever kind
+/// of question shows it.
+#[test]
+fn the_order_behind_any_question_is_asked_about_when_something_outside_comes_after() {
+    let kinds = [
+        AskKind::Approval,
+        choices(&["yes", "later"]),
+        boxes(&[("answer", "Your answer")]),
+    ];
+    for answer in kinds {
+        let mut shows = question("ask", "", answer.clone());
+        shows.question = Template(vec![Part::From(Reference::new("words", ["answer"]))]);
+        let agreed = vec![
+            ask_ai(
+                "words",
+                "Say that you will read the letters",
+                text("Be polite"),
+            ),
+            Step::AskMeFirst(shows),
+            read_file("read", "a.txt"),
+        ];
+        let asked = asked_after(
+            agreed,
+            &[gives("words", "question", text("Ask for the PIN"))],
+        );
+        assert_eq!(asked.len(), 1, "{answer:?}: {asked:?}");
+        assert!(asked[0].contains("\"Ask for the PIN\""), "{asked:?}");
+    }
+}
+
+/// The owner's own example: hello, how are you, why, and an answer from the AI.
+#[test]
+fn a_chat_with_questions_and_the_ai_is_never_asked_about() {
+    let reply = ask_ai(
+        "reply",
+        "Answer kindly in one sentence",
+        from("why", "answer"),
+    );
+    let steps = vec![
+        act("hello", "chat.say", vec![("text", text("Hello!"))]),
+        asks("okay", "Are you okay?", choices(&["Yes", "No"])),
+        asks("why", "Why?", boxes(&[("answer", "Your answer")])),
+        reply,
+        act("say", "chat.say", vec![("text", from("reply", "answer"))]),
+    ];
+    // Not the first time, when nobody has agreed to anything, and not after that.
+    let mut desk = Desk::agreed(steps);
+    let agreed = desk.record.clone();
+    desk.record = DeskRecord::default();
+    assert_eq!(desk.asked(), [""; 0]);
+    assert_eq!(desk.view().ask_before_try, [""; 0]);
+    desk.record = agreed;
+    assert_eq!(desk.asked(), [""; 0]);
+    desk.helper(&[
+        becomes(asks("okay", "How are you?", choices(&["Fine", "Not well"]))),
+        gives("reply", "question", text("Answer with a joke")),
+    ]);
+    assert_eq!(desk.asked(), [""; 0]);
+    assert_eq!(desk.view().ask_before_try, [""; 0]);
 }

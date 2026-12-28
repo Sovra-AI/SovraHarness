@@ -11,15 +11,16 @@
 //!   that is very long is cut, and how much more there is stands there as a
 //!   number. What was agreed to is cut first: of a long text that changed, the
 //!   part around the change is said, and of a long list the things that were not
-//!   in it before. When something else had to be left out, [`Says::has_cut`]
-//!   tells.
+//!   in it before. "As before" is only said of words that left Sovra before, since
+//!   those are the ones a person was shown. When something else had to be left out,
+//!   [`Says::has_cut`] tells.
 //! - **Words of the workflow stand in quotes**, as everywhere.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use super::questions::Questions;
+use super::questions::{Questions, is_of_box};
 use super::reach::Reach;
 use crate::workflows::builtin::BuiltinAction;
 use crate::workflows::connected::{LOOKING_FOR, app_with_address, connected_words};
@@ -70,6 +71,16 @@ enum Answers {
     Bracketed,
 }
 
+/// What a question is said beside, so that what is new in it is said first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    /// Only what the person was shown of it when they said yes to handing its answer
+    /// over. The rest is new to them.
+    WhatWasSaid,
+    /// The question as it was, which stands in the same sentence.
+    TheOldOne,
+}
+
 /// Puts the steps of one workflow into words.
 pub(super) struct Says<'a> {
     definition: &'a Definition,
@@ -82,6 +93,8 @@ pub(super) struct Says<'a> {
     was: BTreeMap<&'a StepId, &'a DoStep>,
     /// The questions, beside the same ones as they were then.
     questions: Option<Questions<'a>>,
+    /// What left Sovra then, and so was said.
+    went: Option<Reach>,
     /// Something new was left out of the sentences since this was last asked.
     cut: Cell<bool>,
 }
@@ -100,6 +113,7 @@ impl<'a> Says<'a> {
             for_good: BTreeSet::new(),
             was: BTreeMap::new(),
             questions: None,
+            went: None,
             cut: Cell::new(false),
         }
     }
@@ -107,6 +121,7 @@ impl<'a> Says<'a> {
     /// The same, where the workflow was `before` until now.
     pub(super) fn since(mut self, before: &'a Definition) -> Self {
         self.questions = Some(Questions::new(before, self.definition, &|_, _| false));
+        self.went = Some(Reach::of(before));
         for (id, step) in &self.steps {
             if let Step::Do(step) = step
                 && let Some(Step::Do(old)) = before.find(id)
@@ -255,18 +270,25 @@ impl<'a> Says<'a> {
     /// The same with what it takes for an answer, where the other question is `other`:
     /// `you "Which one?" ("rent" or "tax")`. `whom` says who it goes to as well.
     pub(super) fn asks_instead_of(&self, ask: &AskStep, other: &AskStep, whom: bool) -> String {
-        let asks = if whom {
-            self.asks(ask)
+        let question = self.question_beside(ask, Beside::TheOldOne);
+        let who = people_words(&ask.who);
+        let asks = if whom && !who.is_empty() {
+            format!("{who} {question}")
         } else {
-            self.question(ask)
+            question
         };
         let takes = match (&ask.answer, &other.answer) {
             (AskKind::Approval, AskKind::Approval) => None,
             (AskKind::Approval, AskKind::Choice { .. } | AskKind::Form { .. }) => {
                 Some("yes or no".to_owned())
             }
-            (AskKind::Choice { options }, _) => Some(self.choices(ask, options)),
-            (AskKind::Form { fields }, _) => Some(self.boxes(ask, fields)),
+            (AskKind::Choice { options }, _) => Some(self.choices(ask, options, Beside::TheOldOne)),
+            (AskKind::Form { fields }, AskKind::Form { fields: other })
+                if is_one_answer(fields) && is_one_answer(other) =>
+            {
+                None
+            }
+            (AskKind::Form { fields }, _) => Some(self.boxes(ask, fields, Beside::TheOldOne)),
         };
         match takes {
             Some(takes) => format!("{asks} ({takes})"),
@@ -276,20 +298,43 @@ impl<'a> Says<'a> {
 
     /// `"Is this paid?"`, with what is new in it said first.
     pub(super) fn question(&self, ask: &AskStep) -> String {
-        let before = self.asked_before(ask).map(|old| pieces(&old.question.0));
+        self.question_beside(ask, Beside::WhatWasSaid)
+    }
+
+    fn question_beside(&self, ask: &AskStep, beside: Beside) -> String {
+        let before = self.asked_before(ask, None, beside);
+        let before = before.map(|old| pieces(&old.question.0));
         match ask.question.0.as_slice() {
             [Part::From(reference)] => self.result(reference, Answers::Short),
             asks => self.a_text(&pieces(asks), before.as_deref(), Answers::Short),
         }
     }
 
-    fn asked_before(&self, ask: &AskStep) -> Option<&'a AskStep> {
-        self.questions.as_ref()?.before(&ask.id)
+    /// The question as it was. `of_box` is the box whose words are wanted, when it is
+    /// about one: a sentence says no other box than the one whose answer it hands over.
+    fn asked_before(
+        &self,
+        ask: &AskStep,
+        of_box: Option<&str>,
+        beside: Beside,
+    ) -> Option<&'a AskStep> {
+        let old = self.questions.as_ref()?.before(&ask.id)?;
+        let was_said = || {
+            let handed = self.went.iter().flat_map(|went| went.handed(&ask.id));
+            handed
+                .filter(|from| from.field != [ANSWERED])
+                .any(|from| of_box.is_none_or(|name| is_of_box(from, name)))
+        };
+        match beside {
+            Beside::WhatWasSaid => was_said().then_some(old),
+            Beside::TheOldOne => Some(old),
+        }
     }
 
     /// `"rent" or "tax"`.
-    fn choices(&self, ask: &AskStep, options: &[String]) -> String {
-        let old = match self.asked_before(ask).map(|old| &old.answer) {
+    fn choices(&self, ask: &AskStep, options: &[String], beside: Beside) -> String {
+        let old = self.asked_before(ask, None, beside);
+        let old = match old.map(|old| &old.answer) {
             Some(AskKind::Choice { options }) => options.as_slice(),
             Some(AskKind::Approval | AskKind::Form { .. }) | None => &[],
         };
@@ -302,20 +347,19 @@ impl<'a> Says<'a> {
     }
 
     /// `the boxes "Topic" and "Amount"`.
-    fn boxes(&self, ask: &AskStep, fields: &[FormField]) -> String {
-        let each: Vec<String> = (0..fields.len())
-            .map(|at| self.words_beside(ask, fields, at))
+    fn boxes(&self, ask: &AskStep, fields: &[FormField], beside: Beside) -> String {
+        let each: Vec<String> = fields
+            .iter()
+            .map(|field| self.words_beside(ask, field, beside))
             .collect();
         let boxes = if fields.len() == 1 { "box" } else { "boxes" };
         format!("the {boxes} {}", all_of_words(&each))
     }
 
-    /// What stands beside the box of `fields` at `at`: `"Topic"`.
-    fn words_beside(&self, ask: &AskStep, fields: &[FormField], at: usize) -> String {
-        let Some(field) = fields.get(at) else {
-            return String::new();
-        };
-        let old = match self.asked_before(ask).map(|old| &old.answer) {
+    /// What stands beside the box `field`: `"Topic"`.
+    fn words_beside(&self, ask: &AskStep, field: &FormField, beside: Beside) -> String {
+        let old = self.asked_before(ask, Some(&field.name), beside);
+        let old = match old.map(|old| &old.answer) {
             Some(AskKind::Form { fields }) => fields.iter().find(|old| old.name == field.name),
             Some(AskKind::Approval | AskKind::Choice { .. }) | None => None,
         };
@@ -336,12 +380,20 @@ impl<'a> Says<'a> {
         }
         let (answers, shown) = match (&ask.answer, field) {
             (AskKind::Approval, _) => ("answer", None),
-            (AskKind::Choice { options }, _) => ("answer", Some(self.choices(ask, options))),
-            (AskKind::Form { fields }, []) => ("answers", Some(self.boxes(ask, fields))),
+            (AskKind::Choice { options }, _) => (
+                "answer",
+                Some(self.choices(ask, options, Beside::WhatWasSaid)),
+            ),
+            (AskKind::Form { fields }, []) => (
+                "answers",
+                Some(self.boxes(ask, fields, Beside::WhatWasSaid)),
+            ),
             (AskKind::Form { fields }, [name, ..]) => {
-                let at = fields.iter().position(|field| field.name == *name)?;
-                let shown = (!is_one_answer(fields))
-                    .then(|| format!("the box {}", self.words_beside(ask, fields, at)));
+                let field = fields.iter().find(|field| field.name == *name)?;
+                let shown = (!is_one_answer(fields)).then(|| {
+                    let words = self.words_beside(ask, field, Beside::WhatWasSaid);
+                    format!("the box {words}")
+                });
                 ("answer", shown)
             }
         };
@@ -674,7 +726,10 @@ impl<'a> Says<'a> {
     /// What `step` hands over as `name`, with what is new in it said first.
     fn handed(&self, step: &DoStep, name: &str) -> Option<String> {
         let input = step.inputs.get(name)?;
-        let before = self.was.get(&step.id).and_then(|old| old.inputs.get(name));
+        // What it was given and nobody was told of is as new to them as the rest.
+        let was_said = self.went.as_ref().is_some_and(|it| it.tells_all(&step.id));
+        let before = self.was.get(&step.id).filter(|_| was_said);
+        let before = before.and_then(|old| old.inputs.get(name));
         Some(match (input, before) {
             (Input::Value(value), Some(Input::Value(before))) => self.value(value, Some(before)),
             (Input::Value(Value::Text(text)), Some(Input::Template(before))) => {
