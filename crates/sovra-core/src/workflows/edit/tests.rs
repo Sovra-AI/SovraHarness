@@ -3110,7 +3110,8 @@ const fn kind_after(kind: Option<WideningKind>) -> Option<WideningKind> {
         Some(Kind::StopRemoved) => Kind::IfChanged,
         Some(Kind::IfChanged) => Kind::LimitRaised,
         Some(Kind::LimitRaised) => Kind::WhenChanged,
-        Some(Kind::WhenChanged) => return None,
+        Some(Kind::WhenChanged) => Kind::OtherWords,
+        Some(Kind::OtherWords) => return None,
     })
 }
 
@@ -3123,11 +3124,12 @@ fn everything_new_is_said(
     actions: &ActionCatalogue,
 ) -> BTreeSet<WideningKind> {
     let every = every_widening(before, after, actions);
-    let said = widenings(before, after, actions);
+    let (said, any_cut) = widenings_and_words(before, after, actions);
+    assert_eq!(any_cut, every.iter().any(|(_, cut)| *cut));
     let asked = new_outside_since(before, after, actions);
-    let (was, now) = (reach::Reach::of(before), reach::Reach::of(after));
+    let (was, now) = (Reach::of(before), Reach::of(after));
     let says = Says::new(after, actions).since(before);
-    for one in &every {
+    for (one, _) in &every {
         let words = &one.words;
         assert_plain(words);
         assert!(words.ends_with('.') && !words.contains('\n'), "{words}");
@@ -3158,7 +3160,7 @@ fn everything_new_is_said(
             assert!(asked.sentences.contains(words), "{words}");
         }
     }
-    every.into_iter().map(|one| one.kind).collect()
+    every.into_iter().map(|(one, _)| one.kind).collect()
 }
 
 #[test]

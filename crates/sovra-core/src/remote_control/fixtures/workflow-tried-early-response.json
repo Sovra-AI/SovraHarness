@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "f89472ae5f59b43e",
+  "view": "11f94e0475bfc08b",
   "workflow": {
     "can_do": {
       "asks": [
@@ -132,12 +132,12 @@
       "at_ms": 1765350002500,
       "kind": "said_no",
       "problem": null,
-      "words": "The try ended early, because you said no to \"Is this invoice paid?\", from \"Sam's phone\". Try it again and answer yes, to see the rest.",
+      "words": "The test run ended early, because you said no to \"Is this invoice paid?\", from \"Sam's phone\". Start it again and answer yes, to see the rest.",
       "worked": false
     },
     "try": {
-      "can": true,
-      "reason": null,
+      "can": false,
+      "reason": "This test run will: Read the text of \"a.pdf\" in \"/home/sam/Invoices\". Say yes to that on your computer first.",
       "to_fix": []
     },
     "turn_on": {

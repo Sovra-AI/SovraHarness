@@ -1837,11 +1837,16 @@ impl Worker {
         match decide(&working, &edits, by, on, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::no(refusal)),
             Decision::Apply(applied) => {
-                // Only here: an undo, a version brought back and a suggestion
-                // that is accepted choose no folder.
+                // Only here: in an undo, a version brought back and a suggestion
+                // that is accepted, the person types nothing.
                 if by == Proposer::Person {
                     let mut record = self.entry(id)?.record.clone();
-                    if record.note_folders_chosen(&working, &applied.definition, &self.catalogue) {
+                    let agreed = version_in_use(id, &record, &artifact.versions)
+                        .ok()
+                        .flatten()
+                        .map(|version| version.definition);
+                    let both = (&working, &applied.definition);
+                    if record.note_words_typed(&edits, both, agreed.as_ref()) {
                         self.write_record(id, record).await?;
                     }
                 }
@@ -2394,8 +2399,8 @@ impl Worker {
         }
     }
 
-    /// The person says that a try may read the folders Sovra's helper chose,
-    /// in the workflow as they saw it.
+    /// The person says yes to what a test run of the workflow does, as they saw
+    /// it.
     async fn let_try_read(&mut self, id: &WorkflowId, seen: DefinitionHash) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         if working.hash() != seen {
@@ -2408,7 +2413,7 @@ impl Worker {
             .map(|version| version.definition);
         if record.let_try_read(&working, agreed.as_ref(), &self.catalogue) {
             self.write_record(id, record).await?;
-            tracing::info!(workflow = %id, "a try may read what the helper chose");
+            tracing::info!(workflow = %id, "a test run may start");
         }
         let seen = self.view(&artifact, &working)?;
         self.emit(DeskEvent::TryAllowed { view: seen }).await;
@@ -2882,6 +2887,109 @@ mod tests {
         tokio::time::sleep(SETTLES_AGAIN_AFTER * 2).await;
         assert!(fixture.events.is_empty());
         assert_eq!(standing().await.in_use.unwrap().in_use.hash, live.hash);
+    }
+
+    /// The attack: a workflow that starts by itself reads a file and shows it, and
+    /// a helper that was tricked points it at another file. It sends nothing, so the
+    /// change is made at once. It never goes live by itself, however long nobody
+    /// looks, and what starts it by the clock is still what the person agreed to.
+    #[tokio::test(start_paused = true)]
+    async fn other_words_never_go_live_by_themselves() {
+        let fixture = Fixture::new();
+        let DeskEvent::Created { view, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Morning letter".into(),
+                description: String::new(),
+                by: Proposer::Person,
+                chat: None,
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+        let id = view.id.clone();
+        let edit = async |by: Proposer, edits: Vec<Edit>| {
+            let answer = fixture
+                .person(DeskCommand::ApplyEdits {
+                    id: id.clone(),
+                    edits,
+                    by,
+                    from: PersonAt::ThisComputer,
+                })
+                .await;
+            let DeskEvent::Changed { view, .. } = answer else {
+                panic!("the change is made: {answer:?}");
+            };
+            view
+        };
+        let text = |words: &str| Input::Value(Value::text(words));
+        let reads = |file: &str| Edit::SetInput {
+            step: StepId::from("read"),
+            input: "file".to_owned(),
+            give: text(file),
+        };
+        let read = Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: Step::Do(DoStep {
+                id: StepId::from("read"),
+                action: ActionName::from("files.read_text"),
+                connection: None,
+                inputs: [
+                    ("file".to_owned(), text("today.txt")),
+                    ("folder".to_owned(), text("/home/sam/Letters")),
+                ]
+                .into(),
+            }),
+        };
+        let made = edit(Proposer::Person, vec![say("hello"), read, every_day()]).await;
+        let agreed = fixture.turn_on(&made).await.hash;
+        let in_use = async || {
+            let standing = fixture.desk.reader().standing(&id).await.unwrap();
+            standing.in_use.unwrap().in_use.hash
+        };
+
+        let swapped = edit(Proposer::Helper, vec![reads("diary.txt")]).await;
+        assert!(swapped.waits_to_go_live);
+        let new = swapped.new_to_agree.as_ref().expect("the file is new");
+        assert_eq!(
+            new.sentences,
+            ["Read the text of \"diary.txt\" in \"Letters\"."]
+        );
+        tokio::time::sleep(SETTLES_AFTER * 20).await;
+        assert!(fixture.events.is_empty());
+        // One more change beside it, which is nothing new by itself, does not carry
+        // it along.
+        edit(Proposer::Helper, vec![rename("Letters")]).await;
+        tokio::time::sleep(SETTLES_AFTER * 20).await;
+        assert!(fixture.events.is_empty());
+        assert_eq!(in_use().await, agreed);
+
+        // **Make it live** asks as well.
+        let seen = fixture.desk.reader().read(&id).await;
+        let HelperAnswer::Opened { view: seen } = seen else {
+            panic!("it is read: {seen:?}");
+        };
+        let live = DeskCommand::PutToUse {
+            id: id.clone(),
+            seen: seen.hash,
+            agreed: false,
+            chat: None,
+            by: PersonAt::ThisComputer,
+        };
+        let DeskEvent::Refused { refusal, .. } = fixture.person(live).await else {
+            panic!("it asks first");
+        };
+        assert_eq!(refusal.new_to_agree, seen.new_to_agree);
+
+        // Typed by the person, the same kind of change is theirs.
+        edit(Proposer::Helper, vec![reads("today.txt")]).await;
+        let typed = edit(Proposer::Person, vec![reads("tomorrow.txt")]).await;
+        assert!(!typed.waits_to_go_live, "{:?}", typed.new_to_agree);
+        let DeskEvent::PutToUse { view } = fixture.told().await else {
+            panic!("it goes live when they have stopped typing");
+        };
+        assert_eq!(in_use().await, view.hash);
     }
 
     /// The helper's tools are given a [`DeskReader`]. Nothing a reader has
@@ -3423,8 +3531,8 @@ mod tests {
         let said = desk.standing(&id).await.unwrap_err();
         assert_eq!(
             said,
-            "The version of this workflow that is kept is not the one that was turned on, so \
-             Sovra will not run it. Turn it on again."
+            "The version of this workflow that is kept is not the one you last used, so Sovra will \
+             not run it. Open it and press Run to use it as it is now."
         );
         assert_eq!(
             desk.which_are_on().await,

@@ -51,9 +51,11 @@ use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
 use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
 
-pub use reach::{
-    NewInWorkflow, all_that_reaches_outside, new_outside_since, sends_or_changes_outside,
-};
+use reach::Reach;
+pub(crate) use reach::{AskedFor, Asks, new_outside};
+pub use reach::{NewInWorkflow, sends_or_changes_outside};
+#[cfg(test)]
+pub(crate) use reach::{all_that_reaches_outside, new_outside_since};
 
 // ---------------------------------------------------------------------------
 // The edits
@@ -1676,6 +1678,11 @@ pub enum WideningKind {
     IfChanged,
     LimitRaised,
     WhenChanged,
+    /// A step that reaches something outside Sovra is given other words or
+    /// values than before, or a new step does the same as one there was with
+    /// other ones. It can do no more than before, so [`widenings`] leaves it
+    /// out; what leaves Sovra is still something else.
+    OtherWords,
 }
 
 /// One thing a change lets a workflow do that it could not do before.
@@ -1704,16 +1711,35 @@ pub struct Widening {
 ///
 /// An action says which of its inputs are places. A place a step names that
 /// it did not name before is reported with what the step can do there. What
-/// else a step is given may change freely: the words of a message are not
-/// where it goes. Only an action nobody has described is judged by
-/// everything it is given.
+/// else a step is given lets it do no more than before: the words of a message
+/// are not where it goes. Only an action nobody has described is judged by
+/// everything it is given. Whoever asks a person for a yes says other words too
+/// ([`widenings_and_words`], [`new_outside`]).
 pub fn widenings(
     before: &Definition,
     after: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Vec<Widening> {
+    let mut found = every_widening(before, after, catalogue);
+    found.retain(|(one, _)| one.kind != WideningKind::OtherWords);
+    each_once(found).0
+}
+
+/// The same, with every other word or value that `after` hands to something
+/// outside Sovra, and whether any of it had to be cut in the sentences.
+pub(crate) fn widenings_and_words(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+) -> (Vec<Widening>, bool) {
+    each_once(every_widening(before, after, catalogue))
+}
+
+fn each_once(every: Vec<(Widening, bool)>) -> (Vec<Widening>, bool) {
     let mut said: Vec<Widening> = Vec::new();
-    for found in every_widening(before, after, catalogue) {
+    let mut any_cut = false;
+    for (found, cut) in every {
+        any_cut |= cut;
         match said.iter_mut().find(|one| one.words == found.words) {
             Some(one) => {
                 for step in found.steps {
@@ -1725,21 +1751,49 @@ pub fn widenings(
             None => said.push(found),
         }
     }
-    said
+    (said, any_cut)
+}
+
+/// What is found, as it is gathered: each with whether something in its words
+/// had to be cut.
+struct Found<'a> {
+    /// Who writes the words: about the workflow as it was, and as it is now.
+    says: [&'a Says<'a>; 2],
+    every: Vec<(Widening, bool)>,
+}
+
+impl Found<'_> {
+    fn push(&mut self, kind: WideningKind, steps: Vec<StepId>, words: impl FnOnce() -> String) {
+        // What was said to compare something is no part of these words.
+        self.has_cut();
+        let words = on_one_line(&words());
+        let cut = self.has_cut();
+        self.every.push((Widening { kind, steps, words }, cut));
+    }
+
+    fn has_cut(&self) -> bool {
+        // Both are asked: each starts afresh with that.
+        let [before, now] = self.says.map(Says::has_cut);
+        before || now
+    }
 }
 
 /// Every way in which `after` can do more than `before`, one by one, so that
-/// each kind can be told apart. Several can have the same words.
+/// each kind can be told apart, and whether its words are cut. Several can have
+/// the same words.
 fn every_widening(
     before: &Definition,
     after: &Definition,
     catalogue: &ActionCatalogue,
-) -> Vec<Widening> {
+) -> Vec<(Widening, bool)> {
     let was = Reading::of(before);
     let now = Reading::of(after);
     let said_before = Says::new(before, catalogue);
     let says = Says::new(after, catalogue).since(before);
-    let mut found = Vec::new();
+    let mut found = Found {
+        says: [&said_before, &says],
+        every: Vec::new(),
+    };
     new_actions(&was, &now, &says, &mut found);
     new_connections(&was, &now, catalogue, &says, &mut found);
     leaving(&was, &now, catalogue, &says, &mut found);
@@ -1748,14 +1802,14 @@ fn every_widening(
     let lost = lost_gates(&was, &now, catalogue);
     question_changes(&was, &now, &lost, (&said_before, &says), &mut found);
     order_changes(&was, &now, lost, &says, &mut found);
+    let reach = [Reach::of(before), Reach::of(after)];
+    other_words(&was, &now, (&reach, catalogue), &says, &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
         {
-            found.push(Widening {
-                kind: WideningKind::StopRemoved,
-                steps: vec![stop.id.clone()],
-                words: "Carry on where it stopped before.".to_owned(),
+            found.push(WideningKind::StopRemoved, vec![stop.id.clone()], || {
+                "Carry on where it stopped before.".to_owned()
             });
         }
     }
@@ -1764,32 +1818,24 @@ fn every_widening(
             && let Some(Step::If(old)) = was.get(&test.id)
             && (old.left != test.left || old.test != test.test)
         {
-            let (now, was) = (says.whether(test), said_before.whether(old));
-            found.push(Widening {
-                kind: WideningKind::IfChanged,
-                steps: vec![test.id.clone()],
-                words: if now == was {
+            found.push(WideningKind::IfChanged, vec![test.id.clone()], || {
+                let (now, was) = (says.whether(test), said_before.whether(old));
+                if now == was {
                     // Two steps can give something of the same name.
                     format!("Decide by what another step gave than before: {now}.")
                 } else {
                     format!("Decide by {now}, instead of {was}.")
-                },
+                }
             });
         }
     }
     raised_limits(&before.limits, &after.limits, &mut found);
     if before.when != after.when {
-        found.push(Widening {
-            kind: WideningKind::WhenChanged,
-            steps: Vec::new(),
-            words: starts_now(before.when, after.when),
+        found.push(WideningKind::WhenChanged, Vec::new(), || {
+            starts_now(before.when, after.when)
         });
     }
-    // Whatever words of the workflow are in one, it is one line.
-    for widening in &mut found {
-        widening.words = on_one_line(&widening.words);
-    }
-    found
+    found.every
 }
 
 fn starts_now(before: When, now: When) -> String {
@@ -1971,14 +2017,12 @@ impl<'a> Reading<'a> {
     }
 }
 
-fn new_actions(was: &Reading<'_>, now: &Reading<'_>, says: &Says<'_>, found: &mut Vec<Widening>) {
+fn new_actions(was: &Reading<'_>, now: &Reading<'_>, says: &Says<'_>, found: &mut Found<'_>) {
     let used: BTreeSet<&ActionName> = was.does().map(|(_, step)| &step.action).collect();
     for (_, step) in now.does() {
         if !used.contains(&step.action) {
-            found.push(Widening {
-                kind: WideningKind::NewAction,
-                steps: vec![step.id.clone()],
-                words: says.step(step, Folders::InFull),
+            found.push(WideningKind::NewAction, vec![step.id.clone()], || {
+                says.step(step, Folders::InFull)
             });
         }
     }
@@ -1989,7 +2033,7 @@ fn new_connections(
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
     says: &Says<'_>,
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     // What the step names, and what its action works through: either may be
     // the new one.
@@ -2000,10 +2044,8 @@ fn new_connections(
     let used: BTreeSet<_> = was.does().flat_map(|(_, step)| kinds(step)).collect();
     for (_, step) in now.does() {
         if kinds(step).any(|kind| !used.contains(&kind)) {
-            found.push(Widening {
-                kind: WideningKind::NewConnection,
-                steps: vec![step.id.clone()],
-                words: says.step(step, Folders::InFull),
+            found.push(WideningKind::NewConnection, vec![step.id.clone()], || {
+                says.step(step, Folders::InFull)
             });
         }
     }
@@ -2014,7 +2056,7 @@ fn leaving(
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
     says: &Says<'_>,
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     let leaves = |step: &DoStep| catalogue.facts(&step.action).leaves_computer;
     let place = |step: &DoStep| {
@@ -2060,12 +2102,59 @@ fn leaving(
             }
             WideningKind::SendsSomewhereNew
         };
-        found.push(Widening {
-            kind,
-            steps: vec![step.id.clone()],
-            words: says.step(step, Folders::InFull),
+        found.push(kind, vec![step.id.clone()], || {
+            says.step(step, Folders::InFull)
         });
     }
+}
+
+/// Every step that hands something else over than before, among those that
+/// reach outside Sovra, before (the first of `reach`) or now (the second). What a
+/// step that is new in any way gives is something else for the app or the AI it
+/// goes on to.
+fn other_words(
+    was: &Reading<'_>,
+    now: &Reading<'_>,
+    ([reach_before, reach], catalogue): (&[Reach; 2], &ActionCatalogue),
+    says: &Says<'_>,
+    found: &mut Found<'_>,
+) {
+    let every = found.every.iter().map(|(one, _)| one);
+    let every = every.filter(|one| reach::is_about_reach(one.kind));
+    let about: BTreeSet<StepId> = every.flat_map(|one| one.steps.clone()).collect();
+    let mut new: BTreeSet<&StepId> = BTreeSet::new();
+    for (_, step) in now.does().filter(|(_, step)| reach.outside(&step.id)) {
+        let is_other = match same_step_before(was, step) {
+            Some(old) => !reach_before.outside(&old.id) || !given_otherwise(old, step).is_empty(),
+            None => !was
+                .does()
+                .any(|(_, old)| reach_before.outside(&old.id) && same_call(old, step)),
+        };
+        let is_other = is_other || reach.sends_on(step, &new, catalogue);
+        if is_other || about.contains(&step.id) {
+            new.insert(&step.id);
+        }
+        if is_other {
+            found.push(WideningKind::OtherWords, vec![step.id.clone()], || {
+                says.step(step, Folders::InFull)
+            });
+        }
+    }
+}
+
+/// The inputs `step` is given otherwise than `old`, one that is gone among them.
+/// A blank hands nothing over until it is filled in, which is reported then.
+fn given_otherwise<'a>(old: &'a DoStep, step: &'a DoStep) -> BTreeSet<&'a str> {
+    let names = old.inputs.keys().chain(step.inputs.keys());
+    names
+        .map(String::as_str)
+        .filter(
+            |name| match (old.inputs.get(*name), step.inputs.get(*name)) {
+                (_, Some(Input::Blank { .. })) => false,
+                (before, now) => before != now,
+            },
+        )
+        .collect()
 }
 
 /// Whether two steps make the very same call.
@@ -2106,7 +2195,7 @@ fn new_places(
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
     says: &Says<'_>,
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     let before: Vec<&DoStep> = was.does().map(|(_, step)| step).collect();
     for (_, step) in now.does() {
@@ -2118,7 +2207,6 @@ fn new_places(
         if old.is_none() && before.iter().any(|old| same_call(old, step)) {
             continue;
         }
-        let does = says.step(step, Folders::InFull);
         for (name, kind) in spec.places() {
             let Some(given) = step.inputs.get(name) else {
                 continue;
@@ -2134,19 +2222,19 @@ fn new_places(
                 // it in is reported then.
                 Input::Blank { .. } => continue,
             };
-            found.push(Widening {
-                kind: match kind {
-                    PlaceKind::ReadsFrom => WideningKind::ReadsSomewhereNew,
-                    PlaceKind::Changes => WideningKind::ChangesSomewhereNew,
-                    PlaceKind::SendsTo => WideningKind::SendsSomewhereNew,
-                },
-                steps: vec![step.id.clone()],
+            let widens = match kind {
+                PlaceKind::ReadsFrom => WideningKind::ReadsSomewhereNew,
+                PlaceKind::Changes => WideningKind::ChangesSomewhereNew,
+                PlaceKind::SendsTo => WideningKind::SendsSomewhereNew,
+            };
+            found.push(widens, vec![step.id.clone()], || {
+                let does = says.step(step, Folders::InFull);
                 // An action whose sentence leaves a place out cannot hide it.
-                words: if does.contains(&on_one_line(&place)) {
-                    does.clone()
+                if does.contains(&on_one_line(&place)) {
+                    does
                 } else {
                     sentence(&format!("{} {place}", kind.words()))
-                },
+                }
             });
         }
     }
@@ -2159,7 +2247,7 @@ fn step_changes(
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
     says: &Says<'_>,
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     for (seen, step) in now.does() {
         let Some(old_seen) = was.seen(&step.id) else {
@@ -2177,16 +2265,12 @@ fn step_changes(
         let old_undo = old_facts.undo_of_call(old_class);
         let undo = facts.undo_of_call(class);
         if class > old_class {
-            found.push(Widening {
-                kind: WideningKind::LooserClass,
-                steps: vec![step.id.clone()],
-                words: says.step(step, Folders::InFull),
+            found.push(WideningKind::LooserClass, vec![step.id.clone()], || {
+                says.step(step, Folders::InFull)
             });
         } else if old_undo.is_some() && undo != old_undo {
-            found.push(Widening {
-                kind: WideningKind::UndoChanged,
-                steps: vec![step.id.clone()],
-                words: format!(
+            found.push(WideningKind::UndoChanged, vec![step.id.clone()], || {
+                format!(
                     "{} way back after {}.",
                     if undo.is_none() {
                         "Leave no"
@@ -2195,20 +2279,22 @@ fn step_changes(
                     },
                     says.it_does(std::slice::from_ref(&step.id))
                         .unwrap_or_default()
-                ),
+                )
             });
         }
         // Deeper inside the same branches is fewer cases, never more.
         let matters = class.changes() || facts.leaves_computer;
         if matters && !seen.around.starts_with(&old_seen.around) {
-            found.push(Widening {
-                kind: WideningKind::RunsInOtherCases,
-                steps: vec![step.id.clone()],
-                words: sentence(&format!(
-                    "{}, in more cases than before",
-                    says.does(step, Folders::ByLastName)
-                )),
-            });
+            found.push(
+                WideningKind::RunsInOtherCases,
+                vec![step.id.clone()],
+                || {
+                    sentence(&format!(
+                        "{}, in more cases than before",
+                        says.does(step, Folders::ByLastName)
+                    ))
+                },
+            );
         }
     }
 }
@@ -2294,7 +2380,7 @@ fn order_changes(
     now: &Reading<'_>,
     lost: Lost<'_>,
     says: &Says<'_>,
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     for ((id, past), mut steps) in lost {
         let Some(old) = was.seen(id) else {
@@ -2318,10 +2404,19 @@ fn order_changes(
             Step::Wait(wait) => waits(wait),
             Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Stop(_) => String::new(),
         };
-        let past_it = match (Gate::of(old.step), past) {
-            // A question that is not asked and a Stop that is taken out are
-            // said by themselves.
-            (Some(Gate::Question | Gate::Stop), Past::Gone) | (None, _) => continue,
+        let gate = Gate::of(old.step);
+        // A question that is not asked and a Stop that is taken out are said by
+        // themselves.
+        let said_already = match gate {
+            None => true,
+            Some(Gate::Question | Gate::Stop) => past == Past::Gone,
+            Some(Gate::Wait) => false,
+        };
+        if said_already {
+            continue;
+        }
+        let past_it = || match (gate, past) {
+            (Some(Gate::Question | Gate::Stop), Past::Gone) | (None, _) => String::new(),
             (Some(Gate::Question), Past::Sooner) => {
                 format!(" before asking {}", question())
             }
@@ -2336,14 +2431,12 @@ fn order_changes(
             (Some(Gate::Stop), Past::Sooner) => " before it comes to where it can stop".to_owned(),
             (Some(Gate::Stop), Past::Sometimes) => " in cases where it stopped before".to_owned(),
         };
-        let words = sentence(&format!("{}{past_it}", says.all_do(&steps)));
+        let mut about = steps.clone();
         if past != Past::Gone {
-            steps.push(id.clone());
+            about.push(id.clone());
         }
-        found.push(Widening {
-            kind: WideningKind::RunsSooner,
-            steps,
-            words,
+        found.push(WideningKind::RunsSooner, about, || {
+            sentence(&format!("{}{}", says.all_do(&steps), past_it()))
         });
     }
 }
@@ -2382,15 +2475,15 @@ fn question_changes(
     now: &Reading<'_>,
     lost: &Lost<'_>,
     (said_before, says): (&Says<'_>, &Says<'_>),
-    found: &mut Vec<Widening>,
+    found: &mut Found<'_>,
 ) {
     for old_seen in &was.rows {
         let Step::AskMeFirst(old) = old_seen.step else {
             continue;
         };
         let id = &old.id;
-        let mut add = |kind: WideningKind, steps: Vec<StepId>, words: String| {
-            found.push(Widening { kind, steps, words });
+        let mut add = |kind: WideningKind, steps: Vec<StepId>, words: &dyn Fn() -> String| {
+            found.push(kind, steps, words);
         };
         let covered = covers(old_seen).filter(|covered| now.get(covered).is_some());
         let no_longer_asked = || {
@@ -2424,12 +2517,12 @@ fn question_changes(
                 add(
                     WideningKind::QuestionRemoved,
                     vec![id.clone()],
-                    no_longer_asked(),
+                    &no_longer_asked,
                 );
             }
             continue;
         };
-        let question = says.text(&ask.question);
+        let question = || says.text(&ask.question);
         // A yes covers the step directly after the question. When that step
         // is still in the workflow and the question no longer stands before
         // it, the yes no longer covers it.
@@ -2437,12 +2530,16 @@ fn question_changes(
         if old_yes
             && let Some(covered) = covered
             && covers(seen) != Some(covered)
-            && let Some(does) = says.it_does(std::slice::from_ref(covered))
+            && matches!(now.get(covered), Some(Step::Do(_)))
         {
             add(
                 WideningKind::QuestionMoved,
                 vec![id.clone(), covered.clone()],
-                format!("Stop asking {} right before {does}.", says.asks(ask)),
+                &|| {
+                    let does = says.it_does(std::slice::from_ref(covered));
+                    let does = does.unwrap_or_default();
+                    format!("Stop asking {} right before {does}.", says.asks(ask))
+                },
             );
         }
         let asks_for = match &ask.answer {
@@ -2451,11 +2548,10 @@ fn question_changes(
             AskKind::Form { .. } => Some("something filled in"),
         };
         if old_yes && let Some(asks_for) = asks_for {
-            add(
-                WideningKind::NotYesOrNo,
-                vec![id.clone()],
-                format!("Take {asks_for} as the answer to {question}, instead of a yes or a no."),
-            );
+            add(WideningKind::NotYesOrNo, vec![id.clone()], &|| {
+                let question = question();
+                format!("Take {asks_for} as the answer to {question}, instead of a yes or a no.")
+            });
         }
         let before = may_answer(old);
         let more: Vec<String> = may_answer(ask)
@@ -2464,43 +2560,33 @@ fn question_changes(
             .map(|who| named_in(who, "you"))
             .collect();
         if !more.is_empty() {
-            add(
-                WideningKind::MorePeopleMayAnswer,
-                vec![id.clone()],
-                format!("Let {} answer {question} too.", all_of_words(&more)),
-            );
+            add(WideningKind::MorePeopleMayAnswer, vec![id.clone()], &|| {
+                format!("Let {} answer {} too.", all_of_words(&more), question())
+            });
         }
         if longest_wait(ask) > longest_wait(old) {
-            add(
-                WideningKind::LongerToAnswer,
-                vec![id.clone()],
+            add(WideningKind::LongerToAnswer, vec![id.clone()], &|| {
                 format!(
-                    "Wait up to {} for an answer to {question}, instead of {}.",
+                    "Wait up to {} for an answer to {}, instead of {}.",
                     span_words(longest_wait(ask)),
+                    question(),
                     span_words(longest_wait(old))
-                ),
-            );
+                )
+            });
         }
         let carried_on = matches!(old.on_expiry, OnExpiry::Skip);
         let carries_on = matches!(ask.on_expiry, OnExpiry::Skip);
         if carries_on && !carried_on {
-            add(
-                WideningKind::CarriesOnUnanswered,
-                vec![id.clone()],
-                format!("Carry on when nobody answers {question}, instead of stopping."),
-            );
+            add(WideningKind::CarriesOnUnanswered, vec![id.clone()], &|| {
+                let question = question();
+                format!("Carry on when nobody answers {question}, instead of stopping.")
+            });
         }
     }
 }
 
-fn raised_limits(was: &Limits, now: &Limits, found: &mut Vec<Widening>) {
-    let mut add = |words: String| {
-        found.push(Widening {
-            kind: WideningKind::LimitRaised,
-            steps: Vec::new(),
-            words,
-        });
-    };
+fn raised_limits(was: &Limits, now: &Limits, found: &mut Found<'_>) {
+    let mut add = |words: String| found.push(WideningKind::LimitRaised, Vec::new(), || words);
     if now.step_time_ms > was.step_time_ms {
         add(format!(
             "Give one step up to {} instead of {}.",

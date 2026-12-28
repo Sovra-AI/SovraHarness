@@ -183,7 +183,7 @@ fn workflow_words(
         words.push_str(&line.to_string());
         words.push('\n');
     }
-    words.push_str("\nThis is a workflow. Open Workflows to turn it on, run it or change it.");
+    words.push_str("\nThis is a workflow. Open Workflows to run it or change it.");
     words
 }
 

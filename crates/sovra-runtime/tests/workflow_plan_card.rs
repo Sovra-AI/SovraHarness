@@ -20,7 +20,7 @@ use sovra_core::workflow_builder::{
     PlanStanding,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
-use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, TEST_RUN_WILL, WorkflowView};
 use sovra_core::workflow_runs::{RunRefusal, STARTING_UP, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Definition, Input, Step, Value as Data,
@@ -814,13 +814,22 @@ async fn a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_th
     let id = chat.workflows().await[0].id.clone();
     let view = chat.open(&id).await;
     assert_eq!(view.definition.steps.len(), 2);
-    assert_eq!(view.ask_before_try, [folder("Private")]);
+    let reads = format!(
+        "Read the text of \"letter.txt\" in {}.",
+        in_quotes(&folder("Private"))
+    );
+    assert_eq!(view.ask_before_try, [reads.as_str()]);
 
     // Sent all the same, whatever sends it: nothing is read.
     let refused = tries(&chat, &view).await.expect_err("nobody said yes");
     assert_eq!(refused.kind, WhyNot::Confirm);
-    assert!(refused.reason.contains("Sovra's helper chose a folder"));
-    assert!(refused.reason.contains(&in_quotes(&folder("Private"))));
+    assert!(
+        refused
+            .reason
+            .starts_with(&format!("{TEST_RUN_WILL} {reads}")),
+        "{}",
+        refused.reason
+    );
     // A yes to another workflow than the one that is there now is none.
     let stale = DeskCommand::LetTryRead {
         id: id.clone(),

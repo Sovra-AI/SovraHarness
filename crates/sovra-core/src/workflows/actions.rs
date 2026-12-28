@@ -199,8 +199,8 @@ impl ActionCall {
             return None;
         }
         Some(
-            "This is a try, and this step could change something or reach another computer, so \
-             Sovra did not do it."
+            "This is a test run, and this step could change something or reach another computer, \
+             so Sovra did not do it."
                 .to_owned(),
         )
     }
