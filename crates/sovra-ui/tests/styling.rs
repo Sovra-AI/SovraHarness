@@ -98,38 +98,14 @@ mod unsent;
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
-#[path = "styling/workflow_apps.rs"]
-mod workflow_apps;
+#[path = "styling/workflow_board.rs"]
+mod workflow_board;
 #[path = "styling/workflow_building.rs"]
 mod workflow_building;
-#[path = "styling/workflow_editing.rs"]
-mod workflow_editing;
-#[path = "styling/workflow_flow.rs"]
-mod workflow_flow;
-#[path = "styling/workflow_in_a_project.rs"]
-mod workflow_in_a_project;
-#[path = "styling/workflow_needs.rs"]
-mod workflow_needs;
-#[path = "styling/workflow_plan.rs"]
-mod workflow_plan;
-#[path = "styling/workflow_questions.rs"]
-mod workflow_questions;
 #[path = "styling/workflow_running.rs"]
 mod workflow_running;
-#[path = "styling/workflow_runs.rs"]
-mod workflow_runs;
 #[path = "styling/workflow_sample.rs"]
 mod workflow_sample;
-#[path = "styling/workflow_shortcuts.rs"]
-mod workflow_shortcuts;
-#[path = "styling/workflow_step_editor.rs"]
-mod workflow_step_editor;
-#[path = "styling/workflow_steps.rs"]
-mod workflow_steps;
-#[path = "styling/workflow_watch.rs"]
-mod workflow_watch;
-#[path = "styling/workflows_place.rs"]
-mod workflows_place;
 #[path = "styling/workspace_fit.rs"]
 mod workspace_fit;
 

@@ -70,6 +70,8 @@ pub enum StepEditorEvent {
     /// Take the step that is shown away. The board does it, as for its own
     /// key: it knows what goes with the card.
     Remove(StepId),
+    /// Put the step that is shown at another place. The board does it as well.
+    Move(StepId, Slot),
     /// Ask Sovra's helper for a step at the place the list is open at, in the
     /// person's own words.
     AskSovra(String),
@@ -371,6 +373,14 @@ impl TextBox {
     }
 }
 
+/// Where the card that is open can go to by one press, up and down, each with
+/// the words for it. The board knows its places.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Moves {
+    pub(super) up: Option<(Slot, String)>,
+    pub(super) down: Option<(Slot, String)>,
+}
+
 /// One text box and what the workflow holds for it.
 struct Field {
     input: TextBox,
@@ -531,6 +541,7 @@ pub struct StepEditor {
     units: HashMap<Key, SpanUnit>,
     /// What is behind **More** is shown.
     more: bool,
+    moves: Moves,
     /// The chips of each text that is shown, by what they are called.
     chips: HashMap<Owner, written::Chips>,
     /// What was shown changed, so the keyboard goes to its first field.
@@ -608,6 +619,7 @@ impl StepEditor {
             chooser: Chooser::new(cx),
             units: HashMap::new(),
             more: false,
+            moves: Moves::default(),
             chips: HashMap::new(),
             wants_focus: false,
             first_box: None,
@@ -633,6 +645,14 @@ impl StepEditor {
             self.look_ahead();
         }
         if self.subject.is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Tells the editor where the card that is open can go to.
+    pub(super) fn set_moves(&mut self, moves: Moves, cx: &mut Context<Self>) {
+        if self.moves != moves {
+            self.moves = moves;
             cx.notify();
         }
     }

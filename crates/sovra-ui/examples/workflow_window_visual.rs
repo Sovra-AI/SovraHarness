@@ -599,7 +599,7 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
         "turn" => window.runs(cx, &WAITS, true),
         "write" => {
             let mut asks = question(&window.kept[0].definition);
-            asks.words = "What went well this week?".to_owned();
+            "What went well this week?".clone_into(&mut asks.words);
             asks.kind = QuestionKind::Form {
                 fields: vec![FormField {
                     name: "answer".to_owned(),

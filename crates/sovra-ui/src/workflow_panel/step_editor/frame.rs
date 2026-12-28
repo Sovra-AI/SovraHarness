@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon,
+    ActiveTheme as _, Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
-use sovra_core::workflows::{Finding, FindingKind, Severity, StepId};
+use sovra_core::workflows::{Finding, FindingKind, Severity, Slot, StepId};
 
 use super::super::fixes::{Clock, Fix, asks_the_app};
 use super::super::parts::shown;
@@ -494,6 +494,38 @@ impl StepEditor {
         let t = design::tokens(cx);
         let step = self.step_id().cloned();
         let words = if step.is_some() { "More" } else { "Limits" };
+        // Carrying the card does the same, for who can.
+        let moves = step.as_ref().filter(|_| more).map(|step| {
+            let one = |id, icon, name: &str, to: &Option<(Slot, String)>| {
+                let (step, slot) = (step.clone(), to.as_ref().map(|(slot, _)| slot.clone()));
+                let name = match to {
+                    Some((_, words)) => format!("{name}: {words}"),
+                    None => format!("{name}. It cannot go further"),
+                };
+                design::quiet_icon_button(id, icon, name, cx)
+                    .disabled(slot.is_none())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(slot) = slot.clone() {
+                            cx.emit(StepEditorEvent::Move(step.clone(), slot));
+                        }
+                    }))
+                    .map(design::in_sight)
+            };
+            [
+                one(
+                    "workflow-step-up",
+                    IconName::ArrowUp,
+                    "Move up",
+                    &self.moves.up,
+                ),
+                one(
+                    "workflow-step-down",
+                    IconName::ArrowDown,
+                    "Move down",
+                    &self.moves.down,
+                ),
+            ]
+        });
         h_flex()
             .w_full()
             .min_w_0()
@@ -501,16 +533,23 @@ impl StepEditor {
             .items_center()
             .justify_between()
             .gap(t.space.small)
-            .child(match step {
-                Some(step) => Self::quiet("workflow-step-remove", IconName::Trash, "Remove", cx)
-                    .accessibility_label("Take this step out of the workflow")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(StepEditorEvent::Remove(step.clone()));
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-                None => div().into_any_element(),
-            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .child(match step {
+                        Some(step) => {
+                            Self::quiet("workflow-step-remove", IconName::Trash, "Remove", cx)
+                                .accessibility_label("Take this step out of the workflow")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(StepEditorEvent::Remove(step.clone()));
+                                }))
+                                .map(design::in_sight)
+                                .into_any_element()
+                        }
+                        None => div().into_any_element(),
+                    })
+                    .children(moves.into_iter().flatten()),
+            )
             .child(
                 design::quiet_button(
                     "workflow-step-more",

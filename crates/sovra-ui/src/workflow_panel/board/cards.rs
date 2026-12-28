@@ -259,6 +259,8 @@ impl BoardView {
 
     /// The card of a step, in a place `room` rems wide.
     pub(super) fn card(&self, card: &Card, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Card);
         let t = design::tokens(cx);
         let b = &t.board;
         let open = self.is_open(card, cx);

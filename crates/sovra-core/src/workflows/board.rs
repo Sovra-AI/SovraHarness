@@ -1233,6 +1233,21 @@ impl Board {
         ]
     }
 
+    /// The next place up or down that the card of `step` can go to from where
+    /// it is.
+    pub fn next_place(&self, step: &StepId, up: bool) -> Option<Slot> {
+        let card = self.card(step)?;
+        let places = self.places();
+        let here = places.iter().position(|slot| *slot == card.slot)?;
+        let can = |slot: &&Slot| !self.moves(step, slot).is_empty();
+        if up {
+            places[..here].iter().rev().find(can)
+        } else {
+            places[here + 1..].iter().find(can)
+        }
+        .cloned()
+    }
+
     /// The edits that take the card of `step` away, with its paths.
     pub fn removal(&self, step: &StepId) -> Vec<Edit> {
         let Some(card) = self.card(step) else {

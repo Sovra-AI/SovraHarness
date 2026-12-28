@@ -14,10 +14,10 @@ pub(crate) enum Built {
     Window,
     /// The pane a workflow opens in.
     Pane,
-    /// Its picture.
-    Picture,
     /// The board its steps are on.
     Board,
+    /// One card on it.
+    Card,
 }
 
 thread_local! {
@@ -416,23 +416,28 @@ mod tests {
         built.get(&part).copied().unwrap_or_default()
     }
 
-    const TABS: [&str; 3] = [
-        "workflow-tab-flow",
-        "workflow-tab-steps",
-        "workflow-tab-runs",
+    /// What a person can have open in the pane, by the presses that open it.
+    const OPEN: [(&str, &[&str]); 5] = [
+        ("the board", &[]),
+        ("a card", &["workflow-card-list0"]),
+        ("the list of steps", &["workflow-add-top-0"]),
+        ("the menu", &["workflow-more"]),
+        ("past runs", &["workflow-more", "workflow-past-runs"]),
     ];
 
     #[gpui_kit::test]
     fn nothing_is_built_while_nothing_happens(cx: &mut TestAppContext) {
         let nothing = BTreeMap::new();
-        let stage = Stage::open(cx);
         let definition = workflow("w1", 2);
-        stage.show(cx, &definition);
-        for tab in TABS {
-            stage.press(cx, tab);
-            assert_eq!(quiet_second(cx), nothing, "at rest on {tab}");
+        for (what, presses) in OPEN {
+            let stage = Stage::open(cx);
+            stage.show(cx, &definition);
+            for press in presses {
+                stage.press(cx, press);
+            }
+            assert_eq!(quiet_second(cx), nothing, "{what} at rest");
         }
-        for tab in TABS {
+        for (what, presses) in OPEN {
             let stage = Stage::open(cx);
             stage.show_with(cx, &definition, run_row(0, true));
             let mut asks = run(&definition, 2, StepState::NeedsYou);
@@ -440,8 +445,10 @@ mod tests {
             stage.watch(cx, &definition, asks.clone());
             stage.hear(cx, asked(&definition, &asks.run, "ask0"));
             settle(cx);
-            stage.press(cx, tab);
-            assert_eq!(quiet_second(cx), nothing, "a question on {tab}");
+            for press in presses {
+                stage.press(cx, press);
+            }
+            assert_eq!(quiet_second(cx), nothing, "{what} beside a question");
 
             let mut over = run(&definition, usize::MAX, StepState::Done);
             over.run = asks.run;
@@ -455,7 +462,7 @@ mod tests {
             );
             stage.hear(cx, runs(&definition, vec![run_row(0, false)]));
             stage.watch(cx, &definition, over);
-            assert_eq!(quiet_second(cx), nothing, "a run that is over, {tab}");
+            assert_eq!(quiet_second(cx), nothing, "{what} with a run that is over");
         }
     }
 
@@ -484,10 +491,10 @@ mod tests {
     }
 
     /// An app that connects, waits or drops out says so many times. None of that is
-    /// anything to the picture of a workflow. The pane is built once for each, as for all
+    /// anything to the board of a workflow. The pane is built once for each, as for all
     /// news of the services and AIs a person has.
     #[gpui_kit::test]
-    fn how_an_app_is_doing_is_nothing_to_the_picture(cx: &mut TestAppContext) {
+    fn how_an_app_is_doing_is_nothing_to_the_board(cx: &mut TestAppContext) {
         let stage = Stage::open(cx);
         let definition = workflow("w1", 2);
         let state = McpState {
@@ -510,7 +517,7 @@ mod tests {
             }
         });
         assert!(times(&built, Built::Pane) <= 4 * 5, "{built:?}");
-        assert_eq!(times(&built, Built::Picture), 0, "{built:?}");
+        assert_eq!(times(&built, Built::Board), 0, "{built:?}");
         // Nor is what an app can do, when no step is in that app.
         let mut changed = busy_apps(McpPhase::Connected).remove(0);
         changed.enabled = false;
@@ -518,7 +525,28 @@ mod tests {
             stage.tell(cx, Event::Mcp(McpEvent::Upsert(changed)));
         });
         assert!(times(&built, Built::Pane) <= 1, "{built:?}");
-        assert_eq!(times(&built, Built::Picture), 0, "{built:?}");
+        assert_eq!(times(&built, Built::Board), 0, "{built:?}");
+    }
+
+    /// A frame of the board costs what is in sight, however long the workflow is.
+    #[gpui_kit::test]
+    fn a_long_workflow_draws_only_the_cards_that_are_near(cx: &mut TestAppContext) {
+        let mut drawn = Vec::new();
+        for groups in [5, 40] {
+            let stage = Stage::open(cx);
+            // Five steps each: the longest is 200.
+            let definition = workflow("w1", groups);
+            stage.show_with(cx, &definition, run_row(0, true));
+            let mut watched = run(&definition, 0, StepState::Running);
+            watched.run = run_row(0, true).run;
+            stage.watch(cx, &definition, watched);
+            let built = quiet_second(cx);
+            let frames = times(&built, Built::Window);
+            assert!((12..=14).contains(&frames), "{built:?}");
+            drawn.push(times(&built, Built::Card) / frames);
+        }
+        assert!(drawn[1] <= drawn[0] + 2, "cards in each frame: {drawn:?}");
+        assert!(drawn[1] <= 40, "cards in each frame: {drawn:?}");
     }
 
     #[gpui_kit::test]
@@ -544,11 +572,10 @@ mod tests {
         let mut watched = run(&definition, 0, StepState::Running);
         watched.run = run_row(0, true).run;
         stage.watch(cx, &definition, watched);
-        stage.press(cx, TABS[0]);
         let built = quiet_second(cx);
         let frames = times(&built, Built::Window);
         assert!((12..=14).contains(&frames), "{built:?}");
-        assert_eq!(times(&built, Built::Picture), frames, "{built:?}");
+        assert_eq!(times(&built, Built::Board), frames, "{built:?}");
 
         cx.update(|cx| cx.set_reduce_motion(true));
         assert_eq!(quiet_second(cx), BTreeMap::new());
@@ -558,7 +585,6 @@ mod tests {
     fn what_is_written_beside_the_pane_does_not_build_it(cx: &mut TestAppContext) {
         let stage = Stage::open(cx);
         stage.show(cx, &workflow("w1", 2));
-        stage.press(cx, TABS[0]);
         stage.with(cx, |shell, window, cx| {
             shell.return_to_message_box(window, cx);
         });
@@ -582,7 +608,10 @@ mod tests {
             before,
             "the sidebar says nothing about a draft"
         );
-        assert!(stage.there(cx, TABS[0]), "it is on screen all the same");
+        assert!(
+            stage.there(cx, "workflow-board"),
+            "it is on screen all the same"
+        );
         let written = stage.with(cx, |shell, _, cx| shell.composer_input.read(cx).value());
         assert_eq!(written.to_string(), "aaaa");
 
@@ -651,11 +680,11 @@ mod tests {
     fn a_build_takes_the_place_of_an_open_workflow_at_once(cx: &mut TestAppContext) {
         let stage = Stage::open(cx);
         stage.show(cx, &workflow("w1", 1));
-        assert!(!stage.there(cx, "workflow-build-title"));
+        assert!(!stage.there(cx, "workflow-build-plan"));
         approve(&stage, cx);
         moment(cx);
-        assert!(stage.there(cx, "workflow-build-title"));
-        assert!(!stage.there(cx, "workflow-tabs"));
+        assert!(stage.there(cx, "workflow-build-plan"));
+        assert!(!stage.there(cx, "workflow-board"));
     }
 
     /// Nothing turns for a person who asked for reduced motion, so the words have to
@@ -666,7 +695,7 @@ mod tests {
         cx.update(|cx| cx.set_reduce_motion(true));
         approve(&stage, cx);
         settle(cx);
-        assert!(stage.there(cx, "workflow-build-title"));
+        assert!(stage.there(cx, "workflow-build-plan"));
         let session_id = stage.with(cx, |shell, _, _| shell.state.session_id.clone());
         let says = |cx: &mut TestAppContext| {
             cx.update_window(stage.window.into(), |_, window, _| {

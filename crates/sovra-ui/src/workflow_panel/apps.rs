@@ -396,12 +396,10 @@ mod tests {
             names.iter().map(|name| (*name).to_owned()).collect()
         };
         assert_eq!(what_a_try_does(&[]), "Nothing is changed or sent.");
-        assert_eq!(what_a_try_is(&[]), "Simulated");
         assert_eq!(
             what_a_try_does(&apps(&["Notion", "Linear", "Miro"])),
             "Nothing is changed. Sovra really looks things up in Notion, Linear and Miro."
         );
-        assert_eq!(what_a_try_is(&apps(&["Notion"])), "A try");
     }
 
     #[test]

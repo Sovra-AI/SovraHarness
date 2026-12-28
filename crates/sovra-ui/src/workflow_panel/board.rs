@@ -41,6 +41,7 @@ use sovra_core::workflows::{
     Board, Card, Definition, Edit, Lane, SequenceRef, Slot, Start, StepId, StepView,
 };
 
+use super::step_editor::Moves;
 use super::{EditorSubject, StepEditor};
 use crate::design::{self, PopupSide, Sight, SovraStyled as _, Spot, TextRole};
 use carry::Carry;
@@ -201,7 +202,11 @@ impl BoardView {
     /// An empty board. `editor` fills in the card that is open, and chooses
     /// the step for a place. The board shows what the editor shows.
     pub fn new(editor: Entity<StepEditor>, window: &Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.observe(&editor, |board, _, cx| {
+            board.say_where_it_can_go(cx);
+            cx.notify();
+        })
+        .detach();
         let rows = design::list_state(2, window, cx);
         editor.update(cx, |editor, _| editor.lies_in(rows.clone()));
         let nothing = Board {
@@ -266,6 +271,7 @@ impl BoardView {
         self.choosing = None;
         self.carry = Carry::Nothing;
         self.read_the_run();
+        self.say_where_it_can_go(cx);
         if self.list.item_count() == rows {
             self.list.remeasure();
         } else {
@@ -389,6 +395,20 @@ impl BoardView {
             | EditorSubject::Limits
             | EditorSubject::NewStep(_) => None,
         }
+    }
+
+    /// Tells the open card where it can go to by one press.
+    fn say_where_it_can_go(&self, cx: &mut Context<Self>) {
+        let ways = self.open_card(cx).map(|card| {
+            [true, false].map(|up| {
+                let slot = self.board.next_place(&card.step, up)?;
+                let words = self.board.place_words(&slot);
+                Some((slot, words))
+            })
+        });
+        let [up, down] = ways.unwrap_or_default();
+        self.editor
+            .update(cx, |editor, cx| editor.set_moves(Moves { up, down }, cx));
     }
 
     fn is_open(&self, card: &Card, cx: &App) -> bool {

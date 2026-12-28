@@ -105,6 +105,10 @@ impl WorkflowPane {
                 // The board knows what goes with the card, and says it here.
                 self.board.update(cx, |board, cx| board.remove(step, cx));
             }
+            StepEditorEvent::Move(step, to) => {
+                self.board
+                    .update(cx, |board, cx| board.move_card(step, to, cx));
+            }
             StepEditorEvent::AskSovra(words) => {
                 let words = self.asks_for_a_step(words, cx);
                 self.editor.update(cx, StepEditor::request_close);

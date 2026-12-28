@@ -17,7 +17,7 @@ use gpui_kit::{
 use sovra_core::workflow_builder::{BUILDING_TITLE, Building};
 use sovra_core::workflow_desk::WorkflowView;
 use sovra_core::workflow_runs::RunsState;
-use sovra_core::workflows::{FindingKind, RunId, WorkflowId};
+use sovra_core::workflows::{FindingKind, RunId, StepState, WorkflowId};
 
 use super::running::Stops;
 use super::status::{self, Facts, Last, LeadsTo, Left, Mark, Run, Status};
@@ -276,7 +276,12 @@ impl WorkflowPane {
         }
         run.in_progress.then(|| Run::Going {
             trial: run.trial,
-            needs_you: needs_you(&run.run).is_some(),
+            // The card says it as soon as the run does, and so does this line.
+            needs_you: needs_you(&run.run).is_some()
+                || run
+                    .steps
+                    .iter()
+                    .any(|step| step.state == StepState::NeedsYou),
             in_the_chat: in_the_chat(&run.run),
             waits_its_turn: run.waiting_its_turn,
             until: super::running::only_waits(run).then(|| run.status.clone()),

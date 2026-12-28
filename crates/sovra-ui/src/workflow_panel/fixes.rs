@@ -527,7 +527,7 @@ mod tests {
         Fix::all(found, definition, &WorkflowApps::default(), clock())
             .into_iter()
             .map(|fix| {
-                let words = fix.words(definition);
+                let words = fix.words();
                 (fix, words)
             })
             .collect()

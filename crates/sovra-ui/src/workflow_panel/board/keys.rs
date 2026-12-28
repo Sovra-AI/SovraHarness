@@ -340,7 +340,7 @@ impl BoardView {
     }
 
     /// Puts a card somewhere else, and keeps it in sight there.
-    pub(super) fn move_card(&mut self, step: &StepId, to: &Slot, cx: &mut Context<Self>) {
+    pub(crate) fn move_card(&mut self, step: &StepId, to: &Slot, cx: &mut Context<Self>) {
         if !self.may_change() {
             return;
         }

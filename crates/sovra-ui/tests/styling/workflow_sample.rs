@@ -9,12 +9,10 @@
     reason = "a fixture the engine refuses must fail the test loudly"
 )]
 
-use sovra_core::LocalZone;
 use sovra_core::workflows::{
-    ActionCatalogue, AskKind, AskStep, BuiltinAction, Comparison, Definition, DoStep, Edit,
-    FlowScene, IfStep, Input, OnExpiry, Reference, Report, Sentence, SequenceRef, Slot, Step,
-    StepId, StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId, apply_edits,
-    builtin_actions, check, layout, sentences,
+    ActionCatalogue, AskKind, AskStep, BuiltinAction, Comparison, Definition, DoStep, Edit, IfStep,
+    Input, OnExpiry, Reference, SequenceRef, Slot, Step, StepId, StopStep, Template, Value,
+    WaitFor, WaitStep, Who, WorkflowId, apply_edits, builtin_actions,
 };
 
 pub(super) const INBOX: &str = "/home/sam/Inbox";
@@ -254,38 +252,4 @@ pub(super) fn with_a_question() -> Definition {
         ask("quest", "Carry on?"),
         say("after", "Carried on"),
     ])
-}
-
-/// Everything a view of `definition` is given.
-pub(super) struct Shown {
-    pub(super) definition: Definition,
-    pub(super) sentences: Vec<Sentence>,
-    pub(super) report: Report,
-    pub(super) scene: FlowScene,
-}
-
-pub(super) fn shown(definition: &Definition) -> Shown {
-    let (catalogue, zone) = (catalogue(), LocalZone::utc());
-    Shown {
-        definition: definition.clone(),
-        sentences: sentences(definition, &catalogue, &zone),
-        report: check(definition, &catalogue),
-        scene: layout(definition, &catalogue, &zone),
-    }
-}
-
-impl Shown {
-    /// The position in the scene's drop targets of the gap at `slot`.
-    pub(super) fn target(&self, slot: &Slot) -> usize {
-        self.scene
-            .drop_targets
-            .iter()
-            .position(|target| target.slot == *slot)
-            .unwrap()
-    }
-
-    /// What the scene calls the gap at `slot`.
-    pub(super) fn name(&self, slot: &Slot) -> &str {
-        &self.scene.drop_targets[self.target(slot)].name
-    }
 }

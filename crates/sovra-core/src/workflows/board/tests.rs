@@ -222,6 +222,28 @@ fn no_place_is_offered_between_a_question_and_its_own_paths() {
 }
 
 #[test]
+fn a_card_goes_up_and_down_by_one_place_and_through_the_paths() {
+    let mut workflow = checks_in();
+    workflow.steps.push(say("bye", "Bye"));
+    let board = of(&workflow);
+    assert_eq!(
+        board.next_place(&id("hello"), true),
+        None,
+        "it is the first"
+    );
+    assert_eq!(board.next_place(&id("okay"), true), Some(top(0)));
+    assert_eq!(board.next_place(&id("okay"), false), Some(top(4)));
+    assert_eq!(board.next_place(&id("bye"), false), None, "it is the last");
+    // The last place of the last path comes right before what follows it.
+    let up = board.next_place(&id("bye"), true).unwrap();
+    assert!(
+        matches!(&up.sequence, SequenceRef::Otherwise { of } if *of == id("if")),
+        "{up:?}"
+    );
+    assert_eq!(board.next_place(&id("nobody"), true), None);
+}
+
+#[test]
 fn a_card_with_two_paths_moves_and_goes_as_one() {
     let mut workflow = checks_in();
     workflow.steps.push(say("bye", "Bye"));
