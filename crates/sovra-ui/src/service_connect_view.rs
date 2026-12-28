@@ -189,13 +189,13 @@ impl ModelsView {
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
                     .child(if status_bits.is_empty() {
-                        "No MCP servers yet.".to_owned()
+                        "Nothing is connected yet.".to_owned()
                     } else {
                         status_bits.join(" · ")
                     }),
             )
             .child(if mode == AddMode::Closed {
-                design::primary_button("mcp-add-open", "Add MCP server", cx)
+                design::primary_button("mcp-add-open", "Connect an app", cx)
                     .icon(IconName::Plus)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.services_screen.mode = AddMode::Paste;
@@ -225,8 +225,8 @@ impl ModelsView {
             )
         } else {
             (
-                "MCP servers",
-                "Connect extra tools, then ask for what you need in chat. Use /list-mcp in chat to see your servers and available tools.",
+                "Apps and MCP servers",
+                "Connect an app, then ask for what you need in chat, or use it in a workflow. Use /list-mcp in chat to see your servers and available tools.",
             )
         };
         let mut section = settings_section("mcp-connect-section", title, description, cx)

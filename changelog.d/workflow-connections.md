@@ -11,3 +11,8 @@
   an app or a file gave and can do nothing else, whatever the text says.
 - **The wheel works over the list of what a step can do**, and every app you can connect is
   in sight. Before, what was below the edge could only be reached by keyboard.
+- **Find the app you want to connect by its name.** Under **Connections**, typing "Notion"
+  finds the card where it is connected, now called **Apps and MCP servers**.
+- **Lost the sign-in page? Press Sign in again.** Before, the second page was refused by
+  apps that only accept the exact address they were given. The card now also says that
+  the page is waiting in your browser.

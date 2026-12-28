@@ -93,7 +93,7 @@
         "x": 272.0,
         "y": 50.0,
         "width": 992.0,
-        "height": 2058.5
+        "height": 2079.5
       }
     },
     {
@@ -1502,7 +1502,7 @@
         "x": 272.0,
         "y": 1850.5,
         "width": 992.0,
-        "height": 258.0
+        "height": 279.0
       }
     },
     {
@@ -1512,12 +1512,12 @@
         "x": 272.0,
         "y": 1907.0,
         "width": 320.0,
-        "height": 201.5
+        "height": 222.5
       }
     },
     {
       "target": "16474a379b939f55",
-      "label": "MCP servers",
+      "label": "Apps and MCP servers",
       "visible": false,
       "bounds": {
         "x": 345.0,
@@ -1539,23 +1539,23 @@
     },
     {
       "target": "5635c5a101cdfb6f",
-      "label": "Plug extra tools into Sovra, like reading your files, checking a calendar or searching a database.",
+      "label": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
       "visible": false,
       "bounds": {
         "x": 289.0,
         "y": 1976.5,
         "width": 286.0,
-        "height": 63.0
+        "height": 84.0
       }
     },
     {
       "target": "3ea66b7aa22ceb03",
-      "label": "Add MCP server",
+      "label": "Connect an app",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 425.0,
-        "y": 2055.5,
+        "y": 2076.5,
         "width": 150.0,
         "height": 36.0
       }
@@ -1648,6 +1648,6 @@
     }
   ],
   "code_session": null,
-  "revision": "57f717e861ea75b1",
-  "view": "70cb8f3f9f65ff23"
+  "revision": "a25d1eac05a5409d",
+  "view": "0728a410548206fa"
 }

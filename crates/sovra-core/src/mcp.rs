@@ -600,6 +600,10 @@ pub fn tool_alias(service_id: &str, tool: &str) -> String {
     bounded_tool_alias(format!("connected_{}_{}", clean(service_id), clean(tool)))
 }
 
+/// Shown while a service's own sign-in page waits in the browser.
+pub const SIGN_IN_PAGE_IS_OPEN: &str = "Go on in your browser, on the sign-in page that just \
+    opened. If you can't find it, press Sign in again.";
+
 /// Words shown for a failed connect. None of them name the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectFailure {
@@ -677,6 +681,7 @@ pub fn user_facing_copy() -> Vec<&'static str> {
         AddressProblem::NotSecure.text(),
         ConnectFailure::Unreachable.text(),
         ConnectFailure::SignIn.text(),
+        SIGN_IN_PAGE_IS_OPEN,
         ConnectFailure::SignInMismatch.text(),
         ConnectFailure::UnsafeSignIn.text(),
         ConnectFailure::NeedsSecret.text(),

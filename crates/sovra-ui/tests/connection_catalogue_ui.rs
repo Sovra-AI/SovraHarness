@@ -478,6 +478,19 @@ fn connections_search_finds_a_link_by_everyday_words(cx: &mut TestAppContext) {
             }
             assert!(window.try_find("connections-group-chat").is_none());
 
+            // An app is looked for by its own name, and not by what Sovra uses to reach it.
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("/connections notion", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("connection-card-web-address").visible());
+            assert_eq!(
+                window.find("connection-match-web-address").label(),
+                Some("You can connect Notion here")
+            );
+            assert!(window.try_find("connection-card-google").is_none());
+
             shell.update(cx, |shell, cx| {
                 shell.fill_composer_draft("/connections zebra", window, cx);
                 shell.submit_composer(window, cx);

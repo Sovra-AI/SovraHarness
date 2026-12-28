@@ -42,8 +42,8 @@ use sovra_core::mcp::{
     InitializeOutcome, MAX_SERVICES, METHOD_HEADER, McpCommand, McpEvent, McpPhase, McpService,
     McpState, McpTransport, NAME_HEADER, PROTOCOL_HEADER, PROTOCOL_LEGACY, PROTOCOL_MODERN,
     RegistrationChoice, RegistrationOffer, RemoteCall, RemoteOutput, RemoteToolCaller, Renewal,
-    SecretKind, SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer, WorkflowAccess,
-    accept_secret, approval_fingerprint_with_values, authorization_issuer_ok,
+    SIGN_IN_PAGE_IS_OPEN, SecretKind, SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer,
+    WorkflowAccess, accept_secret, approval_fingerprint_with_values, authorization_issuer_ok,
     authorization_server_metadata_url, check_service_address, choose_registration,
     dynamic_registration_document, env_name_allowed, expand_home, first_reply_left_out,
     header_allowed, header_field_value, initialize_request, initialized_notification,
@@ -2271,9 +2271,14 @@ impl Actor {
         let Some(client) = registered_client(reply.status, &reply.body, port, renews) else {
             // Refused, but this service still knows Sovra from before.
             let known = self.read_secret(&issuer, "", SecretKind::Client).await;
-            if let Some(known) = known.and_then(|raw| serde_json::from_str(&raw).ok()) {
+            if let Some(known) =
+                known.and_then(|raw| serde_json::from_str::<SavedClient>(&raw).ok())
+            {
                 drop(listener);
-                self.begin_sign_in(id, known).await;
+                match sign_in_door(known.port).await {
+                    Ok((listener, port)) => self.finish_sign_in(id, listener, port, known).await,
+                    Err(failure) => self.fail(id, failure).await,
+                }
                 return;
             }
             self.mark(
@@ -2290,10 +2295,27 @@ impl Actor {
         self.finish_sign_in(id, listener, port, client).await;
     }
 
+    /// Opens the sign-in page of a service that knows Sovra already.
     async fn begin_sign_in(&mut self, id: &str, client: SavedClient) {
+        // A page opened before may still be waited for, at the very way back this one needs.
+        if let Some((_, previous)) = self.listeners.remove(id) {
+            previous.abort();
+            let _ = previous.await;
+        }
         let Ok((listener, port)) = sign_in_door(client.port).await else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
+        if client.port.is_some_and(|known| known != port)
+            && let Some(server) = self.auth_of(id)
+            && let Some(endpoint) = server.registration_endpoint
+        {
+            // Something else took that way back, and many services accept no other than
+            // the one they were told. So this one is told the new one.
+            drop(listener);
+            return self
+                .register_dynamically(id, endpoint, server.offers_renewal)
+                .await;
+        }
         self.finish_sign_in(id, listener, port, client).await;
     }
 
@@ -2340,7 +2362,7 @@ impl Actor {
             pairs.append_pair("resource", &resource);
         }
         let auth_url = authorize.to_string();
-        self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
+        self.mark(id, McpPhase::NeedsSignIn, SIGN_IN_PAGE_IS_OPEN)
             .await;
         self.emit(McpEvent::OpenSignIn {
             service_id: id.to_owned(),

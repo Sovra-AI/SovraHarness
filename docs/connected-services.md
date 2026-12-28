@@ -3,8 +3,8 @@
 How extra tools are added from a web address, a program on this computer, or
 pasted setup, including the built-in sample server.
 
-In the app this is the **MCP servers** card in **Connections** (the button is **Add MCP
-server**). The code calls them "services".
+In the app this is the **Apps and MCP servers** card in **Connections** (the button is
+**Connect an app**). The code calls them "services".
 
 ## Finding a connection
 
@@ -13,9 +13,11 @@ card's title: *gmail*, *Outlook*, *photos*, *phone*, *ollama*, *pull request*. E
 word must match the card's own words, its everyday keywords
 (`CatalogueKind::keywords`), or the name the person gave one of their own links under
 it, such as a bucket called "Family photos" or a server called "Shop stock". A match
-found only through such a name says so on the card ("Matches your link …").
+found only through such a name says so on the card ("Matches your link …"). The apps in
+`KNOWN_APPS` are found by name too: *Notion* shows this card with "You can connect Notion
+here".
 Sections with no match are hidden. When nothing matches, the page suggests everyday
-words and offers **Add MCP server**, since most other apps reach Sovra that way.
+words and offers **Add another app**, since most other apps reach Sovra by an address.
 A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its card is
 greyed out, says **Coming soon** and cannot be opened.
 `/connections email` opens the page with the search already filled in. The matching is
@@ -55,7 +57,7 @@ is nothing to review. Developers can also point any MCP client at it as a test s
 Connected services give the assistant tools from outside Sovra through the
 [Model Context Protocol](https://modelcontextprotocol.io). A person can add as many
 as they like (up to `MAX_SERVICES`, 100) and manage each one from its own card in
-**Connections → Extra tools → MCP servers**.
+**Connections → Other apps and extra tools → Apps and MCP servers**.
 
 Google, Microsoft 365 and GitHub are separate cards under **Your accounts**.
 They are not MCP servers. See [Account connections](#account-connections).
@@ -235,6 +237,12 @@ that comes back ends the whole sign-in. Sovra handles all of them the same way.
 - **What is checked.** The renewal goes only to the address the sign-in was made with, for
   the same `resource`. Nothing about it is in an event, a log or the saved list.
 
+**The way back.** Sovra tells the service the address on this computer that its page comes
+back to, and uses the same one at every sign-in, because many services accept no other.
+Pressing **Sign in** again ends the wait for the page that was opened before. When another
+program took the address in the meantime, Sovra introduces itself again with a new one.
+While a page waits in the browser, the card says so.
+
 Before Sovra opens a sign-in page it checks what the service says about itself: the
 `resource` must be the address the person typed, the `issuer` the one that was asked for,
 and the sign-in service must support PKCE with `S256`. Otherwise the card says why and no
@@ -296,7 +304,7 @@ it was asked. Stop it with Ctrl+C.
 
 These are the signed-in accounts on **Connections → Your accounts**. Each has
 its own card. None of them is an MCP server, and none of them is added with
-**Add MCP server**.
+**Connect an app**.
 
 | Card | Button | Sign-in | What you can switch on |
 | ---- | ------ | ------- | ---------------------- |

@@ -1158,7 +1158,10 @@ impl ModelsView {
             for hit in found.iter().filter(|hit| hit.kind.group() == group) {
                 cells.push(Self::render_catalogue_card(
                     catalogue.card(hit.kind),
-                    hit.because_of.as_deref(),
+                    hit.because_of
+                        .as_ref()
+                        .map(|name| format!("Matches your link “{name}”"))
+                        .or_else(|| hit.app.map(|app| format!("You can connect {app} here"))),
                     cx,
                 ));
             }
@@ -1216,8 +1219,8 @@ impl ModelsView {
                     .child(format!("Nothing here matches “{typed}”")),
             )
             .child(caption(
-                "Try an everyday word, like email, photos, phone or code. Many other apps, \
-                 like Slack or Notion, give you an address for their tools: add it as an MCP server.",
+                "Try an everyday word, like email, photos, phone or code. Many other apps give \
+                 you an address for connecting them. Add it here.",
                 cx,
             ))
             .child(
@@ -1227,7 +1230,7 @@ impl ModelsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::button("connections-no-match-add-tool", "Add MCP server", cx)
+                        design::button("connections-no-match-add-tool", "Add another app", cx)
                             .primary()
                             .icon(IconName::Plus)
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -1249,7 +1252,7 @@ impl ModelsView {
 
     fn render_catalogue_card(
         card: &CatalogueCard,
-        because_of: Option<&str>,
+        found_for: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -1349,8 +1352,7 @@ impl ModelsView {
                 .text_color(t.text_secondary)
                 .child(card.sentence),
         )
-        .children(because_of.map(|name| {
-            let words = format!("Matches your link “{name}”");
+        .children(found_for.map(|words| {
             div()
                 .id(gpui_kit::SharedString::from(format!(
                     "connection-match-{slug}"

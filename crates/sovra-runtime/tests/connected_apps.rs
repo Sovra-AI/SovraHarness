@@ -10,14 +10,15 @@ use std::time::Duration;
 
 use serde_json::json;
 use sovra_core::mcp::{
-    ConnectFailure, McpCommand, McpEvent, McpPhase, McpService, McpState, ToolKind, ToolStanding,
+    ConnectFailure, McpCommand, McpEvent, McpPhase, McpService, McpState, SIGN_IN_PAGE_IS_OPEN,
+    ToolKind, ToolStanding,
 };
 use sovra_core::models::{ModelError, ModelSecret};
 use sovra_core::{AgentConfig, Command, Event};
 use sovra_providers::{CredentialStore, ModelRepository};
 use sovra_runtime::{Client, ModelsConfig, RuntimeServices};
 
-use crate::stand_in_app::{Behaves, CHANGES, LOOKS, Speaks, StandIn, somebody_signs_in};
+use crate::stand_in_app::{Behaves, CHANGES, LOOKS, Speaks, StandIn, get, somebody_signs_in};
 use crate::workflow_desk::{Events, pause, recv, stop, wait_ready};
 
 /// The password store of a computer, in memory. It outlives a runtime.
@@ -98,6 +99,7 @@ impl Kept {
             client,
             events,
             told: Vec::new(),
+            loses_the_page: false,
         };
         person.send(McpCommand::Load);
         person.until(|event| matches!(event, McpEvent::Loaded(_)).then_some(()));
@@ -111,6 +113,8 @@ struct Person {
     events: Events,
     /// Everything that was said, to look for what must never be.
     told: Vec<String>,
+    /// Sign-in pages open and stay as they are, as when the browser tab is lost.
+    loses_the_page: bool,
 }
 
 impl Person {
@@ -125,7 +129,9 @@ impl Person {
             let event = recv(&self.events);
             self.told.push(format!("{event:?}"));
             let Event::Mcp(event) = event else { continue };
-            if let McpEvent::OpenSignIn { url, .. } = &event {
+            if let McpEvent::OpenSignIn { url, .. } = &event
+                && !self.loses_the_page
+            {
                 somebody_signs_in(url);
             }
             if let Some(found) = pick(&event) {
@@ -216,6 +222,70 @@ fn a_person_signs_in_once_and_the_access_is_renewed_from_then_on() {
             );
         }
     }
+}
+
+/// Regression, seen live: the first page still waited where the service had been told to
+/// come back to, so the second went out with another way back and was refused.
+#[test]
+fn a_person_who_lost_the_sign_in_page_presses_sign_in_again() {
+    let app = StandIn::start(Speaks::Newest);
+    app.asks_before_letting_in();
+    let kept = Kept::new();
+    let mut person = kept.start();
+    person.loses_the_page = true;
+    person.send(McpCommand::Connect {
+        name: "Pages".into(),
+        address: app.address(),
+        secret: None,
+    });
+    let opened = |event: &McpEvent| match event {
+        McpEvent::OpenSignIn { service_id, url } => Some((service_id.clone(), url.clone())),
+        _ => None,
+    };
+    let waits = person.sees(McpPhase::NeedsSignIn);
+    assert_eq!(waits.message, SIGN_IN_PAGE_IS_OPEN);
+    let (id, first) = person.until(opened);
+
+    person.send(McpCommand::SignIn { id });
+    let (_, second) = person.until(opened);
+    assert_ne!(first, second);
+    let page = get(&second).expect("the page is there");
+    assert_eq!(app.wrong(), [] as [String; 0], "the service takes it");
+    let allow = page
+        .split_once("id=\"allow\" href=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(link, _)| link.replace("&amp;", "&"))
+        .expect("the page has one button");
+    somebody_signs_in(&allow);
+    person.sees(McpPhase::Connected);
+    person.close();
+}
+
+/// Another program took the port in the meantime: Sovra introduces itself once more, with
+/// the way back that it has now.
+#[test]
+fn a_way_back_that_is_taken_is_told_to_the_service_anew() {
+    let app = StandIn::start(Speaks::Newest);
+    let kept = Kept::new();
+    let mut person = kept.start();
+    let service = person.connects(&app);
+    let port: u16 = person
+        .told
+        .iter()
+        .find_map(|told| {
+            let (_, rest) = told.split_once("redirect_uri=http%3A%2F%2F127.0.0.1%3A")?;
+            rest.split_once("%2F")?.0.parse().ok()
+        })
+        .expect("the way back is in the address of the page");
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port is free");
+
+    app.end_sign_ins();
+    person.asks(&service, "tea");
+    assert_eq!(person.is_told(), ConnectFailure::SignIn.text());
+    person.send(McpCommand::SignIn { id: service.id });
+    person.sees(McpPhase::Connected);
+    assert_eq!(app.wrong(), [] as [String; 0]);
+    person.close();
 }
 
 #[test]
