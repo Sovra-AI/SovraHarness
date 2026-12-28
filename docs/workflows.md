@@ -119,8 +119,12 @@ or the text of a page an app is given. Words you typed into a card yourself need
 question, if you had said yes to that step before. Neither do words that stay in Sovra,
 such as a line in a chat or a note.
 
+**Another question, or other answers to choose from, count as new too**, when your answer
+leaves Sovra or decides what is done outside it. A question you wrote yourself is not asked
+about, if you had said yes to that step before.
+
 A very long text is shortened in the list, and the list says how many letters are missing.
-Open the card to read all of it.
+Press **Read all of it** under it to open the card. Then press **Run** again.
 
 ### While it runs
 
@@ -149,8 +153,9 @@ or Telegram, and one in a project you share with other people.
 **⋯** then **Test run, nothing changes** shows what each step would do. It changes nothing
 in your files or your apps, and writes in no chat. It does really look: it reads the files,
 gives your AI what the workflow gives it, and looks things up in your apps where you allow
-that. So Sovra first lists what of that is new to you, and you press **Test run** or
-**Not now**. Your yes allows test runs only: **Run** asks its own question.
+that. So a list that begins with **This test run will** first says what of that is new to
+you, and you press **Test run** or **Not now**. Your yes allows test runs only: **Run** asks
+its own question.
 
 A test run asks you the questions too. Your answers count for that test run only. When it
 worked, nothing went wrong in it. That does not mean the workflow does what you want:
@@ -167,15 +172,18 @@ that is not over or that began today.
 
 ## Answer a question
 
-A question stands in the chat, with its buttons or a box to write in. It is behind the
-bell as well. There are four kinds:
+A question is the last line of the chat, with its buttons or a box to write in. It is behind
+the bell as well. There are four kinds:
 
 - **Yes or no.** After each answer the workflow can go another way.
 - **Your own words.** Write your answer and press **Send**.
 - **A choice.** Press one of the answers.
 - **Your go-ahead.** With a yes the workflow goes on. A no ends it there.
 
-Your answer then stands under the question in the chat.
+Your answer then stands under the question at the right, like everything you write.
+
+When your answer is given to an app, a line above the choices or the boxes says so: **Your
+answer goes to Notion.** With more than one box it says which of them.
 
 Before a step that cannot be undone or that sends something out, the question says **If
 you say yes, Sovra does exactly this**, and names every place in full. If the question is
@@ -224,7 +232,7 @@ under the field and your words stay in it.
 
 With the keyboard, the arrow keys go from card to card and **Enter** opens one. **A**
 adds a step after it, **M** moves it, **Delete** takes it out, and **Escape** closes what
-is open.
+is open. While you look at a past run, **Escape** leads back to the workflow.
 
 ### What a step can do
 
