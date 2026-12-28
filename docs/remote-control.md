@@ -1093,7 +1093,7 @@ computer's clock, so never work it out on the phone.
 | `tried` | For the person to read. Nothing waits for a try. Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `kind` and `words` are those of its [`try_result`](#workflow-try-result). `problem` is the first thing that went wrong, and null when there is nothing to fix |
 | `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
 | `turn_on.reasons` | Everything that stops it. `kind` is one of [the kinds of refusal](#workflow-refusals). For another value show `text` alone. The switch is also unavailable, with its reason, when there is nothing to turn on (`already_on`: it is on as it is, or it is run by hand) and while a change the helper suggests waits for an answer (`suggestion_waiting`). None of these is a fault. Leave the switch out for a workflow without a time (`when.at_a_time` is false) |
-| `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending: what is new to them, or whether to run now a workflow that also starts by itself. Send `confirmed: true` only after their yes. Beside it show all of `can_do` and `can_now_do_more`: a question of more than 2,000 letters stops there and ends with "And 3 more things. Read all of what it can do first." When `can` is false nothing is asked, whatever `ask` holds |
+| `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending: what is new to them, or whether to run now a workflow that also starts by itself. Send `confirmed: true` only after their yes. Show all of it: everything new is in it, and of a long text that changed it says how many letters are as before. When what is new does not fit in 2,000 letters, or part of it had to be left out, both are null and neither button can be pressed: the reason, of the kind `not_ready` in `turn_on.reasons`, is "What is new in it is too long for a phone. Read all of it on your computer first." Such a `run` or `turn_on` is refused with that also when it says `confirmed` |
 | `questions` | Its open questions, by name |
 
 **Which version this is.** `hash`, `when`, `steps`, `notes`, `can_do`, `tried` and the
@@ -1273,7 +1273,7 @@ version**, after a real run either, so it is words to read and never a button.
 {
   "worked": false,
   "kind": "nobody_answered",
-  "words": "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again and answer, to see the rest.",
+  "words": "The test run ended early, because nobody answered \"Is this invoice paid?\". Start it again and answer, to see the rest.",
   "problems": [],
   "not_checked": [
     {
@@ -1473,7 +1473,7 @@ request, a `press`, and one `request`:
 
 | `act` | Fields | What it does |
 | --- | --- | --- |
-| `try` | `id`, `seen` | **Test run.** Goes through the workflow as it is, on or off. Nothing outside Sovra is changed. A person never has to do this first. When Sovra's helper chose a folder it reads and nobody has said yes to that, `try.can` is false and `reason` says to try it on the computer first; a `try` that is sent anyway is refused with `confirm`, and has no `confirmed` |
+| `try` | `id`, `seen` | **Test run.** Goes through the workflow as it is, on or off. Nothing outside Sovra is changed. A person never has to do this first. It really reads files and folders, looks things up in apps and gives the AI what was read. While the person has not agreed to some of that, `try.can` is false and `reason` says what it is, such as `This test run will: List the files in "/home/sam/Invoices". Say yes to that on your computer first.` A `try` that is sent anyway is refused with `confirm`. That yes is given only on the computer, so there is no `confirmed` here |
 | `run` | `id`, `seen`, `confirmed` | **Run.** Runs the workflow as it is on screen, and puts that version to use. Asks first when something in it is new, or when it also starts by itself; one `confirmed` answers both. The run talks in the chat the workflow last ran from or was built in, otherwise in its own |
 | `stop_run` | `run` | Stops one run or try |
 | `turn_on` | `id`, `seen`, `confirmed` | Switches on one that has a set time, as it is on screen. For one that is on and was changed, puts the change to use |
@@ -1555,7 +1555,7 @@ The answer is a `result`. Its `value` is one of two:
   "press": "<the same>",
   "again": false,
   "kind": "not_ready",
-  "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+  "reason": "This workflow is not ready for a test run. Fix what is listed here first.",
   "to_fix": ["Step 2.3 still has a blank: \"What should it say?\" Fill it in first."]
 }
 ```
@@ -1570,12 +1570,12 @@ saved, `words` says that it holds only until Sovra is closed.
 | `kind` | Why | What the phone does |
 | --- | --- | --- |
 | `changed` | What was on screen is not what is there now, or `move_on` for a real run. Also when a stop was pressed right after `run` or `try`: nothing goes on, and `reason` is "Stopped." | Reads it again |
-| `not_ready` | Something is still to fill in or fix | Shows `to_fix`, and says it is done on the computer |
+| `not_ready` | Something is still to fill in or fix. For `run` and `turn_on` also when what is new in it is too long for a phone | Shows `reason` and `to_fix`, and says it is done on the computer |
 | `not_tried` | Not sent. Nothing asks for a try first | Shows `reason` alone |
 | `suggestion_waiting` | For `turn_on` only: a change Sovra's helper suggests waits for an answer | Says to answer it on the computer |
 | `off` | It was turned off while the run was starting, so the run was stopped | Reads it again |
 | `already_on` | There is nothing to switch on: it is on as it is, or it has no set time | Reads it again |
-| `confirm` | `run` and `turn_on`: `confirmed` is needed, because something is new or it also starts by itself. `try`: the person has to say yes on the computer to the folders it reads | Asks with `reason`, and sends `confirmed` with a new `press` after a yes. For a `try`, shows `reason` |
+| `confirm` | `run` and `turn_on`: `confirmed` is needed, because something is new or it also starts by itself. `try`: the person has to say yes on the computer to what the test run would really do | Asks with `reason`, and sends `confirmed` with a new `press` after a yes. For a `try`, shows `reason` |
 | `stopped` | Everything is stopped | Offers to let workflows run again. When `let_run_again` is what was refused, only shows `reason` |
 | `limit` | Too many at once, or too many today. Also when a run is still going and the workflow skips another | |
 | `gone` | The workflow, run, question or plan is not there any more, or was answered | Goes back to the list and reads it again |
@@ -1782,10 +1782,10 @@ out, the answer says how much:
 
 `can_do`, `can_now_do_more`, `about.places`, `options`, `fields` and `assumptions` are
 **never cut** as lists, because the person allows something by them. They end with the
-workflow, the question or the plan they are about. In a sentence of `can_now_do_more`
-and of `ask`, a place is never cut. A text of more than 400 letters is, and a list of more
-than 11 things stops after 10. Each says how much is left out, and the step on the computer
-has all of it. A sentence in `notes`, `reasons` or `to_fix`
+workflow, the question or the plan they are about. `ask` has everything that
+is new, or is null. In a sentence of `can_now_do_more` a place is never cut. A text of more than 400
+letters is, and a list of more than 11 things stops after 10. Each says how much is left
+out, and the step on the computer has all of it. A sentence in `notes`, `reasons` or `to_fix`
 has at most 2,000 characters.
 
 ### What a phone app has to get right
@@ -1922,7 +1922,7 @@ has no other. This is what the desktop reports.
 | Full size and close | `Button` | `Make it fill the window`, then `Show the chat beside it`; `Close this workflow`, or `Back to chat` where it covers the chat |
 | While Sovra's helper builds it | `Button`, `List` | `Stop building. What was made is kept` is the chat's own Stop. `Your plan` lists the lines that were approved, until there is a step. `Carry on building this workflow` is there when the helper ended first |
 | The question under Run | `Dialog`, `Heading`, `ListItem`, `Button` | What is new, such as `The first time it runs, this will:` with one item for each thing, or `This workflow starts by itself at its time. Do you want to run it now as well?`. `Not now`, and `Run it: it may do this from now on`, `Run it now, and at its time as well`, or for the switch `Switch it on: it may do this by itself from now on` |
-| A test run that reads a folder the helper chose | `Dialog`, `ListItem`, `Button` | `May the test run read this folder?` or `May the test run read these folders?`, each folder in full, and `Yes, start the test run` |
+| A test run that would really do something new | `Dialog`, `ListItem`, `Button` | `May the test run read this folder?` or `May the test run read these folders?`, one item for each thing it would do with its folder in full, and `Yes, start the test run` |
 | Changes that do not count yet | `Group`, `ListItem`, `Button` | `Your changes are not live yet`, what is new, and `Make it live: it does this from now on when it starts by itself` |
 | A change Sovra's helper suggests | `Group`, `ListItem`, `Button` | `Sovra changed this. Keep it?` while the changed picture is shown, or `Sovra has a change for this. Close the card to see it`; each thing it can do more, with `Keep this change` and `Undo this change` |
 | A change Sovra has made | `Status`, `Button` | `Sovra changed this.` with `Undo`, for a few seconds |
