@@ -114,7 +114,8 @@ profile in the sidebar). See
   `models/connections.json`, `connected-services/services.json`,
   `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
   `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
-  (`group*.json`). Turning encryption on or off migrates these stores
+  (`groups.db` records, sealed while encryption is on, or `group*.json` if the
+  database cannot be opened). Turning encryption on or off migrates these stores
   atomically without a restart; on SSDs and copy-on-write filesystems,
   deleting prior plaintext files when turning encryption on later does not
   guarantee physical erasure of old blocks (enabling it during first-time
@@ -432,14 +433,15 @@ may show project names, to-do titles and times on paired or locked devices.
 Meeting records stay out of Group copies. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy to the selected group or person. Each preview
-page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
-active notes other than an incoming group copy, and enabled file and folder names.
-Sharing omits file contents, local paths, coding links and remembered details.
-Active board cards, saved work and chats require explicit selection on each version.
-These selections can contain quoted file text or sensitive information. Review every
-page. Sovra rechecks membership, permission, recipient and the previous version
-under the group write lock. Group document rules apply after sending.
+Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
+`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
+files) to the selected group, circle, or person. Static snapshot preview pages
+hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
+local paths, coding links, and remembered details. Sovra rechecks membership,
+causal authority (`membership_heads`), permission, recipient, and previous
+version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
+disable tools and exclude `about_you`, personal memories, indexed files, and
+other groups' notes from requests sent to lending peers.
 
 ### Auto mode for coding agents
 

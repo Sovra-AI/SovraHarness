@@ -310,10 +310,7 @@ fn main() -> anyhow::Result<ExitCode> {
         sovra_skills::LocalPluginStore::new(data_dir.as_path().join("plugins"))
             .with_vault(vault_cipher.clone()),
     );
-    let group_stores = Arc::new(
-        sovra_mesh::FileGroupStores::new(data_dir.as_path().join("groups"))
-            .with_vault(vault_cipher.clone()),
-    );
+    let groups = open_group_wiring(&data_dir.as_path().join("groups"), &vault_cipher);
     let vault_config = {
         let open_dir = memory_dir.clone();
         let open_cipher = vault_cipher.clone();
@@ -376,7 +373,7 @@ fn main() -> anyhow::Result<ExitCode> {
         let migrate_files = Arc::clone(&file_store);
         let migrate_snapshots = Arc::clone(&project_files);
         let migrate_plugins = Arc::clone(&plugin_store);
-        let migrate_groups = Arc::clone(&group_stores);
+        let migrate_groups = Arc::clone(&groups.migrate);
         let migrate_adapters: sovra_runtime::VaultMigrateAdaptersOp = Arc::new(move |encrypt| {
             migrate_models
                 .migrate_connections_vault(encrypt)
@@ -390,9 +387,7 @@ fn main() -> anyhow::Result<ExitCode> {
             migrate_plugins
                 .migrate_vault(encrypt)
                 .map_err(|error| error.to_string())?;
-            migrate_groups
-                .migrate_vault(encrypt)
-                .map_err(|error| error.to_string())?;
+            migrate_groups(encrypt)?;
             Ok(())
         });
         sovra_runtime::VaultConfig {
@@ -554,10 +549,14 @@ fn main() -> anyhow::Result<ExitCode> {
                     .join("connected-services")
                     .join("services.json"),
             ),
-            groups: Some(group_services(&data_dir, &vault_cipher, group_stores)),
+            groups: Some(group_services(
+                &data_dir,
+                Arc::clone(&groups.store),
+                groups.more.clone(),
+            )),
             schedules: Some(Arc::new(
                 sovra_runtime::JsonScheduleStore::new(data_dir.as_path().join("schedules.json"))
-                    .with_vault(vault_cipher.clone()),
+                    .with_vault(vault_cipher),
             )),
             vault: Some(vault_config),
             schedule_search: None,
@@ -944,6 +943,51 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
     }
 }
 
+/// The group database, or the JSON files if SQLite cannot be opened, plus the
+/// step that encrypts or decrypts those records with the local vault.
+struct GroupWiring {
+    store: Arc<dyn sovra_core::group::GroupStore>,
+    more: Option<Arc<dyn sovra_core::group::GroupStores>>,
+    migrate: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+}
+
+fn open_group_wiring(
+    groups_dir: &std::path::Path,
+    vault: &sovra_core::SharedVaultCipher,
+) -> GroupWiring {
+    match sovra_mesh::SqliteGroupStore::open(groups_dir, vault.clone()) {
+        Ok(sqlite) => {
+            let stores = sqlite.stores();
+            let migrate_stores = stores.clone();
+            GroupWiring {
+                store: Arc::new(sqlite),
+                more: Some(Arc::new(stores)),
+                migrate: Arc::new(move |encrypt| {
+                    migrate_stores
+                        .migrate_vault(encrypt)
+                        .map_err(|error| error.to_string())
+                }),
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "sqlite group store unavailable; falling back to json");
+            let files = sovra_mesh::FileGroupStores::new(groups_dir).with_vault(vault.clone());
+            let migrate_files = files.clone();
+            GroupWiring {
+                store: Arc::new(
+                    sovra_mesh::FileGroupStore::new(groups_dir).with_vault(vault.clone()),
+                ),
+                more: Some(Arc::new(files)),
+                migrate: Arc::new(move |encrypt| {
+                    migrate_files
+                        .migrate_vault(encrypt)
+                        .map_err(|error| error.to_string())
+                }),
+            }
+        }
+    }
+}
+
 /// Groups: the device key, where the group record lives, and how far the network
 /// reaches (`SOVRA_GROUP_REACH=local` keeps it to direct, same-network connections;
 /// `relay` forces every packet through a relay). The device key is read from the
@@ -951,8 +995,8 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
 /// works after Try again, without restarting.
 fn group_services(
     data_dir: &std::path::Path,
-    vault_cipher: &sovra_core::SharedVaultCipher,
-    more: Arc<sovra_mesh::FileGroupStores>,
+    store: Arc<dyn sovra_core::group::GroupStore>,
+    more: Option<Arc<dyn sovra_core::group::GroupStores>>,
 ) -> sovra_runtime::GroupServices {
     let credentials = credential_store(data_dir);
     // `relay` sends everything through a relay, to check a group still works on a
@@ -962,6 +1006,7 @@ fn group_services(
         Some(value) if value == "relay" => sovra_mesh::Reach::RelayOnly,
         Some(_) | None => sovra_mesh::Reach::Internet,
     };
+    let groups_dir = data_dir.join("groups");
     sovra_runtime::GroupServices {
         transport: Box::new(move |relay: Option<String>| {
             let credentials = credentials.clone();
@@ -978,17 +1023,15 @@ fn group_services(
                     })
             })
         }),
-        store: Arc::new(
-            sovra_mesh::FileGroupStore::new(data_dir.join("groups"))
-                .with_vault(vault_cipher.clone()),
-        ),
+        store,
         // The WhatsApp adapter owns the QR library; invite links reuse its encoder.
         qr: Some(Arc::new(sovra_whatsapp::qr_matrix)),
         helper_model: None,
-        // One more file beside `group.json` for each further group.
-        more: Some(more),
+        // One more slot per additional group inside `groups.db` (or JSON fallback).
+        more,
         // "Use my own relay", kept for this computer whichever groups it is in.
-        network: Some(data_dir.join("groups").join("network.json")),
+        network: Some(groups_dir.join("network.json")),
+        blobs_dir: Some(groups_dir.join("blobs")),
     }
 }
 

@@ -706,10 +706,12 @@ fn independent_helpers_handle_dropout_replay_restore_and_distinct_runs() {
     relabelled.lease.worker = slow;
     assert!(session.merge(relabelled, slow, 1).is_err());
     let mut short = first.clone();
-    short.pseudo_gradient.0.truncate(16);
+    short.pseudo_gradient = Bytes(short.pseudo_gradient.0[..16].into());
     assert!(session.merge(short, fast, 1).is_err());
     let mut poisoned = first.clone();
-    poisoned.pseudo_gradient.0[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    let mut grad = poisoned.pseudo_gradient.0.to_vec();
+    grad[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    poisoned.pseudo_gradient = Bytes(grad.into());
     assert!(session.merge(poisoned, fast, 1).is_err());
     let mut other_run = first.clone();
     other_run.lease.job = ContentHash::of(b"another run");
@@ -838,11 +840,13 @@ fn a_helper_refuses_forged_or_mismatched_packets_before_doing_any_work() {
     assert!(work(changed).is_err());
     // A model that is not the one the assignment names.
     let mut changed = task.clone();
-    changed.model.0[0] ^= 1;
+    let mut model = changed.model.0.to_vec();
+    model[0] ^= 1;
+    changed.model = Bytes(model.into());
     assert!(work(changed).is_err());
     // A model of another size, or a recipe for another shape.
     let mut changed = task.clone();
-    changed.model = Bytes(vec![0; 16]);
+    changed.model = Bytes(vec![0; 16].into());
     assert!(work(changed).is_err());
     let mut changed = task.clone();
     changed.recipe = TrainingRecipe::ByteBigramV1;

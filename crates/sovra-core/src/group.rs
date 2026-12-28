@@ -9,6 +9,7 @@
 
 mod dag;
 mod federated;
+mod files_and_projects;
 mod fold;
 mod guide;
 mod keys;
@@ -31,20 +32,30 @@ pub use federated::{
     MAX_ASK_CHARS, MAX_ASK_LOG, MAX_FEDERATED_ITEMS, MAX_FEDERATED_STATEMENT_CHARS, check_ask,
     federated_items, log_ask,
 };
+pub use files_and_projects::{
+    FILE_CHUNK_BYTES, LiveProjectCard, LiveProjectFile, LiveProjectMeeting, LiveProjectNote,
+    LiveProjectState, LwwStamp, MAX_LIVE_BODY_BYTES, MAX_LIVE_DETAILS_CHARS, MAX_LIVE_TITLE_CHARS,
+    MAX_PROJECT_UID_BYTES, MAX_SHARED_FILE_BYTES, MAX_SHARED_FILE_CAPTION_CHARS,
+    MAX_SHARED_FILE_NAME_CHARS, MAX_SHARED_MIME_CHARS, ProjectSyncBody, SharedFile,
+    SharedFileManifest, check_file_manifest,
+};
 pub use fold::{
-    DeviceEntry, GroupDepartment, GroupState, MAX_NAME_CHARS, Member, Rejection, fold, valid_name,
+    DeviceEntry, GroupDepartment, GroupState, MAX_NAME_CHARS, Member, Rejection, RosterSnapshots,
+    fold, fold_at_heads, joiner_person_id, valid_name,
 };
 pub use guide::{
-    BENEFITS, Benefit, FirstStep, GroupPage, HOW_IT_WORKS, PRIVACY_PROMISE, WHAT_IS_A_GROUP,
-    group_summary,
+    BENEFITS, Benefit, FirstStep, GroupPage, GroupTab, HOW_IT_WORKS, PRIVACY_PROMISE,
+    WHAT_IS_A_GROUP, group_summary,
 };
 pub use keys::{
-    ContentHash, DeviceId, GroupId, KeyParseError, OpHash, PersonId, Signature, SignatureVerifier,
+    ContentHash, ContentHasher, DeviceId, GroupId, KeyParseError, OpHash, PersonId, Signature,
+    SignatureVerifier,
 };
 pub use knowledge::{
     DetailStatus, KnowledgeBody, KnowledgeOp, KnowledgeRejection, KnowledgeView, LaneId,
-    MAX_SHARED_DETAIL_CHARS, MAX_SHARED_TOPICS, ShareError, SharedDetail, SharedHit,
-    UnsignedKnowledge, check_share, fold_knowledge, fold_knowledge_opened, fold_space,
+    MAX_SHARED_DETAIL_CHARS, MAX_SHARED_TOPICS, ShareError, SharedArtifactHit, SharedCounts,
+    SharedDetail, SharedHit, UnsignedKnowledge, check_share, fold_knowledge, fold_knowledge_opened,
+    fold_space, fold_space_sealed, fold_space_with_membership,
 };
 pub use lane_keys::{
     Bytes, GroupCipher, LaneKey, MAX_GRANT_COPIES, MAX_KEY_GRANTS, MAX_SEALED_KEY_BYTES,
@@ -58,16 +69,18 @@ pub use pairing::{
     INVITE_LIFETIME_MS, Invite, InviteBook, InviteHandover, InviteId, InviteKind, MAX_LINK_BACKUPS,
     PairingFailure, PairingStage, PairingStep, PendingInvite, RedeemError, Redeemed,
     SHORT_CODE_LIFETIME_MS, SavedInvite, ShortCodeWindow, backup_may_admit, code_hint,
-    code_transcript, format_code, invite_proof, may_hand_over_invites, normalise_code,
-    short_code_secret, time_left_label,
+    code_transcript, cpace_confirm_mac, cpace_sas_bytes, cpace_transcript, format_code,
+    invite_proof, may_hand_over_invites, normalise_code, short_code_secret, time_left_label,
+    verify_cpace_confirm,
 };
 pub use relay::{GroupNetworkSettings, MAX_RELAY_CHARS, RelayProblem, check_relay, relay_summary};
 pub use sas::{SAS_EMOJI, ShortAuthString, short_auth_string};
 pub use session::{
-    ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, GroupCommand, GroupEvent, GroupNetwork,
-    GroupProblem, GroupSummary, GroupsView, JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow,
-    ROLE_CHOICES, correction_targets, presence_label, removal_warning, role_explained, role_label,
-    role_name, share_from_chat, shareable_text, shareable_topics,
+    ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FeedFilter, GroupCommand, GroupEvent,
+    GroupFeedItem, GroupFeedKind, GroupNetwork, GroupProblem, GroupSummary, GroupsView,
+    JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow, ROLE_CHOICES, ShareRequestId,
+    correction_targets, presence_label, removal_warning, role_explained, role_label, role_name,
+    share_from_chat, shareable_text, shareable_topics,
 };
 pub use shared_artifact::{
     ArtifactShareError, MAX_ORIGIN_CHARS, MAX_SHARED_ARTIFACT_BYTES, MAX_SHARED_LANGUAGE_CHARS,
@@ -80,11 +93,12 @@ pub use template::{
     Template, TemplateError, check_template,
 };
 pub use wire::{
-    GossipHandler, GroupRecord, GroupStore, GroupStoreError, GroupStores, GroupTransport,
-    MAX_PEER_MESSAGE_BYTES, MAX_REPLY_KNOWLEDGE_BYTES, PEER_ALPN, PEER_ALPN_DEFLATE, PeerAddress,
-    PeerHandler, PeerRequest, PeerResponse, Reachability, Refusal, Route, RunBlocking, SetDigest,
-    Spawn, TransportError, admits_request, join_transcript, knowledge_digests, same_knowledge,
-    take_within_budget, within_budget,
+    GossipHandler, GroupGossip, GroupRecord, GroupStore, GroupStoreError, GroupStores,
+    GroupTransport, MAX_GROUP_GOSSIP_BYTES, MAX_PEER_MESSAGE_BYTES, MAX_REPLY_KNOWLEDGE_BYTES,
+    PEER_ALPN, PEER_ALPN_DEFLATE, PEER_ALPN_V3, PeerAddress, PeerHandler, PeerRequest,
+    PeerResponse, Reachability, Refusal, Route, RunBlocking, SetDigest, Spawn, TransportError,
+    admits_request, authored_lane_digests, join_transcript, knowledge_digests, same_knowledge,
+    same_knowledge_checked, take_within_budget, within_budget,
 };
 pub use work::{
     ChatJob, JOBS_PER_MINUTE, JobAnswer, JobBuffer, JobId, JobTurn, MAX_JOB_BYTES, MAX_JOB_TURNS,

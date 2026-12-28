@@ -397,8 +397,11 @@ pub fn encode_parameters(
     if parameters.len() != architecture.parameters() || parameters.iter().any(|x| !x.is_finite()) {
         return Err(TrainingError::InvalidWork);
     }
-    Ok(Bytes(
-        parameters.iter().flat_map(|x| x.to_le_bytes()).collect(),
+    Ok(Bytes::from(
+        parameters
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect::<Vec<u8>>(),
     ))
 }
 

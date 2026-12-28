@@ -37,8 +37,8 @@ pub use chat::{
 mod sharing;
 pub use sharing::{
     JoinedProject, OfferedProject, ProjectAudience, ProjectGroup, ProjectPublication,
-    SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat, my_shared, offered_projects,
-    shared_text,
+    SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat, my_shared, my_shared_in_space,
+    offered_projects, offered_projects_for_person, shared_text,
 };
 
 /// Kind under which projects are kept in the shared record table.

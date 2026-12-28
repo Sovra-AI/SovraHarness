@@ -8,11 +8,16 @@ use crate::group::DeviceId;
 
 pub mod activity;
 pub mod data;
+pub mod groups;
 mod observation;
 mod session;
 mod state;
 pub use agents::AgentOperation;
 pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
+pub use groups::{
+    MAX_UPLOAD_CHUNK_BASE64_BYTES, PhoneGroupAction, group_detail, group_mutate_result,
+    groups_overview,
+};
 pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod agents;

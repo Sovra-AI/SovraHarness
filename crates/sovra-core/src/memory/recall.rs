@@ -296,6 +296,12 @@ pub struct GroupEvidence {
     pub disputed: bool,
     /// How many other people agreed with it.
     pub agreed_by: usize,
+    /// Group id this evidence came from, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// Human group name this evidence came from, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -753,6 +759,8 @@ mod tests {
                     valid_at: None,
                     disputed: false,
                     agreed_by: 1,
+                    group_id: None,
+                    group_name: None,
                 }),
                 _ => context.push_source(crate::MemorySourceEvidence {
                     citation: format!("source:{index}"),

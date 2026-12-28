@@ -71,43 +71,47 @@ pub(super) struct Scouted {
     too_old: Vec<DeviceId>,
 }
 
-/// Asks each candidate whether it is running training the group may help with,
-/// a few at a time, and stops at the first that is.
-async fn scout(
-    groups: GroupTraining,
-    group: TrainingGroup,
-    candidates: Vec<TrainingPeer>,
-) -> Scouted {
-    let id = group.id;
-    let mut answers = futures::stream::iter(candidates)
-        .map(|peer| {
-            let groups = groups.clone();
-            async move {
-                let reply = groups
-                    .ask(id, peer.device, TrainingPeerRequest::Status, QUICK)
-                    .await;
-                (peer, reply)
-            }
-        })
-        .buffer_unordered(FAN_OUT);
+/// Asks candidates across every opted-in group whether they are running training
+/// the group may help with, a few at a time, and stops at the first that is.
+async fn scout(groups: GroupTraining, targets: Vec<(TrainingGroup, Vec<TrainingPeer>)>) -> Scouted {
     let mut too_old = Vec::new();
-    let mut found = None;
-    while let Some((peer, reply)) = answers.next().await {
-        match reply {
-            PeerReply::Answer(TrainingPeerResponse::Running(run)) => {
-                found = Some((peer, run));
-                break;
+    for (group, candidates) in targets {
+        let id = group.id;
+        let mut answers = futures::stream::iter(candidates)
+            .map(|peer| {
+                let groups = groups.clone();
+                async move {
+                    let reply = groups
+                        .ask(id, peer.device, TrainingPeerRequest::Status, QUICK)
+                        .await;
+                    (peer, reply)
+                }
+            })
+            .buffer_unordered(FAN_OUT);
+        let mut found = None;
+        while let Some((peer, reply)) = answers.next().await {
+            match reply {
+                PeerReply::Answer(TrainingPeerResponse::Running(run)) => {
+                    found = Some((peer, run));
+                    break;
+                }
+                PeerReply::TooOld => too_old.push(peer.device),
+                PeerReply::Answer(_)
+                | PeerReply::Refused
+                | PeerReply::Garbled
+                | PeerReply::Unreachable => {}
             }
-            PeerReply::TooOld => too_old.push(peer.device),
-            PeerReply::Answer(_)
-            | PeerReply::Refused
-            | PeerReply::Garbled
-            | PeerReply::Unreachable => {}
+        }
+        drop(answers);
+        if let Some((peer, run)) = found {
+            return Scouted {
+                found: Some(Sighting { group, peer, run }),
+                too_old,
+            };
         }
     }
-    drop(answers);
     Scouted {
-        found: found.map(|(peer, run)| Sighting { group, peer, run }),
+        found: None,
         too_old,
     }
 }
@@ -144,7 +148,7 @@ impl Actor {
         if self.config.is_none() {
             return false;
         }
-        let (permitted, turned_on) = self.groups.help_permitted().await;
+        let (opted_in, turned_on) = self.groups.help_permitted_groups().await;
         if turned_on != self.auto.turned_on {
             // Turned on (again): that is the person asking for help to resume.
             self.auto.turned_on = turned_on;
@@ -152,6 +156,7 @@ impl Actor {
             self.scout_after = 0;
             self.scout_round = 0;
         }
+        let permitted = !opted_in.is_empty();
         self.auto.permitted = permitted;
         if !permitted {
             if !self.helping_automatically() {
@@ -168,25 +173,29 @@ impl Actor {
         if !idle || !self.free_to_help() || self.scout_task.is_some() || now < self.scout_after {
             return false;
         }
-        let Some(group) = self.groups.snapshot().await else {
-            return false;
-        };
         self.too_old.retain(|_, until| *until > now);
         let everyone = self.scout_round.is_multiple_of(SCOUT_ALL_EVERY);
         self.scout_round = self.scout_round.wrapping_add(1);
         self.scout_after = now.saturating_add(SCOUT_EVERY_MS);
-        let candidates: Vec<TrainingPeer> = group
-            .peers
-            .iter()
-            .filter(|peer| (everyone || peer.online) && !self.too_old.contains_key(&peer.device))
-            .cloned()
+        let targets: Vec<(TrainingGroup, Vec<TrainingPeer>)> = opted_in
+            .into_iter()
+            .filter_map(|group| {
+                let candidates: Vec<TrainingPeer> = group
+                    .peers
+                    .iter()
+                    .filter(|peer| {
+                        (everyone || peer.online) && !self.too_old.contains_key(&peer.device)
+                    })
+                    .cloned()
+                    .collect();
+                (!candidates.is_empty()).then_some((group, candidates))
+            })
             .collect();
-        if candidates.is_empty() {
+        if targets.is_empty() {
             return false;
         }
         let groups = self.groups.clone();
-        self.scout_task =
-            Some(tokio::runtime::Handle::current().spawn(scout(groups, group, candidates)));
+        self.scout_task = Some(tokio::runtime::Handle::current().spawn(scout(groups, targets)));
         false
     }
 
@@ -205,7 +214,7 @@ impl Actor {
         };
         if !self.free_to_help()
             || crate::model_priority::busy()
-            || !self.groups.help_permitted().await.0
+            || !self.groups.group_help_permitted(group.id).await
             || !self.groups.permits(group.id, peer.device).await
         {
             return false;
