@@ -22,7 +22,7 @@ use sovra_core::workflows::{FindingKind, RunId, StepState, WorkflowId};
 
 use super::running::Stops;
 use super::status::{self, AsksIn, Facts, Last, LeadsTo, Left, Mark, Run, Status};
-use super::{Keyboard, Stage, WorkflowPane};
+use super::{Keyboard, Sheet, Stage, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
 use crate::side_pane::SidePane;
@@ -145,10 +145,12 @@ impl WorkflowPane {
         let b = &t.board;
         let Status {
             words,
+            in_full,
             mark,
             leads_to,
         } = status;
         let words = parts::shown(words);
+        let read_out = in_full.map_or_else(|| words.clone(), parts::shown);
         let sign = match mark {
             Mark::Nothing => None,
             Mark::Busy => Some((IconName::LoaderCircle, b.accent)),
@@ -178,11 +180,11 @@ impl WorkflowPane {
                     .sovra_text(TextRole::Detail, cx)
                     .text_color(ink)
                     .child(design::announced(
-                        design::paragraph(words.clone())
+                        design::paragraph(words)
                             .id("workflow-status")
                             .test_support()
                             .role(Role::Status)
-                            .aria_label(words),
+                            .aria_label(read_out),
                     )),
             );
         line.children(leads_to.map(|leads_to| {
@@ -210,6 +212,7 @@ impl WorkflowPane {
         if view.is_none() && build.is_none() {
             return Status {
                 words: "Opening\u{2026}".to_owned(),
+                in_full: None,
                 mark: Mark::Busy,
                 leads_to: None,
             };
@@ -266,6 +269,12 @@ impl WorkflowPane {
                     AsksIn::TheChat
                 }
             }
+            Some(question) if self.sheet == Sheet::None => AsksIn::RightHere {
+                until: question
+                    .expires_at
+                    .filter(|_| self.is_tight() && self.run_on_screen().as_ref() == Some(run))
+                    .map(|at| words::time_first_words(&self.zone, at, crate::shell::wall_time())),
+            },
             Some(_) | None => AsksIn::ThePane,
         };
         if self.running.is_pressed() {

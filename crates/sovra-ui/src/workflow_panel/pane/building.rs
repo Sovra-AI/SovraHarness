@@ -328,7 +328,7 @@ impl WorkflowPane {
 
     /// Whether the pane is so small, or its text so large, that there is room for
     /// one row of buttons and one step.
-    pub(super) const fn is_tight(&self) -> bool {
+    pub(crate) const fn is_tight(&self) -> bool {
         self.reading.low && matches!(self.width_class, WidthClass::Compact)
     }
 

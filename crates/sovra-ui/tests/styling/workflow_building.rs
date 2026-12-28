@@ -523,24 +523,90 @@ pub(super) fn reveal(
 
 /// What scrolls in the pane. One can lie in another: the list of steps is
 /// over the board.
-const SCROLLERS: [&str; 9] = [
-    "workflow-proposal",
-    "workflow-live-bar",
+const SCROLLERS: [&str; 11] = [
+    "workflow-proposal-words",
+    "workflow-live-bar-words",
     "workflow-step-choices",
     "workflow-step-sources-scroll",
-    "workflow-asking",
+    "workflow-asking-words",
+    "workflow-question-0-choices",
+    "workflow-question-words",
     "workflow-notices",
     "workflow-menu",
     "workflow-sheet",
     "workflow-board",
 ];
 
+/// The buttons that wait until the words over them were read, with those words.
+const WAIT_FOR: [(&str, &str); 3] = [
+    ("workflow-proposal-accept", "workflow-proposal-words"),
+    ("workflow-make-live", "workflow-live-bar-words"),
+    ("workflow-asking-yes", "workflow-asking-words"),
+];
+
+/// Turns the wheel over `words` until nothing says that they go on.
+pub(super) fn read_words(window: &mut Window, words: &'static str, cx: &mut App) {
+    let goes_on = ElementId::Name(format!("{words}-more").into());
+    for _ in 0..200 {
+        frames(window, cx);
+        if !there(window, goes_on.clone()) {
+            return;
+        }
+        let page = window.find(words).bounds().size.height;
+        wheel_over(window, words, -(page * 0.5), cx);
+    }
+    panic!("the end of {words} is never in sight");
+}
+
+/// Whatever the words over them are scrolled to, `buttons` are wholly in the window, and
+/// nothing of the words lies over them. `last` is the last of what is in `words`.
+pub(super) fn buttons_stay(
+    window: &mut Window,
+    words: &'static str,
+    last: impl Into<ElementId>,
+    buttons: &[ElementId],
+    context: &str,
+    cx: &mut App,
+) {
+    let last = last.into();
+    for _ in 0..200 {
+        frames(window, cx);
+        let screen = window.viewport_size();
+        let pane = window.find("workflow-pane").bounds();
+        let read = window.find(words).bounds();
+        // One line of what is read, at the least.
+        let line = window.rem_size();
+        assert!(read.size.height >= line, "{context}: {read:?}");
+        for id in buttons {
+            let button = window.find(id.clone()).bounds();
+            assert!(
+                button.size.height >= line
+                    && button.top() >= pane.top()
+                    && button.bottom() <= screen.height
+                    && button.left() >= pane.left()
+                    && button.right() <= screen.width,
+                "{context}: {id:?} at {button:?} in {screen:?}"
+            );
+            assert!(!overlap(button, read), "{context}: {id:?} under the words");
+        }
+        if window.find(last.clone()).bounds().bottom() <= read.bottom() + px(1.) {
+            return;
+        }
+        wheel_over(window, words, -(read.size.height * 0.5), cx);
+    }
+    panic!("{context}: the end of {words} is never in sight");
+}
+
 /// Brings a part of the pane into sight, as a person would with the wheel. The
 /// board draws only the rows that are near, so what is not there yet is looked
-/// for from the top down.
+/// for from the top down. What a yes waits for is read first.
 pub(super) fn bring(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     frames(window, cx);
+    let waits = |(button, _): &&(&str, &str)| id == ElementId::Name((*button).into());
+    if let Some((_, words)) = WAIT_FOR.iter().find(waits) {
+        read_words(window, words, cx);
+    }
     if window.try_find(id.clone()).is_none() {
         for _ in 0..60 {
             wheel_over(window, "workflow-board", px(2000.), cx);
@@ -1086,6 +1152,94 @@ fn a_change_sovra_made_is_shown_on_the_board_and_kept_or_undone(cx: &mut TestApp
             "{size:?}"
         );
         desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+/// In the smallest window with the largest text, **Keep** and **Undo** are in sight all the
+/// time and the words over them scroll. Keep waits until they were read, Undo does not.
+#[gpui_kit::test]
+fn keep_and_undo_stay_in_sight_while_what_a_yes_does_is_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[2], ThemeMode::Dark);
+    let mut model = morning();
+    model.turned_on();
+    desk.open(cx, &model);
+    let waits = model.proposed(vec![add(0, note("keep", "Today", "All is well"))]);
+    desk.tell(cx, waits);
+    let proposal = model.proposals()[0].clone();
+    let last = format!("workflow-proposal-line-{}", proposal.widens.len() - 1);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        let keep = window.find("workflow-proposal-accept");
+        assert_eq!(keep.disabled(), Some(true), "it was not read yet");
+        assert_ne!(
+            window.find("workflow-proposal-decline").disabled(),
+            Some(true)
+        );
+        let goes_on = "workflow-proposal-words-more";
+        assert_eq!(label(window, goes_on), "Read to the end first");
+        buttons_stay(
+            window,
+            "workflow-proposal-words",
+            ElementId::Name(last.into()),
+            &[
+                "workflow-proposal-accept".into(),
+                "workflow-proposal-decline".into(),
+            ],
+            "a change",
+            cx,
+        );
+        frames(window, cx);
+        assert!(!there(window, goes_on));
+    });
+    desk.press(cx, "workflow-proposal-accept");
+    let sent = desk.sent();
+    assert!(
+        matches!(sent.as_slice(), [.., DeskCommand::AcceptProposal { proposal: kept, .. }] if *kept == proposal.id),
+        "{sent:?}"
+    );
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// The arrow at the end of words that go on leads down them, and the keyboard reads them.
+#[gpui_kit::test]
+fn words_over_buttons_are_read_with_the_arrow_or_the_keyboard(cx: &mut TestAppContext) {
+    for by_keyboard in [false, true] {
+        let desk = desk(cx, SIZES[2], ThemeMode::Light);
+        let mut model = morning();
+        model.turned_on();
+        desk.open(cx, &model);
+        let waits = model.proposed(vec![add(0, note("keep", "Today", "All is well"))]);
+        desk.tell(cx, waits);
+        desk.with(cx, |window, cx| {
+            let (words, goes_on) = ("workflow-proposal-words", "workflow-proposal-words-more");
+            frames(window, cx);
+            if by_keyboard {
+                for _ in 0..80 {
+                    if window.find(words).focused() == Some(true) {
+                        break;
+                    }
+                    window.press("tab", cx);
+                    frames(window, cx);
+                }
+                assert_eq!(window.find(words).focused(), Some(true));
+            }
+            for _ in 0..60 {
+                if !there(window, goes_on) {
+                    break;
+                }
+                if by_keyboard {
+                    window.press("down", cx);
+                } else {
+                    window.click(goes_on, cx);
+                }
+                frames(window, cx);
+            }
+            assert!(!there(window, goes_on), "by keyboard: {by_keyboard}");
+            let keep = window.find("workflow-proposal-accept");
+            assert_ne!(keep.disabled(), Some(true), "by keyboard: {by_keyboard}");
+            window.remove_window();
+        });
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }

@@ -283,6 +283,7 @@ fn question(of: &Definition) -> QuestionRow {
         covers: None,
         expires_at: Some(Timestamp(NOW + DAY)),
         when_expired: Some(WhenExpired::Refuse),
+        answer_goes_to: None,
         who: vec![Who::Me],
         asked_next: Vec::new(),
         content: ContentHash([7; 32]),
@@ -836,6 +837,7 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
                     kind: FieldKind::Text,
                 }],
             };
+            asks.answer_goes_to = Some("Your answer goes to Notion.".to_owned());
             window.runs(cx, &WAITS, true)?;
             window.tell(
                 cx,

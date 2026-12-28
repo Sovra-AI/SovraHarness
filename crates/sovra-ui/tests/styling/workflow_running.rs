@@ -10,7 +10,7 @@
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{TestAppContext, Window, px};
+use gpui_kit::{ElementId, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, NewToAgree, PersonAt, TEST_RUN_WILL};
 use sovra_core::workflow_runs::{
@@ -25,8 +25,8 @@ use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, bring, desk, label, press, second_press, settle, there,
-    type_into, unfinished,
+    Desk, MODES, Model, SIZES, add, bring, buttons_stay, desk, frames, label, press, second_press,
+    settle, there, type_into, unfinished,
 };
 use super::workflow_sample::{PAID, act, note, say, text, tidy};
 
@@ -311,6 +311,52 @@ fn one_press_on_run_runs_and_a_double_click_does_no_more(cx: &mut TestAppContext
         // How it went stays on the card until the next change or run.
         assert!(there(window, "workflow-state-hello"));
     });
+}
+
+/// In the smallest window with the largest text, both answers are in sight all the time and
+/// the words over them scroll, for **Run** and for a first test run.
+#[gpui_kit::test]
+fn the_answers_under_run_stay_in_sight_while_the_words_are_read(cx: &mut TestAppContext) {
+    for presses in [&["workflow-run"][..], &["workflow-more", "workflow-try"]] {
+        let desk = desk(cx, SIZES[2], ThemeMode::Light);
+        let model = moves_a_file();
+        let mut view = model.view();
+        view.ask_before_try = vec![
+            "Read the folder \"Inbox\".".to_owned(),
+            "Look for tasks in Notion that are due this week.".to_owned(),
+        ];
+        open(&desk, cx, &model);
+        desk.tell(cx, DeskEvent::Opened { view });
+        for press in presses {
+            desk.press(cx, *press);
+        }
+        assert_eq!(asked(&desk), [], "{presses:?}: it asks first");
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let last = [
+                "workflow-asking-also".into(),
+                "workflow-asking-places".into(),
+                ElementId::from(("workflow-asking-line", 0_usize)),
+            ]
+            .into_iter()
+            .find(|id| there(window, id.clone()))
+            .expect("it says what it will do");
+            buttons_stay(
+                window,
+                "workflow-asking-words",
+                last,
+                &["workflow-asking-yes".into(), "workflow-asking-no".into()],
+                &format!("{presses:?}"),
+                cx,
+            );
+        });
+        everything(&desk);
+        desk.press(cx, "workflow-asking-yes");
+        // Leave to read comes before the test run itself.
+        assert_eq!(everything(&desk).len(), 1, "{presses:?}");
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
 }
 
 #[gpui_kit::test]

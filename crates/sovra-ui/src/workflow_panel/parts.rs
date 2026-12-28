@@ -11,9 +11,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    TestSupportExt as _, Window, div,
 };
 
 use sovra_core::workflow_runs::{RunAsked, RunRefusal, WhyNot};
@@ -109,6 +109,50 @@ pub(crate) fn wrapping(
         .py(design::tokens(cx).space.compact)
         .accessibility_label(name)
         .child(design::whole_words(shown(label)).text_center())
+}
+
+/// How much sooner what scrolls gives way than what has buttons that stay in sight.
+pub(crate) const SOONER: f32 = 1000.;
+
+/// Words that scroll, over what stays in sight under them. They are the first to give way,
+/// down to one line. `more` lies over their end while they go on below it.
+pub(crate) fn over_buttons(
+    words: impl IntoElement,
+    more: Option<impl IntoElement>,
+    cx: &App,
+) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .min_h(design::tokens(cx).board.words_least)
+        .flex_shrink(SOONER)
+        .flex()
+        .flex_col()
+        .child(words)
+        .children(more.map(|more| div().absolute().right_0().bottom_0().child(more)))
+}
+
+/// Leads down words that go on. It is no stop of the keyboard, which reads on in the words.
+pub(crate) fn read_on(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Button {
+    let b = &design::tokens(cx).board;
+    Styled::rounded(
+        design::quiet_icon_button(id, IconName::ChevronDown, name, cx),
+        b.read_on,
+    )
+    .tab_stop(false)
+    .size(b.read_on)
+    .min_h(b.read_on)
+    .bg(b.raise)
+    .border_1()
+    .border_color(b.line)
+    .shadow(b.card_shadow.clone())
+    .on_click(press)
 }
 
 /// How loud a line of words is.

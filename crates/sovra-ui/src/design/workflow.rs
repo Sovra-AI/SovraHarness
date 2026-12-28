@@ -153,12 +153,18 @@ pub struct BoardTokens {
     /// Between a popup and the edge of the pane.
     pub popup_margin: Rems,
     pub action: Rems,
+    /// The same where there is room for little else, and still a full target for a finger.
+    pub action_low: Rems,
     pub action_radius: Rems,
     /// The least one of the answers to a question is wide.
     pub answer_width: Rems,
     pub hero_radius: Rems,
     /// The least of the board that stays in sight under what is said over it.
     pub board_least: Rems,
+    /// One line of what is read over buttons that stay in sight, and the round button that
+    /// leads down it while there is more.
+    pub words_least: Rems,
+    pub read_on: Rems,
     /// The widest a workflow is beside the chat. On a very wide screen the rest
     /// is the chat's.
     pub pane_width: Rems,
@@ -462,10 +468,13 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         popup_gap: rem(12.),
         popup_margin: rem(12.),
         action: rem(36.),
+        action_low: rem(30.),
         action_radius: rem(11.),
         answer_width: rem(88.),
         hero_radius: rem(18.),
         board_least: rem(72.),
+        words_least: rem(22.),
+        read_on: rem(28.),
         pane_width: rem(1280.),
         list_indent: rem(10.),
         list_number: rem(40.),

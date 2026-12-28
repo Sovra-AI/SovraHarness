@@ -363,9 +363,18 @@ Opened from the Workflows page, a workflow has the chat it was built in or last 
 Named in a chat, it opens beside that chat. Like a screen, it shows only for the chat it was opened
 beside.
 
-- **From top to bottom:** the header, what has to be said now, the board, and the bar for a change that
-  waits. What is said over the board takes at most six tenths of the height and scrolls. In a pane with
-  hardly room for one step it may take the room of the board.
+- **From top to bottom:** the header, a question that waits, what has to be said now, the board, and the
+  bar for a change that waits. A question, and what is said under it, take at most six tenths of the
+  height each. In a pane with hardly room for one step they may take the room of the board.
+- **What decides something is always in sight.** The answers of a question in the pane, **Keep** and
+  **Undo**, **Make it live** and the answers under **Run** stay at the bottom, and the words over them
+  scroll (`parts::over_buttons`, `pane/to_read.rs`). While some of the words were never on screen, a
+  round arrow lies over their end and leads down them, and the button that says yes rests. The one that
+  says no never does. The pane shows one question at a time, with a way to the next. In a chat a
+  question is one line of it, and scrolls with it.
+- **Said once where there is little room.** In a pane that is low and narrow (`WorkflowPane::is_tight`)
+  a question has neither the workflow's name nor its time to answer: the header right above it says
+  both ("Until tomorrow at 9:01").
 - **One main button.** **Run** is **Stop** while a run goes. A workflow that starts by itself has a
   switch beside it, and no other workflow does. Everything else is under ⋯: Undo, Redo, a test run,
   past runs, earlier versions, what it is allowed to do, a copy and Delete. In a pane under 22rem the
@@ -374,6 +383,8 @@ beside.
   said last. In the pane it stands only where the pane covers that chat. What the person answered is
   drawn as their own bubble at the right. It stays a line of the workflow, which
   `sovra_core::workflow_chat::own_answer_in` reads the answer out of, and no AI is sent it as a message.
+  An answer that is handed to an app has a line right above the answers that says which
+  (`QuestionRow.answer_goes_to`).
 - **One line says how it stands** (`pane/status.rs`): what needs the person, then a run that goes, then
   what is left to fill in, then how the last run ended and when, then the next start, then "Ready". Where
   the line is about something to do, it is a button that leads there.

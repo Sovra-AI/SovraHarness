@@ -382,6 +382,7 @@ impl Talk<'_> {
             covers: None,
             expires_at: None,
             when_expired: None,
+            answer_goes_to: None,
             who: vec![Who::Me],
             asked_next: Vec::new(),
             content: ContentHash([7; 32]),

@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,8 +20,8 @@ use sovra_core::workflow_runs::{MadeFrom, RunWatch};
 use sovra_core::workflows::{DefinitionHash, Outcome, StepId, TryEnd};
 
 use super::run_view::Drawn;
-use super::{Asking, BeforeRun, Keyboard, Refused, Reveal, WorkflowPane};
-use crate::design::{self, PopupSide, SovraStyled as _, TextRole};
+use super::{Asking, BeforeRun, Keyboard, Refused, WorkflowPane};
+use crate::design::{self, PopupSide, SovraStyled as _, TextRole, WidthClass};
 use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::apps::what_a_try_does;
 use crate::workflow_panel::fixes::Fix;
@@ -95,7 +96,8 @@ impl WorkflowPane {
     /// and the board has all the room.
     pub(super) fn notices(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let mut strips: Vec<(Option<Reveal>, AnyElement)> = Vec::new();
+        // With whether it is why something was refused.
+        let mut strips: Vec<(bool, AnyElement)> = Vec::new();
         strips.extend(self.problem.as_ref().map(|problem| {
             let strip = Self::strip("workflow-problem-strip", cx).child(parts::said(
                 "workflow-problem",
@@ -104,33 +106,24 @@ impl WorkflowPane {
                 Tone::Plain,
                 cx,
             ));
-            (Some(Reveal::Refusal), strip.into_any_element())
+            (true, strip.into_any_element())
         }));
-        strips.extend(
-            self.refused_edit(cx)
-                .map(|strip| (Some(Reveal::Refusal), strip)),
-        );
+        strips.extend(self.refused_edit(cx).map(|strip| (true, strip)));
         strips.extend(self.run_lines(cx).map(|lines| {
             let strip = Self::strip("workflow-run-strip", cx).child(lines);
-            (Some(Reveal::Refusal), strip.into_any_element())
+            (true, strip.into_any_element())
         }));
-        strips.extend(self.cut_short(view, cx).map(|strip| (None, strip)));
-        strips.extend(
-            self.questions(cx)
-                .map(|questions| (Some(Reveal::Questions), questions)),
-        );
-        strips.extend(self.about_the_run(cx).map(|strip| (None, strip)));
+        strips.extend(self.cut_short(view, cx).map(|strip| (false, strip)));
+        strips.extend(self.about_the_run(cx).map(|strip| (false, strip)));
         strips.extend(self.others_line(cx).map(|line| {
             let strip = Self::strip("workflow-others-strip", cx).child(line);
-            (None, strip.into_any_element())
+            (false, strip.into_any_element())
         }));
         if strips.is_empty() {
             return None;
         }
-        let reveal = self.reveal.take();
-        if let Some(at) = strips
-            .iter()
-            .position(|(what, _)| what.is_some() && *what == reveal)
+        if self.to_refusal.take()
+            && let Some(at) = strips.iter().position(|(refusal, _)| *refusal)
         {
             self.scroll.scroll_to_item(at);
         }
@@ -142,10 +135,10 @@ impl WorkflowPane {
                 .aria_label("What to know about this workflow now")
                 .w_full()
                 .min_w_0()
-                // Under a header of several rows six tenths can be more than
-                // what is left, and the end of a question would be under the
-                // edge of the window.
-                .min_h_0()
+                // Under a header of several rows, or a question, six tenths can be
+                // more than what is left. The question goes first.
+                .min_h(t.board.words_least)
+                .flex_shrink(parts::SOONER)
                 .max_h(relative(0.6))
                 .overflow_y_scroll()
                 .flex()
@@ -402,24 +395,20 @@ impl WorkflowPane {
             .as_ref()
             .filter(|_| view.waits_to_go_live)?;
         let read = view.hash;
-        Some(Self::bar(
-            "workflow-live-bar",
+        let yes = design::action_button("workflow-make-live", "Make it live", cx)
+            .accessibility_label("Make it live: it does this from now on when it starts by itself")
+            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                if event.click_count() == 1 {
+                    pane.make_it_live(read, cx);
+                }
+            }));
+        Some(self.bar(
+            ("workflow-live-bar", "workflow-live-bar-words"),
             "Your changes are not live yet",
             new.sentences.clone(),
             (!new.places.is_empty()).then(|| new.places.join(", ")),
-            vec![
-                design::action_button("workflow-make-live", "Make it live", cx)
-                    .accessibility_label(
-                        "Make it live: it does this from now on when it starts by itself",
-                    )
-                    .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                        if event.click_count() == 1 {
-                            pane.make_it_live(read, cx);
-                        }
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-            ],
+            None,
+            yes,
             cx,
         ))
     }
@@ -433,8 +422,27 @@ impl WorkflowPane {
         } else {
             "Sovra has a change for this. Close the card to see it"
         };
-        Self::bar(
-            "workflow-proposal",
+        let no = design::calm_button("workflow-proposal-decline", "Undo", cx)
+            .accessibility_label("Undo this change")
+            .on_click(cx.listener(move |pane, _, _, cx| {
+                // A no changes nothing, whatever was read.
+                pane.ask(
+                    |workflow| DeskCommand::DeclineProposal {
+                        id: workflow,
+                        proposal: id,
+                    },
+                    cx,
+                );
+            }));
+        let yes = design::action_button("workflow-proposal-accept", "Keep", cx)
+            .accessibility_label("Keep this change")
+            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                if event.click_count() == 1 {
+                    pane.accept(id, cx);
+                }
+            }));
+        self.bar(
+            ("workflow-proposal", "workflow-proposal-words"),
             title,
             proposal
                 .widens
@@ -442,58 +450,102 @@ impl WorkflowPane {
                 .map(|more| more.words.clone())
                 .collect(),
             (waiting > 1).then(|| format!("1 of {waiting}. The others come after this one.")),
-            vec![
-                design::calm_button("workflow-proposal-decline", "Undo", cx)
-                    .accessibility_label("Undo this change")
-                    .on_click(cx.listener(move |pane, _, _, cx| {
-                        // A no changes nothing, whatever was read.
-                        pane.ask(
-                            |workflow| DeskCommand::DeclineProposal {
-                                id: workflow,
-                                proposal: id,
-                            },
-                            cx,
-                        );
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-                design::action_button("workflow-proposal-accept", "Keep", cx)
-                    .accessibility_label("Keep this change")
-                    .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                        if event.click_count() == 1 {
-                            pane.accept(id, cx);
-                        }
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-            ],
+            Some(no),
+            yes,
             cx,
         )
     }
 
+    /// What waits for a yes, with its answers always in sight: beside the words where the pane
+    /// is wide, and else under them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the words and the two answers of one bar"
+    )]
     fn bar(
-        id: &'static str,
+        &self,
+        (id, words): (&'static str, &'static str),
         title: &'static str,
         lines: Vec<String>,
         under: Option<String>,
-        buttons: Vec<AnyElement>,
+        no: Option<Button>,
+        yes: Button,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let b = &t.board;
         let part = |what: &str| SharedString::from(format!("{id}-{what}"));
+        let read = [title]
+            .into_iter()
+            .chain(lines.iter().map(String::as_str))
+            .chain(under.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let said = [design::announced(
+            div()
+                .id(part("title"))
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(title)
+                .sovra_text(TextRole::Item, cx)
+                .child(title),
+        )
+        .into_any_element()]
+        .into_iter()
+        .chain(lines.into_iter().enumerate().map(|(at, line)| {
+            parts::words(
+                part(&format!("line-{at}")),
+                line,
+                Role::ListItem,
+                TextRole::Detail,
+                Tone::Quiet,
+                cx,
+            )
+            .into_any_element()
+        }))
+        .chain(under.map(|under| {
+            parts::words(
+                part("under"),
+                under,
+                Role::Note,
+                TextRole::Caption,
+                Tone::Quiet,
+                cx,
+            )
+            .into_any_element()
+        }))
+        .collect();
+        let yes = design::resting(yes, self.bar_read.waits(&read), cx);
+        let said = Self::read_over_buttons(
+            words,
+            |pane| &mut pane.bar_read,
+            &self.bar_read,
+            &read,
+            said,
+            cx,
+        );
+        let answers = h_flex()
+            .flex_shrink_0()
+            .max_w_full()
+            .flex_wrap()
+            .justify_end()
+            .gap(t.space.small)
+            .children(no.map(design::in_sight))
+            .child(design::in_sight(yes));
+        let tight = self.is_tight();
         div()
             .w_full()
             .min_w_0()
-            // It gives way before the card the change is about does.
+            // It gives way before the card the change is about does, where there is room
+            // for that card.
             .min_h_0()
-            .max_h(relative(0.5))
+            .when(!tight, |area| area.max_h(relative(0.5)))
             .flex()
             .flex_col()
             .px(t.space.medium)
-            .pb(t.space.medium)
+            .pb(if tight { t.space.small } else { t.space.medium })
             .child(
-                h_flex()
+                div()
                     .id(id)
                     .test_support()
                     .role(Role::Group)
@@ -503,61 +555,23 @@ impl WorkflowPane {
                     .mx_auto()
                     .min_w_0()
                     .min_h_0()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
+                    .flex()
                     .gap(t.space.small)
-                    .p(b.card_padding)
+                    .p(if tight { t.space.small } else { b.card_padding })
                     .rounded(b.menu_radius)
                     .border_1()
                     .border_color(b.accent_soft)
                     .bg(b.raise)
                     .shadow(b.popup_shadow.clone())
-                    .overflow_y_scroll()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .flex_basis(t.layout.card_min_width)
-                            .gap(t.space.hair)
-                            .child(design::announced(
-                                div()
-                                    .id(part("title"))
-                                    .test_support()
-                                    .role(Role::Heading)
-                                    .aria_label(title)
-                                    .sovra_text(TextRole::Item, cx)
-                                    .child(title),
-                            ))
-                            .children(lines.into_iter().enumerate().map(|(at, line)| {
-                                parts::words(
-                                    part(&format!("line-{at}")),
-                                    line,
-                                    Role::ListItem,
-                                    TextRole::Detail,
-                                    Tone::Quiet,
-                                    cx,
-                                )
-                            }))
-                            .children(under.map(|under| {
-                                parts::words(
-                                    part("under"),
-                                    under,
-                                    Role::Note,
-                                    TextRole::Caption,
-                                    Tone::Quiet,
-                                    cx,
-                                )
-                            })),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .max_w_full()
-                            .flex_wrap()
-                            .gap(t.space.small)
-                            .children(buttons),
-                    ),
+                    .map(|bar| {
+                        if matches!(self.width_class, WidthClass::Compact) {
+                            bar.flex_col().child(said).child(answers.w_full())
+                        } else {
+                            bar.items_stretch()
+                                .child(said.flex_1())
+                                .child(answers.self_center())
+                        }
+                    }),
             )
             .into_any_element()
     }
@@ -720,19 +734,113 @@ impl WorkflowPane {
             let around = margin * 2.;
             (pane.size.width - around, pane.size.height - around)
         });
+        let mut said = vec![
+            design::announced(
+                div()
+                    .id("workflow-asking-title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(title.clone())
+                    .sovra_text(TextRole::Item, cx)
+                    .text_color(cx.theme().foreground)
+                    .child(title.clone()),
+            )
+            .into_any_element(),
+        ];
+        let mut all = vec![title.clone()];
+        all.extend(lines.iter().cloned());
+        said.extend(lines.into_iter().enumerate().map(|(at, line)| {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.small)
+                .child(
+                    // The mark of a line, level with the middle of its
+                    // first row of letters.
+                    div()
+                        .flex_shrink_0()
+                        .mt(t.space.small)
+                        .size(t.space.compact)
+                        .rounded_full()
+                        .bg(b.accent),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_start()
+                        .child(parts::words(
+                            ("workflow-asking-line", at),
+                            line,
+                            Role::ListItem,
+                            TextRole::Body,
+                            Tone::Plain,
+                            cx,
+                        ))
+                        .children(
+                            whole_in
+                                .get(&at)
+                                .map(|step| Self::read_all_of_it(at, step.clone(), cx)),
+                        ),
+                )
+                .into_any_element()
+        }));
+        if !places.is_empty() {
+            let places = format!("In full: {}", places.join(", "));
+            all.push(places.clone());
+            said.push(
+                parts::words(
+                    "workflow-asking-places",
+                    places,
+                    Role::Note,
+                    TextRole::Caption,
+                    Tone::Quiet,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(also) = also {
+            all.push(also.clone());
+            said.push(
+                parts::words(
+                    "workflow-asking-also",
+                    also,
+                    Role::Note,
+                    TextRole::Detail,
+                    Tone::Quiet,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        let all = all.join("\n");
+        let yes = design::action_button("workflow-asking-yes", yes, cx)
+            .accessibility_label(yes_name)
+            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                // The second half of a double click on the button that asked
+                // has read nothing.
+                if event.click_count() == 1 {
+                    pane.say_yes(read, cx);
+                }
+            }));
         let content = v_flex()
             .id("workflow-asking")
             .test_support()
             .role(Role::Dialog)
-            .aria_label(title.clone())
+            .aria_label(title)
             .track_focus(&self.asking_focus)
             .tab_group()
             .occlude()
             .w(b.asking_width.to_pixels(window.rem_size()).min(widest))
             .max_h(tallest)
-            .overflow_y_scroll()
             .gap(t.space.small)
-            .p(t.space.medium)
+            .p(if self.is_tight() {
+                t.space.small
+            } else {
+                t.space.medium
+            })
             .rounded(b.picker_radius)
             .border_1()
             .border_color(b.line)
@@ -745,76 +853,19 @@ impl WorkflowPane {
                     cx.notify();
                 }
             }))
-            .child(design::announced(
-                div()
-                    .id("workflow-asking-title")
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(title.clone())
-                    .sovra_text(TextRole::Item, cx)
-                    .text_color(cx.theme().foreground)
-                    .child(title),
+            .child(Self::read_over_buttons(
+                "workflow-asking-words",
+                |pane| &mut pane.asking_read,
+                &self.asking_read,
+                &all,
+                said,
+                cx,
             ))
-            .children(lines.into_iter().enumerate().map(|(at, line)| {
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap(t.space.small)
-                    .child(
-                        // The mark of a line, level with the middle of its
-                        // first row of letters.
-                        div()
-                            .flex_shrink_0()
-                            .mt(t.space.small)
-                            .size(t.space.compact)
-                            .rounded_full()
-                            .bg(b.accent),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_start()
-                            .child(parts::words(
-                                ("workflow-asking-line", at),
-                                line,
-                                Role::ListItem,
-                                TextRole::Body,
-                                Tone::Plain,
-                                cx,
-                            ))
-                            .children(
-                                whole_in
-                                    .get(&at)
-                                    .map(|step| Self::read_all_of_it(at, step.clone(), cx)),
-                            ),
-                    )
-            }))
-            .children((!places.is_empty()).then(|| {
-                parts::words(
-                    "workflow-asking-places",
-                    format!("In full: {}", places.join(", ")),
-                    Role::Note,
-                    TextRole::Caption,
-                    Tone::Quiet,
-                    cx,
-                )
-            }))
-            .children(also.map(|also| {
-                parts::words(
-                    "workflow-asking-also",
-                    also,
-                    Role::Note,
-                    TextRole::Detail,
-                    Tone::Quiet,
-                    cx,
-                )
-            }))
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
+                    .flex_shrink_0()
                     .flex_wrap()
                     .justify_end()
                     .gap(t.space.small)
@@ -828,18 +879,11 @@ impl WorkflowPane {
                             }))
                             .map(design::in_sight),
                     )
-                    .child(
-                        design::action_button("workflow-asking-yes", yes, cx)
-                            .accessibility_label(yes_name)
-                            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                                // The second half of a double click on the
-                                // button that asked has read nothing.
-                                if event.click_count() == 1 {
-                                    pane.say_yes(read, cx);
-                                }
-                            }))
-                            .map(design::in_sight),
-                    ),
+                    .child(design::in_sight(design::resting(
+                        yes,
+                        self.asking_read.waits(&all),
+                        cx,
+                    ))),
             );
         Some(
             design::popup(
