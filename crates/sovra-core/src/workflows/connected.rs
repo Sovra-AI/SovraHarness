@@ -89,6 +89,18 @@ pub fn connected_words(spec: &ActionSpec) -> Option<(&str, &str)> {
     Some((app, title))
 }
 
+/// Which app `spec` works in, for a person who has to know who gets something:
+/// `Notion`. An app whose address nobody checked has it beside its name.
+pub(super) fn app_with_address(spec: &ActionSpec) -> Option<String> {
+    let (app, _) = connected_words(spec)?;
+    Some(
+        match spec.sends_to.as_deref().and_then(|to| to.strip_prefix(app)) {
+            None | Some("") => app.to_owned(),
+            Some(at) => format!("{app} ({})", at.trim_start_matches([',', ' '])),
+        },
+    )
+}
+
 /// What a connected action is called when nothing is known of it but its name, in
 /// quotes: its app is not connected here, or does not offer it any more.
 pub(super) fn unknown_words(action: &ActionName) -> Option<String> {

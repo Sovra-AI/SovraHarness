@@ -551,7 +551,7 @@ impl Template {
     }
 
     /// Whether it has no words and no earlier result in it.
-    pub(super) fn says_nothing(&self) -> bool {
+    pub(crate) fn says_nothing(&self) -> bool {
         self.0.iter().all(|part| match part {
             Part::Text(words) => words.trim().is_empty(),
             Part::From(_) => false,

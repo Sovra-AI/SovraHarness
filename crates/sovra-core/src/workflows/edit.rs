@@ -31,6 +31,7 @@
 //! Pure: no clock and no IO. The helper in chat proposes these edits, and the
 //! step editor and the picture on the Workflows page make them.
 
+mod questions;
 mod reach;
 mod says;
 
@@ -51,7 +52,10 @@ use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
 use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
 
+use questions::Questions;
+pub(crate) use questions::{ITS_ANSWERS, ITS_WORDS};
 use reach::Reach;
+pub(super) use reach::only_shown_in_a_test_run;
 pub(crate) use reach::{AskedFor, Asks, new_outside};
 pub use reach::{NewInWorkflow, sends_or_changes_outside};
 #[cfg(test)]
@@ -1683,6 +1687,10 @@ pub enum WideningKind {
     /// other ones. It can do no more than before, so [`widenings`] leaves it
     /// out; what leaves Sovra is still something else.
     OtherWords,
+    /// A question asks something else, or offers other choices or boxes, and its
+    /// answer decides what is done outside Sovra. Like [`Self::OtherWords`] it lets
+    /// the workflow do no more than before; the person answers something else.
+    OtherQuestion,
 }
 
 /// One thing a change lets a workflow do that it could not do before.
@@ -1721,12 +1729,18 @@ pub fn widenings(
     catalogue: &ActionCatalogue,
 ) -> Vec<Widening> {
     let mut found = every_widening(before, after, catalogue);
-    found.retain(|(one, _)| one.kind != WideningKind::OtherWords);
+    found.retain(|(one, _)| {
+        !matches!(
+            one.kind,
+            WideningKind::OtherWords | WideningKind::OtherQuestion
+        )
+    });
     each_once(found).0
 }
 
 /// The same, with every other word or value that `after` hands to something
-/// outside Sovra, and whether any of it had to be cut in the sentences.
+/// outside Sovra and every other question that decides about it, and whether any
+/// of it had to be cut in the sentences.
 pub(crate) fn widenings_and_words(
     before: &Definition,
     after: &Definition,
@@ -1803,7 +1817,12 @@ fn every_widening(
     question_changes(&was, &now, &lost, (&said_before, &says), &mut found);
     order_changes(&was, &now, lost, &says, &mut found);
     let reach = [Reach::of(before), Reach::of(after)];
-    other_words(&was, &now, (&reach, catalogue), &says, &mut found);
+    // Whoever wrote it: this says what is new, and not to whom.
+    let questions = Questions::new(before, after, &|_, _| false);
+    let how = (&reach, catalogue, &questions);
+    other_words(&was, &now, how, &says, &mut found);
+    let [_, reach] = &reach;
+    other_questions(&now, reach, &questions, (&said_before, &says), &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -2115,7 +2134,7 @@ fn leaving(
 fn other_words(
     was: &Reading<'_>,
     now: &Reading<'_>,
-    ([reach_before, reach], catalogue): (&[Reach; 2], &ActionCatalogue),
+    ([reach_before, reach], catalogue, questions): (&[Reach; 2], &ActionCatalogue, &Questions<'_>),
     says: &Says<'_>,
     found: &mut Found<'_>,
 ) {
@@ -2130,7 +2149,9 @@ fn other_words(
                 .does()
                 .any(|(_, old)| reach_before.outside(&old.id) && same_call(old, step)),
         };
-        let is_other = is_other || reach.sends_on(step, &new, catalogue);
+        let is_other = is_other
+            || questions.hands_another_answer(step)
+            || reach.sends_on(step, &new, catalogue);
         if is_other || about.contains(&step.id) {
             new.insert(&step.id);
         }
@@ -2139,6 +2160,41 @@ fn other_words(
                 says.step(step, Folders::InFull)
             });
         }
+    }
+}
+
+/// Every question that is another one than before, where what it decides is outside
+/// Sovra and no sentence of [`other_words`] says so.
+fn other_questions(
+    now: &Reading<'_>,
+    reach: &Reach,
+    questions: &Questions<'_>,
+    (said_before, says): (&Says<'_>, &Says<'_>),
+    found: &mut Found<'_>,
+) {
+    for seen in &now.rows {
+        let Step::AskMeFirst(ask) = seen.step else {
+            continue;
+        };
+        let old = questions.before(&ask.id);
+        let Some(old) = old.filter(|_| questions.is_another(&ask.id, reach)) else {
+            continue;
+        };
+        found.push(WideningKind::OtherQuestion, vec![ask.id.clone()], || {
+            let mut words = format!("Ask {}", says.asks_instead_of(ask, old, true));
+            // What a yes to it lets through.
+            let covered = covers(seen).filter(|covered| reach.outside(covered));
+            if matches!(ask.answer, AskKind::Approval)
+                && let Some(covered) = covered
+                && let Some(does) = says.it_does(std::slice::from_ref(covered))
+            {
+                words.push_str(" before ");
+                words.push_str(&does);
+            }
+            let whom = old.who != ask.who;
+            let was = said_before.asks_instead_of(old, ask, whom);
+            format!("{words}, instead of {was}.")
+        });
     }
 }
 
@@ -2522,7 +2578,7 @@ fn question_changes(
             }
             continue;
         };
-        let question = || says.text(&ask.question);
+        let question = || says.question(ask);
         // A yes covers the step directly after the question. When that step
         // is still in the workflow and the question no longer stands before
         // it, the yes no longer covers it.

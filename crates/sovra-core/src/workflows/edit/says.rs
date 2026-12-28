@@ -19,20 +19,21 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use super::questions::Questions;
 use super::reach::Reach;
 use crate::workflows::builtin::BuiltinAction;
-use crate::workflows::connected::{LOOKING_FOR, connected_words};
+use crate::workflows::connected::{LOOKING_FOR, app_with_address, connected_words};
 use crate::workflows::definition::{
-    ANSWERED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input, Part, Reference,
-    Step, StepId, Template, Value, WaitFor, WaitStep, Who,
+    ANSWERED, AskKind, AskStep, Comparison, Definition, DoStep, FormField, IfStep, Input, Part,
+    Reference, Step, StepId, Template, Value, WaitFor, WaitStep, Who,
 };
 use crate::workflows::effects::{
     ActionCatalogue, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind,
 };
 use crate::workflows::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::workflows::summary::{
-    Called, MadeBy, Said, action_words, all_of_words, any_of_words, capitalised, not_known,
-    people_words, span_words, value_in, value_words,
+    Called, MadeBy, Said, action_words, all_of_words, any_of_words, capitalised, is_one_answer,
+    not_known, people_words, span_words, value_in, value_words,
 };
 
 /// The most letters of a text that are said. It is no place: those are said
@@ -57,8 +58,21 @@ pub(super) enum Folders {
     ByLastName,
 }
 
+/// How an answer of the person's is said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answers {
+    /// "your answer".
+    Short,
+    /// With what it answers, where a person says yes to handing it over: the question,
+    /// and its choices or the words beside its box. The workflow wrote all of those.
+    Full,
+    /// The same, to stand in brackets.
+    Bracketed,
+}
+
 /// Puts the steps of one workflow into words.
 pub(super) struct Says<'a> {
+    definition: &'a Definition,
     catalogue: &'a ActionCatalogue,
     steps: BTreeMap<&'a StepId, &'a Step>,
     reach: Reach,
@@ -66,6 +80,8 @@ pub(super) struct Says<'a> {
     for_good: BTreeSet<&'a StepId>,
     /// The same steps as they were, where the workflow was another one before.
     was: BTreeMap<&'a StepId, &'a DoStep>,
+    /// The questions, beside the same ones as they were then.
+    questions: Option<Questions<'a>>,
     /// Something new was left out of the sentences since this was last asked.
     cut: Cell<bool>,
 }
@@ -77,17 +93,20 @@ impl<'a> Says<'a> {
             steps.entry(row.step.id()).or_insert(row.step);
         }
         Self {
+            definition,
             catalogue,
             steps,
             reach: Reach::of(definition),
             for_good: BTreeSet::new(),
             was: BTreeMap::new(),
+            questions: None,
             cut: Cell::new(false),
         }
     }
 
     /// The same, where the workflow was `before` until now.
     pub(super) fn since(mut self, before: &'a Definition) -> Self {
+        self.questions = Some(Questions::new(before, self.definition, &|_, _| false));
         for (id, step) in &self.steps {
             if let Step::Do(step) = step
                 && let Some(Step::Do(old)) = before.find(id)
@@ -225,7 +244,7 @@ impl<'a> Says<'a> {
 
     /// Who a question goes to and what it asks: `you "Is this paid?"`.
     pub(super) fn asks(&self, ask: &AskStep) -> String {
-        let (who, question) = (people_words(&ask.who), self.text(&ask.question));
+        let (who, question) = (people_words(&ask.who), self.question(ask));
         if who.is_empty() {
             question
         } else {
@@ -233,17 +252,119 @@ impl<'a> Says<'a> {
         }
     }
 
-    /// `"Is this paid?"`, with what an earlier step gives in square brackets.
-    pub(super) fn text(&self, template: &Template) -> String {
-        if let [Part::From(reference)] = template.0.as_slice() {
-            return self.result(reference);
+    /// The same with what it takes for an answer, where the other question is `other`:
+    /// `you "Which one?" ("rent" or "tax")`. `whom` says who it goes to as well.
+    pub(super) fn asks_instead_of(&self, ask: &AskStep, other: &AskStep, whom: bool) -> String {
+        let asks = if whom {
+            self.asks(ask)
+        } else {
+            self.question(ask)
+        };
+        let takes = match (&ask.answer, &other.answer) {
+            (AskKind::Approval, AskKind::Approval) => None,
+            (AskKind::Approval, AskKind::Choice { .. } | AskKind::Form { .. }) => {
+                Some("yes or no".to_owned())
+            }
+            (AskKind::Choice { options }, _) => Some(self.choices(ask, options)),
+            (AskKind::Form { fields }, _) => Some(self.boxes(ask, fields)),
+        };
+        match takes {
+            Some(takes) => format!("{asks} ({takes})"),
+            None => asks,
         }
-        self.a_text(&pieces(&template.0), None)
+    }
+
+    /// `"Is this paid?"`, with what is new in it said first.
+    pub(super) fn question(&self, ask: &AskStep) -> String {
+        let before = self.asked_before(ask).map(|old| pieces(&old.question.0));
+        match ask.question.0.as_slice() {
+            [Part::From(reference)] => self.result(reference, Answers::Short),
+            asks => self.a_text(&pieces(asks), before.as_deref(), Answers::Short),
+        }
+    }
+
+    fn asked_before(&self, ask: &AskStep) -> Option<&'a AskStep> {
+        self.questions.as_ref()?.before(&ask.id)
+    }
+
+    /// `"rent" or "tax"`.
+    fn choices(&self, ask: &AskStep, options: &[String]) -> String {
+        let old = match self.asked_before(ask).map(|old| &old.answer) {
+            Some(AskKind::Choice { options }) => options.as_slice(),
+            Some(AskKind::Approval | AskKind::Form { .. }) | None => &[],
+        };
+        // The same choice, or the one whose place it took.
+        let each = options.iter().enumerate().map(|(at, option)| {
+            let as_before = old.iter().find(|old| *old == option);
+            self.words(option, as_before.or_else(|| old.get(at)))
+        });
+        any_of_words(&each.collect::<Vec<_>>())
+    }
+
+    /// `the boxes "Topic" and "Amount"`.
+    fn boxes(&self, ask: &AskStep, fields: &[FormField]) -> String {
+        let each: Vec<String> = (0..fields.len())
+            .map(|at| self.words_beside(ask, fields, at))
+            .collect();
+        let boxes = if fields.len() == 1 { "box" } else { "boxes" };
+        format!("the {boxes} {}", all_of_words(&each))
+    }
+
+    /// What stands beside the box of `fields` at `at`: `"Topic"`.
+    fn words_beside(&self, ask: &AskStep, fields: &[FormField], at: usize) -> String {
+        let Some(field) = fields.get(at) else {
+            return String::new();
+        };
+        let old = match self.asked_before(ask).map(|old| &old.answer) {
+            Some(AskKind::Form { fields }) => fields.iter().find(|old| old.name == field.name),
+            Some(AskKind::Approval | AskKind::Choice { .. }) | None => None,
+        };
+        self.words(&field.label, old.map(|old| &old.label))
+    }
+
+    /// Words of the workflow, which were `before` until now.
+    fn words(&self, words: &str, before: Option<&String>) -> String {
+        let words = Value::text(words);
+        self.value(&words, before.map(Value::text).as_ref())
+    }
+
+    /// What the person answered in `field` of the question `ask`, with what they were
+    /// shown. `None` for whether it was answered at all, and for a box it does not have.
+    fn answer(&self, ask: &AskStep, field: &[String], how: Answers) -> Option<String> {
+        if field == [ANSWERED] {
+            return None;
+        }
+        let (answers, shown) = match (&ask.answer, field) {
+            (AskKind::Approval, _) => ("answer", None),
+            (AskKind::Choice { options }, _) => ("answer", Some(self.choices(ask, options))),
+            (AskKind::Form { fields }, []) => ("answers", Some(self.boxes(ask, fields))),
+            (AskKind::Form { fields }, [name, ..]) => {
+                let at = fields.iter().position(|field| field.name == *name)?;
+                let shown = (!is_one_answer(fields))
+                    .then(|| format!("the box {}", self.words_beside(ask, fields, at)));
+                ("answer", shown)
+            }
+        };
+        let whose = if ask.who == [Who::Me] { "your" } else { "the" };
+        let said = format!("{whose} {answers} to {}", self.question(ask));
+        Some(match (shown, how) {
+            (None, _) | (Some(_), Answers::Short) => said,
+            (Some(shown), Answers::Full) => format!("{said} ({shown})"),
+            (Some(shown), Answers::Bracketed) => format!("{said}: {shown}"),
+        })
+    }
+
+    /// `"Paid: [the text]"`, with what an earlier step gives in square brackets.
+    fn text(&self, template: &Template, answers: Answers) -> String {
+        if let [Part::From(reference)] = template.0.as_slice() {
+            return self.result(reference, answers);
+        }
+        self.a_text(&pieces(&template.0), None, answers)
     }
 
     /// `text`, where the same input was `before` until now. A long one is said
     /// from where it is another one on.
-    fn a_text(&self, text: &[Piece<'_>], before: Option<&[Piece<'_>]>) -> String {
+    fn a_text(&self, text: &[Piece<'_>], before: Option<&[Piece<'_>]>, answers: Answers) -> String {
         let new = before.map_or(0..text.len(), |before| otherwise_than(before, text));
         let start = if text.len() <= MOST_LETTERS || new.is_empty() {
             0
@@ -270,7 +391,7 @@ impl<'a> Says<'a> {
                     }
                 }
                 Piece::From(reference) => {
-                    let result = self.result(reference);
+                    let result = self.result(reference, answers);
                     if left_out == 0 {
                         room = room.saturating_sub(result.chars().count());
                         said.push_str(&inside_quotes(&words));
@@ -319,15 +440,16 @@ impl<'a> Says<'a> {
     }
 
     fn test(&self, step: &IfStep) -> String {
-        let left = self.result(&step.left);
+        let left = self.result(&step.left, Answers::Short);
+        let plain = |value: &Input| self.plain(value, Answers::Short);
         let test = match &step.test {
             // "whether the folder was new" says a yes by itself.
             Comparison::Equals {
                 value: Input::Value(Value::YesNo(true)),
             } if left.starts_with("whether ") => return left,
-            Comparison::Equals { value } => format!("is {}", self.plain(value)),
-            Comparison::Contains { value } => format!("contains {}", self.plain(value)),
-            Comparison::IsMoreThan { value } => format!("is more than {}", self.plain(value)),
+            Comparison::Equals { value } => format!("is {}", plain(value)),
+            Comparison::Contains { value } => format!("contains {}", plain(value)),
+            Comparison::IsMoreThan { value } => format!("is more than {}", plain(value)),
             Comparison::IsEmpty => "is empty".to_owned(),
             Comparison::IsOneOf { values } => {
                 let values = values.iter().map(|value| self.value(value, None));
@@ -339,11 +461,7 @@ impl<'a> Says<'a> {
     }
 
     fn does_in_an_app(&self, step: &DoStep, spec: &ActionSpec, app: &str, does: &str) -> String {
-        // An app whose address Sovra does not know has it beside its name.
-        let place = match spec.sends_to.as_deref().and_then(|to| to.strip_prefix(app)) {
-            None | Some("") => app.to_owned(),
-            Some(at) => format!("{app} ({})", at.trim_start_matches([',', ' '])),
-        };
+        let place = app_with_address(spec).unwrap_or_else(|| app.to_owned());
         let mut gives: Vec<Phrase> = spec.sentence.iter().skip(2).cloned().collect();
         let looks = self.strictest(step) == EffectClass::Reads;
         let start = if !looks {
@@ -409,19 +527,30 @@ impl<'a> Says<'a> {
             format!("give {} to {ai}", all_of_words(&read))
         };
         let is_new = self.was.get(&step.id);
-        let is_new = is_new.is_some_and(|old| old.inputs != step.inputs);
+        let is_new = is_new.is_some_and(|old| old.inputs != step.inputs)
+            || self
+                .questions
+                .as_ref()
+                .is_some_and(|questions| questions.hands_another_answer(step));
         if !read.is_empty() && !is_new && !self.reach.goes_on(&step.id) {
             return words;
         }
         for (lead, name) in [(question, "question"), (" about ", "text")] {
-            // What was read is said already.
-            let said = !read.is_empty() && step.inputs.get(name).is_some_and(is_a_result);
+            // What was read is said already. What a person answered is not.
+            let said = !read.is_empty()
+                && step.inputs.get(name).is_some_and(|input| {
+                    a_result(input).is_some_and(|from| !self.is_a_question(&from.step))
+                });
             if !said && let Some(handed) = self.handed(step, name) {
                 words.push_str(lead);
                 words.push_str(&handed);
             }
         }
         words
+    }
+
+    fn is_a_question(&self, step: &StepId) -> bool {
+        matches!(self.steps.get(step), Some(Step::AskMeFirst(_)))
     }
 
     /// The steps that read what the question to the AI `step` is given.
@@ -534,7 +663,9 @@ impl<'a> Says<'a> {
             (Input::Value(value), true) => place(value, about, folders),
             (Input::From(_) | Input::Template(_), true) => PLACE_NOT_WRITTEN.to_owned(),
             (Input::Blank { .. }, true) => PLACE_NOT_CHOSEN.to_owned(),
-            (_, false) if apart && is_a_result(input) => format!("({})", self.plain(input)),
+            (_, false) if apart && a_result(input).is_some() => {
+                format!("({})", self.plain(input, Answers::Bracketed))
+            }
             (_, false) => self.handed(step, name)?,
         };
         Some(Said::given(words, yes))
@@ -548,9 +679,9 @@ impl<'a> Says<'a> {
             (Input::Value(value), Some(Input::Value(before))) => self.value(value, Some(before)),
             (Input::Value(Value::Text(text)), Some(Input::Template(before))) => {
                 let text = [Part::Text(text.clone())];
-                self.a_text(&pieces(&text), Some(&pieces(&before.0)))
+                self.a_text(&pieces(&text), Some(&pieces(&before.0)), Answers::Full)
             }
-            (Input::Template(template), Some(before)) if !is_a_result(input) => {
+            (Input::Template(template), Some(before)) if a_result(input).is_none() => {
                 let old: Option<Vec<Piece<'_>>> = match before {
                     Input::Template(before) => Some(pieces(&before.0)),
                     Input::Value(Value::Text(before)) => {
@@ -558,20 +689,20 @@ impl<'a> Says<'a> {
                     }
                     Input::Value(_) | Input::From(_) | Input::Blank { .. } => None,
                 };
-                self.a_text(&pieces(&template.0), old.as_deref())
+                self.a_text(&pieces(&template.0), old.as_deref(), Answers::Full)
             }
             (
                 Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
                 Some(_) | None,
-            ) => self.plain(input),
+            ) => self.plain(input, Answers::Full),
         })
     }
 
-    fn plain(&self, input: &Input) -> String {
+    fn plain(&self, input: &Input, answers: Answers) -> String {
         match input {
             Input::Value(value) => self.value(value, None),
-            Input::From(reference) => self.result(reference),
-            Input::Template(template) => self.text(template),
+            Input::From(reference) => self.result(reference, answers),
+            Input::Template(template) => self.text(template, answers),
             Input::Blank { ask } => format!("(to fill in: {})", in_quotes(ask.trim())),
         }
     }
@@ -589,7 +720,7 @@ impl<'a> Says<'a> {
                     )
                     | None => None,
                 };
-                self.a_text(&text, before.as_deref())
+                self.a_text(&text, before.as_deref(), Answers::Full)
             }
             Value::List(items) => {
                 // Each thing that was there counts for one that is there now.
@@ -672,9 +803,15 @@ impl<'a> Says<'a> {
     }
 
     /// What an earlier step gives, without its number: "the AI's answer".
-    fn result(&self, reference: &Reference) -> String {
+    fn result(&self, reference: &Reference, answers: Answers) -> String {
         let step = self.steps.get(&reference.step).copied();
         let field = reference.field.as_slice();
+        if answers != Answers::Short
+            && let Some(Step::AskMeFirst(ask)) = step
+            && let Some(answer) = self.answer(ask, field, answers)
+        {
+            return answer;
+        }
         if let Some(Step::AskMeFirst(ask)) = step
             && ask.who == [Who::Me]
             && let [name] = field
@@ -728,12 +865,15 @@ fn otherwise_than(before: &[Piece<'_>], text: &[Piece<'_>]) -> Range<usize> {
     start..text.len() - end.take_while(same).count()
 }
 
-/// Whether all of `input` is what an earlier step gave.
-fn is_a_result(input: &Input) -> bool {
+/// What an earlier step gave, when that is all of `input`.
+fn a_result(input: &Input) -> Option<&Reference> {
     match input {
-        Input::From(_) => true,
-        Input::Template(template) => matches!(template.0.as_slice(), [Part::From(_)]),
-        Input::Value(_) | Input::Blank { .. } => false,
+        Input::From(reference) => Some(reference),
+        Input::Template(template) => match template.0.as_slice() {
+            [Part::From(reference)] => Some(reference),
+            _ => None,
+        },
+        Input::Value(_) | Input::Blank { .. } => None,
     }
 }
 
