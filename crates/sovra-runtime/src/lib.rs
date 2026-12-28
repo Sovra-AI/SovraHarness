@@ -2119,6 +2119,7 @@ async fn serve(
     }
     mcp.stop().await;
     auth.stop().await;
+    groups.stop().await;
     if let Some(presence) = presence {
         presence.close().await;
     }
