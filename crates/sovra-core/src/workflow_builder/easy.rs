@@ -875,7 +875,8 @@ impl Work<'_> {
                  is written here.",
             )
             .with_fix(
-                "Do not send it again. If nothing else is to be changed, tell the person what \
+                "Do not send it again. A step that was refused before is not in the workflow: \
+                 send that one step alone, put right. If there is none, tell the person what \
                  the workflow does.",
             ));
         }
