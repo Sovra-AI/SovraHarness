@@ -728,7 +728,7 @@ impl WorkflowPane {
                         .into_any_element(),
                 )
             }
-            FirstThing::Try | FirstThing::TurnOn | FirstThing::Nothing => None,
+            FirstThing::TurnOn | FirstThing::Nothing => None,
         }
     }
 }

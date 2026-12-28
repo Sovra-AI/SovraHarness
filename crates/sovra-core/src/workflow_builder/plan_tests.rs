@@ -662,12 +662,50 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
     ] {
         assert_eq!(face.said_of(Some(&row)), said);
     }
+    // One that is run by hand is neither on nor off.
+    let by_hand = |steps| WorkflowRow {
+        when: Some(When::ByHand),
+        ..there(steps, false)
+    };
+    let run_it = READ_IT.replace("turn it on", "run it");
+    for (face, row, said) in [
+        (
+            &finished,
+            by_hand(Some(2)),
+            format!("Sovra's helper made {name}. It has 2 steps. {run_it}"),
+        ),
+        (
+            &not_known,
+            WorkflowRow {
+                on: true,
+                ..by_hand(Some(2))
+            },
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 2 steps so far. {run_it}"
+            ),
+        ),
+        (
+            &finished,
+            by_hand(None),
+            format!("Sovra's helper made {name}. {run_it}"),
+        ),
+        (
+            &short,
+            by_hand(Some(1)),
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 1 step so far. {run_it}"
+            ),
+        ),
+    ] {
+        assert_eq!(face.said_of(Some(&row)), said);
+    }
     // Before the list of workflows is read, and for a phone, nothing is
-    // claimed that is not known.
+    // claimed that is not known: neither that it is off nor that it can be on.
+    let use_it = READ_IT.replace("turn it on", "use it");
     for face in [&finished, &short] {
         let said = face.said_of(None);
         assert_eq!(said, face.said());
-        assert!(said.ends_with(READ_IT), "{said}");
+        assert!(said.ends_with(&use_it), "{said}");
         assert!(!said.contains("It is off"), "{said}");
     }
     assert_eq!(PlanFace::Waiting.said_of(None), PlanFace::Waiting.said());
@@ -1534,4 +1572,140 @@ fn what_an_app_can_do_is_told_with_what_is_known_of_this_chat() {
     );
     assert!(!now.contains("What it says of itself"));
     assert!(!standing.contains("not connected"));
+}
+
+// ---------------------------------------------------------------------------
+// Built at once from the person's own message
+// ---------------------------------------------------------------------------
+
+const REQUEST: &str = "ask if I'm okay, then if yes say good, ask why and save it as a note";
+
+/// Turn `turn` answers a message that asks for a workflow.
+fn asked(planning: &mut Planning, turn: u64) {
+    planning.asked_for(id("asked"), REQUEST, Vec::new(), turn, turn);
+}
+
+#[test]
+fn one_message_makes_one_workflow_and_only_in_the_reply_to_it() {
+    let mut planning = Planning::default();
+    asked(&mut planning, 5);
+    // It shows no plan, and gives workflow_create nothing.
+    assert_eq!((planning.fact(), planning.latest()), (None, None));
+    assert!(planning.take().is_err());
+    assert!(planning.take_request(4).is_none(), "another turn's");
+
+    // Nothing was made of it, so the same reply can try again.
+    let request = planning.take_request(5).expect("the message asks for one");
+    assert!(planning.take_request(5).is_none(), "while it is made");
+    planning.put_back(request);
+    let request = planning.take_request(5).expect("it was put back");
+    let standing = planning.made_as_asked(request, workflow("art-1"), true);
+    assert_eq!(standing, built("art-1", BuildReply::Going));
+    assert_eq!(planning.made_in(5), Some(&workflow("art-1")));
+    assert_eq!(planning.made_in(6), None);
+    assert!(
+        planning.take_request(5).is_none(),
+        "one message, one workflow"
+    );
+
+    // From here on it is watched, broken off and gone on with like any other.
+    assert_eq!(
+        planning.turn_over(5, true),
+        Some((id("asked"), built("art-1", BuildReply::BrokeOff))),
+        "it is still empty"
+    );
+    planning.worked_on(6, true).expect("carry on");
+    planning.changed(&workflow("art-1"));
+    assert_eq!(
+        planning.turn_over(6, true),
+        Some((id("asked"), built("art-1", BuildReply::Ended)))
+    );
+    let lines = &planning.to_build().unwrap().lines;
+    assert_eq!(
+        lines,
+        &[
+            "ask if I'm okay,",
+            "then if yes say good,",
+            "ask why",
+            "and save it as a note"
+        ]
+    );
+}
+
+#[test]
+fn a_request_ends_with_the_reply_to_it_and_never_passes_an_open_plan() {
+    let mut planning = Planning::default();
+    asked(&mut planning, 1);
+    assert_eq!(planning.turn_over(1, true), None, "no card says anything");
+    assert!(planning.take_request(1).is_none());
+    assert!(planning.is_empty(), "a reply that only asks leaves nothing");
+
+    // A plan that waits, or is approved, is what this chat is about.
+    planning.noted(id("a"), plan(&[]), 2);
+    asked(&mut planning, 3);
+    assert!(planning.take_request(3).is_none());
+    planning.approve(&id("a"), &[]).unwrap();
+    asked(&mut planning, 4);
+    assert!(planning.take_request(4).is_none());
+    // Nor does a request that was there first pass one that came meanwhile.
+    let mut planning = Planning::default();
+    asked(&mut planning, 1);
+    planning.noted(id("b"), plan(&[]), 2);
+    assert!(planning.take_request(1).is_none());
+    let mut planning = Planning::default();
+    asked(&mut planning, 1);
+    let request = planning.take_request(1).unwrap();
+    planning.noted(id("b"), plan(&[]), 2);
+    let standing = planning.made_as_asked(request, workflow("art-1"), true);
+    assert_eq!(standing, built("art-1", BuildReply::Ended));
+    assert!(planning.is_waiting(), "the newer plan stays on its card");
+}
+
+#[test]
+fn a_turn_that_makes_a_workflow_at_once_is_told_the_request_and_how_steps_are_written() {
+    let facts = TurnFacts {
+        plans: Some(PlanAsk::New),
+        request: Some(REQUEST.to_owned()),
+        guide: Some(easy_guide(
+            &crate::workflows::builtin_actions(),
+            &crate::workflows::pickable_actions(),
+            None,
+        )),
+        ..TurnFacts::default()
+    };
+    assert!(facts.only_workflows() && facts.say_it_all());
+    assert_eq!(facts.planning(), None);
+    assert!(!facts.ends_with_a_plan());
+    let told = facts.told();
+    let standing = told.standing.unwrap();
+    assert!(standing.contains("one call of workflow_edit"));
+    assert!(standing.contains("\"do\":\"chat.say\""), "{standing}");
+    assert!(!standing.contains("workflow_plan"), "{standing}");
+    assert!(told.now.unwrap().contains(REQUEST));
+    // Carry on is about the workflow that was made.
+    let carries_on = TurnFacts {
+        build_now: true,
+        ..facts
+    };
+    assert_eq!(carries_on.makes(), None);
+}
+
+#[test]
+fn the_things_a_request_asks_for_are_counted_and_none_is_made_up() {
+    for (request, count) in [
+        ("create a workflow that writes hello in the chat", 1),
+        ("remind me to drink water every day at 3pm", 1),
+        ("ask me what I had for lunch and save it as a note", 2),
+        ("every monday at 9, tell me which tasks are due", 1),
+        ("count the files and folders in my inbox", 1),
+        (
+            "say one, say two, say three, say four, say five, say six, say seven, say eight",
+            7,
+        ),
+        ("", 0),
+    ] {
+        let things = ApprovedPlan::from_the_person(request).lines;
+        assert_eq!(things.len(), count, "{things:?}");
+        assert_eq!(things.join(" "), request);
+    }
 }

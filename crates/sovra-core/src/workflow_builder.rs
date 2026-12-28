@@ -53,6 +53,7 @@ mod reading;
 mod talk;
 mod unasked;
 mod watching;
+mod ways;
 
 #[cfg(test)]
 mod testing;
@@ -62,28 +63,29 @@ mod tests;
 pub use apps_in_chat::{AppsInChat, AskedInChat};
 pub use easy::{
     AppGuide, AppLine, AppSays, AskedFirst, ChangeAsked, EasyGuide, EasyLine, EasyWorkflow,
-    EditsAsked, On, Wrong, app_guides, apps_in_words, connected_apps, easy_guide, easy_step_schema,
-    edits_asked, is_one_step,
+    EditsAsked, LeftOut, On, Wrong, app_guides, apps_in_words, connected_apps, easy_guide,
+    easy_step_schema, edits_asked, is_one_step, left_out,
 };
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
-pub use needs::{AppNeed, NeedState, Needs, apps_said, without_it};
+pub use needs::{AppNeed, NeedState, Needs, apps_said, waits_for_an_app, without_it};
 pub use parse::{parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
     ChangedAssumption, MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand,
-    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Told, TurnFacts,
-    within_bounds,
+    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Request, Told,
+    TurnFacts, within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_in_plain_words,
-    asks_something, is_only_words, note_without_a_plan, only_asks, sounds_like_every_time,
-    still_planning,
+    asks_something, asks_the_person, asks_to_make, is_only_words, note_without_a_plan,
+    note_without_a_workflow, only_asks, sounds_like_every_time, still_planning,
 };
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
-    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose, watching,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose,
+    waiting_words, watching,
 };
 
 // ---------------------------------------------------------------------------
@@ -208,11 +210,16 @@ pub enum BuilderAnswer {
         /// The workflow was empty, and this one call put in a step for every line of its
         /// plan and nothing to mend: nothing is left for the helper to do.
         filled: bool,
+        /// What Sovra says of the workflow as it is now: [`built_words`]. Empty when that
+        /// is left to the helper.
+        says: String,
     },
-    /// The change lets the workflow do more, so it was not made. It has been
-    /// put in front of the person to accept or decline.
+    /// The workflow starts by itself and reaches outside Sovra, so the change was not
+    /// made. It has been put in front of the person to keep or undo.
     WaitingForPerson {
         view: Box<WorkflowView>,
+        /// What Sovra says of it: [`waiting_words`]. Empty when that is left to the helper.
+        says: String,
     },
     /// Nothing was done, and this is why.
     Refused(Refused),
@@ -243,8 +250,12 @@ impl BuilderAnswer {
                 taken_out: Vec::new(),
                 asked_first: Vec::new(),
                 filled: false,
+                says: String::new(),
             },
-            HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
+            HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson {
+                view,
+                says: String::new(),
+            },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),
             HelperAnswer::Failed { message, .. } => Self::Failed { message },
         }

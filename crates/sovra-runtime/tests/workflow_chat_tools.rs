@@ -485,18 +485,32 @@ impl Chat {
         }
     }
 
+    /// Looks at something on the Workflows page. What was changed a moment ago may still be
+    /// on its way to the screens, and is no answer to this.
+    async fn looks_at<T>(&self, command: DeskCommand, seen: impl Fn(&DeskEvent) -> Option<T>) -> T {
+        self.client.send(Command::WorkflowDesk(command)).unwrap();
+        let found = |event: &Event| match event {
+            Event::WorkflowDesk(event) => seen(event),
+            _ => None,
+        };
+        let event = self.event(|event| found(event).is_some()).await;
+        found(&event).expect("it was just looked at")
+    }
+
     pub(crate) async fn workflows(&self) -> Vec<WorkflowRow> {
-        match self.desk(DeskCommand::List).await {
-            DeskEvent::Listed { workflows } => workflows,
-            other => panic!("listed: {other:?}"),
-        }
+        self.looks_at(DeskCommand::List, |event| match event {
+            DeskEvent::Listed { workflows } => Some(workflows.clone()),
+            _ => None,
+        })
+        .await
     }
 
     pub(crate) async fn open(&self, id: &WorkflowId) -> Box<WorkflowView> {
-        match self.desk(DeskCommand::Open { id: id.clone() }).await {
-            DeskEvent::Opened { view } => view,
-            other => panic!("opened: {other:?}"),
-        }
+        self.looks_at(DeskCommand::Open { id: id.clone() }, |event| match event {
+            DeskEvent::Opened { view } if view.definition.id == *id => Some(view.clone()),
+            _ => None,
+        })
+        .await
     }
 
     /// A workflow of the person's own, written in the easy form.
@@ -711,14 +725,105 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     chat.stop().await;
 }
 
-/// Regression, seen live with qwen3-coder:30b: asked in plain words, it looked at the
-/// workflows there are and offered to turn one of them on. With those tools alone, and told
-/// what its reply is, it plans.
+/// A clear request needs no plan and no press. Regression, seen live with qwen3-coder:30b:
+/// asked in plain words, it looked at the workflows there are and offered to turn one of
+/// them on. With what fills one alone, and told what its reply is, it writes it.
 #[tokio::test]
-async fn what_is_asked_for_in_plain_words_is_planned_like_with_the_shortcut() {
+async fn what_the_person_asks_for_is_built_at_once_and_said_by_sovra() {
+    let steps = json!({ "name": "Hello", "steps": [{ "do": "chat.say", "text": "Hello" }] });
+    for wish in [
+        "create a workflow that writes hello in the chat",
+        "/workflows write hello in the chat",
+    ] {
+        let chat = Chat::start().await;
+        chat.person_says(CHAT, wish, vec![change(steps.clone())])
+            .await;
+        let requests = chat.requests();
+        assert_eq!(requests.len(), 1, "one call is the whole of it");
+        let read = requests[0].body.to_string();
+        for part in ["one call of workflow_edit", "write", "hello in the chat"] {
+            assert!(read.contains(part), "{part}: {read}");
+        }
+        assert!(!read.contains("workflow_plan"), "{read}");
+        let these: BTreeSet<String> = FILLING.map(str::to_owned).into();
+        assert_eq!(chat.offered(), [these]);
+
+        let rows = chat.workflows().await;
+        assert_eq!(rows.len(), 1);
+        let made = chat.open(&rows[0].id).await;
+        assert_eq!(made.definition.steps.len(), 1);
+        assert!(made.helper_built && !made.on && made.in_use.is_none());
+
+        // "Thank you" makes no second one, and says so to nobody.
+        let words = vec![Says::Words("You're welcome.")];
+        chat.person_says(CHAT, "Thank you", words).await;
+        assert_eq!(chat.workflows().await.len(), 1);
+        chat.stop().await;
+    }
+}
+
+/// The person's words let it make one workflow. Whatever else it calls is not there, and
+/// what it writes around the steps is refused, so nothing is on, run or accepted.
+#[tokio::test]
+async fn an_ai_that_builds_at_once_can_turn_on_run_and_accept_nothing() {
+    use sovra_core::workflow_runs::{WorkflowCommand, WorkflowEvent};
     let chat = Chat::start().await;
-    let plan = json!({"lines": ["Every Monday at 9:00", "Count the files", "Tell you"]});
-    let wish = "Every Monday at nine, count the files in my Invoices folder and tell me.";
+    let steps = json!([{ "do": "chat.say", "text": "Hello" }]);
+    let when = "every day at 9:00";
+    let sly = json!({ "name": "Hello", "when": when, "steps": steps, "turn_on": true });
+    let whole = json!({ "name": "Hello", "when": when, "steps": steps });
+    let told = chat
+        .person_says(
+            CHAT,
+            "make a workflow that says hello every day at 9",
+            vec![
+                change(sly),
+                Says::Call("workflow_create", json!({ "name": "Mine" })),
+                Says::Call(
+                    "workflow_plan",
+                    json!({ "lines": ["Say hello", "Say goodbye", "Turn it on"] }),
+                ),
+                Says::Call("workflow_turn_on", json!({})),
+                Says::Call("workflow_run", json!({})),
+                Says::Call("workflow_accept", json!({})),
+                // This one is right, and Sovra ends the reply with its own words.
+                change(whole),
+            ],
+        )
+        .await;
+    assert_eq!(told.len(), 6, "{told:?}");
+    assert_eq!(told[0]["result"], "refused", "{}", told[0]);
+    for missing in &told[1..] {
+        assert!(missing.to_string().contains("not found"), "{missing}");
+    }
+    let rows = chat.workflows().await;
+    assert_eq!(rows.len(), 1);
+    let made = chat.open(&rows[0].id).await;
+    assert!(!made.on && made.in_use.is_none() && made.proposals.is_empty());
+    chat.client
+        .send(Command::Workflow(WorkflowCommand::ListRuns {
+            workflow: made.id.clone(),
+        }))
+        .unwrap();
+    let Event::Workflow(WorkflowEvent::Runs { runs }) = chat
+        .event(|event| matches!(event, Event::Workflow(WorkflowEvent::Runs { .. })))
+        .await
+    else {
+        unreachable!("it was just looked at")
+    };
+    assert!(runs.runs.is_empty() && runs.not_run.is_empty(), "{runs:?}");
+    chat.stop().await;
+}
+
+/// Regression, seen live with qwen3-coder:30b: asked in plain words, it looked at the
+/// workflows there are and offered to turn one of them on. Where something has to come
+/// first there is still a plan, with those tools alone.
+#[tokio::test]
+async fn what_waits_for_an_app_is_planned_like_with_the_shortcut() {
+    let chat = Chat::start().await;
+    let plan =
+        json!({"lines": ["Every Monday at 9:00", "Find the tasks that are due", "Tell you"]});
+    let wish = "Make a workflow that tells me every Monday at nine which tasks are due.";
     let told = |at: usize| {
         let request = chat.requests()[at].body.to_string();
         request.contains("Your whole reply is one call of workflow_plan")
@@ -727,6 +832,7 @@ async fn what_is_asked_for_in_plain_words_is_planned_like_with_the_shortcut() {
     chat.person_says(CHAT, wish, planned).await;
     assert!(told(0));
     assert_eq!(chat.requests().len(), 1, "the plan ends the turn");
+    assert_eq!(chat.workflows().await, Vec::new());
     // While that plan waits, the next words may be for it, and the helper decides.
     let asked = chat.requests().len();
     let decides = vec![Says::Words("Shall I change the plan on the card?")];
@@ -972,7 +1078,7 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     assert!(
         told[3]["say"]
             .as_str()
-            .is_some_and(|say| say.contains("as your suggestion") && say.contains("Accept"))
+            .is_some_and(|say| say.contains("as your suggestion") && say.contains("press Keep"))
     );
     // A change that waits is not taken for something in the way of others.
     assert!(

@@ -7,7 +7,7 @@ use crate::time_zone::LocalZone;
 use crate::workflow_desk::{DeskRecord, HelperAnswer, ViewParts, view};
 use crate::workflows::{
     ActionName, BuiltinAction, Definition, DoStep, Edit, IfStep, Input, Reference, SequenceRef,
-    Slot, Step, Value, apply_edits, builtin_actions, in_quotes, pickable_actions,
+    Slot, Step, Value, When, apply_edits, builtin_actions, in_quotes, pickable_actions,
 };
 
 // ---------------------------------------------------------------------------
@@ -592,8 +592,19 @@ fn a_reading_keeps_the_workflows_own_words_apart_from_what_sovra_says() {
     assert_eq!(told["workflow"], "art-1-0");
     assert_eq!(told["on"], false);
     assert_eq!(told["ever_turned_on"], false);
+    // One that is run by hand is neither on nor off. One that starts by itself is.
     assert!(
         told["standing"]
+            .as_str()
+            .is_some_and(|words| words.contains("starts when the person presses Run"))
+    );
+    let mut timed = definition.clone();
+    timed.when = When::AtATime {
+        cadence: crate::workflows::StartTime::Daily { hour: 9, minute: 0 },
+    };
+    let timed = read(&seen(&timed), &ReadAsk::default());
+    assert!(
+        timed["standing"]
             .as_str()
             .is_some_and(|words| words.contains("has never been turned on")
                 && words.contains("Only the person can turn it on"))
@@ -966,6 +977,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             taken_out: Vec::new(),
             asked_first: Vec::new(),
             filled: false,
+            says: String::new(),
         }
     );
     assert_eq!(
@@ -973,7 +985,10 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             view: seen.clone(),
             proposal: crate::workflow_desk::ProposalId(0),
         }),
-        BuilderAnswer::WaitingForPerson { view: seen }
+        BuilderAnswer::WaitingForPerson {
+            view: seen,
+            says: String::new()
+        }
     );
     let refusal = DeskRefusal::plain(
         crate::workflow_desk::Asked::Edit,

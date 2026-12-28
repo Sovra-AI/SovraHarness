@@ -134,13 +134,14 @@ fn a_tool_reads_as_a_sentence_and_the_card_says_where_it_sends() {
         "2. Do: use \"Find\" in Letters, with the text \"rent\"."
     );
     let card = can_do_card(&made, &catalogue(), &LocalZone::utc());
-    assert_eq!(card.reads, ["What is in Notion", "What is in Letters"]);
     assert_eq!(
-        card.sends,
+        card.looks_up,
         ["Notion", "Letters, at letters.example.org"],
         "a name somebody typed is not where it goes"
     );
-    assert_eq!(card.changes, Vec::<String>::new());
+    for nothing in [card.reads, card.changes, card.sends] {
+        assert_eq!(nothing, Vec::<String>::new());
+    }
     let there = catalogue();
     let words = |name: &ActionName| connected_words(there.get(name).unwrap());
     let found = connected_name("svc-n", "notion-search");
@@ -271,6 +272,70 @@ fn a_step_of_an_app_that_is_gone_still_reads() {
         "{card}"
     );
     assert!(!card.contains("svc-n"), "{card}");
+}
+
+/// Looking something up is not sending, and the words looked for leave this computer all
+/// the same.
+#[test]
+fn looking_something_up_in_an_app_is_said_as_that() {
+    let hello = act(
+        "hello",
+        "chat.say".into(),
+        &[("text", fixed("Good morning"))],
+    );
+    let told = |steps: &[Step]| can_do_card(&workflow(steps), &catalogue(), &LocalZone::utc());
+    let card = told(&[
+        hello,
+        ask("okay", OnExpiry::Refuse),
+        search("find", fixed("tasks")),
+    ]);
+    assert_eq!(
+        card.text(),
+        "\
+What this can do
+
+It looks things up in:
+- Notion. The words it looks for go there
+
+It can change:
+- Nothing
+
+It will ask:
+- \"Go on?\" waits up to 1 hour
+
+It writes to you in the chat.
+"
+    );
+    // A screen that has only the four lists does not write "Nowhere".
+    assert_eq!(
+        card.everywhere_it_sends(),
+        ["Notion. The words it looks for go there"]
+    );
+    // What Notion answered goes back to Notion, and that is nothing new. To another app it
+    // is.
+    let fetch = act(
+        "open",
+        connected_name("svc-n", "notion-fetch"),
+        &[("id", answer_of("find"))],
+    );
+    let there = act(
+        "there",
+        connected_name("svc-o", "find"),
+        &[("text", answer_of("find"))],
+    );
+    let card = told(&[search("find", fixed("tasks")), fetch, there]);
+    assert_eq!(
+        card.sends,
+        ["Letters, at letters.example.org. What goes there: the app's answer"]
+    );
+    assert!(
+        card.text().contains(
+            "- Notion\n- Letters, at letters.example.org\n- The words it looks for go to each \
+             of them\n"
+        ),
+        "{}",
+        card.text()
+    );
 }
 
 #[test]

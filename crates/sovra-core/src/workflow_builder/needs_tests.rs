@@ -290,3 +290,29 @@ fn a_hostile_name_stays_a_name() {
     assert!(!words.contains(['\n', '\u{202E}']), "{words:?}");
     assert!(words.chars().count() < 160, "{words}");
 }
+
+#[test]
+fn a_request_waits_for_an_app_that_is_not_there() {
+    let wait = |request: &str, services: &[McpService]| {
+        let apps = apps_said(Vec::new(), [request], services);
+        waits_for_an_app(request, &apps, services)
+    };
+    // One it names, and one for things that are in no file here.
+    assert!(wait("tell me what is new in Notion", &[]));
+    for request in [
+        "every monday at 9 tell me which tasks are due",
+        "summarise my unread emails every morning",
+        "list all my open issues",
+    ] {
+        assert!(wait(request, &[]), "{request}");
+        assert!(!wait(request, &[notion()]), "{request}");
+    }
+    for request in [
+        "create a workflow that writes hello in the chat",
+        "remind me to check my emails every day",
+        "ask me which tasks I did today and save it as a note",
+        "count the files in my invoices folder",
+    ] {
+        assert!(!wait(request, &[]), "{request}");
+    }
+}

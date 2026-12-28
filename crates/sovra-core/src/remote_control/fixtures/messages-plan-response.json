@@ -43,7 +43,7 @@
             "plan": "plan-waiting",
             "standing": {
               "kind": "waiting",
-              "words": "Nothing is built until you press Build it. What it makes is a draft, and it stays off until you turn it on."
+              "words": "Nothing is built until you press Build it. What is built does nothing until you run it or turn it on."
             },
             "workflow": null
           }
@@ -96,7 +96,7 @@
       "author": "AA",
       "from": "sovra",
       "id": "plan-built",
-      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you turn it on.",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you use it.",
       "timestamp": "10:01",
       "workflow_plans": {
         "plans": [
@@ -121,7 +121,7 @@
             "plan": "plan-built",
             "standing": {
               "kind": "built",
-              "words": "You pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you turn it on."
+              "words": "You pressed Build it, and Sovra's helper made a workflow. Sovra does not check whether it matches the plan, so read its steps before you use it."
             },
             "workflow": "b"
           }

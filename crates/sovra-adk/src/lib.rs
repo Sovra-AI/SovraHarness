@@ -87,7 +87,6 @@ use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionServ
 use async_channel::Sender;
 use futures::StreamExt as _;
 use sovra_core::models::{Authentication, ModelConnection, ModelInfo, ModelSecret, ProviderKind};
-use sovra_core::workflow_builder::note_without_a_plan;
 use sovra_core::{AgentConfig, Event, ResponseModel};
 
 const DEFAULT_USER_ID: &str = "local-user";
@@ -1215,9 +1214,9 @@ impl AdkHarness {
             }
         };
         let content = build();
-        let planning = self.given.planning();
+        let owes_something = self.given.owes_something();
         // The words are read again at the end by what checks them there.
-        let reads_again = self.references.is_some() || planning.is_some();
+        let reads_again = self.references.is_some() || owes_something;
         let mut answer = document_references::Answer::default();
         let mut stream = match self
             .runner
@@ -1340,9 +1339,11 @@ impl AdkHarness {
                 .save_completed(session_id, saver, events)
                 .await;
         }
-        let no_plan = planning
-            .filter(|_| !answer.overflow && !work.activity().planned_or_built_a_workflow())
-            .and_then(|ask| note_without_a_plan(ask, &answer.text));
+        let nothing_came =
+            owes_something && !answer.overflow && !work.activity().planned_or_built_a_workflow();
+        let no_plan = nothing_came
+            .then(|| self.given.note(&answer.text))
+            .flatten();
         let footer = match &self.references {
             Some(refs) => {
                 refs.footer(

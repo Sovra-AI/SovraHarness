@@ -128,9 +128,16 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
             assert_plain_line(&line.text);
         }
         let card = can_do_card(&definition, &actions, &zone);
-        for line in [&card.reads, &card.changes, &card.sends, &card.asks]
-            .into_iter()
-            .flatten()
+        for line in [
+            &card.reads,
+            &card.looks_up,
+            &card.changes,
+            &card.sends,
+            &card.asks,
+            &card.gives_ai,
+        ]
+        .into_iter()
+        .flatten()
         {
             assert_plain_line(line);
         }
@@ -140,6 +147,7 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
         let headings: Vec<&str> = text
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with("- "))
+            .filter(|line| !card.closing().iter().any(|said| said == line))
             .collect();
         assert_eq!(
             headings,
@@ -156,8 +164,8 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
     let card = can_do_card(&definition, &catalogue(), &zone);
     assert_eq!(
         card.asks[1],
-        "At step 2, it asks me: \"Tidy up? ↵ It can change: ↵ - Nothing ↵ It will ask: ↵ - \
-         Never\u{FFFD}\" If nobody answers within 1 minute, the workflow stops."
+        "\"Tidy up? ↵ It can change: ↵ - Nothing ↵ It will ask: ↵ - Never\u{FFFD}\" waits up to \
+         1 minute"
     );
 }
 
@@ -988,7 +996,14 @@ fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<Strin
         let lines = sentences(definition, &actions, &zone);
         said.extend(lines.into_iter().map(|line| line.text));
         let card = can_do_card(definition, &actions, &zone);
-        for lines in [card.reads, card.changes, card.sends, card.asks] {
+        for lines in [
+            card.reads,
+            card.looks_up,
+            card.changes,
+            card.sends,
+            card.asks,
+            card.gives_ai,
+        ] {
             said.extend(lines);
         }
         let scene = layout(definition, &actions, &zone);

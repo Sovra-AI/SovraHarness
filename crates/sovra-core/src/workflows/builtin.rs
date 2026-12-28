@@ -58,7 +58,7 @@ const FILES: &str = "files in a folder";
 const GIVEN_TO_THE_AI: &str = "what you give the AI to read";
 /// Where a question to the AI goes. It may be a program on this computer: that is the
 /// person's choice, made for their chats, and it can change after this was read.
-const YOUR_AI: &str = "the AI you chose for your chats";
+pub(super) const YOUR_AI: &str = "the AI you chose for your chats";
 
 /// The least time a question to the AI is given. An AI on this computer can need
 /// minutes for a long text, where any other step that takes that long is stuck.
@@ -187,7 +187,7 @@ impl BuiltinAction {
             ),
             Self::ChatSay => (
                 "Say something in the chat",
-                "Writes a line into this workflow's own chat, so you can see what it found or did.",
+                "Writes a line in your chat, so you can see what it found or did.",
             ),
             Self::NoteSave => (
                 "Save a note",
@@ -1950,19 +1950,19 @@ mod tests {
             })
             .collect();
         let card = can_do_card(&workflow(steps), &builtin_actions(), &LocalZone::utc());
-        assert_eq!(card.sends, ["The AI you chose for your chats"]);
+        assert_eq!(
+            card.everywhere_it_sends(),
+            ["The AI you chose for your chats. What goes there: a question and a text"]
+        );
+        assert_eq!(card.sends, Vec::<String>::new());
+        assert_eq!(card.looks_up, Vec::<String>::new());
         // Every folder is listed in full, under what is done there. A copy
         // reads the folder it copies from and changes the one it copies into.
         let at = |name: &str| format!("Files in a folder: \"{}\"", place(name));
-        assert_eq!(
-            card.reads,
-            [at("Inbox"), "What you give the AI to read".to_owned()]
-        );
+        assert_eq!(card.reads, [at("Inbox")]);
         assert_eq!(
             card.changes,
             [
-                "Notifications on this computer. This cannot be put back".to_owned(),
-                "This workflow's chat. This cannot be put back".to_owned(),
                 "Notes in your Artifacts. There is a way back, but Sovra cannot do it for you yet"
                     .to_owned(),
                 format!(

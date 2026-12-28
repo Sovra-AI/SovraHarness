@@ -578,7 +578,7 @@ pub fn workflow(
             "can_do": {
                 "reads": view.card.reads,
                 "changes": view.card.changes,
-                "sends": view.card.sends,
+                "sends": view.card.everywhere_it_sends(),
                 "asks": view.card.asks,
             },
             "can_now_do_more": view
