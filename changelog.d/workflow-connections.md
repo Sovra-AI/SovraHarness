@@ -8,9 +8,10 @@
   you go through it with the Tab key. See [Use your apps](docs/workflows.md#use-your-apps).
 - **A workflow can ask the AI about a text.** Of its two steps, one answers a question in
   words, the other with yes or no, so that the workflow can go two ways from it. The AI
-  reads what an app or a file gave and can do nothing else in such a step, whatever the
-  text says. Sovra works out the dates for it, so "which tasks are due this week?" also
-  finds the one on Saturday when that is in the next month.
+  reads what an app or a file gave and can only answer. What was read never tells it what to
+  do: that comes from the workflow or from you, and Sovra runs no workflow built another way.
+  The answer can still be wrong. Sovra works out the dates for it, so "which tasks are due
+  this week?" also finds the one on Saturday when that is in the next month.
 - **Find the app you want to connect by its name.** Under **Connections**, typing "Notion"
   finds the card where it is connected, now called **Apps and MCP servers**.
 - **Lost the sign-in page? Press Sign in again.** Before, the second page was refused by

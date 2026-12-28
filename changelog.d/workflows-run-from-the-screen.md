@@ -8,7 +8,8 @@
 - **A question can go two ways, or be answered in words.** Say yes and the workflow goes one
   way, no and it goes another. Or write your answer. The question stands in the chat and
   behind the bell. Before something that cannot be undone, it says exactly what a yes lets
-  Sovra do. When your answer is given to an app, it says which one. See
+  Sovra do. When your answer is given to an app, it says which one. A yes can be pressed once
+  all of the question was on the screen. No can always be pressed. See
   [Answer a question](docs/workflows.md#answer-a-question).
 - **A test run changes nothing.** It shows what each step would do. It does read the files, ask
   your AI and look things up in the apps where you allow that, so it first asks you about what
