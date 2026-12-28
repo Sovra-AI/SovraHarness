@@ -153,7 +153,11 @@ impl Screen {
 
     /// The starts of `id` that did not happen, as the list of its runs has
     /// them once there are `count`.
-    fn did_not_start(&mut self, id: &WorkflowId, count: usize) -> Vec<(Timestamp, String)> {
+    pub(super) fn did_not_start(
+        &mut self,
+        id: &WorkflowId,
+        count: usize,
+    ) -> Vec<(Timestamp, String)> {
         self.send(WorkflowCommand::ListRuns {
             workflow: id.clone(),
         });

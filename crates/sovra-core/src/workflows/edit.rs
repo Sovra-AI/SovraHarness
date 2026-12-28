@@ -48,6 +48,7 @@ use super::definition::{
     Overlap, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
+use super::instruction::ToldTheAi;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
 use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
@@ -273,6 +274,8 @@ pub enum RefusalKind {
     /// A step would take a place it reads from, changes or sends to from an
     /// earlier step, where a place is written in the workflow.
     PlaceFromEarlierStep,
+    /// A step would tell the AI to do what something it read says.
+    ReadAsInstruction,
     SecretLooking,
     /// Text holds characters that do not show.
     HiddenCharacters,
@@ -1014,6 +1017,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
         | FindingKind::PlaceFromEarlierStep
+        | FindingKind::ReadAsInstruction
         | FindingKind::SecretLooking
         | FindingKind::HiddenCharacters
         | FindingKind::LineBreak => true,
@@ -1245,6 +1249,28 @@ fn refusal_for(
                 ),
             )
             .with_fix(format!("Type or pick the {what} for {}.", named(step)))
+        }
+        FindingKind::ReadAsInstruction => {
+            let asks = step
+                .and_then(|id| next.find(id))
+                .and_then(|step| match step {
+                    Step::Do(step) => Some(&step.action),
+                    Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                })
+                .and_then(|action| Some((ToldTheAi::by(action)?, catalogue.get(action)?)));
+            match asks {
+                Some((told, spec)) => Refusal::new(
+                    RefusalKind::ReadAsInstruction,
+                    format!(
+                        "{} would give the AI something from a file, a folder or an app as its \
+                         {}. What was read never says what the AI should do.",
+                        start(step),
+                        told.order_words(spec)
+                    ),
+                )
+                .with_fix(told.instead(spec)),
+                None => Refusal::new(RefusalKind::ReadAsInstruction, finding.message.clone()),
+            }
         }
         // `refuses` lets none of these through. Should one arrive, the
         // checker's own sentence is the honest thing to show.
@@ -1638,8 +1664,8 @@ pub enum WideningKind {
     /// other ones. It can do no more than before, so [`widenings`] leaves it
     /// out; what leaves Sovra is still something else.
     OtherWords,
-    /// A question asks something else, or offers other choices or boxes, and its
-    /// answer decides what is done outside Sovra. Like [`Self::OtherWords`] it lets
+    /// A question asks something else, or offers other choices or boxes, and something
+    /// outside Sovra can still be done after it. Like [`Self::OtherWords`] it lets
     /// the workflow do no more than before; the person answers something else.
     OtherQuestion,
 }
@@ -1722,24 +1748,19 @@ fn each_once(every: Vec<(Widening, bool)>) -> (Vec<Widening>, bool) {
 /// What is found, as it is gathered: each with whether something in its words
 /// had to be cut.
 struct Found<'a> {
-    /// Who writes the words: about the workflow as it was, and as it is now.
-    says: [&'a Says<'a>; 2],
+    /// Who writes the words about the workflow as it is now. What is said of the one it
+    /// was is there to compare with: only what is new can be cut.
+    says: &'a Says<'a>,
     every: Vec<(Widening, bool)>,
 }
 
 impl Found<'_> {
     fn push(&mut self, kind: WideningKind, steps: Vec<StepId>, words: impl FnOnce() -> String) {
         // What was said to compare something is no part of these words.
-        self.has_cut();
+        self.says.has_cut();
         let words = on_one_line(&words());
-        let cut = self.has_cut();
+        let cut = self.says.has_cut();
         self.every.push((Widening { kind, steps, words }, cut));
-    }
-
-    fn has_cut(&self) -> bool {
-        // Both are asked: each starts afresh with that.
-        let [before, now] = self.says.map(Says::has_cut);
-        before || now
     }
 }
 
@@ -1751,12 +1772,23 @@ fn every_widening(
     after: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Vec<(Widening, bool)> {
+    every_widening_asked(before, after, catalogue, &Reach::of(after))
+}
+
+/// The same for a person who is about to run `after` or to start a test run of it.
+/// `asked` says what that reaches: a question counts by what comes after it then.
+fn every_widening_asked(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+    asked: &Reach,
+) -> Vec<(Widening, bool)> {
     let was = Reading::of(before);
     let now = Reading::of(after);
     let said_before = Says::new(before, catalogue);
     let says = Says::new(after, catalogue).since(before);
     let mut found = Found {
-        says: [&said_before, &says],
+        says: &says,
         every: Vec::new(),
     };
     new_actions(&was, &now, &says, &mut found);
@@ -1772,8 +1804,7 @@ fn every_widening(
     let questions = Questions::new(before, after, &|_, _| false);
     let how = (&reach, catalogue, &questions);
     other_words(&was, &now, how, &says, &mut found);
-    let [_, reach] = &reach;
-    other_questions(&now, reach, &questions, (&said_before, &says), &mut found);
+    other_questions(&now, asked, &questions, (&said_before, &says), &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -2095,10 +2126,17 @@ fn other_words(
     let mut new: BTreeSet<&StepId> = BTreeSet::new();
     for (_, step) in now.does().filter(|(_, step)| reach.outside(&step.id)) {
         let is_other = match same_step_before(was, step) {
-            Some(old) => !reach_before.outside(&old.id) || !given_otherwise(old, step).is_empty(),
-            None => !was
-                .does()
-                .any(|(_, old)| reach_before.outside(&old.id) && same_call(old, step)),
+            Some(old) => {
+                let mut given = given_otherwise(old, step).into_iter();
+                reach.tells_more(&step.id, reach_before, &old.id)
+                    || given.any(|name| {
+                        let both = old.inputs.get(name).zip(step.inputs.get(name));
+                        !both.is_some_and(|(was, now)| questions.hands_the_same(was, now))
+                    })
+            }
+            None => !was.does().any(|(_, old)| {
+                same_call(old, step) && !reach.tells_more(&step.id, reach_before, &old.id)
+            }),
         };
         let is_other = is_other
             || questions.hands_another_answer(step)
@@ -2114,8 +2152,8 @@ fn other_words(
     }
 }
 
-/// Every question that is another one than before, where what it decides is outside
-/// Sovra and no sentence of [`other_words`] says so.
+/// Every question that is another one than before, where something outside Sovra can
+/// still be reached from it and no sentence of [`other_words`] says so.
 fn other_questions(
     now: &Reading<'_>,
     reach: &Reach,
@@ -2144,7 +2182,14 @@ fn other_questions(
             }
             let whom = old.who != ask.who;
             let was = said_before.asks_instead_of(old, ask, whom);
-            format!("{words}, instead of {was}.")
+            if was != says.asks_instead_of(ask, old, whom) {
+                format!("{words}, instead of {was}.")
+            } else if questions.show_the_same_steps(old, ask) {
+                format!("{words}, not quite as it was before.")
+            } else {
+                // Two steps can give something of the same name.
+                format!("{words}, showing what another step gave than before.")
+            }
         });
     }
 }

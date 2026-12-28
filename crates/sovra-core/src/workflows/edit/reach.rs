@@ -10,17 +10,19 @@
 //!   when all it is given is what the person typed.
 //! - A step for the AI counts as well when its answer goes on to such a step, or
 //!   decides in an **If** whether one is done: what it is asked is then part of
-//!   what leaves Sovra. The same when a question shows it whose answer does that.
+//!   what leaves Sovra. The same when a question shows it and such a step can
+//!   still come after the question.
 //! - Every other step counts.
 //! - A question to a person reaches nothing by itself. What it asks counts all the
-//!   same where the answer goes on to a step that does, or decides whether one is
-//!   done ([`Questions`]).
+//!   same where a step that does can still come after it, whatever kind of answer
+//!   it takes ([`Questions`]): answering it lets the run go on to that step. A step
+//!   in the other way of an **If** never does, nor one past a **Stop**.
 //!
 //! What is new is what [`every_widening`] finds about those steps, other words
 //! that are handed over among it, and two things beside that:
 //!
 //! - a question to the AI whose answer did not go anywhere before. Nobody was
-//!   asked about its words then;
+//!   asked about its words then, even where what it was given to read was said;
 //! - what an app or the AI is given of the result of a step that is new. The
 //!   same step then sends something else.
 //!
@@ -35,12 +37,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::questions::{Questions, Wrote};
 use super::says::{Folders, Says};
-use super::{Widening, WideningKind, every_widening, given_otherwise};
+use super::{Widening, WideningKind, every_widening_asked, given_otherwise};
 use crate::workflows::builtin::BuiltinAction;
 use crate::workflows::connected::only_looks;
 use crate::workflows::definition::{
-    AskKind, Definition, DoStep, Input, Reference, Step, StepId, When, input_references,
-    references_of,
+    Definition, DoStep, Input, Reference, Step, StepId, When, input_references, references_of,
 };
 use crate::workflows::effects::{ActionCatalogue, EffectClass};
 use crate::workflows::shown::on_one_line;
@@ -154,7 +155,7 @@ pub(crate) fn new_outside(
     };
     let was = reach_of(agreed);
     let questions = Questions::new(agreed, now, asks.wrote);
-    let found = every_widening(agreed, now, catalogue);
+    let found = every_widening_asked(agreed, now, catalogue, &reach);
     let own_words = |one: &Widening| {
         one.kind == WideningKind::OtherWords
             && one
@@ -168,9 +169,9 @@ pub(crate) fn new_outside(
         .filter(|one| is_about_reach(one.kind) && !own_words(one))
         .flat_map(|one| &one.steps)
         .collect();
-    // Nobody's own words in it have been said to leave Sovra before.
     let before = Reach::of(agreed);
-    let only_now = |step: &StepId| agreed.find(step).is_some() && !before.outside(step);
+    let only_now =
+        |step: &StepId| agreed.find(step).is_some() && reach.tells_more(step, &before, step);
     let mut said = Said::new(says.since(agreed), catalogue, asks.about);
     let mut told: BTreeSet<&StepId> = BTreeSet::new();
     for step in does(now).filter(|step| reach.outside(&step.id)) {
@@ -285,6 +286,8 @@ pub(super) struct Reach {
     /// Every step whose result ends up in what this one is given, however many
     /// steps it goes through.
     rests_on: BTreeMap<StepId, BTreeSet<StepId>>,
+    /// The steps from which one that reaches outside can still be reached.
+    leads: BTreeSet<StepId>,
 }
 
 impl Reach {
@@ -351,13 +354,12 @@ impl Reach {
         let mut goes_on = BTreeSet::new();
         let mut decides = BTreeSet::new();
         let mut handed: BTreeMap<StepId, Vec<Reference>> = BTreeMap::new();
-        let mut decides_about_some = false;
+        let leads = leading_to(definition, &outside);
         for row in rows.iter().rev() {
             match row.step {
                 Step::Do(step) => {
-                    let outside = outside.contains(&step.id);
-                    decides_about_some |= outside;
-                    let sends_it_on = outside && matches!(kind_of(step), Kind::Outside);
+                    let sends_it_on =
+                        outside.contains(&step.id) && matches!(kind_of(step), Kind::Outside);
                     if sends_it_on || (carried_out(&step.id) && goes_on.contains(&step.id)) {
                         for from in references_of(row.step) {
                             goes_on.insert(from.step.clone());
@@ -366,18 +368,15 @@ impl Reach {
                         }
                     }
                 }
-                Step::If(_) if decides_about_some => {
+                Step::If(step) if leads.contains(&step.id) => {
                     for from in references_of(row.step) {
                         goes_on.insert(from.step.clone());
                         decides.insert(from.step.clone());
                     }
                 }
-                // A person answers what the question shows, and a yes lets through
-                // whatever comes after.
-                Step::AskMeFirst(ask)
-                    if goes_on.contains(&ask.id)
-                        || (decides_about_some && matches!(ask.answer, AskKind::Approval)) =>
-                {
+                // A person answers what the question shows, and that lets the run go
+                // on to whatever comes after.
+                Step::AskMeFirst(ask) if leads.contains(&ask.id) => {
                     let shown = references_of(row.step).into_iter();
                     goes_on.extend(shown.map(|from| from.step.clone()));
                 }
@@ -395,11 +394,28 @@ impl Reach {
             handed,
             given,
             rests_on,
+            leads,
         }
     }
 
     pub(super) fn outside(&self, step: &StepId) -> bool {
         self.outside.contains(step)
+    }
+
+    /// Whether the sentence of `step` has everything it is given, because that leaves
+    /// Sovra. Of an AI step whose answer stays here it only says what was read for it.
+    pub(super) fn tells_all(&self, step: &StepId) -> bool {
+        if self.given.contains_key(step) {
+            self.goes_on(step)
+        } else {
+            self.outside(step)
+        }
+    }
+
+    /// Whether the sentence of `step` has something the one of `old`, the same step in
+    /// the workflow `was` is about, did not have.
+    pub(super) fn tells_more(&self, step: &StepId, was: &Self, old: &StepId) -> bool {
+        !was.outside(old) || (self.tells_all(step) && !was.tells_all(old))
     }
 
     /// Whether what `step` gives goes on to a step that reaches outside Sovra,
@@ -452,8 +468,14 @@ impl Reach {
                 .is_some_and(|under| under.iter().any(|from| new.contains(from)))
     }
 
-    /// Whether anything outside Sovra is reached at or after `step`.
+    /// Whether anything outside Sovra can still be reached once a run is at `step`.
     pub(super) fn reaches_from(&self, step: &StepId) -> bool {
+        self.leads.contains(step)
+    }
+
+    /// Whether anything outside Sovra stands at or after `step` in the step list,
+    /// whichever way leads there.
+    fn stands_before_some(&self, step: &StepId) -> bool {
         self.order.get(step).is_some_and(|from| {
             self.outside
                 .iter()
@@ -471,19 +493,23 @@ impl Reach {
                 When::AtATime { .. } => !self.outside.is_empty(),
             },
             WideningKind::LimitRaised => !self.outside.is_empty(),
-            // What stood in the way of the steps after it.
+            // They are there still, so what matters is what they lead to.
+            WideningKind::IfChanged | WideningKind::OtherQuestion => one
+                .steps
+                .iter()
+                .any(|step| was.reaches_from(step) || self.reaches_from(step)),
+            // What stood in the way of the steps after it. It can be what kept one of
+            // them from being reached, so here its place in the list counts.
             WideningKind::QuestionRemoved
             | WideningKind::QuestionMoved
             | WideningKind::NotYesOrNo
             | WideningKind::MorePeopleMayAnswer
             | WideningKind::LongerToAnswer
             | WideningKind::CarriesOnUnanswered
-            | WideningKind::StopRemoved
-            | WideningKind::IfChanged
-            | WideningKind::OtherQuestion => one
+            | WideningKind::StopRemoved => one
                 .steps
                 .iter()
-                .any(|step| was.reaches_from(step) || self.reaches_from(step)),
+                .any(|step| was.stands_before_some(step) || self.stands_before_some(step)),
             WideningKind::NewAction
             | WideningKind::NewConnection
             | WideningKind::LeavesThisComputer
@@ -497,6 +523,41 @@ impl Reach {
             | WideningKind::RunsSooner => one.steps.iter().any(|step| self.outside(step)),
         }
     }
+}
+
+/// The steps from which one of `wanted` can still be reached: it is one of them, or one
+/// comes later on a way that goes through it. The two ways of an **If** never lead to each
+/// other, and nothing comes after a **Stop**. A test run goes no other way: where it
+/// follows both ways of an **If** it carries out nothing in them and nothing after them.
+fn leading_to(definition: &Definition, wanted: &BTreeSet<StepId>) -> BTreeSet<StepId> {
+    /// Whether one of them can be reached from the start of `steps`, when `after` says
+    /// whether one can from their end.
+    fn walk(
+        steps: &[Step],
+        mut after: bool,
+        wanted: &BTreeSet<StepId>,
+        found: &mut BTreeSet<StepId>,
+    ) -> bool {
+        for step in steps.iter().rev() {
+            after = match step {
+                Step::Do(step) => after || wanted.contains(&step.id),
+                Step::If(step) => {
+                    let then = walk(&step.then, after, wanted, found);
+                    let otherwise = walk(&step.otherwise, after, wanted, found);
+                    then || otherwise
+                }
+                Step::Stop(_) => false,
+                Step::AskMeFirst(_) | Step::Wait(_) => after,
+            };
+            if after {
+                found.insert(step.id().clone());
+            }
+        }
+        after
+    }
+    let mut found = BTreeSet::new();
+    walk(&definition.steps, false, wanted, &mut found);
+    found
 }
 
 /// The steps a test run only shows: every one that does more than look, and those
