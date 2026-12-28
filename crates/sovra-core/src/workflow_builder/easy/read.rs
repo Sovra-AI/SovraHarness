@@ -258,23 +258,45 @@ pub(super) fn own_answer(kind: FieldKind) -> FormField {
 }
 
 /// JSON that was sent as a text. A bracket too many at its end changes nothing of what is
-/// in it: qwen3-coder:30b closed a list of steps twice, and sent it so four times over.
+/// in it, and neither does one that JSON does not have: qwen3-coder:30b closed a list of
+/// steps twice, or with ")]", and sent it so four times over.
 pub(super) fn opened(value: &Json) -> Json {
     let Json::String(text) = value else {
         return value.clone();
     };
-    if !text.trim_start().starts_with(['[', '{']) {
+    if !is_json_as_text(text) {
         return value.clone();
     }
+    inner(text)
+        .or_else(|| inner(&without_strays(text)))
+        .unwrap_or_else(|| value.clone())
+}
+
+fn is_json_as_text(text: &str) -> bool {
+    text.trim_start().starts_with(['[', '{'])
+}
+
+/// `text` without the round brackets and semicolons that stand outside of its quotation
+/// marks.
+fn without_strays(text: &str) -> String {
+    let (mut quoted, mut escaped) = (false, false);
+    let is_kept = |letter: &char| {
+        let ends = *letter == '"' && !escaped;
+        escaped = quoted && *letter == '\\' && !escaped;
+        quoted ^= ends;
+        quoted || !matches!(letter, '(' | ')' | ';')
+    };
+    text.chars().filter(is_kept).collect()
+}
+
+fn inner(text: &str) -> Option<Json> {
     let mut read = serde_json::Deserializer::from_str(text).into_iter::<Json>();
     let inner = read.next().and_then(Result::ok);
     let rest = text.get(read.byte_offset()..).unwrap_or_default();
     let is_all = rest
         .chars()
         .all(|letter| letter.is_whitespace() || matches!(letter, ']' | '}'));
-    inner
-        .filter(|inner| is_all && (inner.is_array() || inner.is_object()))
-        .unwrap_or_else(|| value.clone())
+    inner.filter(|inner| is_all && (inner.is_array() || inner.is_object()))
 }
 
 /// One thing where a list of them was meant.
@@ -768,25 +790,38 @@ impl<'a> Reader<'a> {
         }
         trial.before.extend(Known::of(&question, self.catalogue));
         let approved = Reference::new(question.id().as_str(), [APPROVED]);
-        // Whether an If asks for the yes, or for the no.
-        let asks_for = |parts: &Map<String, Json>| {
+        // What an If asks of the answer.
+        let asks = |parts: &Map<String, Json>| {
             let mut parts = parts.clone();
             parts.retain(|name, _| !["then", "otherwise", "id"].contains(&name.as_str()));
             parts.insert("then".to_owned(), json!([{ "stop": NOTHING_MORE }]));
             let Step::If(way) = trial.clone().step(&Json::Object(parts), at, depth)? else {
                 return None;
             };
-            match way.test {
-                Comparison::Equals {
-                    value: Input::Value(Value::YesNo(yes)),
-                } if way.left == approved => Some(yes),
-                _ => None,
-            }
+            (way.left == approved).then_some(way.test)
+        };
+        // Whether it asks for the yes, or for the no.
+        let asks_for = |parts: &Map<String, Json>| match asks(parts) {
+            Some(Comparison::Equals {
+                value: Input::Value(Value::YesNo(yes)),
+            }) => Some(yes),
+            _ => None,
+        };
+        // Without an answer the workflow ends at the question, so one that looks whether
+        // there is none is as good as the If in its "otherwise".
+        let look_at = |item: &Json| {
+            let look = opens(item)?;
+            let otherwise = look.get("otherwise").map(listed).unwrap_or_default();
+            let [inner] = otherwise.as_slice() else {
+                return Some(look);
+            };
+            let is_one = matches!(asks(&look), Some(Comparison::IsEmpty));
+            Some(is_one.then(|| opens(inner)).flatten().unwrap_or(look))
         };
         let mut taken = 0;
         // One for the yes, and perhaps another for the no.
         while taken < 2
-            && let Some(mut look) = next.get(taken).and_then(opens)
+            && let Some(mut look) = next.get(taken).and_then(look_at)
             && let Some(for_yes) = asks_for(&look)
         {
             let steps = |word: &str| look.get(word).map(listed).unwrap_or_default();
@@ -1036,6 +1071,16 @@ impl<'a> Reader<'a> {
     /// kept, or when it was only a start time.
     pub(super) fn step(&mut self, item: &Json, at: &str, depth: usize) -> Option<Step> {
         let Json::Object(parts) = opened(item) else {
+            // Shown a step to write, a small AI only sent the same text again.
+            if item.as_str().is_some_and(is_json_as_text) {
+                self.no(
+                    at,
+                    "is a text whose brackets do not close as they open. Send \"steps\" as a \
+                     list, with no quotation marks around it.",
+                    None,
+                );
+                return None;
+            }
             self.no(
                 at,
                 format!("is {}, and a step is a group of named parts.", shown(item)),

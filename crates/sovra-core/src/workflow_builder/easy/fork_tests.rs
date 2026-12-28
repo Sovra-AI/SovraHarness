@@ -310,6 +310,15 @@ fn a_no_that_is_written_several_ways_is_one_no() {
     assert_eq!(asked("is_one_of", json!(["no", "n"])), wanted);
     let yes = asked("equals", json!("yes"));
     assert_eq!(asked("is_one_of", json!(["yes", "y"])), yes);
+    // Sent by it too, and saved as an approval: a no ended the workflow at the question,
+    // and nobody was told to eat.
+    let around = json!([
+        { "ask": "Have you eaten today?" },
+        { "if": "{ask.answer}", "is_empty": true, "then": [say("Please answer.")],
+          "otherwise": [{ "if": "{ask.answer}", "equals": "no",
+                          "then": [say("Eat something.")], "otherwise": [say("Good!")] }] },
+    ]);
+    assert_eq!(steps(&around), wanted);
 }
 
 #[test]

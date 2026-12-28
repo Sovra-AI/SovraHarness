@@ -253,6 +253,8 @@ fn the_same_step_written_in_other_ways_is_the_same_step() {
         json!([r#"{"do":"notify.show","title":"Hello","text":"Good morning"}"#]),
         // With one bracket too many, as qwen3-coder:30b sent it.
         json!("[{\"do\":\"notify.show\",\"title\":\"Hello\",\"text\":\"Good morning\"}]\n]"),
+        // With one that a list does not have.
+        json!("[{\"do\":\"notify.show\",\"title\":\"Hello\",\"text\":\"Good morning\"})\n]"),
         json!([{ "action": "notify.show", "title": "Hello", "text": "Good morning" }]),
         json!([{ "do": "notify.show", "inputs": { "title": "Hello", "text": "Good morning" } }]),
         json!([{ "step": { "do": "notify.show", "title": "Hello", "text": "Good morning" } }]),
@@ -271,6 +273,24 @@ fn the_same_step_written_in_other_ways_is_the_same_step() {
     ] {
         assert_eq!(steps(&way), vec![told.clone()], "{way}");
     }
+}
+
+/// qwen3-coder:30b sent steps as a text with a bracket in it that a list does not have, was
+/// shown a step that says "Good morning.", and sent the same four times more.
+#[test]
+fn steps_that_come_as_a_text_keep_every_word_or_are_told_to_be_a_list() {
+    let words = "Good (really); \\\"good\\\") morning";
+    let sent = format!("[{{\"say\":\"{words}\"}});]");
+    assert_eq!(
+        steps(&json!(sent)),
+        steps(&json!([{ "say": "Good (really); \"good\") morning" }]))
+    );
+    let refused = wrong(&json!("[{\"ask\":\"Okay?\",\"yes\":[{\"say\":\"Good!\"}]"));
+    assert!(
+        refused.why.contains("Send \"steps\" as a list"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.write, None);
 }
 
 #[test]
