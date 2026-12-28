@@ -747,6 +747,7 @@ fn main() -> Drawn<()> {
         ("1000", (1000., 1000., 100)),
         ("2560", (2560., 1400., 100)),
         ("double", (1500., 940., 200)),
+        ("tiny", (640., 420., 200)),
     ] {
         for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
             for scene in [
@@ -921,7 +922,15 @@ const SCROLLERS: [&str; 6] = [
 fn bring_into_sight(window: &mut gpui_kit::Window, id: &ElementId, cx: &mut gpui_kit::App) {
     for _ in 0..80 {
         window.render_frame(cx);
-        let target = window.find(id.clone());
+        let Some(target) = window.try_find(id.clone()) else {
+            // The board draws only what is near to what can be seen.
+            window.scroll(
+                "workflow-board",
+                ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                cx,
+            );
+            continue;
+        };
         let Some(list) = SCROLLERS
             .iter()
             .rev()

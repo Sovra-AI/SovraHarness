@@ -47,13 +47,12 @@ impl WorkflowPane {
             .gap(t.space.small)
             .pl(t.space.large)
             .pr(t.space.medium)
-            .map(|header| {
-                if self.reading.low {
-                    header.pt(t.space.small).pb(t.space.compact)
-                } else {
-                    header.pt(t.space.medium).pb(t.space.small)
-                }
+            .pt(if self.reading.low {
+                t.space.small
+            } else {
+                t.space.medium
             })
+            .pb(t.space.small)
             .child(
                 v_flex()
                     .flex_1()
