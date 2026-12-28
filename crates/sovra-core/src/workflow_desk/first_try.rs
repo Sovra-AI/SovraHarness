@@ -1,15 +1,15 @@
-//! The question before the first try.
+//! The question before a try.
 //!
 //! A try really reads the folders a workflow names: that is what makes it show
-//! something true. Before a workflow has been on, Sovra's helper may enter a
-//! folder in it without anyone being asked. So a folder the helper chose is
-//! read by a try only after the person said yes to it, once.
+//! something true. Sovra's helper may enter a folder in a workflow that is not
+//! on without anyone being asked. So a folder the helper chose is read by a try
+//! only after the person said yes to it, once.
 //!
 //! - A folder the person picked or typed themselves is not asked about.
 //! - A yes is for the folders that were named in the question. Another one the
 //!   helper enters later is asked about again.
-//! - Once the person has turned the workflow on, they have read what it can do
-//!   and agreed to it, and nothing is asked any more.
+//! - A folder that the version they last put to use names is one they agreed
+//!   to, and is not asked about either.
 //! - A copy or a move is only shown in a try, so its folders are not asked
 //!   about. This rests on [`RunState::to_look_at`]: a trial run looks at no
 //!   file for the question before such a step. If it ever does, its folders
@@ -81,17 +81,27 @@ fn may_be_a_real_look(spec: &ActionSpec) -> bool {
 impl DeskRecord {
     /// The folders the person has to say yes to before this workflow is tried,
     /// in the order its steps name them. Empty when there is nothing to ask.
+    /// `agreed` is the version they last put to use, when there is one and it
+    /// can be read.
     pub fn folders_to_ask(
         &self,
         definition: &Definition,
+        agreed: Option<&Definition>,
         catalogue: &ActionCatalogue,
     ) -> Vec<String> {
-        if !self.helper_built() {
+        if !self.helper_had_a_hand() {
             return Vec::new();
         }
+        let agreed: BTreeSet<&str> = agreed
+            .map(|agreed| folders_named(agreed, catalogue, |_| true))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, folder)| folder)
+            .collect();
         let mut ask: Vec<String> = Vec::new();
         for (_, folder) in folders_named(definition, catalogue, may_be_a_real_look) {
-            let known = self.folders_known.iter().any(|known| known == folder);
+            let known =
+                agreed.contains(folder) || self.folders_known.iter().any(|known| known == folder);
             if !known && !ask.iter().any(|asked| asked == folder) {
                 ask.push(folder.to_owned());
             }
@@ -121,9 +131,14 @@ impl DeskRecord {
 
     /// The person said yes to every folder [`Self::folders_to_ask`] names.
     /// Returns whether that is news.
-    pub fn let_try_read(&mut self, definition: &Definition, catalogue: &ActionCatalogue) -> bool {
-        let agreed = self.folders_to_ask(definition, catalogue);
-        self.know(agreed, definition, catalogue)
+    pub fn let_try_read(
+        &mut self,
+        definition: &Definition,
+        agreed: Option<&Definition>,
+        catalogue: &ActionCatalogue,
+    ) -> bool {
+        let yes = self.folders_to_ask(definition, agreed, catalogue);
+        self.know(yes, definition, catalogue)
     }
 
     fn know(

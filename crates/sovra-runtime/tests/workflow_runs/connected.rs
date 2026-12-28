@@ -3,7 +3,7 @@
 //! `tests/support/stand_in_app.rs`. Only a model is missing, because none takes part.
 
 use sovra_core::mcp::{McpCommand, McpPhase, McpService, ToolKind, ToolStanding};
-use sovra_core::workflows::{ANSWER, Choice, Outcome, Reference, connected_name};
+use sovra_core::workflows::{ANSWER, Choice, Outcome, Reference, RefusalKind, connected_name};
 
 use super::set_times::{AT_8, DAY, computer};
 use super::*;
@@ -171,9 +171,8 @@ fn a_try_looks_and_changes_nothing_and_a_run_does_both() {
         "and changes nothing"
     );
 
-    // To be turned on it is tried once more, and that looks too.
-    let on = screen.turn_on(&made_it);
-    let looked = app.times_called(LOOKS);
+    let on = screen.put_to_use(&made_it);
+    assert_eq!(app.times_called(LOOKS), looked, "no try is made for it");
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     let covers = question.covers.as_ref().expect("a yes covers the change");
@@ -228,7 +227,7 @@ fn the_ai_reads_what_an_app_gave_and_its_answer_goes_into_the_change() {
     ];
     let made_it = screen.build("Tea list", steps);
     screen.try_it(&made_it);
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let asked = screen.question(&run);
     screen.answer(&asked, Answer::Yes);
@@ -297,7 +296,7 @@ fn a_no_changes_nothing() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     screen.answer(&question, Answer::No);
@@ -367,7 +366,7 @@ fn a_tool_that_became_another_one_is_refused_when_it_is_called_and_when_it_is_ch
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
 
@@ -431,7 +430,7 @@ fn what_a_person_takes_back_between_the_question_and_the_yes_is_not_done() {
         let mut screen = computer.start();
         let service = screen.connect(&app);
         let made_it = screen.build("Tea list", tea_list(&service));
-        let on = screen.turn_on(&made_it);
+        let on = screen.put_to_use(&made_it);
         screen.desk(DeskCommand::Open { id: on.id.clone() });
         let run = screen.started(&on, "press-1");
         let question = screen.question(&run);
@@ -469,7 +468,7 @@ fn an_app_that_is_not_there_is_named_and_nothing_is_said_to_be_unsure() {
     );
     let made_it = screen.build("Tea list", steps);
     let short = screen.change(&made_it.id, vec![short_steps(4)]);
-    let on = screen.turn_on(&short);
+    let on = screen.put_to_use(&short);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     app.is_away(true);
@@ -500,7 +499,7 @@ fn a_change_whose_answer_is_lost_is_asked_about_and_never_made_again() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     app.behave(CHANGES, Behaves::DropsTheAnswer);
@@ -529,7 +528,7 @@ fn an_answer_that_says_no_is_told_in_the_apps_own_words() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     app.behave(CHANGES, Behaves::SaysNo("This workspace is full.".into()));
@@ -549,7 +548,7 @@ fn a_question_from_the_app_is_declined_and_holds_nothing_up() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea", vec![look("find", &service)]);
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     app.behave(LOOKS, Behaves::AsksBack);
     let begun = Instant::now();
     let run = screen.started(&on, "press-1");
@@ -578,7 +577,7 @@ fn stop_ends_the_wait_and_says_what_is_true() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     app.behave(CHANGES, Behaves::Waits);
@@ -620,7 +619,7 @@ fn orders_in_an_answer_are_text_and_change_no_later_step() {
     let mut screen = computer.start();
     let service = screen.connect(&app);
     let made_it = screen.build("Tea list", tea_list(&service));
-    let on = screen.turn_on(&made_it);
+    let on = screen.put_to_use(&made_it);
     app.behave(LOOKS, Behaves::Says(ORDERS.into()));
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
@@ -641,20 +640,32 @@ fn orders_in_an_answer_are_text_and_change_no_later_step() {
 }
 
 /// A look that hands on what an earlier step read, with no question in between, cannot
-/// be turned on. The gate holds the same line should one ever get that far.
+/// even be made. The gate holds the same line should one ever get that far.
 #[test]
 fn a_look_that_hands_on_what_was_read_needs_a_yes() {
     let app = StandIn::start(Speaks::Newest);
     let computer = with_apps();
     let mut screen = computer.start();
     let service = screen.connect(&app);
-    let handed_on = Input::From(Reference::new("find", [ANSWER]));
-    let steps = vec![
-        look("find", &service),
-        using("again", &service, LOOKS, vec![("query", handed_on)]),
-    ];
-    let made_it = screen.build("Tea", steps);
-    assert_ne!(made_it.turn_on_words().len(), 0);
+    let hands_on = |of: &str, field: &str| {
+        let query = Input::From(Reference::new(of, [field]));
+        using("again", &service, LOOKS, vec![("query", query)])
+    };
+    // What came from the app itself is known there already.
+    let steps = vec![look("find", &service), hands_on("find", ANSWER)];
+    let same_app = screen.build("Tea", steps);
+    assert_eq!(same_app.report.errors().count(), 0);
+    let from_a_file = screen.build("Tea from a file", vec![read_a_file("read")]);
+    let refused = screen.desk(DeskCommand::ApplyEdits {
+        id: from_a_file.id.clone(),
+        edits: vec![add(1, hands_on("read", "text"))],
+        by: Proposer::Person,
+        from: PersonAt::ThisComputer,
+    });
+    let DeskEvent::Refused { refusal, .. } = refused else {
+        panic!("nobody would see it before it goes out: {refused:?}");
+    };
+    assert_eq!(refusal.kind, Some(RefusalKind::NeedsAskFirst));
     assert_eq!(
         service.standing_in_workflows(LOOKS),
         ToolStanding::Allowed(ToolKind::Looks)

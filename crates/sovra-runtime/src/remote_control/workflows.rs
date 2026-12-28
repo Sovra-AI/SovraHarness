@@ -596,8 +596,9 @@ impl Shared {
                     seen,
                     press: written,
                     by,
+                    // One question holds both, so one yes answers both.
                     scheduled_too: confirmed,
-                    agreed: false,
+                    agreed: confirmed,
                     chat: None,
                 })
                 .await
@@ -727,7 +728,9 @@ impl Shared {
             }
             WorkflowEvent::Refused(refusal) => Went::Refused {
                 kind: refusal.kind,
-                reason: refusal.reason,
+                reason: refusal
+                    .new_to_agree
+                    .map_or(refusal.reason, |new| new.words_on_a_phone(false)),
                 to_fix: refusal.to_fix,
             },
             WorkflowEvent::Failed { message } => Went::refused(WhyNot::NotNow, message),
@@ -760,11 +763,11 @@ impl Shared {
         if view.hash != seen {
             return Went::refused(WhyNot::Changed, CHANGED);
         }
-        if pages::on_as_it_is(&view) {
-            return Went::refused(WhyNot::AlreadyOn, pages::ON_ALREADY);
-        }
         let reasons = pages::reasons_it_stays_off(&view);
         if let Some(first) = reasons.first() {
+            if first.kind == WhyNot::AlreadyOn {
+                return Went::refused(first.kind, first.reason.as_str());
+            }
             return Went::Refused {
                 kind: first.kind,
                 reason: pages::CANNOT_TURN_ON.to_owned(),
@@ -781,8 +784,8 @@ impl Shared {
             .carry_out(DeskCommand::TurnOn {
                 id,
                 seen,
+                agreed: confirmed,
                 by,
-                agreed: true,
             })
             .await
         {

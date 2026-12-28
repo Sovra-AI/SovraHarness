@@ -1,0 +1,607 @@
+//! What a step does, in the words a person reads before they say yes to it.
+//!
+//! Each finishes a sentence such as "The first time it runs, this will:", so it
+//! begins with what is done and names no step by a number: the picture has
+//! none. `move "a.pdf" from "Downloads" into "Invoices"`.
+//!
+//! - **One thing is one sentence.** What an app is given stands in the sentence
+//!   about the app, and a step reads the same whatever is new about it, so two
+//!   steps that do the same thing in the same place are said once.
+//! - **What has to be judged is there.** A place is never cut. A text or a list
+//!   that is very long is cut at the end of a piece, and how much more there is
+//!   stands there as a number.
+//! - **Words of the workflow stand in quotes**, as everywhere.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::reach::Reach;
+use crate::workflows::builtin::BuiltinAction;
+use crate::workflows::connected::{LOOKING_FOR, connected_words};
+use crate::workflows::definition::{
+    ANSWERED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input, Part, Reference,
+    Step, StepId, Template, Value, WaitFor, WaitStep, Who,
+};
+use crate::workflows::effects::{
+    ActionCatalogue, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind,
+};
+use crate::workflows::shown::{in_quotes, inside_quotes, on_one_line};
+use crate::workflows::summary::{
+    Called, MadeBy, Said, action_words, all_of_words, any_of_words, capitalised, not_known,
+    people_words, span_words, value_in, value_words,
+};
+
+/// The most letters of a text that are said. It is no place: those are said
+/// whole.
+const MOST_LETTERS: usize = 400;
+/// The most things of a list that are said one by one.
+const MOST_THINGS: usize = 10;
+/// Where a place comes from that no person wrote down. The checker refuses it.
+pub(super) const PLACE_NOT_WRITTEN: &str = "a place taken from an earlier step";
+const PLACE_NOT_CHOSEN: &str = "a place still to be chosen";
+
+/// How a folder is said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Folders {
+    /// Where it is, in full: nothing beside the sentence says it.
+    InFull,
+    /// By its last name: where it is stands beside the sentence, or it is the
+    /// folder it was before.
+    ByLastName,
+}
+
+/// Puts the steps of one workflow into words.
+pub(super) struct Says<'a> {
+    catalogue: &'a ActionCatalogue,
+    steps: BTreeMap<&'a StepId, &'a Step>,
+    reach: Reach,
+    /// The steps that can do something for good, and could not before.
+    for_good: BTreeSet<&'a StepId>,
+}
+
+impl<'a> Says<'a> {
+    pub(super) fn new(definition: &'a Definition, catalogue: &'a ActionCatalogue) -> Self {
+        let mut steps = BTreeMap::new();
+        for row in definition.outline() {
+            steps.entry(row.step.id()).or_insert(row.step);
+        }
+        Self {
+            catalogue,
+            steps,
+            reach: Reach::of(definition),
+            for_good: BTreeSet::new(),
+        }
+    }
+
+    /// The same, where the workflow was `before` until now.
+    pub(super) fn since(mut self, before: &Definition) -> Self {
+        for (id, step) in &self.steps {
+            if let Step::Do(step) = step
+                && let Some(Step::Do(old)) = before.find(id)
+                && self.strictest(step) == EffectClass::Final
+                && self.strictest(old) != EffectClass::Final
+            {
+                self.for_good.insert(*id);
+            }
+        }
+        self
+    }
+
+    fn strictest(&self, step: &DoStep) -> EffectClass {
+        self.catalogue
+            .facts(&step.action)
+            .strictest_class(&step.inputs)
+    }
+
+    /// The sentence of `step`: what it does, and that it cannot be undone when
+    /// that is what is new about it.
+    pub(super) fn step(&self, step: &DoStep, folders: Folders) -> String {
+        let mut words = self.does(step, folders);
+        if self.for_good.contains(&step.id) {
+            words.push_str(", and that cannot be undone");
+        }
+        sentence(&words)
+    }
+
+    /// What `step` does, as it goes on after "it will".
+    pub(super) fn does(&self, step: &DoStep, folders: Folders) -> String {
+        let spec = self
+            .catalogue
+            .get(&step.action)
+            .filter(|spec| spec.declared_class.is_some());
+        let mut words = match spec {
+            None => self.does_nobody_knows_what(step),
+            Some(spec) => match (connected_words(spec), BuiltinAction::named(&step.action)) {
+                (Some((app, does)), _) => self.does_in_an_app(step, spec, app, does),
+                (None, Some(BuiltinAction::AiAnswer | BuiltinAction::AiYesNo)) => {
+                    self.asks_the_ai(step, spec, folders)
+                }
+                // Which chat that is depends on where it is run from.
+                (None, Some(BuiltinAction::ChatSay)) => {
+                    let text = step.inputs.get("text");
+                    let text = text.map_or_else(|| "…".to_owned(), |text| self.plain(text));
+                    format!("say {text} in a chat")
+                }
+                (
+                    None,
+                    Some(
+                        BuiltinAction::NotifyShow
+                        | BuiltinAction::NoteSave
+                        | BuiltinAction::NoteRemove
+                        | BuiltinAction::FilesList
+                        | BuiltinAction::FilesReadText
+                        | BuiltinAction::FilesCopy
+                        | BuiltinAction::FilesRemoveCopy
+                        | BuiltinAction::FilesMove
+                        | BuiltinAction::FilesMoveBack
+                        | BuiltinAction::FilesMakeFolder,
+                    )
+                    | None,
+                ) => {
+                    let apart = after_a_name_or_text(&spec.sentence);
+                    action_words(&spec.sentence, |name| {
+                        let input = step.inputs.get(name)?;
+                        Some(self.given(input, spec, name, folders, apart.contains(name)))
+                    })
+                }
+            },
+        };
+        // What the step names, and what its action works through.
+        let through: BTreeSet<_> = step
+            .connection
+            .into_iter()
+            .chain(spec.and_then(|spec| spec.connection))
+            .collect();
+        if let Some(spec) = spec
+            && let Some(to) = spec.sends_to.as_deref()
+            && !names_where_it_sends(spec)
+            && through.is_empty()
+        {
+            words.push_str(", sending it to ");
+            words.push_str(to);
+        }
+        for kind in through {
+            words.push_str(" through ");
+            words.push_str(kind.words());
+        }
+        words
+    }
+
+    /// Several steps: `move "a.pdf" into "Paid" and send "Hello" to "Family"`.
+    pub(super) fn all_do(&self, steps: &[StepId]) -> String {
+        let mut each: Vec<String> = Vec::new();
+        for step in steps {
+            if let Some(Step::Do(step)) = self.steps.get(step) {
+                let does = self.does(step, Folders::ByLastName);
+                if !each.contains(&does) {
+                    each.push(does);
+                }
+            }
+        }
+        all_of_words(&counted(each, "more things"))
+    }
+
+    /// The same after "before": `it moves "a.pdf" into "Paid"`. `None` when no
+    /// step does anything.
+    pub(super) fn it_does(&self, steps: &[StepId]) -> Option<String> {
+        let mut each: Vec<String> = Vec::new();
+        for step in steps {
+            if let Some(Step::Do(step)) = self.steps.get(step) {
+                let does = self.does(step, Folders::ByLastName);
+                let (verb, rest) = does.split_at(does.find(' ').unwrap_or(does.len()));
+                let does = format!("{}{rest}", third_person(verb));
+                if !each.contains(&does) {
+                    each.push(does);
+                }
+            }
+        }
+        (!each.is_empty()).then(|| format!("it {}", all_of_words(&counted(each, "more things"))))
+    }
+
+    /// Who a question goes to and what it asks: `you "Is this paid?"`.
+    pub(super) fn asks(&self, ask: &AskStep) -> String {
+        let (who, question) = (people_words(&ask.who), self.text(&ask.question));
+        if who.is_empty() {
+            question
+        } else {
+            format!("{who} {question}")
+        }
+    }
+
+    /// `"Is this paid?"`, with what an earlier step gives in square brackets.
+    pub(super) fn text(&self, template: &Template) -> String {
+        if let [Part::From(reference)] = template.0.as_slice() {
+            return self.result(reference);
+        }
+        let (mut said, mut more) = (String::new(), 0);
+        let mut later: Vec<String> = Vec::new();
+        for part in &template.0 {
+            match part {
+                Part::Text(words) => {
+                    let room = MOST_LETTERS.saturating_sub(said.chars().count());
+                    let kept: String = words.chars().take(room).collect();
+                    more += words.chars().count() - kept.chars().count();
+                    said.push_str(&inside_quotes(&kept));
+                }
+                Part::From(reference) => {
+                    let result = self.result(reference);
+                    if more == 0 {
+                        said.push('[');
+                        // A name in quotes inside it must not end these.
+                        said.push_str(&inside_quotes(&result));
+                        said.push(']');
+                    } else if !later.contains(&result) {
+                        later.push(result);
+                    }
+                }
+            }
+        }
+        let mut pieces = vec![format!("\"{said}\"")];
+        if more > 0 {
+            pieces.push(more_letters(more));
+        }
+        pieces.extend(later);
+        all_of_words(&pieces)
+    }
+
+    /// What an **If** looks at: `whether the total is more than 300`.
+    pub(super) fn whether(&self, step: &IfStep) -> String {
+        let test = self.test(step);
+        if test.starts_with("whether ") {
+            test
+        } else {
+            format!("whether {test}")
+        }
+    }
+
+    fn test(&self, step: &IfStep) -> String {
+        let left = self.result(&step.left);
+        let test = match &step.test {
+            // "whether the folder was new" says a yes by itself.
+            Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            } if left.starts_with("whether ") => return left,
+            Comparison::Equals { value } => format!("is {}", self.plain(value)),
+            Comparison::Contains { value } => format!("contains {}", self.plain(value)),
+            Comparison::IsMoreThan { value } => format!("is more than {}", self.plain(value)),
+            Comparison::IsEmpty => "is empty".to_owned(),
+            Comparison::IsOneOf { values } => {
+                let values = values.iter().map(said_whole_or_counted);
+                let values = counted(values.collect(), "more");
+                format!("is {}", any_of_words(&values))
+            }
+        };
+        format!("{left} {test}")
+    }
+
+    fn does_in_an_app(&self, step: &DoStep, spec: &ActionSpec, app: &str, does: &str) -> String {
+        // An app whose address Sovra does not know has it beside its name.
+        let place = match spec.sends_to.as_deref().and_then(|to| to.strip_prefix(app)) {
+            None | Some("") => app.to_owned(),
+            Some(at) => format!("{app} ({})", at.trim_start_matches([',', ' '])),
+        };
+        let mut gives: Vec<Phrase> = spec.sentence.iter().skip(2).cloned().collect();
+        let looks = self.strictest(step) == EffectClass::Reads;
+        let start = if !looks {
+            format!("change things in {place} with {}", in_quotes(does))
+        } else if let Some(looks_for) = self.looks_for(step, &mut gives) {
+            format!("look for {looks_for} in {place}")
+        } else {
+            format!("use {} in {place}", in_quotes(does))
+        };
+        let gives = action_words(&gives, |name| {
+            Some(self.given(step.inputs.get(name)?, spec, name, Folders::InFull, true))
+        });
+        let apart = if gives.is_empty() || gives.starts_with(',') {
+            ""
+        } else {
+            " "
+        };
+        format!("{start}{apart}{gives}")
+    }
+
+    /// The words an app looks for, taken out of the rest it is given.
+    fn looks_for(&self, step: &DoStep, gives: &mut Vec<Phrase>) -> Option<String> {
+        let (at, takes, name) = gives.iter().enumerate().find_map(|(at, phrase)| {
+            match (phrase, gives.get(at + 1)) {
+                (Phrase::Words(lead), Some(Phrase::Input(name))) if lead == LOOKING_FOR => {
+                    Some((at, 2, name.clone()))
+                }
+                (Phrase::WhenGiven { input, words }, _) if words == LOOKING_FOR => {
+                    Some((at, 1, input.clone()))
+                }
+                (
+                    Phrase::Words(_)
+                    | Phrase::Input(_)
+                    | Phrase::WhenGiven { .. }
+                    | Phrase::WhenYes { .. },
+                    _,
+                ) => None,
+            }
+        })?;
+        let looks_for = self.plain(step.inputs.get(&name)?);
+        gives.drain(at..at + takes);
+        Some(looks_for)
+    }
+
+    /// What is asked of the AI, or, when it is given something that was read
+    /// outside Sovra, what that is.
+    fn asks_the_ai(&self, step: &DoStep, spec: &ActionSpec, folders: Folders) -> String {
+        let ai = spec.sends_to.as_deref().unwrap_or("the AI");
+        let mut read: Vec<String> = Vec::new();
+        for from in self.reach.given_to(&step.id) {
+            let what = self.what_was_read(from, folders);
+            if !read.contains(&what) {
+                read.push(what);
+            }
+        }
+        if !read.is_empty() {
+            return format!(
+                "give {} to {ai}",
+                all_of_words(&counted(read, "more things"))
+            );
+        }
+        let mut words = format!("ask {ai}");
+        for (lead, name) in [(" ", "question"), (" about ", "text")] {
+            if let Some(input) = step.inputs.get(name) {
+                words.push_str(lead);
+                words.push_str(&self.plain(input));
+            }
+        }
+        words
+    }
+
+    /// The steps that read what the question to the AI `step` is given.
+    pub(super) fn read_for(&self, step: &DoStep) -> Vec<&'a DoStep> {
+        let from = self.reach.given_to(&step.id).into_iter();
+        from.filter_map(|from| match self.steps.get(from)? {
+            Step::Do(step) => Some(step),
+            Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+        })
+        .collect()
+    }
+
+    /// What the step `from` read outside Sovra.
+    fn what_was_read(&self, from: &StepId, folders: Folders) -> String {
+        let Some(Step::Do(step)) = self.steps.get(from) else {
+            return "what an earlier step gave".to_owned();
+        };
+        if let Some(app) = self.what_an_app_gave(step) {
+            return app;
+        }
+        let folder = || {
+            let about = self.catalogue.get(&step.action);
+            let about = about.and_then(|spec| spec.inputs.get("folder"));
+            match step.inputs.get("folder") {
+                Some(Input::Value(location)) => place(location, about, folders),
+                Some(_) | None => "a folder".to_owned(),
+            }
+        };
+        match BuiltinAction::named(&step.action) {
+            Some(BuiltinAction::FilesReadText) => match step.inputs.get("file") {
+                Some(Input::Value(file)) => {
+                    format!("the text of {} in {}", value_words(file), folder())
+                }
+                Some(_) | None => format!("the text of files in {}", folder()),
+            },
+            Some(BuiltinAction::FilesList) => format!("the names of the files in {}", folder()),
+            Some(
+                BuiltinAction::FilesCopy
+                | BuiltinAction::FilesRemoveCopy
+                | BuiltinAction::FilesMove
+                | BuiltinAction::FilesMoveBack
+                | BuiltinAction::FilesMakeFolder,
+            ) => "the names of your files".to_owned(),
+            Some(
+                BuiltinAction::NotifyShow
+                | BuiltinAction::ChatSay
+                | BuiltinAction::NoteSave
+                | BuiltinAction::NoteRemove
+                | BuiltinAction::AiAnswer
+                | BuiltinAction::AiYesNo,
+            )
+            | None => format!("what {} gave back", in_quotes(step.action.as_str())),
+        }
+    }
+
+    fn what_an_app_gave(&self, step: &DoStep) -> Option<String> {
+        let spec = self.catalogue.get(&step.action)?;
+        let (app, _) = connected_words(spec)?;
+        Some(if self.strictest(step) == EffectClass::Reads {
+            format!("what it found in {app}")
+        } else {
+            format!("what {app} answered")
+        })
+    }
+
+    /// An action nobody has described may do anything with what it is given, so
+    /// all of that is said.
+    fn does_nobody_knows_what(&self, step: &DoStep) -> String {
+        let mut words = if self.catalogue.get(&step.action).is_some() {
+            format!(
+                "use {}, and Sovra was not told what that does",
+                in_quotes(step.action.as_str())
+            )
+        } else {
+            not_known(&step.action)
+        };
+        let gives = step.inputs.iter();
+        let gives: Vec<String> = gives
+            .map(|(name, input)| format!("{}: {}", in_quotes(name), self.plain(input)))
+            .collect();
+        if !gives.is_empty() {
+            words.push_str(", giving it ");
+            words.push_str(&gives.join(", "));
+        }
+        words
+    }
+
+    /// What an action is given. `apart` puts what an earlier step gave in
+    /// brackets, where it would run on from the words before it: "with the text
+    /// (the AI's answer)".
+    fn given(
+        &self,
+        input: &Input,
+        spec: &ActionSpec,
+        name: &str,
+        folders: Folders,
+        apart: bool,
+    ) -> Said {
+        let about = spec.inputs.get(name);
+        let yes = match input {
+            Input::Value(Value::YesNo(yes)) => Some(*yes),
+            Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. } => None,
+        };
+        let is_place = spec.places().any(|(place, _)| place == name);
+        let words = match (input, is_place) {
+            (Input::Value(value), true) => place(value, about, folders),
+            (Input::From(_) | Input::Template(_), true) => PLACE_NOT_WRITTEN.to_owned(),
+            (Input::Blank { .. }, true) => PLACE_NOT_CHOSEN.to_owned(),
+            (_, false) if apart && is_a_result(input) => format!("({})", self.plain(input)),
+            (_, false) => self.plain(input),
+        };
+        Said::given(words, yes)
+    }
+
+    fn plain(&self, input: &Input) -> String {
+        match input {
+            Input::Value(value) => said_whole_or_counted(value),
+            Input::From(reference) => self.result(reference),
+            Input::Template(template) => self.text(template),
+            Input::Blank { ask } => format!("(to fill in: {})", in_quotes(ask.trim())),
+        }
+    }
+
+    /// What an earlier step gives, without its number: "the AI's answer".
+    fn result(&self, reference: &Reference) -> String {
+        let step = self.steps.get(&reference.step).copied();
+        let field = reference.field.as_slice();
+        if let Some(Step::AskMeFirst(ask)) = step
+            && ask.who == [Who::Me]
+            && let [name] = field
+            && name != ANSWERED
+        {
+            let the_only_one = match &ask.answer {
+                AskKind::Approval | AskKind::Choice { .. } => true,
+                AskKind::Form { fields } => fields.len() == 1,
+            };
+            if the_only_one {
+                return "your answer".to_owned();
+            }
+        }
+        if let Some(Step::Do(step)) = step
+            && let Some(app) = self.what_an_app_gave(step)
+        {
+            return app;
+        }
+        on_one_line(&Called::of(MadeBy::step(step), field).alone())
+    }
+}
+
+/// Whether all of `input` is what an earlier step gave.
+fn is_a_result(input: &Input) -> bool {
+    match input {
+        Input::From(_) => true,
+        Input::Template(template) => matches!(template.0.as_slice(), [Part::From(_)]),
+        Input::Value(_) | Input::Blank { .. } => false,
+    }
+}
+
+/// The inputs `sentence` leads to with "called", "as" or "text": a name or a
+/// text comes after those, and "called the subject" would be read as one.
+fn after_a_name_or_text(sentence: &[Phrase]) -> BTreeSet<&str> {
+    sentence
+        .windows(2)
+        .filter_map(|two| match two {
+            [Phrase::Words(lead), Phrase::Input(name)] => {
+                let last = lead.trim_end().rsplit(' ').next();
+                matches!(last, Some("called" | "as" | "text")).then_some(name.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn names_where_it_sends(spec: &ActionSpec) -> bool {
+    connected_words(spec).is_some()
+        || BuiltinAction::named(&spec.name).is_some()
+        || spec.places().any(|(_, kind)| kind == PlaceKind::SendsTo)
+}
+
+/// A phrase as a sentence of its own.
+pub(super) fn sentence(words: &str) -> String {
+    format!("{}.", capitalised(words))
+}
+
+/// How long a **Wait** holds a run up, after "waiting".
+pub(super) fn waits(step: &WaitStep) -> String {
+    match step.wait {
+        WaitFor::Duration { ms } => span_words(ms),
+        WaitFor::Until { .. } => "for its date".to_owned(),
+    }
+}
+
+/// A place that is written in the workflow. It is never cut.
+fn place(value: &Value, about: Option<&InputSpec>, folders: Folders) -> String {
+    match folders {
+        Folders::InFull => value_words(value),
+        Folders::ByLastName => value_in(value, about),
+    }
+}
+
+fn said_whole_or_counted(value: &Value) -> String {
+    match value {
+        Value::Text(text) => {
+            let all = text.chars().count();
+            if all <= MOST_LETTERS {
+                return in_quotes(text);
+            }
+            let kept: String = text.chars().take(MOST_LETTERS).collect();
+            let kept = kept.trim_end();
+            format!(
+                "{} and {}",
+                in_quotes(kept),
+                more_letters(all - kept.chars().count())
+            )
+        }
+        Value::List(items) => {
+            let items = items.iter().map(said_whole_or_counted).collect();
+            all_of_words(&counted(items, "more"))
+        }
+        Value::Number(_) | Value::YesNo(_) | Value::Record(_) => value_words(value),
+    }
+}
+
+fn more_letters(more: usize) -> String {
+    match more {
+        1 => "1 more letter".to_owned(),
+        more => format!("{more} more letters"),
+    }
+}
+
+/// `items`, or the first of them and how many more there are.
+fn counted(mut items: Vec<String>, more: &str) -> Vec<String> {
+    if items.len() > MOST_THINGS + 1 {
+        let left = items.len() - MOST_THINGS;
+        items.truncate(MOST_THINGS);
+        items.push(format!("{left} {more}"));
+    }
+    items
+}
+
+/// "move" as in "it moves". Every sentence of an action begins with a verb of
+/// Sovra's own.
+fn third_person(verb: &str) -> String {
+    let hisses = ["s", "x", "z", "ch", "sh", "o"]
+        .iter()
+        .any(|end| verb.ends_with(end));
+    if hisses {
+        return format!("{verb}es");
+    }
+    match verb.strip_suffix('y') {
+        Some(start) if !start.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{start}ies"),
+        Some(_) | None => format!("{verb}s"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

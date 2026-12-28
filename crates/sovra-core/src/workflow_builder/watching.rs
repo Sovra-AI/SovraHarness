@@ -332,7 +332,7 @@ pub fn first_look<'a>(
             (rest, FirstThing::Try)
         }
         Some(NextStep::TurnOn) => (
-            "The try worked. You can turn it on now.".to_owned(),
+            "Read its steps, then turn it on.".to_owned(),
             FirstThing::TurnOn,
         ),
         None => return None,

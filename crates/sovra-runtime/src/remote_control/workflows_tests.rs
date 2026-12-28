@@ -1,7 +1,7 @@
-use sovra_core::Timestamp;
-use sovra_core::workflow_desk::{Proposer, Tried};
+use sovra_core::workflow_desk::Proposer;
 use sovra_core::workflows::{
-    ActionName, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId, Value as Given,
+    ActionName, DoStep, Edit, Input, SequenceRef, Slot, StartTime, Step, StepId, Value as Given,
+    When,
 };
 
 use super::*;
@@ -114,7 +114,6 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
         None,
         artifacts.clone(),
         None,
-        true,
         crate::workflows::LiveActions::fixed(sovra_core::workflows::builtin_actions()),
         crate::workflow_desk::DeskTells {
             events: sender,
@@ -142,15 +141,23 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
     let changed = person
         .carry_out(DeskCommand::ApplyEdits {
             id: view.id.clone(),
-            edits: vec![Edit::AddStep {
-                at: Slot::new(SequenceRef::Top, 0),
-                step: Step::Do(DoStep {
-                    id: StepId::from("say"),
-                    action: ActionName::from("chat.say"),
-                    connection: None,
-                    inputs: [("text".to_owned(), Input::Value(Given::text("Good morning")))].into(),
-                }),
-            }],
+            edits: vec![
+                Edit::AddStep {
+                    at: Slot::new(SequenceRef::Top, 0),
+                    step: Step::Do(DoStep {
+                        id: StepId::from("say"),
+                        action: ActionName::from("chat.say"),
+                        connection: None,
+                        inputs: [("text".to_owned(), Input::Value(Given::text("Good morning")))]
+                            .into(),
+                    }),
+                },
+                Edit::SetWhen {
+                    when: When::AtATime {
+                        cadence: StartTime::Daily { hour: 8, minute: 0 },
+                    },
+                },
+            ],
             by: Proposer::Person,
             from: by.clone(),
         })
@@ -158,10 +165,6 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
     let DeskEvent::Changed { view, .. } = changed else {
         panic!("a step is added: {changed:?}")
     };
-    desk.reader()
-        .tried(&view.id, Tried::new(view.hash, Timestamp(7), true, None))
-        .await
-        .unwrap();
     let on = person
         .carry_out(DeskCommand::TurnOn {
             id: view.id.clone(),

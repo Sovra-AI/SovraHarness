@@ -1000,6 +1000,10 @@ fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<Strin
         for (was, now) in [(before, definition), (definition, before)] {
             let found = widenings(was, now, &actions);
             said.extend(found.into_iter().map(|widening| widening.words));
+            said.extend(new_outside_since(was, now, &actions).sentences);
+        }
+        for all in [before, definition] {
+            said.extend(all_that_reaches_outside(all, &actions).sentences);
         }
         for row in definition.outline() {
             let earlier =

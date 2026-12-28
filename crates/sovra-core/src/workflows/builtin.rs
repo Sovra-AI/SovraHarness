@@ -3130,7 +3130,8 @@ mod tests {
             [(
                 WideningKind::ChangesSomewhereNew,
                 format!(
-                    "Step 1 can now change things in \"{}\".",
+                    "Move \"a.pdf\" from \"{}\" into \"{}\".",
+                    place("Inbox"),
                     place_elsewhere("Paid")
                 )
             )]
@@ -3150,17 +3151,10 @@ mod tests {
         ));
         assert_eq!(
             widened(&longer),
-            [
-                (
-                    WideningKind::NewAction,
-                    "Step 2 does something this workflow did not do before: list the files in …"
-                        .to_owned()
-                ),
-                (
-                    WideningKind::ReadsSomewhereNew,
-                    format!("Step 2 can now read from \"{}\".", place("Inbox"))
-                ),
-            ]
+            [(
+                WideningKind::NewAction,
+                format!("List the files in \"{}\".", place("Inbox"))
+            )]
         );
         // A blank reaches nowhere until it is filled in, and filling it in
         // is said then.
@@ -3178,7 +3172,8 @@ mod tests {
                 .map(|widening| widening.words)
                 .collect::<Vec<_>>(),
             [format!(
-                "Step 1 can now change things in \"{}\".",
+                "Move \"a.pdf\" from \"{}\" into \"{}\".",
+                place("Inbox"),
                 place("Paid")
             )]
         );

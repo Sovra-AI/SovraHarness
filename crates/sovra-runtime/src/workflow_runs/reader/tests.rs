@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use async_trait::async_trait;
-use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, Tried, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
 use sovra_core::workflow_runs::StartAnswer;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
@@ -434,7 +434,6 @@ impl Sovra {
             None,
             artifacts,
             None,
-            true,
             crate::workflows::LiveActions::fixed(builtin_actions()),
             crate::workflow_desk::DeskTells {
                 events: desk_says,
@@ -458,6 +457,7 @@ impl Sovra {
         let runs = WorkflowRuns::start(
             services,
             desk.reader(),
+            desk.run_door(),
             told_off,
             crate::workflows::LiveActions::fixed(builtin_actions()),
             sender,
@@ -520,14 +520,15 @@ impl Sovra {
             Event::WorkflowDesk(
                 DeskEvent::Created { view, .. }
                 | DeskEvent::Changed { view, .. }
-                | DeskEvent::TurnedOn { view },
+                | DeskEvent::TurnedOn { view }
+                | DeskEvent::PutToUse { view },
             ) => Some(view.clone()),
             _ => None,
         })
         .await
     }
 
-    /// A workflow that is on, starts by hand and asks "Go ahead?".
+    /// A workflow that was put to use, starts by hand and asks "Go ahead?".
     async fn asking(&self) -> Box<WorkflowView> {
         self.on_with(ask("ask")).await
     }
@@ -537,7 +538,7 @@ impl Sovra {
         self.on_from(when, ask("ask")).await
     }
 
-    /// A workflow that is on and does `step`.
+    /// A workflow that was put to use and does `step`.
     async fn on_with(&self, step: Step) -> Box<WorkflowView> {
         self.on_from(When::ByHand, step).await
     }
@@ -566,17 +567,7 @@ impl Sovra {
                 from: PersonAt::ThisComputer,
             })
             .await;
-        // Turning on waits for a try that worked. How one is made is not what
-        // these tests are about, so the desk is told of one.
-        let tried = Tried::new(built.hash, Timestamp(7), true, None);
-        self.desk.reader().tried(&built.id, tried).await.unwrap();
-        self.person(DeskCommand::TurnOn {
-            id: built.id.clone(),
-            seen: built.hash,
-            by: PersonAt::ThisComputer,
-            agreed: true,
-        })
-        .await
+        self.person(in_use(&built, PersonAt::ThisComputer)).await
     }
 
     /// Says that the set time `due_at` has come, for the turning on at
@@ -604,13 +595,35 @@ impl Sovra {
     }
 }
 
+/// What has the workflow run from here on: its switch when it starts by
+/// itself, and otherwise what a press of **Run** does first.
+fn in_use(view: &WorkflowView, by: PersonAt) -> DeskCommand {
+    let (id, seen, agreed) = (view.id.clone(), view.hash, true);
+    if view.starts_by_itself {
+        DeskCommand::TurnOn {
+            id,
+            seen,
+            by,
+            agreed,
+        }
+    } else {
+        DeskCommand::PutToUse {
+            id,
+            seen,
+            agreed,
+            chat: None,
+            by,
+        }
+    }
+}
+
 fn press(view: &WorkflowView, press: &str) -> WorkflowCommand {
     WorkflowCommand::RunNow {
         workflow: view.id.clone(),
         seen: view.hash,
         press: press.to_owned(),
         by: on_the_phone(),
-        scheduled_too: false,
+        scheduled_too: true,
         agreed: false,
         chat: None,
     }
@@ -887,7 +900,7 @@ fn nothing_of_the_helpers_holds_the_persons_door() {
         include_str!("../../workflow_actions/mod.rs"),
     ];
     for source in helpers {
-        for door in ["RunsReader", "WorkflowRuns", "WorkflowCommand"] {
+        for door in ["RunsReader", "WorkflowRuns", "WorkflowCommand", "RunDoor"] {
             assert!(!source.contains(door), "{door}");
         }
     }

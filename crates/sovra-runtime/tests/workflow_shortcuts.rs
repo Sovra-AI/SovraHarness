@@ -19,8 +19,8 @@ use sovra_core::{Command, Event, MemoryStore, ScheduleCommand, ScheduleEvent};
 use sovra_runtime::{Client, RuntimeServices};
 
 use crate::workflow_desk::{
-    DiskStore, Events, add, change, create, pause, recv, rename, say, something_to_try_with, stop,
-    turn_on, wait_ready,
+    DiskStore, Events, add, change, create, every_day, pause, recv, rename, say,
+    something_to_try_with, stop, wait_ready,
 };
 
 /// The skills somebody made, in memory. They can be there before Sovra starts.
@@ -109,8 +109,9 @@ fn names(workflows: &[WorkflowSkill]) -> Vec<(&str, &Standing)> {
     names
 }
 
-/// A workflow of this title with one step, turned on.
-fn on(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
+/// A workflow of this title with one step, put to use as a press of **Run**
+/// puts it to use.
+fn in_use(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
     let made = create(client, events, title);
     let ready = change(
         client,
@@ -118,9 +119,29 @@ fn on(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
         &made.id,
         vec![add(0, say("hello", "Hello"))],
     );
-    match turn_on(client, events, &ready) {
-        DeskEvent::TurnedOn { view } => view,
-        other => panic!("turned on: {other:?}"),
+    assert!(!ready.put_to_use(), "until then its name is nobody's");
+    put_to_use(client, events, &ready)
+}
+
+fn put_to_use(client: &Client, events: &Events, view: &WorkflowView) -> Box<WorkflowView> {
+    desk(
+        client,
+        DeskCommand::PutToUse {
+            id: view.id.clone(),
+            seen: view.hash,
+            agreed: false,
+            chat: None,
+            by: PersonAt::ThisComputer,
+        },
+    );
+    loop {
+        match recv(events) {
+            Event::WorkflowDesk(DeskEvent::PutToUse { view: used }) if used.id == view.id => {
+                return used;
+            }
+            Event::WorkflowDesk(DeskEvent::Refused { refusal, .. }) => panic!("{refusal:?}"),
+            _ => {}
+        }
     }
 }
 
@@ -129,13 +150,13 @@ fn desk(client: &Client, command: DeskCommand) {
 }
 
 #[test]
-fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
+fn a_workflow_that_was_put_to_use_has_a_name_and_keeps_it_over_a_restart() {
     let folder = tempfile::tempdir().unwrap();
     let store = DiskStore::at(folder.path());
     let skills = Arc::new(OwnSkills::default());
     let (client, events) = started(&store, &skills);
 
-    let first = on(&client, &events, "Morning summary");
+    let first = in_use(&client, &events, "Morning summary");
     let told = shortcuts(&events, |all| all.len() == 1);
     assert_eq!(told[0].id, first.id);
     assert_eq!(told[0].name, "morning-summary");
@@ -148,7 +169,7 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
     assert_eq!(told[0].does, says);
     assert_eq!(told[0].more, 0);
 
-    let second = on(&client, &events, "Morning summary");
+    let second = in_use(&client, &events, "Morning summary");
     let told = shortcuts(&events, |all| all.len() == 2);
     assert_eq!(
         names(&told),
@@ -158,8 +179,8 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
         ]
     );
 
-    // Pressed with what the screens were told, the version in use starts, also while
-    // changes wait. A press for a version that was never in use does not.
+    // Its name runs the workflow as it is now, and never something the person did not
+    // see: a press for what it was a moment ago starts nothing.
     let changed = change(
         &client,
         &events,
@@ -167,10 +188,11 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
         vec![add(1, say("again", "Hello again"))],
     );
     assert_ne!(changed.hash, second.hash);
-    for (press, seen) in [
-        ("by-name", told_version(&told, &second)),
-        ("not-in-use", changed.hash),
-    ] {
+    let told = shortcuts(&events, |all| {
+        all.iter()
+            .any(|workflow| workflow.id == second.id && workflow.version == changed.hash)
+    });
+    let press = |press: &str, seen: DefinitionHash| {
         client
             .send(Command::Workflow(WorkflowCommand::RunNow {
                 workflow: second.id.clone(),
@@ -182,23 +204,25 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
                 chat: None,
             }))
             .unwrap();
-    }
-    let (mut ran, mut refused) = (false, None);
-    while !ran || refused.is_none() {
-        match recv(&events) {
-            Event::Workflow(WorkflowEvent::StartAnswered { press, answer, .. }) => {
-                assert_eq!(press, "by-name");
-                assert!(answer.run().is_some(), "{answer:?}");
-                ran = true;
-            }
-            Event::Workflow(WorkflowEvent::Refused(refusal)) if refusal.press.is_some() => {
-                assert_eq!(refusal.press.as_deref(), Some("not-in-use"));
-                refused = Some(refusal.kind);
-            }
-            _ => {}
+    };
+    press("as-it-was", second.hash);
+    loop {
+        if let Event::Workflow(WorkflowEvent::Refused(refusal)) = recv(&events)
+            && refusal.press.is_some()
+        {
+            assert_eq!(refusal.press.as_deref(), Some("as-it-was"));
+            assert_eq!(refusal.kind, WhyNot::Changed);
+            break;
         }
     }
-    assert_eq!(refused, Some(WhyNot::Changed));
+    press("by-name", told_version(&told, &second));
+    loop {
+        if let Event::Workflow(WorkflowEvent::StartAnswered { press, answer, .. }) = recv(&events) {
+            assert_eq!(press, "by-name");
+            assert!(answer.run().is_some(), "{answer:?}");
+            break;
+        }
+    }
 
     // A new title counts once the version that has it is the one in use.
     let renamed = change(
@@ -207,9 +231,7 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
         &second.id,
         vec![rename("Evening summary")],
     );
-    let DeskEvent::TurnedOn { .. } = turn_on(&client, &events, &renamed) else {
-        panic!("the new version is used");
-    };
+    put_to_use(&client, &events, &renamed);
     let told = shortcuts(&events, |all| {
         all.iter()
             .any(|workflow| workflow.name == "evening-summary")
@@ -220,18 +242,10 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
         .unwrap();
     assert_eq!(evening.former, ["morning-summary-2"]);
 
-    // Off stays known, so its name can say that it is off.
-    desk(
-        &client,
-        DeskCommand::TurnOff {
-            id: first.id.clone(),
-            by: PersonAt::ThisComputer,
-        },
-    );
-    let told = shortcuts(&events, |all| {
-        all.iter()
-            .any(|workflow| workflow.standing == Standing::Off)
-    });
+    // Being off is about starting by itself. Its name works all the same.
+    let timed = change(&client, &events, &first.id, vec![every_day()]);
+    assert!(timed.starts_by_itself && !timed.on);
+    let told = shortcuts(&events, |all| all.iter().any(|workflow| workflow.by_itself));
     let before = names(&told)
         .into_iter()
         .map(|(name, standing)| (name.to_owned(), standing.clone()))
@@ -240,7 +254,7 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
         before,
         [
             ("evening-summary".to_owned(), Standing::On),
-            ("morning-summary".to_owned(), Standing::Off)
+            ("morning-summary".to_owned(), Standing::On)
         ]
     );
     stop(&client, &events);
@@ -292,7 +306,7 @@ fn a_skill_has_the_name_first_whenever_it_comes() {
     let skills = Arc::new(OwnSkills::default());
     skills.save(&own_skill("weekly-plan")).unwrap();
     let (client, events) = started(&store, &skills);
-    on(&client, &events, "Weekly plan");
+    in_use(&client, &events, "Weekly plan");
     let told = shortcuts(&events, |all| all.len() == 1);
     assert_eq!(told[0].name, "weekly-plan-2");
     assert_eq!(told[0].former, [] as [String; 0]);
@@ -350,7 +364,7 @@ fn a_schedule_and_a_prompt_do_not_start_a_workflow() {
     let folder = tempfile::tempdir().unwrap();
     let store = DiskStore::at(folder.path());
     let (client, events) = started(&store, &Arc::default());
-    on(&client, &events, "Weekly plan");
+    in_use(&client, &events, "Weekly plan");
     shortcuts(&events, |all| all.len() == 1);
 
     for prompt in ["/weekly-plan", " /Weekly-Plan now"] {

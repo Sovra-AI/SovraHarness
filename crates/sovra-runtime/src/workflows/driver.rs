@@ -81,6 +81,8 @@ enum Request {
     },
     StopWorkflow {
         workflow: WorkflowId,
+        /// Leaves the runs alone that began after this moment.
+        begun_by: Option<Timestamp>,
         by: StoppedBy,
         reply: oneshot::Sender<Result<Waiting, DriverError>>,
     },
@@ -404,6 +406,28 @@ impl WorkflowDriver {
         let waiting = self
             .ask(|reply| Request::StopWorkflow {
                 workflow: workflow.clone(),
+                begun_by: None,
+                by,
+                reply,
+            })
+            .await??;
+        Ok(heard(waiting).await)
+    }
+
+    /// Stops the runs of one workflow that are in progress and began at `at`
+    /// or before.
+    pub(crate) async fn stop_runs_begun_by(
+        &self,
+        workflow: &WorkflowId,
+        at: Timestamp,
+        by: Who,
+        from: ActedFrom,
+    ) -> Result<Stopped, DriverError> {
+        let by = StoppedBy { who: by, from };
+        let waiting = self
+            .ask(|reply| Request::StopWorkflow {
+                workflow: workflow.clone(),
+                begun_by: Some(at),
                 by,
                 reply,
             })
@@ -771,10 +795,11 @@ impl Supervisor {
             }
             Request::StopWorkflow {
                 workflow,
+                begun_by,
                 by,
                 reply,
             } => {
-                let stopped = self.stop_runs(Some(&workflow), &by).await;
+                let stopped = self.stop_runs(Some(&workflow), begun_by, &by).await;
                 let _ = reply.send(stopped.map_err(DriverError::Workflow));
             }
             Request::StopEverything { by, reply } => {
@@ -1567,9 +1592,13 @@ impl Supervisor {
     /// the runs this driver carries, and the ones the store lists beside
     /// them. A store that cannot list them does not keep the driver from
     /// stopping what it carries. Refused only when it can name no run at all.
+    ///
+    /// `begun_by` leaves out the runs this driver started after that moment.
+    /// One it did not start was there before it.
     async fn stop_runs(
         &mut self,
         workflow: Option<&WorkflowId>,
+        begun_by: Option<Timestamp>,
         by: &StoppedBy,
     ) -> Result<Waiting, WorkflowError> {
         let listed = self.shared.ports.store.runs_in_progress().await;
@@ -1589,7 +1618,18 @@ impl Supervisor {
                 Some(error)
             }
         };
-        runs.retain(|_, of| !control::is_marker(of) && workflow.is_none_or(|wanted| wanted == of));
+        let began_later = |run: &RunId| {
+            begun_by.is_some_and(|at| {
+                self.known
+                    .get(run)
+                    .is_some_and(|known| known.started_at > at)
+            })
+        };
+        runs.retain(|run, of| {
+            !control::is_marker(of)
+                && workflow.is_none_or(|wanted| wanted == of)
+                && !began_later(run)
+        });
         if let Some(error) = fault.filter(|_| runs.is_empty()) {
             return Err(error);
         }
@@ -1613,7 +1653,7 @@ impl Supervisor {
                     who: Who::Me,
                     from: ActedFrom::ThisComputer,
                 };
-                match self.stop_runs(Some(&workflow), &by).await {
+                match self.stop_runs(Some(&workflow), None, &by).await {
                     // Each stop is kept until its run's journal has it.
                     Ok(stopped) => {
                         tracing::info!(%workflow, runs = stopped.len(), "the runs of a deleted workflow are stopped");
@@ -1660,7 +1700,7 @@ impl Supervisor {
         let remembered = self.write_down_the_stop().await;
         // With no list and no run of its own the driver has nothing to stop,
         // and nothing it could start: everything stays stopped.
-        let waiting = self.stop_runs(None, &by).await.unwrap_or_default();
+        let waiting = self.stop_runs(None, None, &by).await.unwrap_or_default();
         (remembered, waiting)
     }
 

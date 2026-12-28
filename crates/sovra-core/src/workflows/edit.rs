@@ -32,6 +32,7 @@
 //! step editor and the picture on the Workflows page make them.
 
 mod reach;
+mod says;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -43,11 +44,13 @@ use super::check::{Finding, FindingKind, Report, check, place_noun};
 use super::definition::{
     AskKind, AskStep, Definition, DefinitionHash, DoStep, EditorOnly, Input, Limits,
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
-    Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
+    Overlap, Place, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
 };
-use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, PlaceKind};
-use super::shown::{in_quotes, inside_quotes, on_one_line};
-use super::summary::{action_outline, named_in, place_words, span_words, when_phrase};
+use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
+use super::shown::{in_quotes, on_one_line};
+use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
+use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
+
 pub use reach::{
     NewInWorkflow, all_that_reaches_outside, new_outside_since, sends_or_changes_outside,
 };
@@ -1679,15 +1682,22 @@ pub enum WideningKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Widening {
     pub kind: WideningKind,
-    /// The steps it is about. A step is numbered in `words` as it is after
-    /// the change. A step the change took out is named here and described in
-    /// `words` without a number.
+    /// The steps it is about, one the change took out included.
     pub steps: Vec<StepId>,
-    /// What changed, for a person to read.
+    /// What it will do, for a person to read under "This will now also:". It
+    /// begins with what is done and has no step number, since the picture has
+    /// none: `Move "a.pdf" from "/home/sam/Inbox" into "/home/sam/Paid".`
     pub words: String,
 }
 
-/// Everything `after` can do that `before` could not, in plain words.
+/// Everything `after` can do that `before` could not, in plain words, each
+/// thing once.
+///
+/// One thing can be new in more than one way: a step that sends to an app is a
+/// new action, and it is something that leaves this computer. Its sentence says
+/// both, so it is there once, under the first of its kinds. Two steps that do
+/// the same thing in the same place are one sentence too, about both. No
+/// sentence of [`every_widening`] is ever left out.
 ///
 /// A change that only tightens or leaves things as they were gives nothing:
 /// other text, labels and layout, lower limits, an added question.
@@ -1702,17 +1712,42 @@ pub fn widenings(
     after: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Vec<Widening> {
+    let mut said: Vec<Widening> = Vec::new();
+    for found in every_widening(before, after, catalogue) {
+        match said.iter_mut().find(|one| one.words == found.words) {
+            Some(one) => {
+                for step in found.steps {
+                    if !one.steps.contains(&step) {
+                        one.steps.push(step);
+                    }
+                }
+            }
+            None => said.push(found),
+        }
+    }
+    said
+}
+
+/// Every way in which `after` can do more than `before`, one by one, so that
+/// each kind can be told apart. Several can have the same words.
+fn every_widening(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+) -> Vec<Widening> {
     let was = Reading::of(before);
     let now = Reading::of(after);
+    let said_before = Says::new(before, catalogue);
+    let says = Says::new(after, catalogue).since(before);
     let mut found = Vec::new();
-    new_actions(&was, &now, catalogue, &mut found);
-    new_connections(&was, &now, catalogue, &mut found);
-    leaving(&was, &now, catalogue, &mut found);
-    new_places(&was, &now, catalogue, &mut found);
-    step_changes(&was, &now, catalogue, &mut found);
+    new_actions(&was, &now, &says, &mut found);
+    new_connections(&was, &now, catalogue, &says, &mut found);
+    leaving(&was, &now, catalogue, &says, &mut found);
+    new_places(&was, &now, catalogue, &says, &mut found);
+    step_changes(&was, &now, catalogue, &says, &mut found);
     let lost = lost_gates(&was, &now, catalogue);
-    question_changes(&was, &now, &lost, &mut found);
-    order_changes(&was, &now, lost, &mut found);
+    question_changes(&was, &now, &lost, (&said_before, &says), &mut found);
+    order_changes(&was, &now, lost, &says, &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -1720,9 +1755,7 @@ pub fn widenings(
             found.push(Widening {
                 kind: WideningKind::StopRemoved,
                 steps: vec![stop.id.clone()],
-                words: "A step that stopped the workflow is taken out, so what came after it \
-                        can now run."
-                    .to_owned(),
+                words: "Carry on where it stopped before.".to_owned(),
             });
         }
     }
@@ -1731,10 +1764,16 @@ pub fn widenings(
             && let Some(Step::If(old)) = was.get(&test.id)
             && (old.left != test.left || old.test != test.test)
         {
+            let (now, was) = (says.whether(test), said_before.whether(old));
             found.push(Widening {
                 kind: WideningKind::IfChanged,
                 steps: vec![test.id.clone()],
-                words: format!("What step {} checks has changed.", now.number(&test.id)),
+                words: if now == was {
+                    // Two steps can give something of the same name.
+                    format!("Decide by what another step gave than before: {now}.")
+                } else {
+                    format!("Decide by {now}, instead of {was}.")
+                },
             });
         }
     }
@@ -1743,11 +1782,7 @@ pub fn widenings(
         found.push(Widening {
             kind: WideningKind::WhenChanged,
             steps: Vec::new(),
-            words: format!(
-                "When this workflow starts has changed. Before: {} Now: {}",
-                when_phrase(before.when),
-                when_phrase(after.when)
-            ),
+            words: starts_now(before.when, after.when),
         });
     }
     // Whatever words of the workflow are in one, it is one line.
@@ -1755,6 +1790,29 @@ pub fn widenings(
         widening.words = on_one_line(&widening.words);
     }
     found
+}
+
+fn starts_now(before: When, now: When) -> String {
+    let at = |when: When| {
+        let words = when_phrase(when);
+        words.strip_suffix('.').unwrap_or(&words).to_owned()
+    };
+    match (before, now) {
+        (When::ByHand, When::ByHand) => "Start when you press Run.".to_owned(),
+        (When::AtATime { .. }, When::ByHand) => {
+            format!(
+                "Start only when you press Run, and no longer {}.",
+                at(before)
+            )
+        }
+        (When::ByHand, When::AtATime { .. }) => format!(
+            "Start by itself {}, and not only when you press Run.",
+            at(now)
+        ),
+        (When::AtATime { .. }, When::AtATime { .. }) => {
+            format!("Start by itself {}, instead of {}.", at(now), at(before))
+        }
+    }
 }
 
 /// One step as a comparison needs it.
@@ -1770,7 +1828,6 @@ struct Seen<'a> {
 /// A workflow read once, in the order of the step list.
 struct Reading<'a> {
     rows: Vec<Seen<'a>>,
-    numbers: BTreeMap<StepId, String>,
     /// Where each name is first seen.
     first: BTreeMap<&'a StepId, usize>,
 }
@@ -1808,11 +1865,7 @@ impl<'a> Reading<'a> {
         for (index, seen) in rows.iter().enumerate() {
             first.entry(seen.step.id()).or_insert(index);
         }
-        Self {
-            rows,
-            numbers: definition.numbers(),
-            first,
-        }
+        Self { rows, first }
     }
 
     fn seen(&self, id: &StepId) -> Option<&Seen<'a>> {
@@ -1821,10 +1874,6 @@ impl<'a> Reading<'a> {
 
     fn get(&self, id: &StepId) -> Option<&'a Step> {
         self.seen(id).map(|seen| seen.step)
-    }
-
-    fn number(&self, id: &StepId) -> &str {
-        self.numbers.get(id).map_or("?", String::as_str)
     }
 
     /// The gates a run passes on its way to the row at `index`, by name.
@@ -1920,67 +1969,18 @@ impl<'a> Reading<'a> {
             Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
         })
     }
-
-    /// "Step 4", "Steps 4 and 5".
-    fn steps_words(&self, ids: &[StepId]) -> String {
-        let numbers: Vec<&str> = ids.iter().map(|id| self.number(id)).collect();
-        match numbers.as_slice() {
-            [] => "A step".to_owned(),
-            [only] => format!("Step {only}"),
-            [rest @ .., last] => format!("Steps {} and {last}", rest.join(", ")),
-        }
-    }
 }
 
-/// `one` when the words are about one step, `many` otherwise.
-fn verb<'t>(steps: &[StepId], one: &'t str, many: &'t str) -> &'t str {
-    if steps.len() == 1 { one } else { many }
-}
-
-fn new_actions(
-    was: &Reading<'_>,
-    now: &Reading<'_>,
-    catalogue: &ActionCatalogue,
-    found: &mut Vec<Widening>,
-) {
+fn new_actions(was: &Reading<'_>, now: &Reading<'_>, says: &Says<'_>, found: &mut Vec<Widening>) {
     let used: BTreeSet<&ActionName> = was.does().map(|(_, step)| &step.action).collect();
-    let mut fresh: Vec<(&ActionName, Vec<StepId>)> = Vec::new();
     for (_, step) in now.does() {
-        if used.contains(&step.action) {
-            continue;
+        if !used.contains(&step.action) {
+            found.push(Widening {
+                kind: WideningKind::NewAction,
+                steps: vec![step.id.clone()],
+                words: says.step(step, Folders::InFull),
+            });
         }
-        match fresh.iter_mut().find(|(action, _)| *action == &step.action) {
-            Some((_, steps)) => steps.push(step.id.clone()),
-            None => fresh.push((&step.action, vec![step.id.clone()])),
-        }
-    }
-    for (action, steps) in fresh {
-        let told = catalogue
-            .get(action)
-            .filter(|spec| spec.declared_class.is_some());
-        let words = match told {
-            Some(spec) => {
-                let does = action_outline(&spec.sentence);
-                // What is left open at the end closes the sentence as well.
-                let end = if does.ends_with('…') { "" } else { "." };
-                format!(
-                    "{} {} something this workflow did not do before: {does}{end}",
-                    now.steps_words(&steps),
-                    verb(&steps, "does", "do"),
-                )
-            }
-            None => format!(
-                "{} {} {}, and Sovra has not been told what it does.",
-                now.steps_words(&steps),
-                verb(&steps, "uses", "use"),
-                in_quotes(action.as_str())
-            ),
-        };
-        found.push(Widening {
-            kind: WideningKind::NewAction,
-            steps,
-            words,
-        });
     }
 }
 
@@ -1988,6 +1988,7 @@ fn new_connections(
     was: &Reading<'_>,
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
+    says: &Says<'_>,
     found: &mut Vec<Widening>,
 ) {
     // What the step names, and what its action works through: either may be
@@ -1997,26 +1998,14 @@ fn new_connections(
         step.connection.into_iter().chain(action)
     };
     let used: BTreeSet<_> = was.does().flat_map(|(_, step)| kinds(step)).collect();
-    let mut fresh = BTreeMap::new();
     for (_, step) in now.does() {
-        for kind in kinds(step).filter(|kind| !used.contains(kind)) {
-            let steps: &mut Vec<StepId> = fresh.entry(kind).or_default();
-            if !steps.contains(&step.id) {
-                steps.push(step.id.clone());
-            }
+        if kinds(step).any(|kind| !used.contains(&kind)) {
+            found.push(Widening {
+                kind: WideningKind::NewConnection,
+                steps: vec![step.id.clone()],
+                words: says.step(step, Folders::InFull),
+            });
         }
-    }
-    for (kind, steps) in fresh {
-        found.push(Widening {
-            kind: WideningKind::NewConnection,
-            words: format!(
-                "{} {} through {}, which this workflow did not use before.",
-                now.steps_words(&steps),
-                verb(&steps, "works", "work"),
-                kind.words()
-            ),
-            steps,
-        });
     }
 }
 
@@ -2024,6 +2013,7 @@ fn leaving(
     was: &Reading<'_>,
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
+    says: &Says<'_>,
     found: &mut Vec<Widening>,
 ) {
     let leaves = |step: &DoStep| catalogue.facts(&step.action).leaves_computer;
@@ -2037,90 +2027,43 @@ fn leaving(
         .map(|(_, step)| step)
         .filter(|step| leaves(step))
         .collect();
-    let after: Vec<&DoStep> = now
-        .does()
-        .map(|(_, step)| step)
-        .filter(|step| leaves(step))
-        .collect();
-    if before.is_empty() {
-        if !after.is_empty() {
-            let steps: Vec<StepId> = after.iter().map(|step| step.id.clone()).collect();
-            found.push(Widening {
-                kind: WideningKind::LeavesThisComputer,
-                words: format!(
-                    "{} {} something to another computer. Nothing in this workflow did that \
-                     before.",
-                    now.steps_words(&steps),
-                    verb(&steps, "hands", "hand")
-                ),
-                steps,
-            });
-        }
-        return;
-    }
     let places: BTreeSet<&str> = before.iter().filter_map(|step| place(step)).collect();
-    for step in after {
+    for (_, step) in now.does().filter(|(_, step)| leaves(step)) {
         // The same call as before, under any name, sends nothing new.
         if before.iter().any(|old| same_call(old, step)) {
             continue;
         }
-        let number = now.number(&step.id);
         let old = same_step_before(was, step);
-        let changed = || -> Vec<String> {
-            let old = old.map(|old| &old.inputs);
-            step.inputs
-                .keys()
-                .chain(old.into_iter().flat_map(BTreeMap::keys))
-                .filter(|name| old.and_then(|old| old.get(*name)) != step.inputs.get(*name))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|name| in_quotes(name))
-                .collect()
-        };
         let described = catalogue
             .get(&step.action)
             .filter(|spec| spec.declared_class.is_some());
-        let words = match (described, old) {
-            // Nobody has said what this action does with what it is given,
-            // so anything it is given may be where it sends.
-            (None, Some(_)) if !changed().is_empty() => format!(
-                "Step {number} leaves this computer, and what it is given has changed: {}.",
-                listed(&changed())
-            ),
-            (None, Some(_)) => format!(
-                "Step {number} leaves this computer, and the account it works through has \
-                 changed."
-            ),
-            (None, None) => format!(
-                "Step {number} leaves this computer, and it is given something this workflow \
-                 did not send before."
-            ),
-            // The same step with the same inputs is not the same call, so
-            // what it works through is what changed.
-            (Some(_), Some(old)) if old.inputs == step.inputs => format!(
-                "Step {number} leaves this computer, and the account it works through has \
-                 changed."
-            ),
-            // An action that says where it sends. A place the step names is
-            // reported by itself, exactly, and not a second time here.
-            (Some(spec), _) if names_a_place(spec, step, PlaceKind::SendsTo) => continue,
-            (Some(spec), old) => match (spec.sends_to.as_deref(), old) {
-                (Some(place), _) if !places.contains(place) => format!(
-                    "Step {number} can send to {place}. This workflow did not send there before."
-                ),
-                (_, None) => format!(
-                    "Step {number} leaves this computer, and it is given something this \
-                     workflow did not send before."
-                ),
-                // What it is given has changed, and none of that is where it
-                // sends: the action says which of its inputs are places.
-                (_, Some(_)) => continue,
-            },
+        let kind = if before.is_empty() {
+            WideningKind::LeavesThisComputer
+        } else {
+            let sends_somewhere_new = match (described, old) {
+                // Nobody has said what this action does with what it is given,
+                // so anything it is given may be where it sends.
+                (None, _) => true,
+                // The same step with the same inputs is not the same call, so
+                // what it works through is what changed.
+                (Some(_), Some(old)) if old.inputs == step.inputs => true,
+                // A place the step names is reported by itself. When only what
+                // it is given has changed, none of that is where it sends: the
+                // action says which of its inputs are places.
+                (Some(spec), old) => {
+                    !names_a_place(spec, step, PlaceKind::SendsTo)
+                        && (old.is_none() || place(step).is_some_and(|at| !places.contains(at)))
+                }
+            };
+            if !sends_somewhere_new {
+                continue;
+            }
+            WideningKind::SendsSomewhereNew
         };
         found.push(Widening {
-            kind: WideningKind::SendsSomewhereNew,
+            kind,
             steps: vec![step.id.clone()],
-            words,
+            words: says.step(step, Folders::InFull),
         });
     }
 }
@@ -2152,8 +2095,8 @@ fn names_a_place(spec: &ActionSpec, step: &DoStep, kind: PlaceKind) -> bool {
 }
 
 /// Every place a step names that it did not name before: a folder it can now
-/// read or change, someone it can now send to. Each is said in full, with
-/// what the step can do there.
+/// read or change, someone it can now send to. Each is said in full, in the
+/// sentence of the step.
 ///
 /// Places are compared step by step, never across the workflow: a step that
 /// moved files into one folder and now moves them into another can do
@@ -2162,6 +2105,7 @@ fn new_places(
     was: &Reading<'_>,
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
+    says: &Says<'_>,
     found: &mut Vec<Widening>,
 ) {
     let before: Vec<&DoStep> = was.does().map(|(_, step)| step).collect();
@@ -2174,7 +2118,7 @@ fn new_places(
         if old.is_none() && before.iter().any(|old| same_call(old, step)) {
             continue;
         }
-        let number = now.number(&step.id);
+        let does = says.step(step, Folders::InFull);
         for (name, kind) in spec.places() {
             let Some(given) = step.inputs.get(name) else {
                 continue;
@@ -2185,9 +2129,7 @@ fn new_places(
             let place = match given {
                 Input::Value(_) => place_words(given),
                 // The checker refuses this. Until it is mended, it is said.
-                Input::From(_) | Input::Template(_) => {
-                    "a place taken from an earlier step".to_owned()
-                }
+                Input::From(_) | Input::Template(_) => PLACE_NOT_WRITTEN.to_owned(),
                 // A blank reaches nowhere until it is filled in, and filling
                 // it in is reported then.
                 Input::Blank { .. } => continue,
@@ -2199,27 +2141,14 @@ fn new_places(
                     PlaceKind::SendsTo => WideningKind::SendsSomewhereNew,
                 },
                 steps: vec![step.id.clone()],
-                words: format!("Step {number} can now {} {place}.", kind.words()),
+                // An action whose sentence leaves a place out cannot hide it.
+                words: if does.contains(&on_one_line(&place)) {
+                    does.clone()
+                } else {
+                    sentence(&format!("{} {place}", kind.words()))
+                },
             });
         }
-    }
-}
-
-/// "a", "a and b", "a, b and c".
-fn listed(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-const fn class_words(class: EffectClass) -> &'static str {
-    match class {
-        EffectClass::Reads => "only read",
-        EffectClass::RepeatSafe => "make a change that is safe to repeat",
-        EffectClass::CanBeUndone => "make a change that has a way back",
-        EffectClass::Final => "do something that cannot be undone",
     }
 }
 
@@ -2229,6 +2158,7 @@ fn step_changes(
     was: &Reading<'_>,
     now: &Reading<'_>,
     catalogue: &ActionCatalogue,
+    says: &Says<'_>,
     found: &mut Vec<Widening>,
 ) {
     for (seen, step) in now.does() {
@@ -2238,7 +2168,6 @@ fn step_changes(
         let Step::Do(old) = old_seen.step else {
             continue;
         };
-        let number = now.number(&step.id);
         let old_facts = catalogue.facts(&old.action);
         let facts = catalogue.facts(&step.action);
         // Judged as the checker judges a step: by the worst it could do as
@@ -2251,21 +2180,22 @@ fn step_changes(
             found.push(Widening {
                 kind: WideningKind::LooserClass,
                 steps: vec![step.id.clone()],
-                words: format!(
-                    "Step {number} could {} before. Now it can {}.",
-                    class_words(old_class),
-                    class_words(class)
-                ),
+                words: says.step(step, Folders::InFull),
             });
         } else if old_undo.is_some() && undo != old_undo {
             found.push(Widening {
                 kind: WideningKind::UndoChanged,
                 steps: vec![step.id.clone()],
-                words: if undo.is_none() {
-                    format!("There was a way back from step {number} before. Now there is none.")
-                } else {
-                    format!("The way back from step {number} is another one than it was before.")
-                },
+                words: format!(
+                    "{} way back after {}.",
+                    if undo.is_none() {
+                        "Leave no"
+                    } else {
+                        "Have another"
+                    },
+                    says.it_does(std::slice::from_ref(&step.id))
+                        .unwrap_or_default()
+                ),
             });
         }
         // Deeper inside the same branches is fewer cases, never more.
@@ -2274,9 +2204,10 @@ fn step_changes(
             found.push(Widening {
                 kind: WideningKind::RunsInOtherCases,
                 steps: vec![step.id.clone()],
-                words: format!(
-                    "Step {number} has moved, and now runs in cases where it did not before."
-                ),
+                words: sentence(&format!(
+                    "{}, in more cases than before",
+                    says.does(step, Folders::ByLastName)
+                )),
             });
         }
     }
@@ -2358,7 +2289,13 @@ fn lost_gates<'a>(was: &Reading<'a>, now: &Reading<'a>, catalogue: &ActionCatalo
 }
 
 /// Says each gate of `lost` that nothing else says.
-fn order_changes(was: &Reading<'_>, now: &Reading<'_>, lost: Lost<'_>, found: &mut Vec<Widening>) {
+fn order_changes(
+    was: &Reading<'_>,
+    now: &Reading<'_>,
+    lost: Lost<'_>,
+    says: &Says<'_>,
+    found: &mut Vec<Widening>,
+) {
     for ((id, past), mut steps) in lost {
         let Some(old) = was.seen(id) else {
             continue;
@@ -2373,41 +2310,33 @@ fn order_changes(was: &Reading<'_>, now: &Reading<'_>, lost: Lost<'_>, found: &m
         if steps.is_empty() {
             continue;
         }
-        let who = now.steps_words(&steps);
-        let run = verb(&steps, "runs", "run");
-        let number = now.number(id);
-        let question = match now.get(id) {
-            Some(Step::AskMeFirst(asks)) => asked(&asks.question),
+        let question = || match now.get(id) {
+            Some(Step::AskMeFirst(ask)) => says.asks(ask),
             Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => String::new(),
         };
-        let words = match (Gate::of(old.step), past) {
+        let held_up = match old.step {
+            Step::Wait(wait) => waits(wait),
+            Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Stop(_) => String::new(),
+        };
+        let past_it = match (Gate::of(old.step), past) {
             // A question that is not asked and a Stop that is taken out are
             // said by themselves.
             (Some(Gate::Question | Gate::Stop), Past::Gone) | (None, _) => continue,
             (Some(Gate::Question), Past::Sooner) => {
-                format!("{who} now {run} before the question {question} is asked.")
+                format!(" before asking {}", question())
             }
             (Some(Gate::Question), Past::Sometimes) => {
-                format!("{who} can now run without the question {question} being asked first.")
+                format!(", sometimes without asking {} first", question())
             }
-            (Some(Gate::Wait), Past::Gone) => format!(
-                "{who} no longer {} first: a wait before {} is taken out.",
-                verb(&steps, "waits", "wait"),
-                verb(&steps, "it", "them")
-            ),
-            (Some(Gate::Wait), Past::Sooner) => {
-                format!("{who} now {run} before the wait at step {number}.")
-            }
+            (Some(Gate::Wait), Past::Gone) => format!(" without waiting {held_up} first"),
+            (Some(Gate::Wait), Past::Sooner) => format!(" before waiting {held_up}"),
             (Some(Gate::Wait), Past::Sometimes) => {
-                format!("{who} can now run without the wait at step {number} first.")
+                format!(", sometimes without waiting {held_up} first")
             }
-            (Some(Gate::Stop), Past::Sooner) => {
-                format!("{who} now {run} before step {number}, which can end the workflow.")
-            }
-            (Some(Gate::Stop), Past::Sometimes) => {
-                format!("{who} can now run in cases where step {number} ended the workflow before.")
-            }
+            (Some(Gate::Stop), Past::Sooner) => " before it comes to where it can stop".to_owned(),
+            (Some(Gate::Stop), Past::Sometimes) => " in cases where it stopped before".to_owned(),
         };
+        let words = sentence(&format!("{}{past_it}", says.all_do(&steps)));
         if past != Past::Gone {
             steps.push(id.clone());
         }
@@ -2447,23 +2376,12 @@ fn longest_wait(ask: &AskStep) -> u64 {
     ask.expires_after_ms.saturating_add(later)
 }
 
-/// A question's fixed words in quotes, with "…" where an earlier result goes.
-fn asked(question: &Template) -> String {
-    let mut text = String::from("\"");
-    for part in &question.0 {
-        match part {
-            Part::Text(words) => text.push_str(&inside_quotes(words)),
-            Part::From(_) => text.push('…'),
-        }
-    }
-    text.push('"');
-    text
-}
-
+/// `says` puts the workflow into words as it was and as it is now.
 fn question_changes(
     was: &Reading<'_>,
     now: &Reading<'_>,
     lost: &Lost<'_>,
+    (said_before, says): (&Says<'_>, &Says<'_>),
     found: &mut Vec<Widening>,
 ) {
     for old_seen in &was.rows {
@@ -2474,77 +2392,82 @@ fn question_changes(
         let mut add = |kind: WideningKind, steps: Vec<StepId>, words: String| {
             found.push(Widening { kind, steps, words });
         };
-        let Some(seen) = now.seen(id) else {
+        let covered = covers(old_seen).filter(|covered| now.get(covered).is_some());
+        let no_longer_asked = || {
+            // Whatever it stood before, and is still done.
+            let mut guarded: Vec<StepId> = covered.into_iter().cloned().collect();
+            for step in lost.get(&(id, Past::Gone)).into_iter().flatten() {
+                if !guarded.contains(step) {
+                    guarded.push(step.clone());
+                }
+            }
+            let mut words = format!("Stop asking {}", said_before.asks(old));
+            if let Some(does) = says.it_does(&guarded) {
+                words.push_str(" before ");
+                words.push_str(&does);
+            }
+            words.push('.');
+            words
+        };
+        let seen = now.seen(id);
+        let Some((seen, Step::AskMeFirst(ask))) = seen.map(|seen| (seen, seen.step)) else {
             // A yes-or-no question that went together with the step it
             // covered leaves nothing uncovered: what it guarded is gone too.
             // A later step that changes something was guarded as well: a no
             // ended the run before it.
-            let went_with_its_step = matches!(old.answer, AskKind::Approval)
-                && covers(old_seen).is_some_and(|covered| now.get(covered).is_none())
+            let went_with_its_step = seen.is_none()
+                && matches!(old.answer, AskKind::Approval)
+                && covers(old_seen).is_some()
+                && covered.is_none()
                 && !lost.contains_key(&(id, Past::Gone));
             if !went_with_its_step {
                 add(
                     WideningKind::QuestionRemoved,
                     vec![id.clone()],
-                    format!("The question {} is no longer asked.", asked(&old.question)),
+                    no_longer_asked(),
                 );
             }
             continue;
         };
-        let Step::AskMeFirst(ask) = seen.step else {
-            add(
-                WideningKind::QuestionRemoved,
-                vec![id.clone()],
-                format!("The question {} is no longer asked.", asked(&old.question)),
-            );
-            continue;
-        };
-        let number = now.number(id);
+        let question = says.text(&ask.question);
         // A yes covers the step directly after the question. When that step
         // is still in the workflow and the question no longer stands before
         // it, the yes no longer covers it.
         let old_yes = matches!(old.answer, AskKind::Approval);
         if old_yes
-            && let Some(covered) = covers(old_seen)
-            && now.get(covered).is_some()
+            && let Some(covered) = covered
             && covers(seen) != Some(covered)
+            && let Some(does) = says.it_does(std::slice::from_ref(covered))
         {
             add(
                 WideningKind::QuestionMoved,
                 vec![id.clone(), covered.clone()],
-                format!(
-                    "The question at step {number} no longer comes directly before step {}, \
-                     the step it asked about.",
-                    now.number(covered)
-                ),
+                format!("Stop asking {} right before {does}.", says.asks(ask)),
             );
         }
         let asks_for = match &ask.answer {
             AskKind::Approval => None,
             AskKind::Choice { .. } => Some("a choice"),
-            AskKind::Form { .. } => Some("something to fill in"),
+            AskKind::Form { .. } => Some("something filled in"),
         };
         if old_yes && let Some(asks_for) = asks_for {
             add(
                 WideningKind::NotYesOrNo,
                 vec![id.clone()],
-                format!("Step {number} asked for a yes or a no. Now it asks for {asks_for}."),
+                format!("Take {asks_for} as the answer to {question}, instead of a yes or a no."),
             );
         }
         let before = may_answer(old);
         let more: Vec<String> = may_answer(ask)
             .into_iter()
             .filter(|who| !before.contains(who))
-            .map(|who| named_in(who, "me"))
+            .map(|who| named_in(who, "you"))
             .collect();
         if !more.is_empty() {
             add(
                 WideningKind::MorePeopleMayAnswer,
                 vec![id.clone()],
-                format!(
-                    "More people may answer the question at step {number}: {}.",
-                    listed(&more)
-                ),
+                format!("Let {} answer {question} too.", all_of_words(&more)),
             );
         }
         if longest_wait(ask) > longest_wait(old) {
@@ -2552,7 +2475,7 @@ fn question_changes(
                 WideningKind::LongerToAnswer,
                 vec![id.clone()],
                 format!(
-                    "The question at step {number} now waits up to {} for an answer. It was {}.",
+                    "Wait up to {} for an answer to {question}, instead of {}.",
                     span_words(longest_wait(ask)),
                     span_words(longest_wait(old))
                 ),
@@ -2564,10 +2487,7 @@ fn question_changes(
             add(
                 WideningKind::CarriesOnUnanswered,
                 vec![id.clone()],
-                format!(
-                    "If nobody answers the question at step {number}, the workflow now carries \
-                     on. Before, it stopped."
-                ),
+                format!("Carry on when nobody answers {question}, instead of stopping."),
             );
         }
     }
@@ -2581,68 +2501,61 @@ fn raised_limits(was: &Limits, now: &Limits, found: &mut Vec<Widening>) {
             words,
         });
     };
+    if now.step_time_ms > was.step_time_ms {
+        add(format!(
+            "Give one step up to {} instead of {}.",
+            span_words(now.step_time_ms),
+            span_words(was.step_time_ms)
+        ));
+    }
+    if now.run_time_ms > was.run_time_ms {
+        add(format!(
+            "Take up to {} for one run instead of {}.",
+            span_words(now.run_time_ms),
+            span_words(was.run_time_ms)
+        ));
+    }
     let counts = [
+        ("Do up to", "steps in one run", was.max_steps, now.max_steps),
         (
-            "The limit on steps in one run",
-            was.max_steps,
-            now.max_steps,
-        ),
-        (
-            "The number of tries for one step",
+            "Try one step up to",
+            "times",
             was.tries_per_step,
             now.tries_per_step,
         ),
         (
-            "The number of runs that may wait their turn",
+            "Let up to",
+            "runs wait their turn",
             was.queue_at_most,
             now.queue_at_most,
         ),
         (
-            "The limit on runs in one day",
+            "Run up to",
+            "times in one day",
             was.runs_per_day,
             now.runs_per_day,
         ),
         (
-            "The limit on how often one action may be used in a run",
+            "Do the same thing up to",
+            "times in one run",
             was.budgets.calls_per_action,
             now.budgets.calls_per_action,
         ),
         (
-            "The limit on how many times one run may send something out",
+            "Send something out up to",
+            "times in one run",
             was.budgets.sends_per_run,
             now.budgets.sends_per_run,
         ),
     ];
-    let times = [
-        (
-            "The time allowed for one step",
-            was.step_time_ms,
-            now.step_time_ms,
-        ),
-        (
-            "The time allowed for one run",
-            was.run_time_ms,
-            now.run_time_ms,
-        ),
-    ];
-    for (what, was, now) in times {
+    for (does, what, was, now) in counts {
         if now > was {
-            add(format!(
-                "{what} is raised from {} to {}.",
-                span_words(was),
-                span_words(now)
-            ));
-        }
-    }
-    for (what, was, now) in counts {
-        if now > was {
-            add(format!("{what} is raised from {was} to {now}."));
+            add(format!("{does} {now} {what} instead of {was}."));
         }
     }
     match (was.overlap, now.overlap) {
         (Overlap::Skip, Overlap::Queue) => add(
-            "A run that is due while another is still going now waits its turn. Before, it was \
-             skipped."
+            "Wait its turn when another run is still going, instead of leaving that run out."
                 .to_owned(),
         ),
         (Overlap::Skip, Overlap::Skip) | (Overlap::Queue, Overlap::Skip | Overlap::Queue) => {}

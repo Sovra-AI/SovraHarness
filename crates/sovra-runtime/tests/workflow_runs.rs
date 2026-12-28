@@ -15,19 +15,18 @@ use sovra_core::group::ContentHash;
 use sovra_core::mcp::{McpEvent, McpState};
 use sovra_core::notifications::{Notification, NotificationEvent, NotificationKind};
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, DeskState, HelperRequest, NextStep, PersonAt, Proposer, TRY_IT_FIRST,
-    WorkflowView,
+    DeskCommand, DeskEvent, DeskState, HelperRequest, PersonAt, Proposer, WorkflowView,
 };
 use sovra_core::workflow_runs::{
-    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, MadeFrom, QuestionKind, QuestionRow,
-    RunAsked, RunRefusal, RunRow, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot,
-    WorkflowCommand, WorkflowEvent,
+    ASK_RUN_NOW_TOO, CHANGED_BEFORE_THE_RUN, MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE,
+    MadeFrom, QuestionKind, QuestionRow, RunAsked, RunRefusal, RunRow, RunsState, StartAnswer,
+    StopWhat, TryAnswer, WhyNot, WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
     DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, RunListing, SequenceRef,
-    Slot, StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor, WaitStep, Who,
-    WorkflowId, WorkflowStore, builtin_actions,
+    Slot, StartTime, StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor,
+    WaitStep, When, Who, WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::{DriverSettings, WorkflowClock};
@@ -146,6 +145,10 @@ impl ActionRunner for Script {
                 ])
             }
             "ai.answer" => Value::record([("answer", Value::text("Tea list"))]),
+            "files.move" => Value::record([
+                ("file", Value::text("a.pdf")),
+                ("fingerprint", Value::text("c0ffee")),
+            ]),
             _ => Value::record([]),
         };
         ActionOutcome::Happened { result }
@@ -211,7 +214,7 @@ impl Computer {
     }
 
     /// The runs on the disk that are not tries: what a test of real runs
-    /// counts. Every workflow here is tried once before it is turned on.
+    /// counts.
     fn real_runs(&self) -> Vec<RunId> {
         self.disk
             .runs()
@@ -444,7 +447,7 @@ impl Screen {
     /// progress. What the try told is then behind the test, which reads on
     /// from here.
     fn try_it(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
-        let press = format!("try-before-on-{}", self.told.len());
+        let press = format!("try-first-{}", self.told.len());
         let watching = self
             .runs
             .watched
@@ -507,31 +510,42 @@ impl Screen {
         tried
     }
 
-    /// Turns the workflow on as a person does: one that has not been tried
-    /// as it is now is tried first.
-    fn turn_on(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
-        if view.turn_on_words().contains(&TRY_IT_FIRST) {
-            self.try_it(view);
-        }
-        match self.desk(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: PersonAt::ThisComputer,
-            agreed: true,
-        }) {
-            DeskEvent::TurnedOn { view } => view,
-            other => panic!("turned on: {other:?}"),
+    /// Has the workflow run as it is from here on, as a person does who says
+    /// yes to what is asked: one that starts by itself is switched on, and any
+    /// other is put to use as a press of **Run** puts it to use.
+    fn put_to_use(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        let (id, seen, by) = (view.id.clone(), view.hash, PersonAt::ThisComputer);
+        let agreed = true;
+        let command = if view.starts_by_itself {
+            DeskCommand::TurnOn {
+                id,
+                seen,
+                by,
+                agreed,
+            }
+        } else {
+            DeskCommand::PutToUse {
+                id,
+                seen,
+                agreed,
+                chat: None,
+                by,
+            }
+        };
+        match self.desk(command) {
+            DeskEvent::TurnedOn { view } | DeskEvent::PutToUse { view } => view,
+            other => panic!("put to use: {other:?}"),
         }
     }
 
-    /// A workflow that is on: it says "Starting", asks "Go ahead?", then
-    /// says "Done".
+    /// A workflow that was put to use: it says "Starting", asks "Go ahead?",
+    /// then says "Done".
     fn asking_workflow(&mut self, title: &str) -> Box<WorkflowView> {
         let made = self.build(
             title,
             vec![say("first", "Starting"), ask("ask"), say("last", "Done")],
         );
-        self.turn_on(&made)
+        self.put_to_use(&made)
     }
 
     fn press(&self, view: &WorkflowView, press: &str) {
@@ -550,6 +564,27 @@ impl Screen {
         });
     }
 
+    /// Presses **Run** again, with a yes to what was asked.
+    fn agrees(&self, view: &WorkflowView, press: &str) {
+        self.send(WorkflowCommand::RunNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press: press.into(),
+            by: PersonAt::ThisComputer,
+            scheduled_too: true,
+            agreed: true,
+            chat: None,
+        });
+    }
+
+    /// The run that the last press started.
+    fn starts(&mut self) -> RunId {
+        match self.start_answer() {
+            StartAnswer::Started { run } => run,
+            other => panic!("the run starts: {other:?}"),
+        }
+    }
+
     fn start_answer(&mut self) -> StartAnswer {
         self.next(|event| match event {
             WorkflowEvent::StartAnswered { answer, .. } => Some(answer.clone()),
@@ -560,10 +595,7 @@ impl Screen {
     /// Presses **Run** and gives back the run that started.
     fn started(&mut self, view: &WorkflowView, press: &str) -> RunId {
         self.press(view, press);
-        match self.start_answer() {
-            StartAnswer::Started { run } => run,
-            other => panic!("the run starts: {other:?}"),
-        }
+        self.starts()
     }
 
     /// Lets workflows run again, by the stop this screen was shown.
@@ -658,6 +690,37 @@ fn say(name: &str, text: &str) -> Step {
         connection: None,
         inputs: [("text".to_owned(), Input::Value(Value::text(text)))].into(),
     })
+}
+
+/// Moves a file, which is something a person is asked about.
+fn moves(name: &str, into: &str) -> Step {
+    let text = |of: &str, is: &str| (of.to_owned(), Input::Value(Value::text(is)));
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from("files.move"),
+        connection: None,
+        inputs: [
+            text("file", "a.pdf"),
+            text("from", "/home/sam/Invoices"),
+            text("into", into),
+        ]
+        .into(),
+    })
+}
+
+fn add(index: usize, step: Step) -> Edit {
+    Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, index),
+        step,
+    }
+}
+
+/// Has it start by itself on weekdays at `hour`.
+fn on_weekdays(hour: u8) -> Edit {
+    let cadence = StartTime::Weekdays { hour, minute: 0 };
+    Edit::SetWhen {
+        when: When::AtATime { cadence },
+    }
 }
 
 /// Keeps a note, which is not safe to do twice.
@@ -875,65 +938,198 @@ fn a_no_ends_the_run_and_what_came_after_the_question_is_not_done() {
 // When a press is refused
 // ---------------------------------------------------------------------------
 
+/// Never tried, never turned on, never run: one press runs it. So does one
+/// after a change, and what runs is what the person sees.
 #[test]
-fn a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees() {
+fn one_press_runs_a_workflow_as_the_person_sees_it() {
     let computer = Computer::new();
     let mut screen = computer.start();
     let made = screen.build("Greet", vec![say("hello", "Hello")]);
+    let run = screen.started(&made, "press-1");
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Hello"]);
+    let now = opened(&mut screen, &made.id);
+    assert!(now.put_to_use() && !now.on, "it runs, and it has no switch");
 
-    // Never turned on.
-    screen.press(&made, "press-1");
+    let changed = screen.change(
+        &made.id,
+        vec![Edit::SetInput {
+            step: StepId::from("hello"),
+            input: "text".into(),
+            give: Input::Value(Value::text("Good morning")),
+        }],
+    );
+    // A press on what is no longer there runs neither.
+    screen.press(&made, "press-2");
     let refused = screen.refusal();
     assert_eq!(refused.asked, RunAsked::Run);
     assert_eq!(refused.workflow, Some(made.id.clone()));
-    assert_eq!(refused.press.as_deref(), Some("press-1"));
+    assert_eq!(refused.press.as_deref(), Some("press-2"));
     assert_eq!(
-        refused.reason,
-        "This workflow is off. Turn it on before you run it."
+        (refused.kind, refused.reason.as_str()),
+        (WhyNot::Changed, CHANGED_BEFORE_THE_RUN)
     );
-
-    // On, and the person is looking at a working copy that is not in use.
-    let on = screen.turn_on(&made);
-    let changed = screen.change(
-        &on.id,
-        vec![Edit::Rename {
-            title: Some("Greet warmly".into()),
-            description: None,
-        }],
-    );
-    screen.press(&changed, "press-2");
-    assert_eq!(
-        screen.refusal().reason,
-        "What you are looking at is not the version of this workflow that is in use. Turn it \
-         on as it is now, then run it."
-    );
+    let run = screen.started(&changed, "press-3");
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Hello", "Good morning"]);
 
     // A press with no name of its own cannot be told from another.
-    screen.run(&on.id, on.hash, "  ", false);
+    screen.run(&changed.id, changed.hash, "  ", false);
     assert_eq!(
         screen.refusal().reason,
         "Sovra could not tell this press of Run from another. Press Run again."
     );
-
-    // A workflow that is not there.
-    screen.run(&WorkflowId::from("art-0-0"), on.hash, "press-3", false);
+    // A workflow that is not there, and one with something left to fill in.
+    screen.run(&WorkflowId::from("art-0-0"), made.hash, "press-4", false);
     assert_eq!(screen.refusal().reason, "That workflow is no longer here.");
+    let unfinished = Edit::SetInput {
+        step: StepId::from("hello"),
+        input: "text".into(),
+        give: Input::Blank {
+            ask: "What should it say?".into(),
+        },
+    };
+    let other = screen.build("Not finished", vec![say("hello", "Hello")]);
+    let unfinished = screen.change(&other.id, vec![unfinished]);
+    screen.press(&unfinished, "press-5");
+    let refused = screen.refusal();
+    assert_eq!(refused.kind, WhyNot::NotReady);
+    assert!(!refused.to_fix.is_empty(), "{refused:?}");
+    assert_eq!(computer.real_runs().len(), 2);
+    screen.close();
+}
 
-    // Turned off again.
-    assert!(matches!(
-        screen.desk(DeskCommand::TurnOff {
-            id: on.id.clone(),
-            by: PersonAt::ThisComputer
-        }),
-        DeskEvent::TurnedOff { .. }
-    ));
-    screen.press(&on, "press-4");
-    assert_eq!(
-        screen.refusal().reason,
-        "This workflow is off. Turn it on before you run it."
+/// Sam's yes covers what they were shown, and nothing after it: the next press
+/// asks only about what is new since.
+#[test]
+fn a_run_asks_once_about_what_it_does_outside_sovra() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Paid ones", vec![moves("move", "/home/sam/Paid")]);
+    screen.press(&made, "press-1");
+    let refused = screen.refusal();
+    assert_eq!(refused.kind, WhyNot::Confirm);
+    let new = refused.new_to_agree.expect("it says what is new");
+    assert!(new.first && !new.goes_live);
+    assert_eq!(new.sentences.len(), 1);
+    assert!(new.words().contains("Paid"), "{}", new.words());
+    assert!(!opened(&mut screen, &made.id).put_to_use(), "no yes yet");
+    assert_eq!(computer.script.calls(), []);
+
+    // Yes, and the run is there. The next press asks nothing.
+    screen.agrees(&made, "press-2");
+    let run = screen.starts();
+    screen.ended(&run);
+    let run = screen.started(&made, "press-3");
+    screen.ended(&run);
+    assert_eq!(computer.script.calls().len(), 2);
+
+    // A change that reaches nothing new asks nothing either. One that does is
+    // asked about by itself.
+    let quiet = screen.change(&made.id, vec![add(1, say("tell", "Moved"))]);
+    let run = screen.started(&quiet, "press-4");
+    screen.ended(&run);
+    let further = add(2, moves("copy", "/home/sam/Elsewhere"));
+    let wider = screen.change(&made.id, vec![further]);
+    screen.press(&wider, "press-5");
+    let new = screen.refusal().new_to_agree.expect("something is new");
+    assert!(!new.first);
+    assert_eq!(new.sentences.len(), 1);
+    assert!(new.words().contains("Elsewhere") && !new.words().contains("Paid"));
+    screen.close();
+}
+
+/// A run is put to use on the desk's own disk before it starts. A disk that
+/// takes nothing starts nothing, and the yes is not taken for given.
+#[test]
+fn nothing_runs_that_could_not_be_put_to_use() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let made = screen.build("On a full disk", vec![say("hello", "Hello")]);
+    let (_, saved) = computer.saved.as_ref().expect("workflows are kept");
+    saved.break_writes(true);
+    screen.press(&made, "press-1");
+    assert_eq!(screen.refusal().kind, WhyNot::NotNow);
+    assert_eq!(computer.real_runs(), []);
+    saved.break_writes(false);
+    let run = screen.started(&made, "press-2");
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Hello"]);
+    screen.close();
+}
+
+/// **Run** is not the switch: on a workflow that is off it runs once and
+/// nothing starts by itself. On one that is on its times stay as they are.
+#[test]
+fn a_press_of_run_neither_switches_a_schedule_on_nor_moves_it() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Every weekday", vec![say("hello", "Hello")]);
+    let timed = screen.change(&made.id, vec![on_weekdays(9)]);
+    screen.run(&timed.id, timed.hash, "press-1", true);
+    let run = screen.starts();
+    screen.ended(&run);
+    let now = opened(&mut screen, &made.id);
+    assert!(now.put_to_use() && !now.on, "its schedule did not start");
+
+    let on = screen.put_to_use(&timed);
+    assert!(on.on);
+    let since = on.in_use.as_ref().map(|in_use| in_use.at);
+    let wider = add(1, moves("move", "/home/sam/Paid"));
+    let changed = screen.change(&on.id, vec![wider]);
+    assert!(changed.waits_to_go_live);
+    // One question for both: it runs now, and what starts by itself changes.
+    screen.run(&changed.id, changed.hash, "press-2", true);
+    let new = screen.refusal().new_to_agree.expect("something is new");
+    assert!(
+        new.goes_live,
+        "and the yes is for what starts by itself too"
     );
-    assert_eq!(computer.script.calls(), Vec::new(), "nothing was ever run");
-    assert_eq!(computer.real_runs(), Vec::new());
+    assert!(opened(&mut screen, &on.id).waits_to_go_live, "no yes yet");
+    screen.agrees(&changed, "press-3");
+    let run = screen.starts();
+    screen.ended(&run);
+    let live = opened(&mut screen, &on.id);
+    assert!(live.on && !live.waits_to_go_live && !live.changes_not_in_use);
+    assert!(live.in_use.map(|in_use| in_use.at) >= since);
+    screen.close();
+}
+
+/// A run by hand goes on across a restart, whatever its switch says: only
+/// turning a workflow off stops what was begun before it.
+#[test]
+fn a_run_begun_by_hand_goes_on_after_a_restart_also_when_it_was_turned_off_before() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let by_hand = screen.build("By hand", asking_steps());
+    let first = screen.started(&by_hand, "press-1");
+    screen.question(&first);
+    let timed = screen.build("On weekdays", asking_steps());
+    let timed = screen.change(&timed.id, vec![on_weekdays(9)]);
+    let on = screen.put_to_use(&timed);
+    screen.desk(DeskCommand::TurnOff {
+        id: on.id.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    // The two are told apart by the millisecond.
+    pause(Duration::from_millis(5));
+    screen.run(&on.id, on.hash, "press-2", true);
+    let second = screen.starts();
+    screen.question(&second);
+    screen.close();
+
+    let mut screen = computer.start();
+    for run in [&first, &second] {
+        let question = screen.question(run);
+        screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+        screen.answer(&question, Answer::Yes);
+        let ended = screen.ended(run);
+        assert_eq!(ended, "It finished. Every step that should run has run.");
+    }
+    assert_eq!(
+        computer.script.said(),
+        ["Starting", "Starting", "Done", "Done"]
+    );
     screen.close();
 }
 
@@ -942,17 +1138,11 @@ fn a_workflow_that_starts_at_a_time_runs_by_hand_only_when_the_person_says_so() 
     let computer = Computer::new();
     let mut screen = computer.start();
     let made = screen.build("Every weekday", vec![say("hello", "Hello")]);
-    let when =
-        serde_json::from_str(r#"{"at_a_time":{"cadence":{"weekdays":{"hour":9,"minute":0}}}}"#)
-            .unwrap();
-    let timed = screen.change(&made.id, vec![Edit::SetWhen { when }]);
-    let on = screen.turn_on(&timed);
+    let timed = screen.change(&made.id, vec![on_weekdays(9)]);
+    let on = screen.put_to_use(&timed);
 
     screen.press(&on, "press-1");
-    assert_eq!(
-        screen.refusal().reason,
-        "This workflow starts by itself at its time. To run it now as well, choose Run now."
-    );
+    assert_eq!(screen.refusal().reason, ASK_RUN_NOW_TOO);
     screen.run(&on.id, on.hash, "press-2", true);
     let StartAnswer::Started { run } = screen.start_answer() else {
         panic!("the person chose to run it now");
@@ -1013,7 +1203,7 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
             },
         }],
     );
-    let queueing = screen.turn_on(&queueing);
+    let queueing = screen.put_to_use(&queueing);
     let going = screen.started(&queueing, "press-3");
     screen.question(&going);
     screen.press(&queueing, "press-4");
@@ -1050,7 +1240,7 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
         workflow: queueing.id.clone(),
     });
     let listed = screen.next(|event| match event {
-        // Two real runs, beside the try that came before it was turned on.
+        // Two runs, and the one that was not started.
         WorkflowEvent::Runs { runs }
             if runs.not_run.len() == 1
                 && runs.runs.iter().filter(|row| !row.trial).count() == 2 =>
@@ -1119,7 +1309,7 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
             ..Limits::starter()
         };
         let changed = screen.change(&made.id, vec![Edit::SetLimits { limits }]);
-        screen.turn_on(&changed)
+        screen.put_to_use(&changed)
     };
 
     // A run is still going, and the workflow skips one then.
@@ -1162,8 +1352,8 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
         assert_eq!(list(&mut screen, view, 2), [why; 2]);
     }
 
-    // Turned off since the person looked. What asks them for something first
-    // is no start yet, and a workflow that is not there has no list.
+    // What asks the person for something first is no start yet, and being off
+    // is no reason: that is about starting by itself.
     let off = screen.asking_workflow("Turned off");
     let newer = screen.build("Another", vec![say("only", "Hello")]);
     show(&mut screen, &off);
@@ -1174,14 +1364,9 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
         by: PersonAt::ThisComputer,
     });
     assert!(matches!(turned_off, DeskEvent::TurnedOff { .. }));
-    for (place, by) in both_places() {
-        press(&screen, &off, format!("off-{place}"), by);
-        assert_eq!(screen.refusal().kind, WhyNot::Off, "{place}");
-    }
-    assert_eq!(
-        list(&mut screen, &off, 2),
-        ["The workflow was off then."; 2]
-    );
+    let run = screen.started(&off, "off");
+    screen.question(&run);
+    assert_eq!(list(&mut screen, &off, 0), [""; 0]);
 
     // Everything was stopped.
     let stopped = screen.asking_workflow("Stopped");
@@ -1268,7 +1453,7 @@ fn a_run_that_asks_between_two_looks_is_never_waiting_without_needing_anybody() 
     let computer = Computer::new();
     let mut screen = computer.start();
     let made = screen.build("Asks soon", vec![read_a_file("read"), ask("ask")]);
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
     let gate = computer.script.hold_reads();
     let run = screen.started(&on, "press-1");
     screen.send(WorkflowCommand::ListRuns {
@@ -1533,7 +1718,7 @@ fn an_answer_to_another_question_or_a_second_answer_is_refused_and_runs_nothing(
 // ---------------------------------------------------------------------------
 
 #[test]
-fn turning_a_workflow_off_stops_its_runs_and_no_new_one_starts() {
+fn turning_a_workflow_off_stops_the_runs_there_are_and_none_begun_after_it() {
     let computer = Computer::new();
     let mut screen = computer.start();
     let on = screen.asking_workflow("Turned off");
@@ -1559,12 +1744,12 @@ fn turning_a_workflow_off_stops_its_runs_and_no_new_one_starts() {
         (screen.runs.questions.is_empty() && screen.bell.is_empty()).then_some(())
     });
 
-    screen.press(&on, "press-2");
-    assert_eq!(
-        screen.refusal().reason,
-        "This workflow is off. Turn it on before you run it."
-    );
-    assert_eq!(computer.real_runs().len(), 1);
+    // A press after that is a run of its own, and nothing stops it.
+    let run = screen.started(&on, "press-2");
+    let question = screen.question(&run);
+    screen.answer(&question, Answer::Yes);
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Starting", "Starting", "Done"]);
     screen.close();
 }
 
@@ -1585,7 +1770,7 @@ fn a_run_finishes_on_the_version_it_started_with_when_a_new_one_is_turned_on() {
             give: Input::Value(Value::text("Done, the new way")),
         }],
     );
-    let second = screen.turn_on(&changed);
+    let second = screen.put_to_use(&changed);
     assert_ne!(second.hash, first.hash);
 
     screen.answer(&question, Answer::Yes);
@@ -1609,9 +1794,9 @@ fn a_run_finishes_on_the_version_it_started_with_when_a_new_one_is_turned_on() {
         computer.script.said(),
         ["Starting", "Done", "Starting", "Done, the new way"]
     );
-    // The first version cannot be asked for any more: it is not in use.
+    // The first version cannot be asked for any more: it is not what is there.
     screen.press(&first, "press-3");
-    assert!(screen.refusal().reason.contains("not the version"));
+    assert_eq!(screen.refusal().reason, CHANGED_BEFORE_THE_RUN);
     screen.close();
 }
 
@@ -1639,9 +1824,7 @@ fn a_run_that_is_not_there_cannot_be_opened_and_says_so() {
         WorkflowEvent::Runs { runs } => Some(runs.clone()),
         _ => None,
     });
-    // None but the try that came before it was turned on.
-    assert_eq!((listed.runs.len(), listed.not_run.len()), (1, 0));
-    assert!(listed.runs[0].trial && !listed.runs[0].in_progress);
+    assert_eq!((listed.runs.len(), listed.not_run.len()), (0, 0));
     assert_eq!(computer.real_runs(), Vec::new());
     screen.close();
 }
@@ -1670,7 +1853,7 @@ fn a_run_that_writes_many_entries_at_once_is_told_a_few_times() {
         .map(|index| say(&format!("say-{index}"), &format!("Line {index}")))
         .collect();
     let made = screen.build("Chatty", steps);
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
 
     let run = screen.started(&on, "press-1");
     screen.ended(&run);
@@ -1705,7 +1888,7 @@ fn notices_that_were_missed_are_made_up_for_by_reading_again() {
         .chain([ask("ask")])
         .collect();
     let made = screen.build("Chatty, then asks", steps);
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
 
     let run = screen.started(&on, "press-1");
     // Whatever was missed on the way, what the screen ends up showing is
@@ -1742,20 +1925,18 @@ fn notices_that_were_missed_are_made_up_for_by_reading_again() {
 
 #[test]
 fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
-    // A workflow is tried before it is turned on, and that takes a Sovra
-    // that is up. So this one was made and turned on before.
     let computer = Computer::that_keeps_workflows();
     let mut screen = computer.start();
     let on = screen.asking_workflow("Early");
     screen.close();
 
     let (mut screen, giver) = computer.start_before_the_store();
-    // The app is up and the desk works: the workflow is there, and on.
+    // The app is up and the desk works: the workflow is there, and was used.
     let DeskEvent::Opened { view: there } = screen.desk(DeskCommand::Open { id: on.id.clone() })
     else {
         panic!("the desk answers before the driver is up");
     };
-    assert!(there.on);
+    assert!(there.put_to_use());
 
     let every_command = [
         WorkflowCommand::TryNow {
@@ -2045,7 +2226,7 @@ fn nothing_the_helper_can_send_starts_stops_or_answers_a_run() {
         let event = screen.desk(request.into_command());
         assert!(!matches!(
             event,
-            DeskEvent::TurnedOn { .. } | DeskEvent::TurnedOff { .. }
+            DeskEvent::TurnedOn { .. } | DeskEvent::TurnedOff { .. } | DeskEvent::PutToUse { .. }
         ));
     }
     // Ask for something only the runs answer, so everything the helper's
@@ -2099,8 +2280,7 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
         "Morning note",
         vec![say("first", "Starting"), ask("ask"), say("last", "Done")],
     );
-    assert!(!made.on, "it was never turned on");
-    assert_eq!(made.turn_on_words(), [TRY_IT_FIRST]);
+    assert!(!made.put_to_use(), "nobody ever ran it");
 
     // One press of Try it is one try, however often it is delivered.
     let run = screen.tried(&made, "try-1");
@@ -2179,24 +2359,11 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
     assert_eq!(computer.script.calls(), Vec::new());
     assert_eq!(computer.real_runs(), Vec::new());
 
-    // The desk has noted the try, so the workflow may now be turned on.
-    let noted = screen.until("the desk to note the try", |screen| {
-        screen
-            .desk
-            .open
-            .as_ref()
-            .filter(|open| open.id == made.id && open.turn_on_blockers.is_empty())
-            .cloned()
-    });
-    assert!(
-        screen
-            .desk
-            .row(&made.id)
-            .is_some_and(|row| row.next == Some(NextStep::TurnOn))
-    );
-    let on = screen.turn_on(&noted);
-    assert!(on.on);
-    assert_eq!(on.tried.as_ref().map(|tried| tried.worked), Some(true));
+    // The desk has noted the try. It puts nothing to use.
+    let noted = once_tried(&mut screen, &made.id);
+    assert!(!noted.put_to_use());
+    let used = screen.put_to_use(&noted);
+    assert_eq!(used.tried.as_ref().map(|tried| tried.worked), Some(true));
 
     // The list of its runs holds the try, marked, with how it ended.
     screen.send(WorkflowCommand::ListRuns {
@@ -2553,7 +2720,7 @@ fn the_list_of_runs_is_given_a_page_at_a_time_with_tries_marked() {
     let on = screen.build("Greet", vec![say("hello", "Hello")]);
     // More runs than a page holds. Tries count against no limit, so they
     // are the quickest way to have many; one real run goes among them.
-    let on = screen.turn_on(&on);
+    let on = screen.put_to_use(&on);
     let real = screen.started(&on, "press-1");
     screen.send(WorkflowCommand::OpenRun { run: real.clone() });
     screen.ended(&real);
@@ -2562,8 +2729,8 @@ fn the_list_of_runs_is_given_a_page_at_a_time_with_tries_marked() {
         let run = screen.tried(&on, &format!("try-{index}"));
         ended_watch(&mut screen, &run);
     }
-    // The try before it was turned on, the real run, and these.
-    let all = more + 2;
+    // The real run, and these.
+    let all = more + 1;
 
     screen.send(WorkflowCommand::ListRuns {
         workflow: on.id.clone(),
@@ -2683,15 +2850,8 @@ fn a_try_of_a_workflow_that_is_off_goes_on_after_a_restart_and_is_not_stopped() 
         "nothing was stopped"
     );
     assert_eq!(computer.script.calls(), Vec::new());
-    // The desk notes the try, so the workflow may be turned on.
-    let id = kept.id.clone();
-    screen.until("the desk to note the try", move |screen| {
-        screen
-            .desk
-            .row(&id)
-            .filter(|row| row.next == Some(NextStep::TurnOn))
-            .map(|_| ())
-    });
+    // The desk notes how the try went.
+    once_tried(&mut screen, &kept.id);
     screen.close();
 }
 
@@ -2710,24 +2870,17 @@ fn opened(screen: &mut Screen, id: &WorkflowId) -> Box<WorkflowView> {
     }
 }
 
-/// Presses **Turn on** on exactly this view, with no try first, and gives
-/// back why it was refused.
-fn not_turned_on(screen: &mut Screen, view: &WorkflowView) -> Vec<String> {
-    screen
-        .client
-        .send(Command::WorkflowDesk(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: PersonAt::ThisComputer,
-            agreed: true,
-        }))
-        .expect("the runtime takes desk commands");
+/// The workflow once the desk has noted a try of it as it is now, also when
+/// that was told before anyone looked.
+fn once_tried(screen: &mut Screen, id: &WorkflowId) -> Box<WorkflowView> {
+    let given_up = Instant::now() + Duration::from_secs(30);
     loop {
-        match screen.take_one() {
-            Event::WorkflowDesk(DeskEvent::Refused { refusal, .. }) => return refusal.reasons,
-            Event::WorkflowDesk(DeskEvent::TurnedOn { .. }) => panic!("it was turned on"),
-            _ => {}
+        let now = opened(screen, id);
+        if now.tried.is_some() {
+            return now;
         }
+        assert!(Instant::now() < given_up, "the desk never noted the try");
+        pause(Duration::from_millis(5));
     }
 }
 
@@ -2803,15 +2956,12 @@ fn a_try_that_ends_after_the_workflow_was_changed_says_nothing_about_what_it_is_
     // desk notes is the one of the workflow as it is now.
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None);
-    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
-    assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
     let tried = screen.try_it(&now);
     assert_eq!(tried.hash, changed.hash);
     assert_eq!(
         tried.tried.as_ref().map(|tried| (tried.hash, tried.worked)),
         Some((changed.hash, true))
     );
-    assert!(screen.turn_on(&tried).on);
     screen.close();
 }
 
@@ -2831,14 +2981,12 @@ fn of_two_tries_at_once_one_that_worked_is_enough_whichever_ends_first() {
     assert_ne!(first.content, second.content, "each has its own question");
     screen.answer(&first, Answer::Yes);
     let tried = noted(&mut screen, &made.id);
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
+    assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
     screen.answer(&second, Answer::No);
     let watched = ended_watch(&mut screen, &does_not);
     assert!(watched.trial_result.is_some_and(|result| !result.worked));
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, tried.tried);
-    assert_eq!(now.turn_on_words(), Vec::<String>::new());
-    assert!(screen.turn_on(&now).on);
 
     // The other way round: the no is heard first, and said as what it is.
     let made = screen.build("A no, then works", asking_steps());
@@ -2848,19 +2996,14 @@ fn of_two_tries_at_once_one_that_worked_is_enough_whichever_ends_first() {
     let second = screen.question(&works);
     screen.answer(&first, Answer::No);
     let tried = noted(&mut screen, &made.id);
-    assert!(tried.tried.as_ref().is_some_and(|tried| !tried.worked));
-    assert!(
-        tried.turn_on_words().len() == 1
-            && tried.turn_on_words()[0]
-                .starts_with("The try ended early, because you said no to \""),
-        "{:?}",
-        tried.turn_on_words()
-    );
-    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_words());
+    let ended = tried
+        .tried
+        .as_ref()
+        .map(sovra_core::workflow_desk::Tried::end);
+    assert_eq!(ended, Some(TryEnd::SaidNo));
     screen.answer(&second, Answer::Yes);
     let tried = noted(&mut screen, &made.id);
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
-    assert!(screen.turn_on(&tried).on);
+    assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
     assert_eq!(computer.script.calls(), Vec::new());
     screen.close();
 }
@@ -2876,7 +3019,6 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     // The question is open: the try has not ended, so nothing counts yet.
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None);
-    assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
 
     // Nobody answers. Here silence ends the run, so the try did not show the
     // rest of the workflow, and says so. There is nothing to fix.
@@ -2886,17 +3028,13 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     });
     let tried = noted(&mut screen, &made.id);
     assert!(tried.tried.as_ref().is_some_and(|tried| !tried.worked));
-    let words = tried.turn_on_words();
-    let [blocker] = words.as_slice() else {
-        panic!("one thing stops it: {words:?}");
-    };
-    assert!(
-        blocker.starts_with("The try ended early, because nobody answered \"")
-            && blocker.ends_with("\". Try it again and answer, to see the rest."),
-        "{blocker}"
-    );
-    assert_eq!(tried.next, Some(NextStep::Try));
-    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_words());
+    let ended = tried
+        .tried
+        .as_ref()
+        .map(sovra_core::workflow_desk::Tried::end);
+    assert_eq!(ended, Some(TryEnd::NobodyAnswered));
+    // Nothing waits for a try that worked.
+    assert_eq!(tried.turn_on_words(), [""; 0]);
 
     // A workflow that carries on when nobody answers is shown to its end
     // without an answer, and that is a try that worked.
@@ -2909,7 +3047,6 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
         options: vec!["Today".into(), "Tomorrow".into()],
     };
     let made = screen.build("Silence is fine", carries_on);
-    assert_eq!(made.turn_on_words(), [TRY_IT_FIRST]);
     let run = screen.tried(&made, "try-2");
     let question = screen.question(&run);
     screen.send(WorkflowCommand::FinishWaitNow {
@@ -2918,7 +3055,6 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     });
     let tried = noted(&mut screen, &made.id);
     assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     screen.close();
 }
 
@@ -2947,12 +3083,10 @@ fn a_try_that_a_restart_cut_short_never_counts_as_one_that_worked() {
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.hash, made.hash, "the workflow itself is as it was");
     assert_eq!(now.tried, None);
-    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
-    assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
 
     // Tried again, and this one counts.
     let tried = screen.try_it(&now);
-    assert!(screen.turn_on(&tried).on);
+    assert!(tried.tried.is_some_and(|tried| tried.worked));
     screen.close();
 }
 
@@ -2968,8 +3102,6 @@ fn a_try_that_worked_still_counts_after_a_restart() {
     let mut screen = computer.start();
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, tried.tried);
-    assert_eq!(now.turn_on_words(), Vec::<String>::new());
-    assert!(screen.turn_on(&now).on);
     screen.close();
 }
 
@@ -2996,17 +3128,10 @@ fn the_end_of_a_try_that_nobody_was_told_of_reaches_the_desk_all_the_same() {
     for question in &questions {
         screen.answer(question, Answer::Yes);
     }
-    let ids: Vec<WorkflowId> = made.iter().map(|view| view.id.clone()).collect();
-    screen.until("the desk to hear how every try went", move |screen| {
-        ids.iter()
-            .all(|id| {
-                screen
-                    .desk
-                    .row(id)
-                    .is_some_and(|row| row.next == Some(NextStep::TurnOn))
-            })
-            .then_some(())
-    });
+    for view in &made {
+        let tried = once_tried(&mut screen, &view.id).tried;
+        assert!(tried.is_some_and(|tried| tried.worked), "{}", view.id);
+    }
     assert_eq!(computer.script.calls(), Vec::new());
     screen.close();
 }
@@ -3030,14 +3155,7 @@ fn a_try_whose_store_failed_on_its_last_entry_is_heard_of() {
 
     let watched = ended_watch(&mut screen, &run);
     assert!(watched.trial_result.is_some_and(|result| result.worked));
-    let id = made.id.clone();
-    screen.until("the desk to note the try", move |screen| {
-        screen
-            .desk
-            .row(&id)
-            .filter(|row| row.next == Some(NextStep::TurnOn))
-            .map(|_| ())
-    });
+    once_tried(&mut screen, &made.id);
     screen.close();
 }
 
@@ -3075,19 +3193,12 @@ fn a_try_that_ends_while_its_store_is_busy_is_shown_and_noted_once_it_is_not() {
     assert!(watched.trial_result.is_some_and(|result| result.worked));
     assert_eq!(watched.steps[0].state, StepState::Done, "a read is done");
     assert_eq!(watched.steps[1].state, StepState::WouldDo);
-    let id = made.id.clone();
-    screen.until("the desk to note the try", move |screen| {
-        screen
-            .desk
-            .row(&id)
-            .filter(|row| row.next == Some(NextStep::TurnOn))
-            .map(|_| ())
-    });
+    once_tried(&mut screen, &made.id);
     screen.close();
 }
 
 #[test]
-fn a_try_the_desk_cannot_write_down_does_not_count_and_the_person_is_told() {
+fn a_try_the_desk_cannot_write_down_is_said_to_be_under_runs() {
     let computer = Computer::that_keeps_workflows();
     let mut screen = computer.start();
     let made = screen.build("On a full disk", asking_steps());
@@ -3103,17 +3214,16 @@ fn a_try_the_desk_cannot_write_down_does_not_count_and_the_person_is_told() {
     });
     assert_eq!(
         told,
-        "Sovra could not write down how a try went, so that try does not count. Try the workflow \
-         again."
+        "Sovra could not save how a try went beside its workflow. You can still see that try \
+         under Runs."
     );
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None, "what was not saved is not shown");
-    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
 
-    // With room on the disk again, a try is noted and counts.
+    // With room on the disk again, a try is noted.
     saved.break_writes(false);
     let tried = screen.try_it(&now);
-    assert!(screen.turn_on(&tried).on);
+    assert!(tried.tried.is_some_and(|tried| tried.worked));
     screen.close();
 }
 
@@ -3211,7 +3321,6 @@ fn only_so_many_tries_of_a_workflow_start_in_one_day() {
     let computer = Computer::new();
     let mut screen = computer.start();
     let made = screen.build("Tried all day", vec![say("hello", "Hello")]);
-    // The first of these lets it be turned on.
     for index in 0..MAX_TRIES_A_DAY {
         let run = screen.tried(&made, &format!("try-{index}"));
         ended_watch(&mut screen, &run);
@@ -3222,9 +3331,9 @@ fn only_so_many_tries_of_a_workflow_start_in_one_day() {
          again tomorrow."
     );
     assert_eq!(computer.disk.runs().len(), MAX_TRIES_A_DAY);
-    // It is turned on and run as ever: tries use up none of its runs.
+    // It is run as ever: tries use up none of its runs.
     let now = opened(&mut screen, &made.id);
-    let on = screen.turn_on(&now);
+    let on = screen.put_to_use(&now);
     let run = screen.started(&on, "press-1");
     screen.ended(&run);
     assert_eq!(computer.script.said(), ["Hello"]);
@@ -3237,9 +3346,7 @@ fn a_run_that_ends_while_its_store_is_busy_is_shown_as_ended_once_it_is_not() {
     let gate = computer.script.hold_reads();
     let mut screen = computer.start();
     let made = screen.build("Read it for real", vec![read_a_file("read")]);
-    // The try before it is turned on reads too, and is let go at once.
-    gate.notify_one();
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
     let run = screen.started(&on, "press-1");
     screen.until("the run to be shown reading", |screen| {
         screen
@@ -3339,7 +3446,7 @@ fn turning_off_asks_again_when_the_store_cannot_say_which_runs_there_are() {
     // Turned on again meanwhile, its runs are wanted, and none is stopped.
     computer.disk.break_lists(false);
     let now = opened(&mut screen, &on.id);
-    let on = screen.turn_on(&now);
+    let on = screen.put_to_use(&now);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     pause(Duration::from_millis(200));
@@ -3354,16 +3461,16 @@ fn turning_off_asks_again_when_the_store_cannot_say_which_runs_there_are() {
 /// could be saved. Gives back the workflow and the run.
 fn closed_while_turning_off() -> (Computer, WorkflowId, RunId) {
     let computer = Computer::that_keeps_workflows();
-    let gate = computer.script.hold_reads();
+    computer.script.hold_reads();
     let mut screen = computer.start();
     let made = screen.build(
         "Off, then closed",
         vec![read_a_file("read"), say("last", "Done")],
     );
-    // The try before it is turned on reads too, and is let go at once.
-    gate.notify_one();
-    let on = screen.turn_on(&made);
-    let run = screen.started(&on, "press-1");
+    let timed = screen.change(&made.id, vec![on_weekdays(9)]);
+    let on = screen.put_to_use(&timed);
+    screen.run(&on.id, on.hash, "press-1", true);
+    let run = screen.starts();
     screen.until("the run to be shown reading", |screen| {
         screen
             .runs
@@ -3455,8 +3562,9 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     // Everything else works: turned on again, it runs from the start.
     let now = opened(&mut screen, &id);
     assert!(!now.on);
-    let on = screen.turn_on(&now);
-    let run = screen.started(&on, "press-2");
+    let on = screen.put_to_use(&now);
+    screen.run(&on.id, on.hash, "press-2", true);
+    let run = screen.starts();
     screen.ended(&run);
     assert_eq!(computer.script.said(), ["Done"]);
     screen.close();
@@ -3617,7 +3725,7 @@ fn a_question_says_who_is_asked_next_when_nobody_answers() {
         ..first
     });
     let made = screen.build("Ask around", vec![passed_on]);
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
     let run = screen.started(&on, "press-1");
     let question = screen.question(&run);
     assert_eq!(question.asked_next, [Who::Person { name: "Kim".into() }]);
@@ -3637,8 +3745,9 @@ fn every_workflow_has_one_row_that_follows_its_runs_and_is_the_same_after_a_rest
     let mut screen = computer.start();
     let one = screen.asking_workflow("One");
     let two = screen.asking_workflow("Two");
-    // Each was tried before it was turned on, and that try is its latest run.
+    // Each was tried, and that try is its latest run.
     for view in [&one, &two] {
+        screen.try_it(view);
         let id = view.id.clone();
         let row = screen.until("the try to be the latest run", move |screen| {
             screen
@@ -3775,7 +3884,7 @@ fn a_workflows_row_says_what_its_newest_run_says_of_itself() {
             say("last", "Done"),
         ],
     );
-    let waits = screen.turn_on(&made);
+    let waits = screen.put_to_use(&made);
     let waiting = screen.started(&waits, "press-waits");
     said.push(run_and_row(
         &mut screen,
@@ -3795,7 +3904,7 @@ fn a_workflows_row_says_what_its_newest_run_says_of_itself() {
         // Not safe to do twice, so nobody but a person can say it did not happen.
         let made = screen.build(title, vec![keep("keep", words)]);
         let made = screen.change(&made.id, vec![at_most_one_try()]);
-        let on = screen.turn_on(&made);
+        let on = screen.put_to_use(&made);
         let run = screen.started(&on, &format!("press-{title}"));
         said.push(run_and_row(&mut screen, &on.id, &run, begins));
     }
@@ -3803,7 +3912,7 @@ fn a_workflows_row_says_what_its_newest_run_says_of_itself() {
     // One that is in the middle of a step, then stopped there, then another
     // that waits for the step to be over.
     let made = screen.build("Reads", vec![read_a_file("read"), say("last", "Done")]);
-    let reads = screen.turn_on(&made);
+    let reads = screen.put_to_use(&made);
     let gate = computer.script.hold_reads();
     let reading = screen.started(&reads, "press-reads");
     said.push(run_and_row(&mut screen, &reads.id, &reading, "Running."));
@@ -3842,7 +3951,7 @@ fn a_workflows_row_says_what_its_newest_run_says_of_itself() {
             },
         }],
     );
-    let queues = screen.turn_on(&queues);
+    let queues = screen.put_to_use(&queues);
     let first = screen.started(&queues, "press-queues");
     screen.question(&first);
     screen.press(&queues, "press-queues-again");
@@ -3907,7 +4016,7 @@ fn the_rows_do_not_flood_a_screen() {
         .map(|index| say(&format!("say-{index}"), "Hello"))
         .collect();
     let made = screen.build("Talks a lot", steps);
-    let on = screen.turn_on(&made);
+    let on = screen.put_to_use(&made);
     let before = latest_told(&screen);
     let run = screen.started(&on, "press-1");
     screen.ended(&run);
@@ -3989,17 +4098,10 @@ fn a_refusal_says_what_kind_it_is() {
     let other = screen.build("Another", vec![say("only", "Hello")]);
     screen.send(press(other.hash, "press-1"));
     assert_eq!(screen.refusal().kind, WhyNot::Changed);
-    // One that was never turned on.
-    screen.send(WorkflowCommand::RunNow {
-        workflow: other.id.clone(),
-        seen: other.hash,
-        press: "press-2".into(),
-        by: PersonAt::ThisComputer,
-        scheduled_too: false,
-        agreed: false,
-        chat: None,
-    });
-    assert_eq!(screen.refusal().kind, WhyNot::Off);
+    // One with something in it the person has not said yes to.
+    let wider = screen.build("Moves", vec![moves("move", "/home/sam/Paid")]);
+    screen.press(&wider, "press-2");
+    assert_eq!(screen.refusal().kind, WhyNot::Confirm);
     // One that is not there.
     screen.send(WorkflowCommand::RunNow {
         workflow: WorkflowId::from("art-9-9"),

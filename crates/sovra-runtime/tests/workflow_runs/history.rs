@@ -53,9 +53,8 @@ fn deleting_a_workflow_deletes_the_history_of_its_runs_and_of_no_other() {
     let over = run_through(&mut screen, &gone, "press-1");
     let waits = screen.started(&gone, "press-2");
     screen.question(&waits);
-    // Each was tried once before it was turned on.
-    assert_eq!(kept(&computer, &stays.id), 2);
-    assert_eq!(kept(&computer, &gone.id), 3);
+    assert_eq!(kept(&computer, &stays.id), 1);
+    assert_eq!(kept(&computer, &gone.id), 2);
     let said = computer.script.said();
 
     delete(&mut screen, &gone.id);
@@ -64,7 +63,7 @@ fn deleting_a_workflow_deletes_the_history_of_its_runs_and_of_no_other() {
     screen.until("the question to leave the screen", |screen| {
         screen.runs.questions.is_empty().then_some(())
     });
-    assert_eq!(kept(&computer, &stays.id), 2);
+    assert_eq!(kept(&computer, &stays.id), 1);
     assert_eq!(computer.script.said(), said, "nothing more was done");
     // The events that started its runs stay used.
     for (press, run) in [("press-1", over), ("press-2", waits)] {
@@ -84,7 +83,7 @@ fn a_history_that_was_not_removed_in_time_goes_at_the_next_start() {
     computer.disk.break_forgetting(true);
     delete(&mut screen, &gone.id);
     screen.close();
-    assert_eq!(kept(&computer, &gone.id), 2);
+    assert_eq!(kept(&computer, &gone.id), 1);
 
     computer.disk.break_forgetting(false);
     let screen = computer.start();
@@ -100,6 +99,9 @@ fn a_workflow_that_is_still_here_keeps_its_history_whatever_its_record_says() {
     let mut screen = computer.start();
     let stays = screen.asking_workflow("Evening note");
     let gone = screen.asking_workflow("Morning note");
+    for view in [&stays, &gone] {
+        run_through(&mut screen, view, "press-1");
+    }
     screen.close();
     let (_, saved) = computer.saved.as_ref().expect("workflows are kept");
     let clock = tokio::runtime::Builder::new_current_thread()

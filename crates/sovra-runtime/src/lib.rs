@@ -876,8 +876,6 @@ async fn serve(
         memory.clone(),
         artifact_library.clone(),
         workflow_files,
-        // With nothing that runs workflows, none can be tried either.
-        workflow_services.is_some(),
         mcp.workflow_actions(),
         workflow_desk::DeskTells {
             events: events.clone(),
@@ -1094,6 +1092,7 @@ async fn serve(
             }
         }),
         workflow_desk.reader(),
+        workflow_desk.run_door(),
         workflows_turned_off,
         mcp.workflow_actions(),
         events.clone(),

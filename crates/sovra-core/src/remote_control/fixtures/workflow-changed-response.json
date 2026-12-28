@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "9eedc613dcfdaaf0",
+  "view": "9c8025ec7b13a4cb",
   "workflow": {
     "can_do": {
       "asks": [
@@ -22,18 +22,18 @@
     "description": {
       "quoted": "Files each invoice once it is paid"
     },
-    "hash": "72e6c6ec4aa233a4d15f6363ae5cc4cf97b6b93be05ffc467e154ae434a4f92c",
+    "hash": "f25108cfe0a62b802e2716527bfdb8d2874527a5c881969d4dda492ea07689d6",
     "helper_built": false,
     "id": "art-1765350000000-4",
     "in_use": {
       "at_ms": 1765350000000,
-      "hash": "bd7dd2e80586a8024488c23b9488b2aaf8793af6c1f4d92015a1ed72ddb58392",
+      "hash": "4906c3e084e4c19780de9604c6921f49420199caf5ccccb39dd9b1c255e63c35",
       "lines": [
         {
           "cut": false,
           "depth": 0,
           "number": null,
-          "text": "When: I press Run."
+          "text": "When: every day at 8:00."
         },
         {
           "cut": false,
@@ -79,7 +79,7 @@
         }
       ],
       "not_read": null,
-      "words": "You turned it on, from \"Sam's phone\"."
+      "words": "You said yes to it, from \"Sam's phone\"."
     },
     "more_notes": 0,
     "name": {
@@ -89,9 +89,9 @@
     "on": true,
     "questions": [],
     "run": {
-      "ask": null,
-      "can": false,
-      "reason": "What you are looking at is not the version of this workflow that is in use. Turn it on as it is now, then run it.",
+      "ask": "This workflow starts by itself at its time. Do you want to run it now as well?",
+      "can": true,
+      "reason": null,
       "to_fix": []
     },
     "steps": [
@@ -202,9 +202,9 @@
       "reasons": []
     },
     "when": {
-      "at_a_time": false,
+      "at_a_time": true,
       "cut": false,
-      "text": "When: I press Run."
+      "text": "When: every day at 8:00."
     }
   }
 }
