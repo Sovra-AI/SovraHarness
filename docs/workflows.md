@@ -119,9 +119,9 @@ or the text of a page an app is given. Words you typed into a card yourself need
 question, if you had said yes to that step before. Neither do words that stay in Sovra,
 such as a line in a chat or a note.
 
-**Another question, or other answers to choose from, count as new too**, when your answer
-leaves Sovra or decides what is done outside it. A question you wrote yourself is not asked
-about, if you had said yes to that step before.
+**Another question, or other answers to choose from, count as new too**, when a later step
+does something outside Sovra. A question you wrote yourself is not asked about, if you had
+said yes to that step before.
 
 A very long text is shortened in the list, and the list says how many letters are missing.
 Press **Read all of it** under it to open the card. Then press **Run** again.

@@ -1132,7 +1132,7 @@ limits, an added question.
 
 `widenings_and_words` is the same list with two kinds more. `OtherWords`: what a
 step hands to something outside Sovra is not what it was. `OtherQuestion`: a
-question whose answer matters outside Sovra asks something else. The steps can do no
+question with something outside Sovra after it asks something else. The steps can do no
 more than before, so `widenings` leaves both out. What leaves Sovra is something else
 all the same, so every question to the person has them: a suggestion
 (`Proposal::widens`) and [what a person agrees to](#what-a-person-agrees-to).
@@ -1145,8 +1145,17 @@ first of the kinds, in the order they are looked for, and every step it is
 about. A folder is written in full, by its whole location. A text of more than
 400 letters is cut, and a list of more than 11 things stops after 10. How much is
 left out stands there as a number. Of a long text that changed, the sentence has
-the part from shortly before the first change, and how many letters before it are
-as they were. Of a long list it has the new things first. A place is never cut.
+the part from shortly before the first change, and how many letters are as before.
+Of a long list it has the new things first. A place is never cut.
+
+**"As before" is said only of words a person was shown.** In the sentence of a step
+those are the ones it said in the version before (`Reach::tells_all`), and of a question
+what was handed on to such a step then: the question, its choices, and the one box
+(`Beside::WhatWasSaid`). An order to the AI is said when the AI's answer goes on, or when
+it changed, and not when only what was read for it leaves Sovra. Everything else is new
+from its first letter, and counts as cut when it does not fit. The sentence of an
+`OtherQuestion` has the question as it was beside it and is compared with that
+(`Beside::TheOldOne`).
 
 | `WideningKind` | Reported when |
 | --- | --- |
@@ -1171,7 +1180,7 @@ as they were. Of a long list it has the new things first. A place is never cut.
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
 | `WhenChanged` | The **When** changed |
 | `OtherWords` | Only in `widenings_and_words`: a step that reaches outside Sovra is given another word, value or earlier result than before, the answer to another question, or what a new step gives |
-| `OtherQuestion` | Only in `widenings_and_words`: a question has other words, choices or boxes than before, its answer matters outside Sovra, and the sentence of no step says so (`Ask you "Which letters?" ("rent" or "tax"), instead of "Which colour?" ("red" or "blue").`) |
+| `OtherQuestion` | Only in `widenings_and_words`: a question has other words, choices or boxes than before, something outside Sovra comes after it, and the sentences of the steps do not say all of it (`Ask you "Which letters?" ("rent" or "tax"), instead of "Which colour?" ("red" or "blue").`) |
 
 - **A place is reported exactly.** An action says which of its inputs are
   places ([Places](#places-a-workflow-reaches)). A place a step names that it
@@ -1195,12 +1204,15 @@ as they were. Of a long list it has the new things first. A place is never cut.
   those names. So a step that is handed the answer to a question that changed is given
   something else (`hands_another_answer`), and its sentence names the question:
   `Look for your answer to "What is it about?" (the box "Topic") in Notion.` When
-  only boxes changed, the one that is handed over has to be among them. Where no such
-  step says it,
-  `is_another` looks at the question itself. For a choice or a form, its answer goes on
-  to something outside Sovra or decides in an **If** whether that is done. For a yes or
-  a no, anything outside Sovra comes after it. That an answer was given at all
-  (`answered`) is nobody's words and never counts.
+  only boxes changed, the one that is handed over has to be among them. That an answer
+  was given at all (`answered`) is nobody's words and never counts.
+- **A question counts by what comes after it** (`Questions::is_another`), whatever kind
+  of answer it takes: any answer but a no lets the run go on. "After" is
+  the order of the step list (`Reach::reaches_from`), so a step on the other path of an
+  **If** counts too. In a test run only the steps that it carries out count. The question
+  is not said by itself when the sentences of the steps that are handed its answer say
+  all of what changed (`is_said_by_a_step`). They never do when an **If** looks at the
+  answer, or when a box changed that no step is handed.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
@@ -1241,8 +1253,8 @@ steps that reach something outside Sovra, and of those only what is new.
   because the choice can change after the yes.
 - **It counts as well when its answer goes on** to a step that reaches outside,
   or decides in an **If** whether one is done (`Reach::goes_on`), through however
-  many steps. What it is asked is then part of what leaves Sovra. It goes on through a
-  question as well: what a question shows is part of what its answer is to.
+  many steps. What it is asked is then part of what leaves Sovra. The same holds when
+  a question shows its answer and something outside Sovra comes after that question.
 - **Every other step counts**, one that only reads included.
 
 `new_outside(agreed, now, catalogue, asks)` finds what is new. `agreed` is the
