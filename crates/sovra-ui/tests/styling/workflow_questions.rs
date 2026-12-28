@@ -15,7 +15,7 @@ use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
 use sovra_core::notifications::{Derived, Deriver, Inbox, NotificationEvent};
 use sovra_core::workflow_chat::{workflow_chat_line, workflow_chat_thread, workflow_line_events};
-use sovra_core::workflow_desk::PersonAt;
+use sovra_core::workflow_desk::{PersonAt, WorkflowRow};
 use sovra_core::workflow_runs::{
     CoveredRow, DecisionChoice, LatestRun, QuestionKind, QuestionRow, RunRow, StartAnswer, WhyNot,
     WorkflowCommand, WorkflowEvent,
@@ -24,7 +24,7 @@ use sovra_core::workflows::{
     Answer, Choice, FieldKind, FormField, Occurrence, RunId, Value, WaitAbout, WaitId, WhenExpired,
     Who,
 };
-use sovra_core::{Event, NavTab, Timestamp};
+use sovra_core::{ChatThread, Event, NavTab, Timestamp};
 use sovra_ui::design;
 
 use super::notifications::hold_enter;
@@ -1685,9 +1685,14 @@ fn a_question_stands_right_under_what_was_said_last(cx: &mut TestAppContext) {
         });
         // What is said meanwhile stands over it, and it stays the next thing to answer.
         let more = workflow_chat_line(&model.id(), "more", "One more thing", Timestamp(3));
+        let thread = ChatThread {
+            messages: vec![hello],
+            ..thread
+        };
         for event in workflow_line_events(thread, &more, None) {
             desk.events.send_blocking(event).unwrap();
         }
+        desk.with(cx, |_, _| ());
         desk.with(cx, |window, cx| {
             frames(window, cx);
             let said = window.find(("assistant-answer", 1_usize)).bounds();
@@ -1731,9 +1736,12 @@ fn a_long_question_in_a_chat_begins_at_its_start(cx: &mut TestAppContext) {
 fn a_question_has_the_name_its_workflow_has_in_the_list(cx: &mut TestAppContext) {
     let desk = desk(cx, (1500., 940., 100), ThemeMode::Dark);
     let model = morning();
-    let mut listed = model.row();
-    "Morning summary (2)".clone_into(&mut listed.shown_as);
-    desk.list(cx, vec![listed]);
+    let older = Model::new("w0", "Morning summary", &[]);
+    let older = WorkflowRow {
+        created_at: Timestamp(0),
+        ..older.row()
+    };
+    desk.list(cx, vec![model.row(), older]);
     chat_alone(&desk, cx, &model);
     ask(&desk, cx, &[short(&model, "r1", "sure")]);
     desk.with(cx, |window, _| {

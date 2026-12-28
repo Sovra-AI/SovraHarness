@@ -285,7 +285,7 @@ struct Kept {
     content: ContentHash,
     /// `None` until it was drawn once.
     read: Option<Reading>,
-    /// It has not been on screen yet.
+    /// It has not been on screen yet where it is now.
     is_new: bool,
     text: FocusHandle,
     /// The keyboard is on the text, to read on in it.
@@ -724,6 +724,7 @@ impl Questions {
             if kept.content != question.content {
                 kept.content = question.content;
                 kept.read = None;
+                kept.is_new = true;
             }
         }
     }
@@ -751,18 +752,26 @@ impl Questions {
         let Some(kept) = self.kept.get_mut(key) else {
             return false;
         };
+        // A chat that keeps to its end shows the end of what is new, and a long question
+        // is read from its start. It is looked at here and not while the chat lays its
+        // lines out, when nothing else can ask its list. Nobody has read what was there
+        // for one frame.
+        if kept.is_new && sight.anything_shows() {
+            kept.is_new = false;
+            if let Around::Chat(chat) = &self.around
+                && chat.is_following_tail()
+                && !sight.shows_start()
+            {
+                let over = design::tokens(cx).board.wire_height;
+                self.around
+                    .scroll_by(sight.to_start() + over.to_pixels(window.rem_size()));
+                cx.notify();
+                return true;
+            }
+        }
         let reading = kept.read.unwrap_or_default().and(sight);
         let mut again = kept.read != Some(reading);
         kept.read = Some(reading);
-        // A chat that keeps to its end shows the end of what is new, and a long question
-        // is read from its start. It is asked here and not while the chat lays its lines
-        // out, when nothing else can look at its list.
-        if std::mem::take(&mut kept.is_new)
-            && let Around::Chat(chat) = &self.around
-            && chat.is_following_tail()
-        {
-            self.go_to.get_or_insert((key.to_owned(), End::First));
-        }
         if let Some((_, end)) = self.go_to.take_if(|(at, _)| at == key) {
             let move_by = match end {
                 End::First => sight.to_start(),
@@ -1676,6 +1685,11 @@ impl Render for Questions {
                 listed.map_or_else(|| question.title.clone(), |row| row.shown_as.clone())
             })
             .collect();
+        if matches!((&self.around, &around), (Around::Pane(_), Around::Chat(_))) {
+            for kept in self.kept.values_mut() {
+                kept.is_new = !kept.is_read();
+            }
+        }
         self.around = around;
         self.beside.clone_from(&on_screen);
         self.keep(&questions, window, cx);
