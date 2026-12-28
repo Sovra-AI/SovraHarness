@@ -223,6 +223,32 @@ impl Computer {
     }
 }
 
+/// Closing used to take five seconds every time: the group network was dropped
+/// without being closed, so its own tasks were still there when the wait for
+/// them ran out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_with_groups_and_a_memory_closes_at_once() {
+    let computer = Computer::start_remembering("closing", 61, &["The office key is blue."]);
+    computer.send(GroupCommand::Load);
+    computer
+        .wait("its groups", |event| {
+            matches!(event, GroupEvent::Loaded { .. }).then_some(())
+        })
+        .await;
+    let asked = std::time::Instant::now();
+    computer
+        .client
+        .send(Command::Shutdown)
+        .expect("runtime accepts commands");
+    tokio::time::timeout(WAIT, async {
+        while !matches!(computer.events.recv().await, Ok(Event::Stopped) | Err(_)) {}
+    })
+    .await
+    .expect("the runtime stops");
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(2), "closing took {took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_computers_form_a_group_and_share_over_the_real_network() {
     let mum = Computer::start_remembering("mum", 31, &["User's dentist is Dr Patel"]);
