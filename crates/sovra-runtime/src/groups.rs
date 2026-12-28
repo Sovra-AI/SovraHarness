@@ -181,6 +181,19 @@ impl GroupKnowledge {
             .and_then(std::sync::Weak::upgrade)
     }
 
+    /// Whether the project with this id is shared with a group from here.
+    pub(crate) async fn holds_project(&self, project: &str) -> bool {
+        self.0
+            .read()
+            .await
+            .values()
+            .flat_map(|group| &group.views)
+            .flat_map(|view| view.artifacts.values())
+            .any(|item| {
+                item.language == SHARED_PROJECT && item.origin == project && item.is_latest()
+            })
+    }
+
     /// Adds group knowledge to a turn that already reads personal memory. Turns
     /// without a reader (untrusted senders, remembering paused) get none either.
     pub(crate) fn wrap(
@@ -5513,6 +5526,48 @@ mod tests {
         ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
             Ok(sovra_core::MemoryContext::default())
         }
+    }
+
+    #[tokio::test]
+    async fn a_project_is_held_by_a_group_only_while_it_is_shared_there() {
+        let groups = GroupKnowledge::default();
+        let mut project = SharedArtifact {
+            id: OpHash([7; 32]),
+            title: "Office move".into(),
+            kind: sovra_core::artifacts::ArtifactKind::Document,
+            language: SHARED_PROJECT.into(),
+            content: "".into(),
+            author: DeviceId([1; 32]),
+            person: None,
+            shared_by: "Sam".into(),
+            computer: "Desk".into(),
+            shared_at: Timestamp(1),
+            replaces: Vec::new(),
+            status: sovra_core::group::DetailStatus::Current,
+            from_former_member: false,
+            origin: "office".into(),
+            space: Space::Group,
+        };
+        let held = async |project: &SharedArtifact| {
+            let mut view = KnowledgeView::default();
+            view.artifacts.insert(project.id, project.clone());
+            groups.0.write().await.insert(
+                0,
+                VisibleGroup {
+                    id: "Office".into(),
+                    name: "Office".into(),
+                    views: vec![Arc::new(view)],
+                    members: std::collections::BTreeMap::new(),
+                },
+            );
+            (
+                groups.holds_project("office").await,
+                groups.holds_project("another").await,
+            )
+        };
+        assert_eq!(held(&project).await, (true, false));
+        project.status = sovra_core::group::DetailStatus::Redacted;
+        assert_eq!(held(&project).await, (false, false));
     }
 
     #[tokio::test]

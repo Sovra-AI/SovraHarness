@@ -33,6 +33,7 @@
 //!   once a minute, so an end nobody announced is heard of all the same.
 
 mod followed;
+mod in_chats;
 mod on_their_way;
 mod reader;
 mod set_times;
@@ -65,12 +66,14 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
 use self::followed::Followed;
+use self::in_chats::InChats;
 use self::on_their_way::{OnTheirWay, Place, Stop};
 use self::reader::{Message, Read, RunsOverview, RunsPage};
 pub(crate) use self::reader::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader};
 use self::set_times::{DueStart, DueWent, SavedTimes, SetTimes};
 use self::watched::{Turn, Watched};
 use crate::workflow_desk::{DeskDefinitions, DeskReader, PressedRun, RunDoor, turned_off_at};
+use crate::workflow_talk::WorkflowTalk;
 use crate::workflows::{
     DriverError, DriverPorts, DriverSettings, LiveActions, NotRunWhy, Notice, Notices, RunChange,
     RunSnapshot, StartOutcome, StartRequest, StartTrigger, Stopped, TrialRequest, TrialStarted,
@@ -254,19 +257,31 @@ pub(crate) struct WorkflowRuns {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// What the service has from the desk, which keeps the workflows.
+pub(crate) struct FromTheDesk {
+    pub(crate) reader: DeskReader,
+    /// Puts a workflow to use when a person presses **Run**.
+    pub(crate) run_door: RunDoor,
+    /// Each workflow the desk turns off, and where that was done.
+    pub(crate) turned_off: Receiver<(WorkflowId, TurnedOff)>,
+}
+
 impl WorkflowRuns {
     /// Starts the service. It answers commands at once, and the driver comes
-    /// up behind it. `turned_off` names each workflow the desk turns off, and
-    /// where that was done.
+    /// up behind it.
     pub(crate) fn start(
         services: Option<BringUp>,
-        desk: DeskReader,
-        run_door: RunDoor,
-        turned_off: Receiver<(WorkflowId, TurnedOff)>,
+        desk: FromTheDesk,
+        talk: WorkflowTalk,
         actions: LiveActions,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
+        let FromTheDesk {
+            reader: desk,
+            run_door,
+            turned_off,
+        } = desk;
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let definitions = Arc::new(DeskDefinitions::new(desk.clone()));
         let (ready, started) = oneshot::channel();
@@ -277,6 +292,7 @@ impl WorkflowRuns {
         let parts = Parts {
             desk,
             run_door,
+            talk,
             definitions,
             events: events.clone(),
             catalogue: actions,
@@ -309,6 +325,7 @@ impl WorkflowRuns {
             store: None,
             settings,
             asking: BTreeMap::new(),
+            in_chats: InChats::default(),
             untold: BTreeMap::new(),
             look_at: BTreeSet::new(),
             looking: JoinSet::new(),
@@ -552,6 +569,8 @@ struct Parts {
     desk: DeskReader,
     /// How a press of **Run** puts the workflow to use first.
     run_door: RunDoor,
+    /// Where the questions and their answers are written.
+    talk: WorkflowTalk,
     definitions: Arc<DeskDefinitions>,
     events: Sender<Event>,
     /// What a workflow may use now, connected apps included.
@@ -594,6 +613,8 @@ enum Shown {
 struct AskingRun {
     /// It is a try.
     trial: bool,
+    /// The chat it was started from.
+    chat: Option<String>,
     /// Who each of its questions passes to when nobody answers in time, for
     /// the questions that do.
     asks_next: BTreeMap<StepId, Vec<Who>>,
@@ -608,6 +629,7 @@ impl AskingRun {
             .unwrap_or_default();
         Self {
             trial: snapshot.trial,
+            chat: snapshot.state.chat().map(str::to_owned),
             asks_next: rows
                 .into_iter()
                 .filter_map(|row| match row.step {
@@ -755,6 +777,8 @@ struct Service {
     /// What is known of the runs that ask questions, as far as it has been
     /// read. None of it changes while a run goes on.
     asking: BTreeMap<RunId, AskingRun>,
+    /// Where each open question stands in a chat.
+    in_chats: InChats,
     /// Tries whose end the desk has not been told of, each with its
     /// workflow. A try stays here until it has ended and the desk knows, so
     /// that an end whose notice was dropped is not lost.
@@ -834,6 +858,10 @@ impl Service {
                         self.done(after);
                     }
                 }
+                stands = self.in_chats.written() => {
+                    // Each question says which chat it stands in.
+                    self.marked.overall |= stands;
+                }
                 Some(looked) = self.looking.join_next(), if !self.looking.is_empty() => {
                     let looked = looked.unwrap_or_default();
                     for run in looked.dealt_with {
@@ -845,6 +873,9 @@ impl Service {
                 }
             }
             self.look_at_tries();
+            if let Driver::Ready(driver) = &self.driver {
+                self.in_chats.write(&self.parts, driver, &self.settings);
+            }
             // No notice is relied on alone: a try whose end is not heard of
             // would never count.
             if self.untold.is_empty() {
@@ -869,6 +900,7 @@ impl Service {
         }
         self.starting_by_the_clock.shutdown().await;
         self.looking.shutdown().await;
+        self.in_chats.finish().await;
         self.jobs.shutdown().await;
         if let Driver::Ready(driver) = &self.driver {
             driver.shutdown().await;
@@ -1408,7 +1440,8 @@ impl Service {
         }
 
         again.runs.extend(self.who_is_asking(&reads, &open).await);
-        let questions = question_rows(&self.parts, &open, &self.asking).await;
+        self.in_chats.follow(&open, &self.asking);
+        let questions = question_rows(&self.parts, &open, &self.asking, &self.in_chats).await;
         if asked(Shown::Questions) || self.told_questions.as_ref() != Some(&questions) {
             self.told_questions = Some(questions.clone());
             self.parts
@@ -1893,6 +1926,7 @@ async fn question_rows(
     parts: &Parts,
     open: &[OpenWait],
     asking: &BTreeMap<RunId, AskingRun>,
+    in_chats: &InChats,
 ) -> (Vec<QuestionRow>, usize) {
     let mut titles: BTreeMap<WorkflowId, String> = BTreeMap::new();
     let mut rows = Vec::new();
@@ -1911,7 +1945,8 @@ async fn question_rows(
         let run = asking.get(&open.run);
         let trial = run.is_some_and(|run| run.trial);
         let next = run.map_or_else(Vec::new, |run| run.next_after(&open.wait.wait));
-        rows.push(QuestionRow::of(open, title, trial, &actions).then_asks(next));
+        let row = QuestionRow::of(open, title, trial, &actions).then_asks(next);
+        rows.push(row.asked_in(in_chats.chat_of(&open.run, &open.wait.wait)));
     }
     // The same order every time, so a list that did not change reads as the
     // same list.
@@ -2120,6 +2155,10 @@ async fn run_now(
         // asked something, or told what to do first.
         Err(not_yet) => return WorkflowEvent::Refused(command.not_yet(not_yet)),
     };
+    // Before the run can say anything there.
+    if let Some(chat) = &chat {
+        parts.talk.pressed_in(chat.clone());
+    }
     let request = StartRequest {
         workflow: workflow.clone(),
         definition,

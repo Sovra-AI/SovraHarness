@@ -1,29 +1,54 @@
 //! One ordered owner for chat snapshots, soft deletion and reload barriers.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_channel::Sender;
-use sovra_core::workflow_chat::{is_workflow_chat, keep_workflow_lines, workflow_line_events};
-use sovra_core::{ChatThread, Event, MemoryStore, Timestamp};
+use sovra_core::workflow_chat::{
+    is_open_to_workflows, is_workflow_chat, keep_lines_not_seen, keep_workflow_lines,
+    places_to_talk_in, workflow_chat_id, workflow_chat_thread, workflow_line_events,
+};
+use sovra_core::workflows::WorkflowId;
+use sovra_core::{ChatMessage, ChatThread, Event, MemoryStore, Timestamp};
 
 enum Action {
     Load,
     Save(Box<ChatThread>),
-    Delete { session: String, at: Timestamp },
+    /// A copy a window saved that a newer copy took the place of before it was
+    /// written. It still tells which lines that window has shown.
+    Replaced(Box<ChatThread>),
+    Delete {
+        session: String,
+        at: Timestamp,
+    },
+    /// A person pressed **Run** in this chat.
+    PressedIn(String),
     Say(Box<Say>),
 }
 
-/// One line to add to a conversation that Sovra itself writes into, such as a
-/// workflow's own chat.
+/// Where a line of a workflow's may go.
+#[derive(Debug, Clone)]
+pub(crate) struct Places {
+    pub(crate) workflow: WorkflowId,
+    /// What the workflow's own chat is called when this line is its first.
+    pub(crate) title: String,
+    /// The chat the run was started from, and the one the workflow was built in
+    /// or last run from. Each is left out when other people may read it.
+    pub(crate) started_from: Option<String>,
+    pub(crate) home: Option<String>,
+}
+
+/// One line of a workflow's to add to a conversation.
 struct Say {
-    /// The conversation as it is made when this line is its first. Its id
-    /// says which conversation the line goes into.
-    first: ChatThread,
+    places: Places,
     /// The line. Its id is its key: a line whose id is already in the
     /// conversation is not added a second time.
-    line: sovra_core::ChatMessage,
+    line: ChatMessage,
+    /// The line it belongs directly under. It is then written into the
+    /// conversation that holds that line, or nowhere.
+    after: Option<String>,
     at: Timestamp,
-    heard: tokio::sync::oneshot::Sender<Result<Said, NotSaid>>,
+    heard: tokio::sync::oneshot::Sender<Result<Written, NotSaid>>,
 }
 
 /// What became of a line that was to be added.
@@ -34,6 +59,13 @@ pub(crate) enum Said {
     AlreadyThere,
 }
 
+/// A line that stands in a conversation, and in which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) said: Said,
+    pub(crate) chat: String,
+}
+
 /// Why a line was not added, or may not have been.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotSaid {
@@ -41,9 +73,14 @@ pub(crate) enum NotSaid {
     NowhereToKeep,
     /// The conversation could not be read. Nothing was changed.
     CouldNotOpen,
+    /// No conversation holds the line it belongs under. Nothing was changed.
+    NothingToFollow,
     /// The conversation was written and the store did not confirm it.
     NotConfirmed,
 }
+
+/// Hears what became of a line.
+pub(crate) type HearsWritten = tokio::sync::oneshot::Receiver<Result<Written, NotSaid>>;
 
 /// Adds lines to conversations through the one ordered owner of saved chats,
 /// so a line never races a snapshot of the same conversation.
@@ -53,21 +90,50 @@ pub(crate) struct ChatLines {
 }
 
 impl ChatLines {
-    /// Asks for `line` to be added to the conversation `first` names. When
-    /// that conversation is not saved yet it starts as `first`; when it is,
-    /// the saved one is kept as it is and only the line is added. `None`
-    /// means chats have stopped and nothing was taken in.
+    /// A person pressed **Run** in this chat, so it is there, saved or not.
+    pub(crate) fn pressed_in(&self, chat: String) {
+        // Chats that have stopped take no line in either.
+        let _ = self.commands.try_send(Action::PressedIn(chat));
+    }
+
+    /// Asks for `line` to be added to the first of `places` that is still there
+    /// and that a workflow may write into. That is the workflow's own chat when
+    /// no other is, and that one is made when it is not there yet. No other
+    /// ever is. `None` means chats have stopped and nothing was taken in.
     pub(crate) fn say(
         &self,
-        first: ChatThread,
-        line: sovra_core::ChatMessage,
+        places: Places,
+        line: ChatMessage,
         at: Timestamp,
-    ) -> Option<tokio::sync::oneshot::Receiver<Result<Said, NotSaid>>> {
+    ) -> Option<HearsWritten> {
+        self.ask(places, line, None, at)
+    }
+
+    /// The same directly under the line `after`, in the conversation that holds
+    /// it.
+    pub(crate) fn say_under(
+        &self,
+        after: String,
+        places: Places,
+        line: ChatMessage,
+        at: Timestamp,
+    ) -> Option<HearsWritten> {
+        self.ask(places, line, Some(after), at)
+    }
+
+    fn ask(
+        &self,
+        places: Places,
+        line: ChatMessage,
+        after: Option<String>,
+        at: Timestamp,
+    ) -> Option<HearsWritten> {
         let (heard, hears) = tokio::sync::oneshot::channel();
         self.commands
             .try_send(Action::Say(Box::new(Say {
-                first,
+                places,
                 line,
+                after,
                 at,
                 heard,
             })))
@@ -76,56 +142,168 @@ impl ChatLines {
     }
 }
 
+/// Where `line` stands in `chat`.
+fn place_of(chat: &ChatThread, line: &str) -> Option<usize> {
+    chat.messages.iter().position(|one| one.id == line)
+}
+
+/// The conversation `say` goes into, as it is saved.
+async fn conversation_for(
+    store: &Arc<dyn MemoryStore>,
+    open: &OpenChats,
+    say: &Say,
+) -> Result<ChatThread, NotSaid> {
+    let read = async |chat: &str| {
+        store.chat_thread(chat).await.map_err(|error| {
+            tracing::warn!(%error, "failed to open a conversation to add a line");
+            NotSaid::CouldNotOpen
+        })
+    };
+    let fits = |chat: &ChatThread| {
+        say.after
+            .as_ref()
+            .is_none_or(|line| place_of(chat, line).is_some())
+    };
+    let Places {
+        workflow,
+        title,
+        started_from,
+        home,
+    } = &say.places;
+    for chat in places_to_talk_in(started_from.as_deref(), home.as_deref()) {
+        let saved = match read(chat).await? {
+            // The person is in it, and has sent nothing there yet.
+            None if open.pressed_in.contains(chat) => Some(ChatThread::new(chat, say.at)),
+            saved => saved,
+        };
+        if let Some(chat) = saved
+            && is_open_to_workflows(&chat)
+            && fits(&chat)
+        {
+            return Ok(chat);
+        }
+    }
+    match read(&workflow_chat_id(workflow)).await? {
+        Some(own) if fits(&own) => Ok(own),
+        None if say.after.is_none() => Ok(workflow_chat_thread(workflow, title, say.at)),
+        Some(_) | None => Err(NotSaid::NothingToFollow),
+    }
+}
+
 /// Adds one line to its conversation, once, and says what an open window is
 /// to be sent about it.
 async fn say(
     store: Option<&Arc<dyn MemoryStore>>,
+    open: &mut OpenChats,
     say: &Say,
-) -> Result<(Said, Vec<Event>), NotSaid> {
+) -> Result<(Written, Vec<Event>), NotSaid> {
     let Some(store) = store else {
         return Err(NotSaid::NowhereToKeep);
     };
-    let found = store.chat_thread(&say.first.id).await.map_err(|error| {
-        tracing::warn!(%error, "failed to open a conversation to add a line");
-        NotSaid::CouldNotOpen
-    })?;
-    let before = found.unwrap_or_else(|| say.first.clone());
-    if before.messages.iter().any(|line| line.id == say.line.id) {
+    let before = conversation_for(store, open, say).await?;
+    let written = |said| Written {
+        said,
+        chat: before.id.clone(),
+    };
+    if place_of(&before, &say.line.id).is_some() {
         // The line is saved. A window that has never heard of the chat is
-        // told of it whole. One that holds it is sent nothing more: the
-        // line's own events a second time would write its words twice.
+        // told of it whole.
+        let there = written(Said::AlreadyThere);
         let known = Event::ChatHistoryLoaded {
             threads: vec![before],
         };
-        return Ok((Said::AlreadyThere, vec![known]));
+        return Ok((there, vec![known]));
     }
     let mut thread = before.clone();
-    thread.messages.push(say.line.clone());
+    let after = say.after.as_deref();
+    let at = after
+        .and_then(|line| place_of(&thread, line))
+        .map_or(thread.messages.len(), |under| under + 1);
+    thread.messages.insert(at, say.line.clone());
     thread.refresh_summary(say.at.max(thread.updated_at));
+    open.wrote(&thread.id, &say.line.id);
     store.save_chat_thread(&thread).await.map_err(|error| {
         tracing::warn!(%error, "failed to save a conversation after adding a line");
         NotSaid::NotConfirmed
     })?;
     // Saved first, told second: a window is never shown a line that is not kept.
-    Ok((Said::Added, workflow_line_events(before, &say.line)))
+    let added = written(Said::Added);
+    Ok((added, workflow_line_events(before, &say.line, after).into()))
 }
 
-/// What is written when a window saves its copy of a conversation. A
-/// workflow's own chat is laid over what is stored, so a line the workflow
-/// wrote that the window has not yet seen is not dropped by the save. `Err`
-/// means what is stored could not be read, and nothing may be written yet.
+/// What is known of the chats a window has open and is saved nowhere: a window
+/// that is opened later reads everything from what is saved.
+#[derive(Default)]
+struct OpenChats {
+    /// The lines workflows wrote into chats of the person's that no copy a
+    /// window saved has held yet, by chat.
+    not_seen: BTreeMap<String, BTreeSet<String>>,
+    /// The chats a person pressed **Run** in. A window saves a chat once
+    /// something was sent in it, and a person who is still typing their first
+    /// words is in it all the same.
+    pressed_in: BTreeSet<String>,
+    /// The chats a person deleted. A press that was made in one before that may
+    /// be heard of after it.
+    deleted: BTreeSet<String>,
+}
+
+impl OpenChats {
+    /// The person deleted it: from now on it is no place to talk in.
+    fn delete(&mut self, chat: String) {
+        self.not_seen.remove(&chat);
+        self.pressed_in.remove(&chat);
+        self.deleted.insert(chat);
+    }
+
+    fn press_in(&mut self, chat: String) {
+        if !self.deleted.contains(&chat) {
+            self.pressed_in.insert(chat);
+        }
+    }
+
+    fn wrote(&mut self, chat: &str, line: &str) {
+        // Every line in a workflow's own chat is kept for good.
+        if !is_workflow_chat(chat) {
+            self.not_seen
+                .entry(chat.to_owned())
+                .or_default()
+                .insert(line.to_owned());
+        }
+    }
+
+    /// What is left of them for `snapshot`, which a window is saving.
+    fn in_no_copy_with(&mut self, snapshot: &ChatThread) -> Option<&BTreeSet<String>> {
+        let lines = self.not_seen.get_mut(&snapshot.id)?;
+        lines.retain(|line| place_of(snapshot, line).is_none());
+        if lines.is_empty() {
+            self.not_seen.remove(&snapshot.id);
+        }
+        self.not_seen.get(&snapshot.id)
+    }
+}
+
+/// What is written when a window saves its copy of a conversation. A line a
+/// workflow wrote there that the window has not seen yet is not dropped by the
+/// save. `Err` means what is stored could not be read, and nothing may be
+/// written yet.
 async fn to_write(
     store: &Arc<dyn MemoryStore>,
+    open: &mut OpenChats,
     snapshot: &ChatThread,
 ) -> Result<ChatThread, sovra_core::MemoryError> {
-    if !is_workflow_chat(&snapshot.id) {
+    let own = is_workflow_chat(&snapshot.id);
+    let not_seen = open.in_no_copy_with(snapshot);
+    if !own && not_seen.is_none() {
         return Ok(snapshot.clone());
     }
     // A chat the person deleted is not found here, and is saved as the
     // window has it, as every other chat is.
-    Ok(match store.chat_thread(&snapshot.id).await? {
-        Some(stored) => keep_workflow_lines(&stored, snapshot.clone()),
-        None => snapshot.clone(),
+    let Some(stored) = store.chat_thread(&snapshot.id).await? else {
+        return Ok(snapshot.clone());
+    };
+    Ok(match not_seen {
+        Some(lines) => keep_lines_not_seen(&stored, snapshot.clone(), lines),
+        None => keep_workflow_lines(&stored, snapshot.clone()),
     })
 }
 
@@ -134,9 +312,11 @@ const LOAD_ATTEMPTS: u32 = 4;
 /// The wait before the second try; each later wait is three times longer.
 const LOAD_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Drops a snapshot of a chat when a newer snapshot of the same chat is also
-/// waiting. Order is otherwise kept, and nothing is dropped across a reload,
-/// which must see everything saved before it.
+/// Marks a snapshot of a chat as replaced, so that it is not written, when a
+/// newer snapshot of the same chat is also waiting. The order is kept, and
+/// nothing is replaced across a reload, which must see everything saved before
+/// it, or across a line that is added: a chat that was just begun must be there
+/// for it.
 fn newest_saves(waiting: Vec<Action>) -> Vec<Action> {
     let superseded: Vec<bool> = waiting
         .iter()
@@ -147,14 +327,17 @@ fn newest_saves(waiting: Vec<Action>) -> Vec<Action> {
             };
             waiting[index + 1..]
                 .iter()
-                .take_while(|later| !matches!(later, Action::Load))
+                .take_while(|later| !matches!(later, Action::Load | Action::Say(_)))
                 .any(|later| matches!(later, Action::Save(newer) if newer.id == thread.id))
         })
         .collect();
     waiting
         .into_iter()
         .zip(superseded)
-        .filter_map(|(action, superseded)| (!superseded).then_some(action))
+        .map(|(action, superseded)| match action {
+            Action::Save(thread) if superseded => Action::Replaced(thread),
+            action => action,
+        })
         .collect()
 }
 
@@ -190,6 +373,7 @@ impl ChatHistoryRuntime {
         let task = handle.spawn(async move {
             // Writes that failed, oldest first, tried again with whatever comes next.
             let mut unwritten: Vec<Action> = Vec::new();
+            let mut open = OpenChats::default();
             let mut load_failed = false;
             let mut told: Option<&'static str> = None;
             loop {
@@ -213,7 +397,7 @@ impl ChatHistoryRuntime {
                     waiting.push(next);
                 }
                 for action in newest_saves(waiting) {
-                    match Self::apply(store.as_ref(), &events, action).await {
+                    match Self::apply(store.as_ref(), &events, &mut open, action).await {
                         Applied::Done => {}
                         Applied::Loaded(loaded) => load_failed = !loaded,
                         Applied::NotWritten(action) => unwritten.push(action),
@@ -239,7 +423,7 @@ impl ChatHistoryRuntime {
             }
             // Closing: one last try for what is still unwritten.
             for action in newest_saves(unwritten) {
-                Self::apply(store.as_ref(), &events, action).await;
+                Self::apply(store.as_ref(), &events, &mut open, action).await;
             }
         });
         Self { commands, task }
@@ -248,6 +432,7 @@ impl ChatHistoryRuntime {
     async fn apply(
         store: Option<&Arc<dyn MemoryStore>>,
         events: &Sender<Event>,
+        open: &mut OpenChats,
         action: Action,
     ) -> Applied {
         match action {
@@ -284,7 +469,7 @@ impl ChatHistoryRuntime {
                 let Some(store) = store else {
                     return Applied::Done;
                 };
-                let written = match to_write(store, &thread).await {
+                let written = match to_write(store, open, &thread).await {
                     Ok(merged) => store.save_chat_thread(&merged).await,
                     Err(error) => Err(error),
                 };
@@ -294,7 +479,12 @@ impl ChatHistoryRuntime {
                 }
                 Applied::Done
             }
+            Action::Replaced(thread) => {
+                open.in_no_copy_with(&thread);
+                Applied::Done
+            }
             Action::Delete { session, at } => {
+                open.delete(session.clone());
                 if let Some(store) = store
                     && let Err(error) = store.delete_chat_thread(&session, at).await
                 {
@@ -303,10 +493,14 @@ impl ChatHistoryRuntime {
                 }
                 Applied::Done
             }
+            Action::PressedIn(chat) => {
+                open.press_in(chat);
+                Applied::Done
+            }
             Action::Say(asked) => {
                 // Never kept to be tried again: whoever asked hears how it
                 // ended and asks again with the same key if they want to.
-                let ended = match say(store, &asked).await {
+                let ended = match say(store, open, &asked).await {
                     Ok((said, to_window)) => {
                         // The window may be closed or gone. The line is
                         // saved either way.
@@ -323,7 +517,7 @@ impl ChatHistoryRuntime {
         }
     }
 
-    /// The way to add single lines to conversations Sovra itself writes into.
+    /// The way to add a workflow's lines to conversations.
     pub(crate) fn lines(&self) -> ChatLines {
         ChatLines {
             commands: self.commands.clone(),
@@ -358,12 +552,12 @@ impl Drop for ChatHistoryRuntime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sovra_core::{
         Episode, EpisodeId, FactId, MemoryCandidate, MemoryClaim, MemoryError,
         MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, NewEpisode, NewFact,
-        RecallQuery, RecalledFact,
+        RecallQuery, RecalledFact, workflow_chat::workflow_chat_line,
     };
 
     fn save(id: &str, title: &str) -> Action {
@@ -378,8 +572,10 @@ mod tests {
             .map(|action| match action {
                 Action::Load => "load".to_owned(),
                 Action::Save(thread) => format!("save {} {}", thread.id, thread.title),
+                Action::Replaced(thread) => format!("replaced {} {}", thread.id, thread.title),
                 Action::Delete { session, .. } => format!("delete {session}"),
-                Action::Say(asked) => format!("say {} {}", asked.first.id, asked.line.id),
+                Action::PressedIn(chat) => format!("pressed in {chat}"),
+                Action::Say(asked) => format!("say {}", asked.line.id),
             })
             .collect()
     }
@@ -396,14 +592,24 @@ mod tests {
             },
             save("a", "3"),
         ]);
-        assert_eq!(names(&kept), ["save b 1", "delete b", "save a 3"]);
+        assert_eq!(
+            names(&kept),
+            [
+                "replaced a 1",
+                "save b 1",
+                "replaced a 2",
+                "delete b",
+                "save a 3"
+            ]
+        );
     }
 
-    /// A store whose chat reads and writes fail until it is mended.
+    /// Chats kept in memory. Reading and writing them fails until it is mended.
     #[derive(Default)]
-    struct Broken {
+    pub(crate) struct Broken {
         mended: std::sync::atomic::AtomicBool,
         saved: std::sync::Mutex<Vec<String>>,
+        threads: std::sync::Mutex<BTreeMap<String, ChatThread>>,
     }
 
     fn unused<T>() -> Result<T, MemoryError> {
@@ -411,6 +617,21 @@ mod tests {
     }
 
     impl Broken {
+        pub(crate) fn mended() -> Arc<Self> {
+            let store = Self::default();
+            store
+                .mended
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Arc::new(store)
+        }
+
+        /// What this chat holds, a deleted one too.
+        pub(crate) fn lines(&self, chat: &str) -> Option<Vec<String>> {
+            let threads = self.threads.lock().unwrap();
+            let messages = &threads.get(chat)?.messages;
+            Some(messages.iter().map(|line| line.text.clone()).collect())
+        }
+
         fn works(&self) -> Result<(), MemoryError> {
             if self.mended.load(std::sync::atomic::Ordering::SeqCst) {
                 Ok(())
@@ -428,11 +649,22 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("{} {}", thread.id, thread.title));
+            let mut threads = self.threads.lock().unwrap();
+            threads.insert(thread.id.clone(), thread.clone());
             Ok(())
         }
         async fn list_chat_threads(&self, _: usize) -> Result<Vec<ChatThread>, MemoryError> {
             self.works()?;
-            Ok(Vec::new())
+            let threads = self.threads.lock().unwrap();
+            let listed = threads.values().filter(|thread| thread.is_active());
+            Ok(listed.cloned().collect())
+        }
+        async fn delete_chat_thread(&self, chat: &str, at: Timestamp) -> Result<(), MemoryError> {
+            self.works()?;
+            if let Some(thread) = self.threads.lock().unwrap().get_mut(chat) {
+                thread.deleted_at = Some(at);
+            }
+            Ok(())
         }
         async fn health(&self) -> Result<(), MemoryError> {
             Ok(())
@@ -578,5 +810,175 @@ mod tests {
     fn a_reload_still_sees_what_was_saved_before_it() {
         let kept = newest_saves(vec![save("a", "1"), Action::Load, save("a", "2")]);
         assert_eq!(names(&kept), ["save a 1", "load", "save a 2"]);
+    }
+
+    // -----------------------------------------------------------------------
+    // What workflows say in chats of the person's
+    // -----------------------------------------------------------------------
+
+    fn places(started_from: Option<&str>, home: Option<&str>) -> Places {
+        Places {
+            workflow: WorkflowId::from("hello"),
+            title: "Say hello".into(),
+            started_from: started_from.map(str::to_owned),
+            home: home.map(str::to_owned),
+        }
+    }
+
+    fn line(id: &str, text: &str) -> ChatMessage {
+        workflow_chat_line(&WorkflowId::from("hello"), id, text, Timestamp(5))
+    }
+
+    async fn heard(hears: Option<HearsWritten>) -> Result<Written, NotSaid> {
+        hears
+            .expect("it is taken in")
+            .await
+            .expect("it is answered")
+    }
+
+    /// A window with these lines in the chat `a`, all typed by the person.
+    fn typed(lines: &[&str]) -> Box<ChatThread> {
+        let mut thread = ChatThread::new("a", Timestamp(1));
+        for text in lines {
+            thread
+                .messages
+                .push(ChatMessage::user(format!("me-{text}"), *text, "now"));
+        }
+        Box::new(thread)
+    }
+
+    fn runs_on(store: &Arc<Broken>) -> (ChatHistoryRuntime, async_channel::Receiver<Event>) {
+        let (events, seen) = async_channel::unbounded();
+        let store = store.clone() as Arc<dyn MemoryStore>;
+        let handle = tokio::runtime::Handle::current();
+        (
+            ChatHistoryRuntime::start(Some(store), events, &handle),
+            seen,
+        )
+    }
+
+    #[tokio::test]
+    async fn neither_a_workflows_line_nor_the_windows_own_is_lost_when_both_write() {
+        let store = Broken::mended();
+        let (mut history, seen) = runs_on(&store);
+        let lines = history.lines();
+        history.save(typed(&["hi"]));
+        let said = heard(lines.say(places(Some("a"), None), line("l-1", "Hello"), Timestamp(5)));
+        assert_eq!(said.await.unwrap().chat, "a");
+        assert_eq!(store.lines("a").unwrap(), ["hi", "Hello"]);
+
+        // The window saves the copy it had before it was told of the line.
+        history.save(typed(&["hi", "and you?"]));
+        let said = heard(lines.say(places(Some("a"), None), line("l-2", "Bye"), Timestamp(6)));
+        assert_eq!(said.await.unwrap().said, Said::Added);
+        assert_eq!(
+            store.lines("a").unwrap(),
+            ["hi", "Hello", "and you?", "Bye"]
+        );
+
+        // Told of both, it shows them where they stand, and saves them too.
+        let mut window = sovra_core::WorkspaceState::new(1);
+        window.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![*typed(&["hi", "and you?"])],
+        });
+        while let Ok(event) = seen.try_recv() {
+            assert_eq!(window.apply_event(&event), None);
+        }
+        let shown = window.threads.iter().find(|thread| thread.id == "a");
+        let mut shown = shown.expect("the chat is there").clone();
+        assert_eq!(shown.messages.len(), 4);
+        history.save(Box::new(shown.clone()));
+
+        // From here on the chat is as the person has it: a line they took out
+        // is not put back.
+        shown.messages.retain(|line| line.id != "l-1");
+        history.save(Box::new(shown));
+        history.stop().await;
+        let kept = store.lines("a").unwrap();
+        assert!(!kept.contains(&"Hello".to_owned()), "{kept:?}");
+        assert_eq!(kept.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chat_is_passed_over_and_never_made_again() {
+        let store = Broken::mended();
+        let (mut history, _seen) = runs_on(&store);
+        let lines = history.lines();
+        history.save(typed(&["hi"]));
+        history.delete("a".into());
+        let own = workflow_chat_id(&WorkflowId::from("hello"));
+        for (from, home) in [(Some("a"), None), (None, Some("a")), (Some("a"), Some("b"))] {
+            let id = format!("{from:?}-{home:?}");
+            let said = heard(lines.say(places(from, home), line(&id, "Hello"), Timestamp(5)));
+            assert_eq!(said.await.unwrap().chat, own, "{id}");
+        }
+        assert_eq!(store.lines("a").unwrap(), ["hi"]);
+        assert_eq!(store.lines("b"), None, "one nobody knows is not made");
+        history.stop().await;
+    }
+
+    /// A window saves a chat once something was sent in it. A person who is
+    /// still typing there is in it all the same.
+    #[tokio::test]
+    async fn a_chat_that_run_was_pressed_in_is_there_before_anything_is_sent_in_it() {
+        let store = Broken::mended();
+        let (mut history, _seen) = runs_on(&store);
+        let lines = history.lines();
+        lines.pressed_in("a".into());
+        let said = heard(lines.say(places(Some("a"), None), line("l-1", "Hello"), Timestamp(5)));
+        assert_eq!(said.await.unwrap().chat, "a");
+        assert_eq!(store.lines("a").unwrap(), ["Hello"]);
+        // Their first words come after it, from a window that was not told yet.
+        history.save(typed(&["hi"]));
+        let said = heard(lines.say(places(Some("a"), None), line("l-2", "Bye"), Timestamp(6)));
+        said.await.unwrap();
+        assert_eq!(store.lines("a").unwrap().len(), 3);
+        // Deleted, it is gone, also when a press there is heard of late.
+        history.delete("a".into());
+        lines.pressed_in("a".into());
+        let said = heard(lines.say(places(Some("a"), None), line("l-3", "Oh"), Timestamp(7)));
+        assert_ne!(said.await.unwrap().chat, "a");
+        history.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_stands_directly_under_its_question_and_nowhere_without_it() {
+        let store = Broken::mended();
+        let (mut history, _seen) = runs_on(&store);
+        let lines = history.lines();
+        let at = Timestamp(5);
+        history.save(typed(&["hi"]));
+        let there = || places(Some("a"), None);
+        heard(lines.say(there(), line("asked", "Are you okay?"), at))
+            .await
+            .unwrap();
+        history.save(typed(&["hi", "busy"]));
+        let end = || line("ended", "You said yes.");
+        let said = heard(lines.say_under("asked".into(), there(), end(), at)).await;
+        assert_eq!(said.unwrap().chat, "a");
+        assert_eq!(
+            store.lines("a").unwrap(),
+            ["hi", "Are you okay?", "You said yes.", "busy"]
+        );
+        // Written once, however often it is asked for.
+        let again = heard(lines.say_under("asked".into(), there(), end(), at)).await;
+        assert_eq!(again.unwrap().said, Said::AlreadyThere);
+        let lost = heard(lines.say_under("never".into(), there(), line("x", "No."), at)).await;
+        assert_eq!(lost.unwrap_err(), NotSaid::NothingToFollow);
+        history.stop().await;
+    }
+
+    #[test]
+    fn a_chat_that_was_just_begun_is_saved_before_a_line_is_written_in_it() {
+        let (heard, _hears) = tokio::sync::oneshot::channel();
+        let asked = Action::Say(Box::new(Say {
+            places: places(Some("a"), None),
+            line: line("l-1", "Hello"),
+            after: None,
+            at: Timestamp(5),
+            heard,
+        }));
+        let kept = newest_saves(vec![save("a", "1"), asked, save("a", "2")]);
+        assert_eq!(names(&kept), ["save a 1", "say l-1", "save a 2"]);
     }
 }

@@ -42,6 +42,7 @@ use crate::workflows::support::{Disk, Life, Store};
 
 mod connected;
 mod history;
+mod in_a_chat;
 mod set_times;
 
 // ---------------------------------------------------------------------------

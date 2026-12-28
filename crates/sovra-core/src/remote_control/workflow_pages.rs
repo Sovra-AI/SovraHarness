@@ -932,6 +932,10 @@ fn question_to_read(whole: &Value) -> Value {
 }
 
 /// Every open question, the one that runs out of time first at the top.
+///
+/// The chats the questions are asked in stand beside the questions and not
+/// inside them: a phone that meets a field it does not know in a question
+/// leaves that question to the computer.
 pub fn workflow_questions(rows: &[QuestionRow], more: usize) -> Value {
     let mut ordered: Vec<&QuestionRow> = rows.iter().collect();
     ordered.sort_by_key(|row| (row.expires_at.is_none(), row.expires_at, row.key()));
@@ -949,14 +953,18 @@ pub fn workflow_questions(rows: &[QuestionRow], more: usize) -> Value {
             }
         })
         .collect();
-    json!({ "questions": questions, "more": more })
+    let chats: BTreeMap<String, &str> = rows
+        .iter()
+        .filter_map(|row| Some((row.key(), row.chat.as_deref()?)))
+        .collect();
+    json!({ "questions": questions, "more": more, "chats": chats })
 }
 
 /// One open question by its name, whole.
 pub fn workflow_question(rows: &[QuestionRow], asked_for: &str) -> Value {
     rows.iter().find(|row| row.key() == asked_for).map_or_else(
         || gone("question", QUESTION_GONE),
-        |row| json!({ "question": question(row), "gone": null }),
+        |row| json!({ "question": question(row), "gone": null, "chat": row.chat }),
     )
 }
 

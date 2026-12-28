@@ -4550,3 +4550,159 @@ mod files_seen;
 
 // Steps that look and change things in connected apps.
 mod connected;
+
+// ---------------------------------------------------------------------------
+// What became of a question, in words
+// ---------------------------------------------------------------------------
+
+fn end_of(sim: &Sim, wait: &WaitOpened) -> Option<String> {
+    sim.state().end_of_question(&wait.wait)
+}
+
+#[test]
+fn an_answer_is_told_as_a_person_would_tell_it() {
+    for (answer, from, says) in [
+        (Answer::Yes, ActedFrom::ThisComputer, "You said yes."),
+        (Answer::No, ActedFrom::ThisComputer, "You said no."),
+    ] {
+        let mut sim = Sim::new(ask(OnExpiry::Refuse));
+        let wait = sim.open_wait();
+        assert_eq!(end_of(&sim, &wait), None, "it is open");
+        assert_eq!(
+            sim.state()
+                .end_of_question(&WaitId::question(&StepId::from("other"), 1)),
+            None,
+            "it was never asked"
+        );
+        sim.push(RunEvent::WaitAnswered {
+            wait: wait.wait.clone(),
+            by: Who::Me,
+            from,
+            answer,
+            content: wait.content,
+        })
+        .unwrap();
+        assert_eq!(end_of(&sim, &wait).as_deref(), Some(says));
+    }
+
+    // Somebody else, and from a phone, is said to be so.
+    let sam = Who::Person { name: "Sam".into() };
+    let mut definition = ask(OnExpiry::Refuse);
+    let Step::AskMeFirst(step) = &mut definition.steps[0] else {
+        panic!("expected the question first");
+    };
+    step.who = vec![sam.clone()];
+    let mut sim = Sim::new(definition);
+    let wait = sim.open_wait();
+    let device = ActedFrom::phone("Sam's phone");
+    let from = device.words().expect("a phone is named");
+    sim.push(RunEvent::WaitAnswered {
+        wait: wait.wait.clone(),
+        by: sam,
+        from: device,
+        answer: Answer::Yes,
+        content: wait.content,
+    })
+    .unwrap();
+    assert_eq!(
+        end_of(&sim, &wait),
+        Some(format!("\"Sam\" said yes {from}."))
+    );
+}
+
+#[test]
+fn what_was_typed_is_told_beside_what_was_asked() {
+    let field = |name: &str, label: &str, kind| FormField {
+        name: name.to_owned(),
+        label: label.to_owned(),
+        kind,
+    };
+    let told = |fields: Vec<FormField>, values: Vec<(&str, Value)>| {
+        let mut definition = ask(OnExpiry::Refuse);
+        let Step::AskMeFirst(step) = &mut definition.steps[0] else {
+            panic!("expected the question first");
+        };
+        step.answer = AskKind::Form { fields };
+        let mut sim = Sim::new(definition);
+        let wait = sim.open_wait();
+        let values = values.into_iter();
+        let values = values
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        sim.answer(&wait, Who::Me, Answer::Form { values }).unwrap();
+        end_of(&sim, &wait).expect("it was answered")
+    };
+    let how = || vec![field("how", "How are you?", FieldKind::Text)];
+    assert_eq!(
+        told(how(), vec![("how", Value::text("Good"))]),
+        "You said \"Good\"."
+    );
+    assert_eq!(
+        told(how(), vec![("how", Value::text("Good.\nAnd you?"))]),
+        "You said:\n\nGood.\nAnd you?"
+    );
+    assert_eq!(
+        told(
+            vec![
+                field("amount", "Amount", FieldKind::Number),
+                field("paid", "Is it paid?", FieldKind::YesNo),
+            ],
+            vec![("amount", Value::number(5)), ("paid", Value::YesNo(true))],
+        ),
+        "You answered:\n\nAmount: 5\n\nIs it paid? yes"
+    );
+}
+
+#[test]
+fn a_question_nobody_answered_says_what_that_meant() {
+    let expired = |then: OnExpiry| {
+        let mut sim = Sim::new(ask(then));
+        let wait = sim.open_wait();
+        sim.now = wait.expires_at().unwrap().0;
+        sim.act();
+        (sim, wait)
+    };
+    let (sim, wait) = expired(OnExpiry::Refuse);
+    assert_eq!(
+        end_of(&sim, &wait).as_deref(),
+        Some("Nobody answered in time, and no answer counts as a no.")
+    );
+    let (sim, wait) = expired(OnExpiry::Skip);
+    assert_eq!(
+        end_of(&sim, &wait).as_deref(),
+        Some("Nobody answered, so it carried on.")
+    );
+    let (mut sim, first) = expired(OnExpiry::AskSomeoneElse {
+        who: vec![Who::Person { name: "Sam".into() }],
+        expires_after_ms: 120_000,
+    });
+    let second = sim.open_wait();
+    assert_eq!(
+        end_of(&sim, &first).as_deref(),
+        Some("Nobody answered at first, so it also asked \"Sam\".")
+    );
+    assert_eq!(end_of(&sim, &second), None, "that one is open");
+
+    // The run was stopped while the question was open.
+    let mut sim = Sim::new(ask(OnExpiry::Refuse));
+    let wait = sim.open_wait();
+    sim.push(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    })
+    .unwrap();
+    sim.outcome();
+    assert_eq!(
+        end_of(&sim, &wait).as_deref(),
+        Some("The run ended before this was answered.")
+    );
+}
+
+#[test]
+fn a_choice_about_a_step_that_went_wrong_is_told_as_its_button_reads() {
+    let (mut sim, _) = lost("mail.move");
+    let wait = sim.open_wait();
+    let label = wait.asked.label_of(Choice::TryAgain).to_owned();
+    sim.decide(&wait, Choice::TryAgain);
+    assert_eq!(end_of(&sim, &wait), Some(format!("You chose \"{label}\".")));
+}

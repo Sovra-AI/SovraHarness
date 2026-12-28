@@ -2142,15 +2142,22 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     trouble.workflow = id("b");
     let mut for_sam = a_question("b", "run-5");
     for_sam.who = vec![Who::Person { name: "Sam".into() }];
-    let rows = [
-        trouble,
-        a_question("b", "run-1"),
-        choice,
-        form,
-        for_sam,
-        long_question(),
-    ];
+    let in_a_chat = QuestionRow {
+        chat: Some("chat-1".into()),
+        ..a_question("b", "run-1")
+    };
+    let key = in_a_chat.key();
+    let rows = [trouble, in_a_chat, choice, form, for_sam, long_question()];
     let page = workflow_questions(&rows, 3);
+    // Which chat a question stands in is said beside the questions: a phone
+    // that finds a field it does not know in a question leaves it alone.
+    assert_eq!(page["chats"], json!({ key.as_str(): "chat-1" }));
+    let one = workflow_question(&rows, &key);
+    assert_eq!(one["chat"], "chat-1");
+    for question in page["questions"].as_array().unwrap() {
+        assert!(!question.to_string().contains("chat-1"), "{question}");
+    }
+    assert!(!one["question"].to_string().contains("chat-1"));
     let runs: Vec<&str> = page["questions"]
         .as_array()
         .unwrap()

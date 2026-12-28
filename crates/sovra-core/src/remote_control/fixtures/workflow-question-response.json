@@ -1,4 +1,5 @@
 {
+  "chat": null,
   "gone": null,
   "question": {
     "about": {
@@ -35,5 +36,5 @@
     "workflow": "b",
     "you_may_answer": true
   },
-  "view": "07c20cdd0317fa3d"
+  "view": "76aec9fb4b0df205"
 }

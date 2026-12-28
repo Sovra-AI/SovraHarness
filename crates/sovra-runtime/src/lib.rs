@@ -85,6 +85,7 @@ pub mod workflow_actions;
 mod workflow_builder;
 mod workflow_desk;
 mod workflow_runs;
+mod workflow_talk;
 pub use workflow_runs::{
     WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
     workflow_store_handoff,
@@ -1055,6 +1056,12 @@ async fn serve(
     // behind the bell, and a run in progress keeps Sovra when its window closes.
     // After the saved chats too: the built-in actions write into them. The driver
     // itself comes up in the background, once its store is open.
+    let workflow_talk = workflow_talk::WorkflowTalk::new(
+        chat_history.lines(),
+        workflow_desk.reader(),
+        memory_control.projects().clone(),
+        groups.knowledge.clone(),
+    );
     let workflow_runs = workflow_runs::WorkflowRuns::start(
         workflow_services.map(|services| {
             let runner: Arc<dyn sovra_core::workflows::ActionRunner> = match services.actions {
@@ -1064,7 +1071,7 @@ async fn serve(
                     Arc::new(
                         workflow_actions::BuiltinActionRunner::new(
                             notifications.poster(),
-                            chat_history.lines(),
+                            workflow_talk.clone(),
                             artifact_library.clone(),
                             files,
                         )
@@ -1091,9 +1098,12 @@ async fn serve(
                 records: memory.clone(),
             }
         }),
-        workflow_desk.reader(),
-        workflow_desk.run_door(),
-        workflows_turned_off,
+        workflow_runs::FromTheDesk {
+            reader: workflow_desk.reader(),
+            run_door: workflow_desk.run_door(),
+            turned_off: workflows_turned_off,
+        },
+        workflow_talk,
         mcp.workflow_actions(),
         events.clone(),
         &handle,

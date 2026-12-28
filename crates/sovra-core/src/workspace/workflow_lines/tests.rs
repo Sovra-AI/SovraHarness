@@ -475,10 +475,15 @@ fn a_workflows_own_chat_keeps_the_newest_words_of_the_line() {
 
 /// A line a workflow wrote, as it is sent to a window.
 fn writes(state: &mut WorkspaceState, chat: &str, id: &str, text: &str) {
+    writes_under(state, chat, id, text, None);
+}
+
+fn writes_under(state: &mut WorkspaceState, chat: &str, id: &str, text: &str, after: Option<&str>) {
     let line = crate::workflow_chat::workflow_chat_line(&workflow(), id, text, Timestamp(5));
     let written = WorkflowLine {
         chat: chat.to_owned(),
         line,
+        after: after.map(str::to_owned),
     };
     assert_eq!(
         state.apply_event(&Event::WorkflowLine(Box::new(written))),
@@ -533,4 +538,25 @@ fn a_line_reaches_a_chat_that_is_not_on_screen_and_none_that_is_not_there() {
     let chats = state.threads.len();
     writes(&mut state, "chat-that-is-gone", "l2", "Done");
     assert_eq!(state.threads.len(), chats, "no chat is made for a line");
+}
+
+#[test]
+fn an_answer_is_shown_directly_under_its_question() {
+    let mut state = WorkspaceState::new(1);
+    let chat = state.session_id.clone();
+    writes(&mut state, &chat, "asked", "Are you okay?");
+    writes(&mut state, &chat, "later", "Bye");
+    writes_under(&mut state, &chat, "ended", "You said yes.", Some("asked"));
+    // A window that was never told of the question still shows how it ended.
+    writes_under(
+        &mut state,
+        &chat,
+        "ended-2",
+        "You said no.",
+        Some("unknown"),
+    );
+    assert_eq!(
+        said_in(&state, &chat),
+        ["Are you okay?", "You said yes.", "Bye", "You said no."]
+    );
 }
