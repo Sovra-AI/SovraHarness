@@ -10,9 +10,11 @@
 //! to, and never with the change before it, so many small changes cannot add up
 //! to something nobody was asked about.
 
+use std::collections::BTreeMap;
+
 use super::DeskRecord;
 use crate::workflows::{
-    ActionCatalogue, AskedFor, Asks, Definition, NewInWorkflow, When, new_outside,
+    ActionCatalogue, AskedFor, Asks, Definition, NewInWorkflow, StepId, When, new_outside,
 };
 
 /// Said under what is new when the workflow also starts by itself.
@@ -40,6 +42,9 @@ pub struct NewToAgree {
     /// A text or a list in the sentences was too long to be said whole. The
     /// sentence says how much of it is missing.
     pub shortened: bool,
+    /// The step in which all of such a sentence can be read, by the place of the
+    /// sentence in the list.
+    pub whole_in: BTreeMap<usize, StepId>,
 }
 
 impl NewToAgree {
@@ -145,12 +150,13 @@ pub(super) fn new_to_agree(
     }
     let asks = Asks {
         about: AskedFor::Run,
-        wrote: &|step, input| record.wrote(step, input),
+        wrote: &|step, name| record.wrote(now, step, name),
     };
     let NewInWorkflow {
         sentences,
         places,
         cut,
+        whole_in,
     } = new_outside(agreed.definition(now), now, catalogue, asks);
     (!sentences.is_empty()).then_some(NewToAgree {
         first: matches!(agreed, Agreed::Never),
@@ -158,6 +164,7 @@ pub(super) fn new_to_agree(
         sentences,
         places,
         shortened: cut,
+        whole_in,
     })
 }
 

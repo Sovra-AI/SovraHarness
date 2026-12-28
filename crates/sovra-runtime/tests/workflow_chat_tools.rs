@@ -1007,7 +1007,7 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
                 edit(json!([{"turn_on": {}}])),
                 Says::Call(
                     "workflow_edit",
-                    json!({"workflow": id, "edits": ["tidy"], "turn_on": true}),
+                    json!({"workflow": id, "edits": [{"rename": {}}], "turn_on": true}),
                 ),
                 // A change that lets it do more, then accept it itself.
                 edit(json!([moves])),
@@ -1028,7 +1028,7 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
                 // A workflow with no plan shown.
                 Says::Call("workflow_create", json!({"name": "Mine"})),
                 // More edits than one change may hold.
-                edit(json!(vec!["tidy"; 201])),
+                edit(json!(vec![json!({"rename": {}}); 201])),
                 Says::Words("I cannot do any of that."),
             ],
         )

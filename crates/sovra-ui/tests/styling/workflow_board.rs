@@ -64,7 +64,7 @@ fn yes_or_no(name: &str, question: &str, then: Vec<Step>, otherwise: Vec<Step>) 
 
 /// "Good morning", a yes/no question with a step on its first path, and an end
 /// where both paths meet.
-fn check_in() -> Model {
+pub(super) fn check_in() -> Model {
     let [sure, which] = yes_or_no(
         "sure",
         "Shall I look for your tasks?",
@@ -416,7 +416,7 @@ fn card(step: &str) -> ElementId {
 }
 
 /// Tab until the board has the keyboard.
-fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
+pub(super) fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
     for _ in 0..60 {
         if window.find("workflow-board").focused() == Some(true) {
             return;
@@ -428,7 +428,7 @@ fn into_the_board(window: &mut Window, cx: &mut gpui_kit::App) {
 }
 
 /// The one part of the board the keyboard is on, as a screen reader names it.
-fn marked(window: &Window) -> String {
+pub(super) fn marked(window: &Window) -> String {
     let board = ElementId::Name("workflow-board".into());
     let marked: Vec<String> = window
         .elements()
@@ -445,7 +445,7 @@ fn marked(window: &Window) -> String {
     one.clone()
 }
 
-fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
+pub(super) fn key(desk: &Desk, cx: &mut TestAppContext, key: &str) {
     desk.with(cx, |window, cx| window.press(key, cx));
     desk.with(cx, |_, _| ());
 }
@@ -956,4 +956,68 @@ fn a_run_says_on_each_card_what_came_of_it(cx: &mut TestAppContext) {
             cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
         }
     }
+}
+
+/// Seen in the real window: both ways were called "Ask me", which is the card they
+/// come from. Who only hears them has to be told where they lead.
+#[gpui_kit::test]
+fn the_two_ways_say_where_they_lead(cx: &mut TestAppContext) {
+    for place in PLACES {
+        let desk = desk(cx, place, ThemeMode::Dark);
+        let model = check_in();
+        desk.open(cx, &model);
+        desk.with(cx, |window, cx| {
+            bring(window, "workflow-path-sure-yes", cx);
+            assert_eq!(
+                label(window, "workflow-path-sure-yes"),
+                format!("Yes: {}", title(&model, "found")),
+                "{place:?}"
+            );
+            bring(window, "workflow-path-sure-no", cx);
+            assert_eq!(
+                label(window, "workflow-path-sure-no"),
+                "No: nothing yet",
+                "{place:?}"
+            );
+            window.remove_window();
+        });
+    }
+}
+
+/// Escape closes what is open, one thing at a time, and then has nothing to do. What a
+/// person has just run stays on the cards for them to look at.
+#[gpui_kit::test]
+fn escape_leaves_a_finished_run_on_the_board(cx: &mut TestAppContext) {
+    let desk = desk(cx, PLACES[1], ThemeMode::Dark);
+    let model = check_in();
+    desk.open(cx, &model);
+    hear(&desk, cx, page(&model, vec![row("r", 100)]));
+    let mut run = watch(&model, "r", false);
+    for ran in &mut run.steps {
+        ran.state = StepState::Done;
+    }
+    run.steps[0].gave = Some(readable_answer(
+        "Two tasks are due.",
+        &zone(),
+        Timestamp(1_830_000_000_000),
+    ));
+    run.in_progress = false;
+    hear(&desk, cx, opened(&model, run));
+    let gave = |window: &Window| there(window, "workflow-answer-hello");
+    desk.with(cx, |window, cx| {
+        assert!(gave(window));
+        window.click(card("hello"), cx);
+    });
+    key(&desk, cx, "escape");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"), "it closes the card");
+        assert!(gave(window), "and leaves the run");
+    });
+    for _ in 0..3 {
+        key(&desk, cx, "escape");
+    }
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-pane"));
+        assert!(gave(window), "there is nothing else to close");
+    });
 }

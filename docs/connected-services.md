@@ -120,7 +120,7 @@ connection and excludes private connection settings.
 
 ## What may workflows do here?
 
-Every card has this question, for [workflows](workflows.md#a-step-in-another-app)
+Every card has this question, for [workflows](workflows.md#use-your-apps)
 that use the service:
 
 - **Look things up** lets a step read. It runs by itself.

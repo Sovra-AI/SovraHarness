@@ -1,5 +1,6 @@
 //! What became of a question, in the words that follow it in a chat.
 
+use super::super::board::{NO, YES};
 use super::super::definition::{Value, Who};
 use super::super::shown::in_quotes;
 use super::super::summary::{capitalised, named_in, people_words};
@@ -95,6 +96,68 @@ fn said(by: &Who, from: &str, answer: &Answer, asked: &Asked) -> String {
                     }),
             }
         }
+    }
+}
+
+/// What the person answered, read out of the words that say so in a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnAnswer {
+    /// Only what they said.
+    pub words: String,
+    /// `from "Sam's phone"`, when it was not at this computer.
+    pub from: Option<String>,
+}
+
+/// The answer in words that [`RunState::end_of_question`] gave, when it was the
+/// person at this computer or on their phone who answered. `None` for anything else
+/// that became of a question.
+pub fn own_answer(told: &str) -> Option<OwnAnswer> {
+    const FROM: &str = " from ";
+    let told = told.trim_end().strip_prefix("You ")?;
+    let answer = |words: String, from: Option<&str>| OwnAnswer {
+        words,
+        from: from.map(|from| format!("from {from}")),
+    };
+    if told.contains('\n') {
+        // What was typed stands under who typed it.
+        let (who, typed) = told.split_once(":\n\n")?;
+        let (verb, from) = who
+            .split_once(FROM)
+            .map_or((who, None), |(verb, from)| (verb, Some(from)));
+        let lines = typed.lines().map(str::trim_end);
+        let typed: Vec<&str> = match verb {
+            "said" => lines.collect(),
+            // One field of a form under the other.
+            "answered" => lines.filter(|line| !line.is_empty()).collect(),
+            _ => return None,
+        };
+        return Some(answer(typed.join("\n"), from));
+    }
+    let (verb, said) = told.strip_suffix('.')?.split_once(' ')?;
+    if !matches!(verb, "said" | "chose") {
+        return None;
+    }
+    let Some(quoted) = said.strip_prefix('"') else {
+        let (word, from) = said
+            .split_once(FROM)
+            .map_or((said, None), |(word, from)| (word, Some(from)));
+        let word = match word {
+            "yes" => YES,
+            "no" => NO,
+            _ => return None,
+        };
+        return Some(answer(word.to_owned(), from));
+    };
+    // What was typed can have quotes in it, and the name of a phone has none.
+    let phone = |from: &str| {
+        let named = from
+            .strip_prefix('"')
+            .and_then(|name| name.strip_suffix('"'));
+        from == "a phone" || named.is_some_and(|name| !name.contains('"'))
+    };
+    match quoted.rsplit_once("\" from ") {
+        Some((words, from)) if phone(from) => Some(answer(words.to_owned(), Some(from))),
+        Some(_) | None => Some(answer(quoted.strip_suffix('"')?.to_owned(), None)),
     }
 }
 

@@ -896,6 +896,7 @@ impl<'a> Writer<'a> {
             | FindingKind::Connection
             | FindingKind::Input
             | FindingKind::PlaceFromEarlierStep
+            | FindingKind::ReadAsInstruction
             | FindingKind::Reference
             | FindingKind::Comparison
             | FindingKind::Question
@@ -1260,12 +1261,12 @@ impl Board {
             .collect()
     }
 
-    /// The paths a run did not take, by the steps it has. A path that has no
-    /// step in it is known by the other one.
-    pub fn paths_not_taken(&self, steps: &[StepView]) -> BTreeSet<SequenceRef> {
+    /// The way a run went, by the steps it has. Nothing after a question that
+    /// waits, and nothing that cannot be told yet, counts as gone.
+    pub fn way_of(&self, steps: &[StepView]) -> RunPaths {
         let states: BTreeMap<&StepId, StepState> =
             steps.iter().map(|step| (&step.step, step.state)).collect();
-        let mut faded = BTreeSet::new();
+        let mut paths = RunPaths::default();
         self.top.walk(&mut |_, card| {
             let Some(fork) = &card.fork else {
                 return;
@@ -1290,25 +1291,64 @@ impl Board {
                     | StepState::WouldDo => Some(true),
                 }
             };
-            match (went(&fork.yes), went(&fork.no)) {
-                (Some(true), Some(true)) | (None, None) => {}
-                (Some(true), _) => {
-                    faded.insert(fork.no.sequence.clone());
-                }
-                (_, Some(true)) => {
-                    faded.insert(fork.yes.sequence.clone());
-                }
-                (yes, no) => {
-                    if yes == Some(false) {
-                        faded.insert(fork.yes.sequence.clone());
-                    }
-                    if no == Some(false) {
-                        faded.insert(fork.no.sequence.clone());
-                    }
-                }
+            // A path with no step in it is known by the other one.
+            let (yes, no) = match (went(&fork.yes), went(&fork.no)) {
+                (Some(taken), None) => (Some(taken), Some(!taken)),
+                (None, Some(taken)) => (Some(!taken), Some(taken)),
+                both => both,
+            };
+            for (lane, went) in [(&fork.yes, yes), (&fork.no, no)] {
+                match went {
+                    Some(true) => paths.taken.insert(lane.sequence.clone()),
+                    Some(false) => paths.not_taken.insert(lane.sequence.clone()),
+                    None => false,
+                };
             }
         });
-        faded
+        paths.follow(&self.top, &states);
+        paths
+    }
+}
+
+/// The way a run went through a board ([`Board::way_of`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunPaths {
+    /// The paths it went into.
+    pub taken: BTreeSet<SequenceRef>,
+    /// The paths it left out.
+    pub not_taken: BTreeSet<SequenceRef>,
+    /// The lists of steps it came to the end of.
+    pub to_the_end: BTreeSet<SequenceRef>,
+}
+
+impl RunPaths {
+    /// Notes `lane` and every path under it that the run came to the end of,
+    /// and says whether it did for `lane`.
+    fn follow(&mut self, lane: &Lane, states: &BTreeMap<&StepId, StepState>) -> bool {
+        // Paths further up are noted too, not only those of the last card.
+        let mut met = true;
+        for card in &lane.cards {
+            met = match &card.fork {
+                Some(fork) => {
+                    let yes = self.follow(&fork.yes, states);
+                    let no = self.follow(&fork.no, states);
+                    // Two empty paths: they come together with nothing done.
+                    yes || no || (fork.yes.cards.is_empty() && fork.no.cards.is_empty())
+                }
+                None => true,
+            } && states.get(&card.step) == Some(&StepState::Done);
+        }
+        let came = match lane.sequence {
+            SequenceRef::Top => !lane.cards.is_empty(),
+            SequenceRef::Then { .. } | SequenceRef::Otherwise { .. } => {
+                self.taken.contains(&lane.sequence)
+            }
+        };
+        let through = came && met;
+        if through {
+            self.to_the_end.insert(lane.sequence.clone());
+        }
+        through
     }
 }
 

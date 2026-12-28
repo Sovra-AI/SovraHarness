@@ -7,18 +7,18 @@
 //! the room it has itself.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled as _,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
+    MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled as _,
     TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::workflows::{Card, Fork, Hue, Lane, NO, Slot, StepState, YES};
 
 use super::keys::Stop;
 use super::{BoardView, place_key};
-use crate::design::{self, SovraStyled as _, TextRole};
+use crate::design::{self, BoardTokens, SovraStyled as _, TextRole};
 use crate::workflow_panel::look::{self, Face, TileSize};
 use crate::workflow_panel::parts::pressed_once;
 
@@ -48,6 +48,18 @@ enum Way {
 /// Whether a fork of `room` rems has its paths side by side.
 fn beside(room: f32, gap: f32) -> bool {
     (room - gap) / 2. >= LEAST_CARD
+}
+
+/// Where a **+** stands, with room for the soft ring round it while it is lit. The ring is
+/// a round of its own: a shadow as wide as that has the corners of a square.
+fn halo(b: &BoardTokens) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(b.plus_halo)
+        .rounded_full()
 }
 
 impl BoardView {
@@ -161,16 +173,18 @@ impl BoardView {
                     .size(b.plus_hit)
                     .child(probe)
                     .child(
-                        div()
-                            .size(if lit { b.plus } else { t.space.medium })
-                            .rounded_full()
-                            .map(|dot| {
-                                if lit {
-                                    dot.bg(b.accent_fill).shadow(b.plus_glow.clone())
-                                } else {
-                                    dot.bg(b.surface).border_1().border_color(b.accent)
-                                }
-                            }),
+                        halo(b).when(lit, |halo| halo.bg(b.accent_glow)).child(
+                            div()
+                                .size(if lit { b.plus } else { t.space.medium })
+                                .rounded_full()
+                                .map(|dot| {
+                                    if lit {
+                                        dot.bg(b.accent_fill)
+                                    } else {
+                                        dot.bg(b.surface).border_1().border_color(b.accent)
+                                    }
+                                }),
+                        ),
                     )
                     .into_any_element(),
             );
@@ -185,6 +199,12 @@ impl BoardView {
             "Add a step"
         };
         let group = SharedString::from(format!("workflow-plus-{place}"));
+        let quiet = if open || on {
+            b.action_ink
+        } else {
+            t.text_secondary
+        };
+        let inks = (quiet, b.action_ink);
         let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
         let pressed = slot.clone();
         Some(
@@ -213,36 +233,36 @@ impl BoardView {
                 .children(self.comes_into_sight(&stop, cx))
                 .children(self.keyboard_mark(&stop))
                 .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(b.plus)
-                        .rounded_full()
-                        .border_1()
-                        .map(|circle| {
-                            if open || on {
-                                circle
-                                    .border_color(cx.theme().transparent)
-                                    .bg(b.accent_fill)
-                                    .text_color(b.action_ink)
-                                    .shadow(b.plus_glow.clone())
-                            } else {
-                                circle
-                                    .border_color(b.wire_ink)
-                                    .bg(b.surface)
-                                    .text_color(t.text_secondary)
-                            }
-                        })
-                        .group_hover(group, |circle| {
-                            circle
-                                .bg(b.accent_fill)
-                                .text_color(b.action_ink)
-                                .shadow(b.plus_glow.clone())
-                        })
-                        .children(open.then(|| self.pressed.probe()))
-                        .child(Icon::new(IconName::Plus).size(b.icon_small)),
+                    halo(b)
+                        .id("halo")
+                        .when(open || on, |halo| halo.bg(b.accent_glow))
+                        .group_hover(group.clone(), |halo| halo.bg(b.accent_glow))
+                        .child(
+                            div()
+                                .id("circle")
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(b.plus)
+                                .rounded_full()
+                                .border_1()
+                                .map(|circle| {
+                                    if open || on {
+                                        circle.border_color(b.accent_fill).bg(b.accent_fill)
+                                    } else {
+                                        circle.border_color(b.wire_ink).bg(b.surface)
+                                    }
+                                })
+                                .group_hover(group.clone(), |circle| {
+                                    circle.border_color(b.accent_fill).bg(b.accent_fill)
+                                })
+                                .group_active(group.clone(), |circle| {
+                                    circle.border_color(b.accent_deep).bg(b.accent_deep)
+                                })
+                                .children(open.then(|| self.pressed.probe()))
+                                .child(design::sign(IconName::Plus, b.icon_small, inks, group)),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -274,8 +294,13 @@ impl BoardView {
         };
         let name = SharedString::from(format!("{does} {}", self.board.place_words(slot)));
         let pressed = slot.clone();
+        let shown = open || lit || on;
+        let words_ink = cx.theme().foreground;
+        let inks = (if shown { words_ink } else { t.text_secondary }, words_ink);
+        let group = SharedString::from(format!("workflow-ghost-{place}"));
         Some(
             h_flex()
+                .group(group.clone())
                 .id(SharedString::from(format!("{id}-{place}")))
                 .test_support()
                 .role(Role::Button)
@@ -298,7 +323,7 @@ impl BoardView {
                 .cursor_pointer()
                 .sovra_text(TextRole::Detail, cx)
                 .map(|ghost| {
-                    if open || lit || on {
+                    if shown {
                         ghost
                             .border_color(b.accent)
                             .text_color(cx.theme().foreground)
@@ -311,6 +336,7 @@ impl BoardView {
                                 ghost
                                     .border_color(b.accent)
                                     .text_color(cx.theme().foreground)
+                                    .bg(b.accent_soft)
                             })
                     }
                 })
@@ -323,7 +349,7 @@ impl BoardView {
                 .children(open.then(|| self.pressed.probe()))
                 .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
                 .children(self.keyboard_mark(&Stop::Place(slot.clone())))
-                .child(Icon::new(IconName::Plus).size(b.icon_small).flex_shrink_0())
+                .child(design::sign(IconName::Plus, b.icon_small, inks, group))
                 .child(div().min_w_0().truncate().child(words))
                 .into_any_element(),
         )
@@ -360,16 +386,17 @@ impl BoardView {
 
     /// Whether the run came to the end of `lane`.
     fn went_through(&self, lane: &Lane) -> bool {
-        if self.run.is_none() || self.faded.contains(&lane.sequence) {
-            return false;
-        }
-        lane.cards.last().is_none_or(|last| match &last.fork {
-            Some(fork) => {
-                self.state_of(&last.step) == Some(StepState::Done)
-                    && (self.went_through(&fork.yes) || self.went_through(&fork.no))
-            }
-            None => self.state_of(&last.step) == Some(StepState::Done),
-        })
+        self.way.to_the_end.contains(&lane.sequence)
+    }
+
+    /// Whether the run went into `lane`.
+    fn went_into(&self, lane: &Lane) -> bool {
+        self.way.taken.contains(&lane.sequence)
+    }
+
+    /// Whether the run left `lane` out.
+    fn left_out(&self, lane: &Lane) -> bool {
+        self.way.not_taken.contains(&lane.sequence)
     }
 
     // -----------------------------------------------------------------------
@@ -386,7 +413,7 @@ impl BoardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let b = design::tokens(cx).board;
-        let widest = if self.has_a_table() {
+        let widest = if self.gave_much() {
             b.page_wide
         } else {
             b.page_width
@@ -398,7 +425,7 @@ impl BoardView {
         let each = (wide - b.fork_gap.0) / 2.;
         let answered = self.state_of(&card.step) == Some(StepState::Done);
         let mut side = |way: Way, lane: &Lane| {
-            let faded = self.faded.contains(&lane.sequence);
+            let faded = self.left_out(lane);
             let went = self.went_through(lane);
             v_flex()
                 .relative()
@@ -407,8 +434,8 @@ impl BoardView {
                 .items_center()
                 .pt(b.fork_drop)
                 .when(faded, |lane| lane.opacity(b.faded))
-                .child(Self::arm(way, false, answered && !faded, cx))
-                .child(Self::sign(card, way, cx))
+                .child(Self::arm(way, false, self.went_into(lane), cx))
+                .child(Self::sign(card, way, lane, cx))
                 .children(self.lane(card, lane, followed, each, window, cx))
                 .when(followed && lane.goes_on(), |side| {
                     side.pb(b.fork_corner).child(Self::arm(way, true, went, cx))
@@ -479,7 +506,7 @@ impl BoardView {
     }
 
     /// "Yes" or "No" over a path.
-    fn sign(card: &Card, way: Way, cx: &App) -> AnyElement {
+    fn sign(card: &Card, way: Way, lane: &Lane, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         let b = &t.board;
         let (word, key) = match way {
@@ -493,7 +520,13 @@ impl BoardView {
             )))
             .test_support()
             .role(Role::Label)
-            .aria_label(SharedString::from(format!("{word}: {}", card.title)))
+            // Where it leads, for who cannot see what stands under it.
+            .aria_label(SharedString::from(format!(
+                "{word}: {}",
+                lane.cards
+                    .first()
+                    .map_or("nothing yet", |next| next.title.as_str())
+            )))
             .relative()
             .flex_shrink_0()
             .px(t.space.medium)
@@ -588,11 +621,10 @@ impl BoardView {
         let t = design::tokens(cx);
         let b = t.board.clone();
         let inside = (room - b.fork_indent.0).max(0.);
-        let answered = self.state_of(&card.step) == Some(StepState::Done);
-        let no_went = answered && !self.faded.contains(&fork.no.sequence);
+        let no_went = self.went_into(&fork.no);
         let met = self.went_through(&fork.yes) || self.went_through(&fork.no);
         let mut path = |way: Way, lane: &Lane| {
-            let faded = self.faded.contains(&lane.sequence);
+            let faded = self.left_out(lane);
             let goes_past = followed || way == Way::Yes;
             div()
                 .relative()
@@ -610,7 +642,7 @@ impl BoardView {
                         .h(b.fork_elbow)
                         .border_l(b.wire)
                         .border_b(b.wire)
-                        .border_color(b.wire_shade(answered && !faded))
+                        .border_color(b.wire_shade(self.went_into(lane)))
                         .rounded_bl(b.chip_radius),
                 )
                 .children(goes_past.then(|| {
@@ -628,7 +660,12 @@ impl BoardView {
                         .min_w_0()
                         .items_center()
                         .when(faded, |path| path.opacity(b.faded))
-                        .child(h_flex().w_full().min_w_0().child(Self::sign(card, way, cx)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .child(Self::sign(card, way, lane, cx)),
+                        )
                         .children(self.lane(card, lane, false, inside, window, cx)),
                 )
         };
@@ -638,7 +675,7 @@ impl BoardView {
             .test_support()
             .w_full()
             .max_w(
-                if self.has_a_table() {
+                if self.gave_much() {
                     b.card_wide
                 } else {
                     b.card_width

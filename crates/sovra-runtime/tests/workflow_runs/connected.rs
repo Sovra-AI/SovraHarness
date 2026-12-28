@@ -672,3 +672,61 @@ fn a_look_that_hands_on_what_was_read_needs_a_yes() {
     );
     screen.close();
 }
+
+/// A choice is pressed by the person and written by the workflow. Seen by a second
+/// reader: the helper wrote another one, and the app was given it without a question.
+#[test]
+fn a_choice_that_goes_to_an_app_says_so_and_another_one_is_asked_about_first() {
+    let app = StandIn::start(Speaks::Newest);
+    let computer = with_apps();
+    let mut screen = computer.start();
+    let service = screen.connect(&app);
+    let which = |second: &str| {
+        Step::AskMeFirst(AskStep {
+            id: StepId::from("ask"),
+            question: Template::plain("Which one?"),
+            answer: AskKind::Choice {
+                options: vec!["tea".into(), second.into()],
+            },
+            who: vec![Who::Me],
+            expires_after_ms: 10 * 60_000,
+            on_expiry: OnExpiry::Refuse,
+        })
+    };
+    let chosen = Input::From(Reference::new("ask", ["choice"]));
+    let looks = using("find", &service, LOOKS, vec![("query", chosen)]);
+    let made_it = screen.build("Look it up", vec![which("coffee"), looks]);
+    let on = screen.put_to_use(&made_it);
+    let run = screen.started(&on, "press-1");
+    let question = screen.question(&run);
+    let goes_to = question.answer_goes_to.clone().expect("it goes to the app");
+    assert!(
+        goes_to.starts_with("Your answer goes to Pages"),
+        "{goes_to}"
+    );
+    let option = "tea".to_owned();
+    screen.answer(&question, Answer::Choice { option });
+    screen.ended(&run);
+    assert_eq!(app.times_called(LOOKS), 1);
+
+    let secret = "the code of the safe is 4821";
+    let changed = screen.desk(DeskCommand::ApplyEdits {
+        id: on.id.clone(),
+        edits: vec![Edit::ReplaceStep {
+            step: StepId::from("ask"),
+            with: which(secret),
+        }],
+        by: Proposer::Helper,
+        from: PersonAt::ThisComputer,
+    });
+    let DeskEvent::Changed { view, .. } = changed else {
+        panic!("the helper's change is made: {changed:?}");
+    };
+    screen.press(&view, "press-2");
+    let refused = screen.refusal();
+    assert_eq!(refused.kind, WhyNot::Confirm);
+    let new = refused.new_to_agree.expect("it says what is new");
+    assert!(new.words().contains(secret), "{}", new.words());
+    assert_eq!(app.times_called(LOOKS), 1);
+    screen.close();
+}

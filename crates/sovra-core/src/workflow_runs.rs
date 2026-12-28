@@ -35,8 +35,8 @@ use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
     EffectClass, FormField, NextStart, NotStarted, OpenWait, Report, RunCursor, RunId, StartedBy,
-    StepView, TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
-    that_fit,
+    StepView, TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, answer_goes_to,
+    people_words, that_fit,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -317,7 +317,7 @@ impl WorkflowCommand {
     pub fn not_yet(&self, not_yet: NotYet) -> RunRefusal {
         RunRefusal {
             to_fix: not_yet.to_fix,
-            new_to_agree: not_yet.new_to_agree,
+            new_to_agree: not_yet.new_to_agree.map(|new| *new),
             ..self.refused(not_yet.kind, not_yet.reason)
         }
     }
@@ -367,7 +367,7 @@ pub struct NotYet {
     /// then a count of the rest.
     pub to_fix: Vec<String>,
     /// What the person has to say yes to first.
-    pub new_to_agree: Option<NewToAgree>,
+    pub new_to_agree: Option<Box<NewToAgree>>,
 }
 
 impl NotYet {
@@ -418,7 +418,7 @@ pub fn may_run_now(facts: &RunFacts<'_>) -> Result<(), NotYet> {
             return Ok(());
         }
         return Err(NotYet {
-            new_to_agree: Some(new.clone()),
+            new_to_agree: Some(Box::new(new.clone())),
             ..NotYet::plain(WhyNot::Confirm, new.words())
         });
     }
@@ -986,6 +986,9 @@ pub struct QuestionRow {
     pub expires_at: Option<Timestamp>,
     /// What happens when it runs out of time.
     pub when_expired: Option<WhenExpired>,
+    /// Which app is handed the answer, as a sentence to show beside the choices or the
+    /// boxes: `Your answer goes to Notion.` `None` when none is, and for a yes or a no.
+    pub answer_goes_to: Option<String>,
     /// Who may answer. A screen offers the buttons only when
     /// [`Who::Me`] is among them.
     pub who: Vec<Who>,
@@ -1078,6 +1081,7 @@ impl QuestionRow {
             }),
             expires_at: open.wait.expiry.map(|expiry| expiry.at),
             when_expired: open.wait.expiry.map(|expiry| expiry.then),
+            answer_goes_to: None,
             who: open.wait.who.clone(),
             asked_next: Vec::new(),
             content: open.wait.content,
@@ -1090,6 +1094,15 @@ impl QuestionRow {
     #[must_use]
     pub fn asked_in(mut self, chat: Option<String>) -> Self {
         self.chat = chat;
+        self
+    }
+
+    /// Says where the answer goes in `definition`, the version its run keeps to.
+    #[must_use]
+    pub fn asked_by(mut self, definition: &Definition, catalogue: &ActionCatalogue) -> Self {
+        let yours = self.who.contains(&Who::Me);
+        self.answer_goes_to =
+            answer_goes_to(definition, &self.wait.step, self.trial, yours, catalogue);
         self
     }
 

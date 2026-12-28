@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
+    ActiveTheme as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -131,7 +131,7 @@ impl StepEditor {
             .icon(
                 Icon::new(icon)
                     .size(t.board.icon_small)
-                    .text_color(t.board.accent),
+                    .text_color(cx.theme().link),
             )
             .justify_start()
             .accessibility_label(words.clone())
@@ -507,7 +507,7 @@ impl StepEditor {
                     None => format!("{name}. It cannot go further"),
                 };
                 design::quiet_icon_button(id, icon, name, cx)
-                    .disabled(slot.is_none())
+                    .map(|button| design::resting(button, slot.is_none(), cx))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         if let Some(slot) = slot.clone() {
                             cx.emit(StepEditorEvent::Move(step.clone(), slot));
@@ -538,7 +538,12 @@ impl StepEditor {
             .justify_between()
             .gap(t.space.small)
             .child(
+                // As wide as there is room for. A quiet button hangs over its
+                // edges, so a row that is only as wide as the button is too
+                // narrow for it, and its word would break.
                 h_flex()
+                    .flex_auto()
+                    .min_w_0()
                     .items_center()
                     .child(match step {
                         Some(step) => {

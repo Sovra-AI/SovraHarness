@@ -1,1 +1,7 @@
-- **What a workflow writes in its chat is not taken for your words or for Sovra's.** When you type in a workflow's chat, the AI now gets the workflow's own lines as text the workflow wrote. Before, it got them as an earlier reply of its own, so a file's name could tell it what it had already agreed to. A long line is shortened without losing the mark that says where it ends. A project chat shared with a group now says "A workflow:" before such a line instead of "Sovra:".
+- **A workflow talks in the chat where you pressed Run.** If you did not press Run in a chat,
+  it talks where it was built or last run from, and otherwise in a chat of its own. Your
+  answers stand there under its questions. It writes in no chat that other people read. See
+  [Where it talks](docs/workflows.md#where-it-talks).
+- **What a workflow writes is not taken for your words or for Sovra's.** When you write in
+  that chat, the AI gets the workflow's lines as text that a workflow wrote. In a project's
+  chat that you share with a group, such a line begins with "A workflow:".

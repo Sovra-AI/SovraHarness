@@ -21,7 +21,7 @@ use super::DeskRecord;
 use super::agreed::Agreed;
 #[cfg(doc)]
 use super::{DeskCommand, WorkflowView};
-use crate::workflows::{ActionCatalogue, AskedFor, Asks, Definition, new_outside};
+use crate::workflows::{ActionCatalogue, AskedFor, Asks, Definition, NewInWorkflow, new_outside};
 
 /// The line over [`WorkflowView::ask_before_try`](super::WorkflowView::ask_before_try).
 pub const TEST_RUN_WILL: &str = "This test run will:";
@@ -29,22 +29,22 @@ pub const TEST_RUN_WILL: &str = "This test run will:";
 const MOST_IN_A_REASON: usize = 600;
 
 impl DeskRecord {
-    /// What the person has to say yes to before a test run of `now`, one sentence
-    /// each. Empty when there is nothing to ask.
+    /// What the person has to say yes to before a test run of `now`. Empty when
+    /// there is nothing to ask.
     pub(super) fn asks_before_try(
         &self,
         now: &Definition,
         agreed: Agreed<'_>,
         catalogue: &ActionCatalogue,
-    ) -> Vec<String> {
+    ) -> NewInWorkflow {
         if matches!(agreed, Agreed::ToThis) || self.test_allowed == Some(now.hash()) {
-            return Vec::new();
+            return NewInWorkflow::default();
         }
         let asks = Asks {
             about: AskedFor::TestRun,
-            wrote: &|step, input| self.wrote(step, input),
+            wrote: &|step, name| self.wrote(now, step, name),
         };
-        new_outside(agreed.definition(now), now, catalogue, asks).sentences
+        new_outside(agreed.definition(now), now, catalogue, asks)
     }
 
     /// The person said yes to all that [`WorkflowView::ask_before_try`] says of
@@ -64,18 +64,6 @@ impl DeskRecord {
             self.test_allowed = Some(now.hash());
         }
         news
-    }
-
-    /// Notes nothing any more: a test run asks about every folder that is new,
-    /// whoever chose it.
-    // Only so that the window's tests from before still compile.
-    pub const fn note_folders_chosen(
-        &mut self,
-        _before: &Definition,
-        _after: &Definition,
-        _catalogue: &ActionCatalogue,
-    ) -> bool {
-        false
     }
 }
 

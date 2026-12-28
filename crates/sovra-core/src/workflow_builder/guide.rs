@@ -16,9 +16,9 @@ use crate::Timestamp;
 use crate::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Budgets, CallTest, ClockTime,
     Comparison, DoStep, Edit, EditorOnly, EffectClass, FieldKind, FormField, IfStep, Input, Limits,
-    OnExpiry, Overlap, Part, PickableAction, Place, PlaceKind, Reference, SequenceRef, Slot,
-    StartDay, StartTime, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep,
-    When, Who, in_quotes,
+    OnExpiry, Overlap, Part, PickableAction, PlaceKind, Reference, SequenceRef, Slot, StartDay,
+    StartTime, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep, When, Who,
+    in_quotes,
 };
 
 /// One kind of thing, with what it means and exactly how it is saved.
@@ -593,12 +593,6 @@ fn edit_examples() -> Vec<Edit> {
             title: Some("File my invoices".to_owned()),
             description: Some("Moves each new invoice into Paid.".to_owned()),
         },
-        Edit::PlaceBox {
-            step: read(),
-            place: Place { x: 4, y: -2 },
-        },
-        Edit::ClearPlace { step: read() },
-        Edit::Tidy,
         Edit::SetLabel {
             step: read(),
             label: "Find the invoices".to_owned(),
@@ -611,7 +605,6 @@ fn edit_examples() -> Vec<Edit> {
         Edit::ClearNote { step: read() },
         Edit::SetEditor {
             editor: EditorOnly {
-                places: [(read(), Place { x: 1, y: 2 })].into(),
                 labels: [(read(), "Find the invoices".to_owned())].into(),
                 notes: BTreeMap::new(),
             },
@@ -641,16 +634,12 @@ const fn edit_means(edit: &Edit) -> &'static str {
         Edit::Rename { .. } => {
             "Changes the name, the description, or both. A part left out stays as it is."
         }
-        Edit::PlaceBox { .. } => "Puts a step's box somewhere in the picture.",
-        Edit::ClearPlace { .. } => "Lets one box go back to its tidy place.",
-        Edit::Tidy => "Lets every box go back to its tidy place.",
         Edit::SetLabel { .. } => "Pins a short label to a step.",
         Edit::ClearLabel { .. } => "Takes a step's label away.",
         Edit::SetNote { .. } => "Pins a note to a step.",
         Edit::ClearNote { .. } => "Takes a step's note away.",
         Edit::SetEditor { .. } => {
-            "Sets every place, label and note at once. Sovra writes this itself; you rarely \
-             need it."
+            "Sets every label and note at once. Sovra writes this itself; you rarely need it."
         }
     }
 }

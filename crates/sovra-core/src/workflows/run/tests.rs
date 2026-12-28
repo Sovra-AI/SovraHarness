@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::workflows::definition::{
-    FieldKind, FormField, MAX_READ_DEPTH, MAX_RESULT_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, Place,
-    Shape, When,
+    FieldKind, FormField, MAX_READ_DEPTH, MAX_RESULT_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, Shape,
+    When,
 };
 use crate::workflows::effects::{InputSpec, UndoSource};
 use crate::workflows::testing::{
@@ -1146,14 +1146,14 @@ fn a_run_keeps_to_the_version_it_started_with() {
         next_in(&state, &other, Timestamp(sim.now)),
         next(&state, &edited, Timestamp(sim.now))
     );
-    // Tidying the picture is not another version: the run carries on.
-    let mut tidied = sim.definition.clone();
-    tidied
+    // A note is not another version: the run carries on.
+    let mut noted = sim.definition.clone();
+    noted
         .editor
-        .places
-        .insert(StepId::from("read"), Place { x: 3, y: 1 });
+        .notes
+        .insert(StepId::from("read"), "Ask Sam".to_owned());
     assert_eq!(
-        next(&state, &tidied, Timestamp(sim.now)),
+        next(&state, &noted, Timestamp(sim.now)),
         next(&state, &sim.definition, Timestamp(sim.now))
     );
     // With its own version it still asks first, as that version says.
@@ -4654,6 +4654,109 @@ fn what_was_typed_is_told_beside_what_was_asked() {
         ),
         "You answered:\n\nAmount: 5\n\nIs it paid? yes"
     );
+}
+
+/// What a chat shows as the person's own words is only what they said.
+#[test]
+fn an_answer_is_read_back_out_of_the_words_that_tell_it() {
+    let field = |name: &str, label: &str, kind| FormField {
+        name: name.to_owned(),
+        label: label.to_owned(),
+        kind,
+    };
+    let form = |fields: &[FormField], values: &[(&str, Value)]| {
+        let values = values.iter();
+        (
+            AskKind::Form {
+                fields: fields.to_vec(),
+            },
+            Answer::Form {
+                values: values
+                    .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                    .collect(),
+            },
+        )
+    };
+    let typed = |words: &str| {
+        form(
+            &[field("why", "Why?", FieldKind::Text)],
+            &[("why", Value::text(words))],
+        )
+    };
+    let choice = |option: &str| {
+        (
+            AskKind::Choice {
+                options: vec![option.to_owned(), "Something else".to_owned()],
+            },
+            Answer::Choice {
+                option: option.to_owned(),
+            },
+        )
+    };
+    let two = form(
+        &[
+            field("amount", "Amount", FieldKind::Number),
+            field("paid", "Is it paid?", FieldKind::YesNo),
+        ],
+        &[("amount", Value::number(5)), ("paid", Value::YesNo(true))],
+    );
+    let phone = || ActedFrom::phone("Sam's phone");
+    for ((kind, answer), words) in [
+        ((AskKind::Approval, Answer::Yes), "Yes"),
+        ((AskKind::Approval, Answer::No), "No"),
+        (choice("Yes"), "Yes"),
+        (choice("Due this week"), "Due this week"),
+        (
+            typed("Because the move is nearly done."),
+            "Because the move is nearly done.",
+        ),
+        (typed("Good.\n\nAnd you?"), "Good.\n\nAnd you?"),
+        (
+            typed("He said \"no\" from \"Rome\""),
+            "He said \"no\" from \"Rome\"",
+        ),
+        (typed("yes."), "yes."),
+        (two, "Amount: 5\nIs it paid? yes"),
+    ] {
+        for from in [ActedFrom::ThisComputer, phone(), ActedFrom::phone("")] {
+            let mut definition = ask(OnExpiry::Refuse);
+            let Step::AskMeFirst(step) = &mut definition.steps[0] else {
+                panic!("expected the question first");
+            };
+            step.answer = kind.clone();
+            let mut sim = Sim::new(definition);
+            let wait = sim.open_wait();
+            sim.push(RunEvent::WaitAnswered {
+                wait: wait.wait.clone(),
+                by: Who::Me,
+                from: from.clone(),
+                answer: answer.clone(),
+                content: wait.content,
+            })
+            .unwrap();
+            let told = end_of(&sim, &wait).expect("it was answered");
+            // As the chat keeps it, too.
+            let kept = crate::workflow_chat::lines_stay_apart(&told);
+            for told in [told, kept] {
+                let own = own_answer(&told).unwrap_or_else(|| panic!("{told}"));
+                assert_eq!(own.words, words, "{told}");
+                assert_eq!(own.from, from.words(), "{told}");
+            }
+        }
+    }
+    // What became of it otherwise, and what somebody else said, is no answer
+    // of the person's.
+    for told in [
+        "Nobody answered in time, and no answer counts as a no.",
+        "The run ended before this was answered.",
+        "\"Sam\" said yes.",
+        "You answered.",
+        "You said that this was done.",
+        "You",
+        "",
+    ] {
+        assert_eq!(own_answer(told), None, "{told}");
+    }
 }
 
 #[test]

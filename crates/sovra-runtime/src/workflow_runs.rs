@@ -56,9 +56,9 @@ use sovra_core::workflow_runs::{
     WorkflowRuns as ListedRuns, may_try_now, next_starts, press_is_sound, room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor, RunEvent,
-    RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId, TurnWent, WaitAbout,
-    WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore, runner_gaps,
+    ActedFrom, ActionRunner, Definition, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor,
+    RunEvent, RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId, TurnWent,
+    WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore, runner_gaps,
     shared_builtin_actions, trial_result,
 };
 use sovra_core::{MemoryStore, Timestamp};
@@ -618,6 +618,8 @@ struct AskingRun {
     /// Who each of its questions passes to when nobody answers in time, for
     /// the questions that do.
     asks_next: BTreeMap<StepId, Vec<Who>>,
+    /// The version it keeps to, which says where an answer goes.
+    definition: Option<Arc<Definition>>,
 }
 
 impl AskingRun {
@@ -628,6 +630,7 @@ impl AskingRun {
             .map(|definition| definition.outline())
             .unwrap_or_default();
         Self {
+            definition: snapshot.definition.clone(),
             trial: snapshot.trial,
             chat: snapshot.state.chat().map(str::to_owned),
             asks_next: rows
@@ -1625,10 +1628,12 @@ async fn watch(
             .map(|standing| standing.title);
     }
     let made_from = MadeFrom::of(snapshot.definition.clone(), snapshot.trial);
-    Ok((
-        watched_as(run, &snapshot, title.unwrap_or_default()),
-        made_from,
-    ))
+    let title = title.unwrap_or_default();
+    let title = match snapshot.state.workflow() {
+        Some(workflow) => parts.desk.called(workflow, &title),
+        None => title,
+    };
+    Ok((watched_as(run, &snapshot, title), made_from))
 }
 
 fn watched_as(run: &RunId, snapshot: &RunSnapshot, title: String) -> RunWatch {
@@ -1921,7 +1926,7 @@ async fn latest(
 }
 
 /// The open questions as rows, at most [`MAX_QUESTIONS_SHOWN`], and how many
-/// more there are. A row carries its workflow's title as it is now.
+/// more there are. A row carries what the list calls its workflow now.
 async fn question_rows(
     parts: &Parts,
     open: &[OpenWait],
@@ -1945,7 +1950,10 @@ async fn question_rows(
         let run = asking.get(&open.run);
         let trial = run.is_some_and(|run| run.trial);
         let next = run.map_or_else(Vec::new, |run| run.next_after(&open.wait.wait));
-        let row = QuestionRow::of(open, title, trial, &actions).then_asks(next);
+        let mut row = QuestionRow::of(open, title, trial, &actions).then_asks(next);
+        if let Some(definition) = run.and_then(|run| run.definition.as_deref()) {
+            row = row.asked_by(definition, &actions);
+        }
         rows.push(row.asked_in(in_chats.chat_of(&open.run, &open.wait.wait)));
     }
     // The same order every time, so a list that did not change reads as the

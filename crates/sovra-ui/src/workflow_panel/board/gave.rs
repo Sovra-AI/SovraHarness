@@ -23,21 +23,62 @@ use crate::workflow_panel::run_step;
 
 /// How much of a long answer is shown before a person asks for all of it.
 const FEW: usize = 3;
-/// Text longer than this has a way to open all of it.
-const LONG_TEXT: usize = 220;
+/// How many letters of a text have room on one line of a card of the usual width.
+const LETTERS: usize = 45;
+
+/// The beginning of `text` that has room on [`FEW`] lines and one more, with `letters`
+/// on each, when that is not all of it. It ends at a word.
+fn beginning(text: &str, letters: usize) -> Option<String> {
+    let letters = letters.max(1);
+    let mut left = FEW + 1;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.trim_end().lines() {
+        if left == 0 {
+            return Some(ended(&kept));
+        }
+        let Some((cut, _)) = line.char_indices().nth(left * letters) else {
+            left -= line.chars().count().div_ceil(letters).max(1);
+            kept.push(line);
+            continue;
+        };
+        // One word longer than all of the room is cut where the room ends.
+        let words = line[..cut]
+            .rfind(char::is_whitespace)
+            .filter(|at| *at > 0)
+            .unwrap_or(cut);
+        kept.push(&line[..words]);
+        return Some(ended(&kept));
+    }
+    None
+}
+
+/// `lines` with a sign that there is more, right after the last word.
+fn ended(lines: &[&str]) -> String {
+    let words = lines.join("\n");
+    let words = words.trim_end_matches(|letter: char| {
+        letter.is_whitespace() || matches!(letter, '.' | ',' | ';' | ':' | '-' | '–' | '—' | '…')
+    });
+    format!("{words}…")
+}
 
 impl BoardView {
-    /// Whether the run that is shown has a table on one of its cards.
-    pub(super) fn has_a_table(&self) -> bool {
+    /// Whether the run that is shown gave something that needs a wide card: a table, or
+    /// a text of more than a few lines.
+    pub(super) fn gave_much(&self) -> bool {
         self.run.as_ref().is_some_and(|run| {
-            run.steps
-                .values()
-                .any(|step| matches!(step.gave, Some(Gave::Table { .. })))
+            run.steps.values().any(|step| match &step.gave {
+                Some(Gave::Table { .. }) => true,
+                Some(Gave::Words { text, .. }) => beginning(text, LETTERS).is_some(),
+                Some(
+                    Gave::Nothing(_) | Gave::Said { .. } | Gave::List { .. } | Gave::Fields(_),
+                )
+                | None => false,
+            })
         })
     }
 
     /// How wide `card` is in a place `room` rems wide: wider than the others
-    /// when a table on it needs that to keep its words whole.
+    /// when a table on it needs that to keep its words whole, or a text has more lines.
     pub(super) fn width_of(&self, card: &Card, room: f32, cx: &App) -> Rems {
         let t = design::tokens(cx);
         let b = &t.board;
@@ -47,6 +88,7 @@ impl BoardView {
                 let whole = whole + t.space.medium * 2.;
                 Rems(whole.0.clamp(b.card_width.0, b.card_wide.0))
             }
+            Some(Gave::Words { text, .. }) if beginning(text, LETTERS).is_some() => b.card_wide,
             Some(
                 Gave::Nothing(_)
                 | Gave::Said { .. }
@@ -146,33 +188,32 @@ impl BoardView {
         )
     }
 
-    fn sentence(id: SharedString, words: &str, _: &App) -> Div {
-        let words = shown(words.to_owned());
+    fn sentence(id: SharedString, words: &str, cx: &App) -> Div {
+        Self::sentence_from(id, words, words, cx)
+    }
+
+    /// The beginning of `words` as it is `seen`. Who hears it hears all of it.
+    fn sentence_from(id: SharedString, seen: &str, words: &str, _: &App) -> Div {
         div().w_full().min_w_0().whitespace_normal().child(
-            design::paragraph(words.clone())
+            design::paragraph(shown(seen.to_owned()))
                 .id(id)
                 .test_support()
                 .role(Role::Note)
-                .aria_label(words),
+                .aria_label(shown(words.to_owned())),
         )
     }
 
     /// Words of more than one line, such as what an AI wrote or a file holds,
     /// line by line as they were written. The edge beside them says how far
-    /// they go, so none of them can pass for something Sovra says.
-    fn lines(id: SharedString, words: &str, short: bool, cx: &App) -> Div {
-        let mut lines = visible_lines(words);
-        if lines.len() < 2 {
-            return Self::sentence(id, words, cx).when(short, |text| text.line_clamp(FEW + 1));
+    /// they go, so none of them can pass for something Sovra says. `seen` is
+    /// the beginning of `words` that has room.
+    fn lines(id: SharedString, seen: &str, words: &str, cx: &App) -> Div {
+        let whole = visible_lines(words);
+        if whole.len() < 2 {
+            return Self::sentence_from(id, seen, words, cx);
         }
         let t = design::tokens(cx);
-        let all = lines.len();
-        if short {
-            lines.truncate(FEW + 1);
-        }
-        // Long ones of a few lines share what there is to see of a short one.
-        let each = (FEW + 1) / lines.len();
-        let said = format!("What it gave, {all} lines: {}", lines.join("\n"));
+        let said = format!("What it gave, {} lines: {}", whole.len(), whole.join("\n"));
         div().w_full().min_w_0().child(
             v_flex()
                 .id(id)
@@ -185,14 +226,18 @@ impl BoardView {
                 .border_l_2()
                 .border_color(t.board.line)
                 .whitespace_normal()
-                .children(lines.into_iter().enumerate().map(|(n, line)| {
-                    let row = div().w_full().min_w_0();
-                    if line.is_empty() {
-                        return row.h(t.space.small);
-                    }
-                    row.when(short, |row| row.line_clamp(each))
-                        .child(design::paragraph(line).id(("line", n)))
-                })),
+                .children(
+                    visible_lines(seen)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, line)| {
+                            let row = div().w_full().min_w_0();
+                            if line.is_empty() {
+                                return row.h(t.space.small);
+                            }
+                            row.child(design::paragraph(line).id(("line", n)))
+                        }),
+                ),
         )
     }
 
@@ -226,14 +271,27 @@ impl BoardView {
                     .into_any_element()
             }
             Gave::Words { text, cut } => {
-                let long = text.chars().count() > LONG_TEXT || text.lines().count() > FEW + 1;
+                let usual = (t.board.card_width - t.space.medium * 2.).0;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    clippy::cast_precision_loss,
+                    reason = "a few dozen letters on a line"
+                )]
+                let letters = (LETTERS as f32 * (room.0 / usual).max(0.)) as usize;
+                let beginning = beginning(text, letters);
+                let long = beginning.is_some();
                 let short = long && !all;
+                let shown = beginning.filter(|_| short);
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .items_start()
                     .gap(t.space.compact)
-                    .child(Self::lines(id, text, short, cx).text_color(strong))
+                    .child(
+                        Self::lines(id, shown.as_deref().unwrap_or(text), text, cx)
+                            .text_color(strong),
+                    )
                     .when(*cut && !short, |words| {
                         words.child("There is more. The steps after this one were given all of it.")
                     })
@@ -310,7 +368,7 @@ impl BoardView {
                                         if all {
                                             value.whitespace_normal()
                                         } else {
-                                            value.line_clamp(2)
+                                            value.text_ellipsis().line_clamp(2)
                                         }
                                     })
                                     .child(shown(value.clone())),
@@ -357,14 +415,14 @@ impl BoardView {
                         .flex_1()
                         .min_w_0()
                         .when(!head, |first| first.text_color(strong))
-                        .when(!all, |first| first.line_clamp(2))
+                        .when(!all, |first| first.text_ellipsis().line_clamp(2))
                         .children(cells.next()),
                 )
                 .children(cells.zip(&beside).map(|(cell, wide)| {
                     div()
                         .w(*wide)
                         .flex_shrink_0()
-                        .when(!all, |cell| cell.line_clamp(2))
+                        .when(!all, |cell| cell.text_ellipsis().line_clamp(2))
                         .child(cell)
                 }))
         };
@@ -474,5 +532,50 @@ impl BoardView {
         })))
         .map(design::in_sight)
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Most letters of a text that stand on a card of the usual width.
+    const LONG_TEXT: usize = LETTERS * (FEW + 1);
+
+    #[test]
+    fn a_long_text_ends_at_a_word_and_says_that_there_is_more() {
+        let told = "The text indicates that whatever process or action is being referred to is \
+                    close to completion. There's no additional detail provided about what \
+                    specifically is nearly finished or when it will be completed. The statement \
+                    simply conveys that the move is almost done.";
+        let shown = beginning(told, LETTERS).expect("it is long");
+        let words = shown.strip_suffix('…').expect("it says that there is more");
+        assert!(told.starts_with(words), "{shown}");
+        assert!(told[words.len()..].starts_with([' ', '.']), "{shown}");
+        assert!(words.chars().count() > LONG_TEXT - 20, "{shown}");
+        // Where there is room for all of it, all of it is there.
+        assert_eq!(beginning(told, LETTERS * 2), None);
+
+        assert_eq!(beginning("Two tasks are due.", LETTERS), None);
+        assert_eq!(beginning("One\nTwo\nThree\nFour\n", LETTERS), None);
+        assert_eq!(
+            beginning("One\nTwo\nThree\nFour.\nFive", LETTERS).as_deref(),
+            Some("One\nTwo\nThree\nFour…")
+        );
+        // A line that is short has a line of the card all the same.
+        let short_first = format!("One\nTwo\nThree\n{told}");
+        let shown = beginning(&short_first, LETTERS).expect("it is long");
+        assert_eq!(shown.lines().count(), FEW + 1);
+        assert!(
+            shown
+                .lines()
+                .all(|line| line.chars().count() <= LETTERS + 1)
+        );
+        // A word without an end, in letters of more than one byte each.
+        let endless = "ü".repeat(LONG_TEXT * 2);
+        assert_eq!(
+            beginning(&endless, LETTERS).map(|shown| shown.chars().count()),
+            Some(LONG_TEXT + 1)
+        );
     }
 }

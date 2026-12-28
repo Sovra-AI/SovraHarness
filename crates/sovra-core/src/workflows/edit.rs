@@ -1,9 +1,9 @@
 //! The small checked edits a workflow is built and changed through.
 //!
-//! A person builds a workflow by chatting, and by dragging boxes in a picture.
-//! Both end as the same [`Edit`]. The helper in chat never writes a whole
-//! workflow: it proposes edits. A drag is a [`Slot`] from
-//! [`slot_at`](super::slot_at) put into [`Edit::MoveStep`]. [`apply_edits`]
+//! A person builds a workflow by chatting, and by adding and moving cards on a
+//! board. Both end as the same [`Edit`]. The helper in chat never writes a whole
+//! workflow: it proposes edits. A card that is carried to another place is that
+//! place's [`Slot`] put into [`Edit::MoveStep`]. [`apply_edits`]
 //! makes the edits on a copy, has the checker read the result, and either
 //! accepts them all or refuses them all with a reason a person can read.
 //!
@@ -11,7 +11,7 @@
 //!
 //! - **Every accepted edit has an exact way back.** [`Applied::reverse`] takes
 //!   the result back to a workflow equal to the one before in every part, the
-//!   editor's own places, labels and notes included, and with the same hash.
+//!   editor's own labels and notes included, and with the same hash.
 //!   The way back is tried on a copy before an edit is accepted, so this is
 //!   checked each time and not only promised.
 //! - **A draft may be unfinished, never unsafe.** A blank, a missing input or a
@@ -31,6 +31,7 @@
 //! Pure: no clock and no IO. The helper in chat proposes these edits, and the
 //! step editor and the picture on the Workflows page make them.
 
+mod questions;
 mod reach;
 mod says;
 
@@ -44,14 +45,18 @@ use super::check::{Finding, FindingKind, Report, check, place_noun};
 use super::definition::{
     AskKind, AskStep, Definition, DefinitionHash, DoStep, EditorOnly, Input, Limits,
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
-    Overlap, Place, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
+    Overlap, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
+use super::instruction::ToldTheAi;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
 use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
 
+use questions::Questions;
+pub(crate) use questions::{ITS_ANSWERS, ITS_WORDS};
 use reach::Reach;
+pub(super) use reach::only_shown_in_a_test_run;
 pub(crate) use reach::{AskedFor, Asks, new_outside};
 pub use reach::{NewInWorkflow, sends_or_changes_outside};
 #[cfg(test)]
@@ -78,7 +83,7 @@ pub enum Edit {
         step: Step,
     },
     /// Takes a step out. An **If** takes the steps under it with it, and the
-    /// editor's places, labels and notes for all of them go too.
+    /// editor's labels and notes for all of them go too.
     RemoveStep {
         step: StepId,
     },
@@ -123,17 +128,6 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
     },
-    /// Remembers where a person put a step's box in the picture.
-    PlaceBox {
-        step: StepId,
-        place: Place,
-    },
-    /// Lets one box go back to its tidy place.
-    ClearPlace {
-        step: StepId,
-    },
-    /// Lets every box go back to its tidy place.
-    Tidy,
     /// Pins a label to a step.
     SetLabel {
         step: StepId,
@@ -150,8 +144,8 @@ pub enum Edit {
     ClearNote {
         step: StepId,
     },
-    /// Sets every place, label and note at once. Sovra writes this itself as
-    /// the way back from [`Edit::Tidy`] and from taking steps out.
+    /// Sets every label and note at once. Sovra writes this itself as the way
+    /// back from taking steps out.
     SetEditor {
         editor: EditorOnly,
     },
@@ -171,10 +165,7 @@ impl Edit {
             | Self::SetWhen { .. }
             | Self::SetLimits { .. }
             | Self::Rename { .. } => false,
-            Self::PlaceBox { .. }
-            | Self::ClearPlace { .. }
-            | Self::Tidy
-            | Self::SetLabel { .. }
+            Self::SetLabel { .. }
             | Self::ClearLabel { .. }
             | Self::SetNote { .. }
             | Self::ClearNote { .. }
@@ -195,9 +186,6 @@ impl Edit {
             | Self::SetWhen { .. }
             | Self::SetLimits { .. }
             | Self::Rename { .. }
-            | Self::PlaceBox { .. }
-            | Self::ClearPlace { .. }
-            | Self::Tidy
             | Self::SetLabel { .. }
             | Self::ClearLabel { .. }
             | Self::SetNote { .. }
@@ -286,6 +274,8 @@ pub enum RefusalKind {
     /// A step would take a place it reads from, changes or sends to from an
     /// earlier step, where a place is written in the workflow.
     PlaceFromEarlierStep,
+    /// A step would tell the AI to do what something it read says.
+    ReadAsInstruction,
     SecretLooking,
     /// Text holds characters that do not show.
     HiddenCharacters,
@@ -811,36 +801,6 @@ fn change(definition: &mut Definition, edit: &Edit, mode: Mode) -> Result<Vec<Ed
             }
             old
         }
-        Edit::PlaceBox { step, place } => {
-            must_be_there(definition, step, mode)?;
-            match definition.editor.places.insert(step.clone(), *place) {
-                Some(old) => Edit::PlaceBox {
-                    step: step.clone(),
-                    place: old,
-                },
-                None => Edit::ClearPlace { step: step.clone() },
-            }
-        }
-        Edit::ClearPlace { step } => {
-            if let Some(old) = definition.editor.places.remove(step) {
-                Edit::PlaceBox {
-                    step: step.clone(),
-                    place: old,
-                }
-            } else {
-                must_be_there(definition, step, mode)?;
-                edit.clone()
-            }
-        }
-        Edit::Tidy => {
-            if definition.editor.places.is_empty() {
-                Edit::Tidy
-            } else {
-                let editor = definition.editor.clone();
-                definition.editor.places.clear();
-                Edit::SetEditor { editor }
-            }
-        }
         Edit::SetLabel { step, label } => {
             must_be_there(definition, step, mode)?;
             match definition.editor.labels.insert(step.clone(), label.clone()) {
@@ -968,7 +928,7 @@ fn inputs_of<'a>(
     }
 }
 
-/// A new place, label or note is pinned to a step that is there. A way back
+/// A new label or note is pinned to a step that is there. A way back
 /// may restore one for a name no step has, because a file can hold such a one.
 fn must_be_there(definition: &Definition, step: &StepId, mode: Mode) -> Result<(), Fault> {
     match mode {
@@ -1010,7 +970,6 @@ fn forget(definition: &mut Definition, gone: &Step) {
         .cloned()
         .collect();
     for name in &lost {
-        definition.editor.places.remove(name);
         definition.editor.labels.remove(name);
         definition.editor.notes.remove(name);
     }
@@ -1058,6 +1017,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
         | FindingKind::PlaceFromEarlierStep
+        | FindingKind::ReadAsInstruction
         | FindingKind::SecretLooking
         | FindingKind::HiddenCharacters
         | FindingKind::LineBreak => true,
@@ -1290,6 +1250,28 @@ fn refusal_for(
             )
             .with_fix(format!("Type or pick the {what} for {}.", named(step)))
         }
+        FindingKind::ReadAsInstruction => {
+            let asks = step
+                .and_then(|id| next.find(id))
+                .and_then(|step| match step {
+                    Step::Do(step) => Some(&step.action),
+                    Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                })
+                .and_then(|action| Some((ToldTheAi::by(action)?, catalogue.get(action)?)));
+            match asks {
+                Some((told, spec)) => Refusal::new(
+                    RefusalKind::ReadAsInstruction,
+                    format!(
+                        "{} would give the AI something from a file, a folder or an app as its \
+                         {}. What was read never says what the AI should do.",
+                        start(step),
+                        told.order_words(spec)
+                    ),
+                )
+                .with_fix(told.instead(spec)),
+                None => Refusal::new(RefusalKind::ReadAsInstruction, finding.message.clone()),
+            }
+        }
         // `refuses` lets none of these through. Should one arrive, the
         // checker's own sentence is the honest thing to show.
         FindingKind::Format
@@ -1507,7 +1489,7 @@ impl Definition {
 
     /// A name for a new step that no step here has, made from `hint`:
     /// "Send the email" gives `send-the-email`, and `send-the-email-2` when
-    /// that is taken. A name the editor still keeps a place, label or note
+    /// that is taken. A name the editor still keeps a label or note
     /// for counts as taken, so a new step never picks up an old one's.
     pub fn new_step_id(&self, hint: &str) -> StepId {
         let base = short_name(hint, '-');
@@ -1520,7 +1502,6 @@ impl Definition {
         let editor = &self.editor;
         let taken = |name: &StepId| {
             steps.contains_key(name)
-                || editor.places.contains_key(name)
                 || editor.labels.contains_key(name)
                 || editor.notes.contains_key(name)
         };
@@ -1683,6 +1664,10 @@ pub enum WideningKind {
     /// other ones. It can do no more than before, so [`widenings`] leaves it
     /// out; what leaves Sovra is still something else.
     OtherWords,
+    /// A question asks something else, or offers other choices or boxes, and something
+    /// outside Sovra can still be done after it. Like [`Self::OtherWords`] it lets
+    /// the workflow do no more than before; the person answers something else.
+    OtherQuestion,
 }
 
 /// One thing a change lets a workflow do that it could not do before.
@@ -1721,12 +1706,18 @@ pub fn widenings(
     catalogue: &ActionCatalogue,
 ) -> Vec<Widening> {
     let mut found = every_widening(before, after, catalogue);
-    found.retain(|(one, _)| one.kind != WideningKind::OtherWords);
+    found.retain(|(one, _)| {
+        !matches!(
+            one.kind,
+            WideningKind::OtherWords | WideningKind::OtherQuestion
+        )
+    });
     each_once(found).0
 }
 
 /// The same, with every other word or value that `after` hands to something
-/// outside Sovra, and whether any of it had to be cut in the sentences.
+/// outside Sovra and every other question that decides about it, and whether any
+/// of it had to be cut in the sentences.
 pub(crate) fn widenings_and_words(
     before: &Definition,
     after: &Definition,
@@ -1757,24 +1748,19 @@ fn each_once(every: Vec<(Widening, bool)>) -> (Vec<Widening>, bool) {
 /// What is found, as it is gathered: each with whether something in its words
 /// had to be cut.
 struct Found<'a> {
-    /// Who writes the words: about the workflow as it was, and as it is now.
-    says: [&'a Says<'a>; 2],
+    /// Who writes the words about the workflow as it is now. What is said of the one it
+    /// was is there to compare with: only what is new can be cut.
+    says: &'a Says<'a>,
     every: Vec<(Widening, bool)>,
 }
 
 impl Found<'_> {
     fn push(&mut self, kind: WideningKind, steps: Vec<StepId>, words: impl FnOnce() -> String) {
         // What was said to compare something is no part of these words.
-        self.has_cut();
+        self.says.has_cut();
         let words = on_one_line(&words());
-        let cut = self.has_cut();
+        let cut = self.says.has_cut();
         self.every.push((Widening { kind, steps, words }, cut));
-    }
-
-    fn has_cut(&self) -> bool {
-        // Both are asked: each starts afresh with that.
-        let [before, now] = self.says.map(Says::has_cut);
-        before || now
     }
 }
 
@@ -1786,12 +1772,23 @@ fn every_widening(
     after: &Definition,
     catalogue: &ActionCatalogue,
 ) -> Vec<(Widening, bool)> {
+    every_widening_asked(before, after, catalogue, &Reach::of(after))
+}
+
+/// The same for a person who is about to run `after` or to start a test run of it.
+/// `asked` says what that reaches: a question counts by what comes after it then.
+fn every_widening_asked(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+    asked: &Reach,
+) -> Vec<(Widening, bool)> {
     let was = Reading::of(before);
     let now = Reading::of(after);
     let said_before = Says::new(before, catalogue);
     let says = Says::new(after, catalogue).since(before);
     let mut found = Found {
-        says: [&said_before, &says],
+        says: &says,
         every: Vec::new(),
     };
     new_actions(&was, &now, &says, &mut found);
@@ -1803,7 +1800,11 @@ fn every_widening(
     question_changes(&was, &now, &lost, (&said_before, &says), &mut found);
     order_changes(&was, &now, lost, &says, &mut found);
     let reach = [Reach::of(before), Reach::of(after)];
-    other_words(&was, &now, (&reach, catalogue), &says, &mut found);
+    // Whoever wrote it: this says what is new, and not to whom.
+    let questions = Questions::new(before, after, &|_, _| false);
+    let how = (&reach, catalogue, &questions);
+    other_words(&was, &now, how, &says, &mut found);
+    other_questions(&now, asked, &questions, (&said_before, &says), &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -2115,7 +2116,7 @@ fn leaving(
 fn other_words(
     was: &Reading<'_>,
     now: &Reading<'_>,
-    ([reach_before, reach], catalogue): (&[Reach; 2], &ActionCatalogue),
+    ([reach_before, reach], catalogue, questions): (&[Reach; 2], &ActionCatalogue, &Questions<'_>),
     says: &Says<'_>,
     found: &mut Found<'_>,
 ) {
@@ -2125,12 +2126,21 @@ fn other_words(
     let mut new: BTreeSet<&StepId> = BTreeSet::new();
     for (_, step) in now.does().filter(|(_, step)| reach.outside(&step.id)) {
         let is_other = match same_step_before(was, step) {
-            Some(old) => !reach_before.outside(&old.id) || !given_otherwise(old, step).is_empty(),
-            None => !was
-                .does()
-                .any(|(_, old)| reach_before.outside(&old.id) && same_call(old, step)),
+            Some(old) => {
+                let mut given = given_otherwise(old, step).into_iter();
+                reach.tells_more(&step.id, reach_before, &old.id)
+                    || given.any(|name| {
+                        let both = old.inputs.get(name).zip(step.inputs.get(name));
+                        !both.is_some_and(|(was, now)| questions.hands_the_same(was, now))
+                    })
+            }
+            None => !was.does().any(|(_, old)| {
+                same_call(old, step) && !reach.tells_more(&step.id, reach_before, &old.id)
+            }),
         };
-        let is_other = is_other || reach.sends_on(step, &new, catalogue);
+        let is_other = is_other
+            || questions.hands_another_answer(step)
+            || reach.sends_on(step, &new, catalogue);
         if is_other || about.contains(&step.id) {
             new.insert(&step.id);
         }
@@ -2139,6 +2149,48 @@ fn other_words(
                 says.step(step, Folders::InFull)
             });
         }
+    }
+}
+
+/// Every question that is another one than before, where something outside Sovra can
+/// still be reached from it and no sentence of [`other_words`] says so.
+fn other_questions(
+    now: &Reading<'_>,
+    reach: &Reach,
+    questions: &Questions<'_>,
+    (said_before, says): (&Says<'_>, &Says<'_>),
+    found: &mut Found<'_>,
+) {
+    for seen in &now.rows {
+        let Step::AskMeFirst(ask) = seen.step else {
+            continue;
+        };
+        let old = questions.before(&ask.id);
+        let Some(old) = old.filter(|_| questions.is_another(&ask.id, reach)) else {
+            continue;
+        };
+        found.push(WideningKind::OtherQuestion, vec![ask.id.clone()], || {
+            let mut words = format!("Ask {}", says.asks_instead_of(ask, old, true));
+            // What a yes to it lets through.
+            let covered = covers(seen).filter(|covered| reach.outside(covered));
+            if matches!(ask.answer, AskKind::Approval)
+                && let Some(covered) = covered
+                && let Some(does) = says.it_does(std::slice::from_ref(covered))
+            {
+                words.push_str(" before ");
+                words.push_str(&does);
+            }
+            let whom = old.who != ask.who;
+            let was = said_before.asks_instead_of(old, ask, whom);
+            if was != says.asks_instead_of(ask, old, whom) {
+                format!("{words}, instead of {was}.")
+            } else if questions.show_the_same_steps(old, ask) {
+                format!("{words}, not quite as it was before.")
+            } else {
+                // Two steps can give something of the same name.
+                format!("{words}, showing what another step gave than before.")
+            }
+        });
     }
 }
 
@@ -2522,7 +2574,7 @@ fn question_changes(
             }
             continue;
         };
-        let question = || says.text(&ask.question);
+        let question = || says.question(ask);
         // A yes covers the step directly after the question. When that step
         // is still in the workflow and the question no longer stands before
         // it, the yes no longer covers it.

@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 mod answered;
 mod said;
+pub use answered::{OwnAnswer, own_answer};
 // What only a trial run has: see `trial.rs`.
 mod trial;
 
@@ -49,6 +50,7 @@ use super::definition::{
     text_id, unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
+use super::instruction::told_what_was_read;
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{
@@ -4022,6 +4024,17 @@ impl<'a> Walk<'a> {
                     in_quotes(&input_name_in(&step.action, name, facts))
                 ));
             }
+        }
+        // The same line for what the AI is told to do, by whoever started the run
+        // and whenever: a letter that was read before this Sovra knew the rule is
+        // no order either.
+        if let Some(told) = told_what_was_read(self.definition, step) {
+            return Err(format!(
+                "{} gives the AI something from a file, a folder or an app as its {}. What was \
+                 read never says what the AI should do, so Sovra did not start it.",
+                self.called(&step.id),
+                in_quotes(&input_name_in(&step.action, told.order, facts))
+            ));
         }
         let mut inputs = BTreeMap::new();
         // Only a trial has stand-ins: in a real run no step's result is one.

@@ -2,17 +2,22 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Icon,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    Window, div, relative, rems,
+    AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Rems, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 
 use super::tokens;
+
+/// How wide the library draws a switch. It is in pixels there as well, and
+/// does not follow the text size.
+const SWITCH: Pixels = px(36.);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Surface {
@@ -251,13 +256,65 @@ pub(crate) fn text_with_slash_pills(prefix: &str, text: &str, cx: &App) -> Div {
 
 /// Round icon-only button (composer send/stop). GPUI keeps focus, hover and
 /// disabled handling; callers pick the fill from `tokens(cx).chat`.
-pub fn round_icon_button(id: impl Into<ElementId>, size: gpui_kit::Rems) -> Button {
+pub fn round_icon_button(id: impl Into<ElementId>, size: Rems) -> Button {
     Button::new(id)
         .cursor_pointer()
         .rounded_full()
         .size(size)
         .min_h(size)
         .p_0()
+}
+
+/// A round button of one sign, which fills with purple under the mouse and while it is
+/// pressed. `fill` and `ink` are its colours otherwise.
+///
+/// The library gives a button with colours of our own one colour for its sign in every
+/// state, and grey on that purple cannot be read. So this has a [`sign`] of its own.
+pub(crate) fn filling_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    (fill, ink): (Hsla, Hsla),
+    size: Rems,
+    cx: &App,
+) -> Button {
+    let b = &tokens(cx).board;
+    let id = id.into();
+    let group = SharedString::from(format!("{id}-sign"));
+    round_icon_button(id, size)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(fill)
+                .foreground(ink)
+                .hover(b.accent_fill)
+                .active(b.accent_deep),
+        )
+        .flex_shrink_0()
+        .bg(fill)
+        .group(group.clone())
+        .child(sign(icon, b.icon, (ink, b.action_ink), group))
+}
+
+/// The sign in a part that fills: `ink` as long as the part is quiet, and `lit` while
+/// `group`, which is that part, is under the mouse or pressed.
+///
+/// An `Icon` cannot do this. It takes the colour of the words around it while the window is
+/// laid out, and what is under the mouse is only known when it is painted. The fill was right
+/// and the sign was not, for one frame, or until the mouse moved where the board had moved
+/// under a mouse that rested. This one takes its colour when it is painted, like the fill.
+pub(crate) fn sign(
+    icon: IconName,
+    size: Rems,
+    (ink, lit): (Hsla, Hsla),
+    group: SharedString,
+) -> Stateful<Svg> {
+    svg()
+        .path(icon.path())
+        .id("sign")
+        .flex_shrink_0()
+        .size(size)
+        .text_color(ink)
+        .group_hover(group.clone(), |sign| sign.text_color(lit))
+        .group_active(group, |sign| sign.text_color(lit))
 }
 
 /// The corners of the buttons in a workflow, which follow the text size. The
@@ -311,6 +368,29 @@ pub fn calm_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx:
         .text_color(cx.theme().foreground)
 }
 
+/// `button` while it `rests`: it cannot be pressed yet, or any more, and looks
+/// so. Our own fill lies over the look the library has for that, so without
+/// this a button that does nothing asks to be pressed.
+pub(crate) fn resting(button: Button, rests: bool, cx: &App) -> Button {
+    button.disabled(rests).when(rests, |button| {
+        button
+            .shadow(Vec::new())
+            .opacity(tokens(cx).board.rests)
+            .cursor_not_allowed()
+    })
+}
+
+/// What stands under the words of a switch, and starts where they do.
+pub(crate) fn under_switch(what: impl IntoElement) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_2()
+        .child(div().flex_shrink_0().w(SWITCH))
+        .child(div().flex_1().min_w_0().child(what))
+}
+
 /// A press among small words: "See all 5", "Details". It has no box of its own.
 pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> Button {
     let t = tokens(cx);
@@ -331,7 +411,7 @@ pub fn text_button(id: impl Into<ElementId>, words: impl Into<SharedString>, cx:
         .px(t.space.compact)
         .mx(-t.space.compact)
         .sovra_text(TextRole::Detail, cx)
-        .text_color(t.board.accent)
+        .text_color(cx.theme().link)
 }
 
 /// A quiet press with a small picture before its words, after them, or both:
@@ -365,9 +445,24 @@ pub(crate) fn quiet_button(
                 .items_center()
                 .gap(t.space.compact)
                 .children(before.map(small))
-                .child(div().min_w_0().whitespace_normal().text_left().child(words))
+                .child(whole_words(words).text_left())
                 .children(after.map(small)),
         )
+}
+
+/// The words on a button, which go on to a second line where one has no room. A single
+/// word never does: it would be broken in the middle.
+pub(crate) fn whole_words(words: SharedString) -> Div {
+    let one = !words.trim().contains(char::is_whitespace);
+    div()
+        .map(|label| {
+            if one {
+                label.flex_shrink_0().whitespace_nowrap()
+            } else {
+                label.min_w_0().whitespace_normal()
+            }
+        })
+        .child(words)
 }
 
 /// What a small sign without words says while the pointer rests on it.
@@ -464,9 +559,10 @@ pub fn page_header(
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::Root;
+    use gpui_kit::component::{Root, v_flex};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Context, IntoElement, Render, Window, px, size};
+    use sovra_core::models::InterfaceScale;
     use sovra_runtime::Client;
 
     use super::*;
@@ -504,5 +600,72 @@ mod tests {
             assert!(height > px(80.), "{height:?}");
         })
         .expect("the window is open");
+    }
+
+    /// Seen in the real window: "Remov", and under it "e". However little room a button
+    /// is given, its word stays whole.
+    #[gpui_kit::test]
+    fn no_button_breaks_a_word(cx: &mut gpui_kit::TestAppContext) {
+        struct Places;
+
+        impl Render for Places {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let button =
+                    |id: &'static str| quiet_button(id, Some(IconName::Trash), "Remove", None, cx);
+                v_flex()
+                    .items_start()
+                    .child(h_flex().w_full().child(button("free")))
+                    .child(div().w(px(20.)).child(button("tight")))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .child(div().child(button("beside")))
+                            .child("More"),
+                    )
+            }
+        }
+
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        for percent in [75, 90, 100, 150, 200] {
+            cx.update(|cx| {
+                super::super::set_interface_scale(InterfaceScale::from_percent(percent), cx);
+            });
+            let window = cx.open_window(size(px(600.), px(400.)), |window, cx| {
+                let view = cx.new(|_| Places);
+                Root::new(view, window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let height = |id: &'static str| window.find(id).bounds().size.height;
+                assert_eq!(height("tight"), height("free"), "at {percent}%");
+                assert_eq!(height("beside"), height("free"), "at {percent}%");
+            })
+            .expect("the window is open");
+        }
+    }
+
+    /// Seen in a picture: **Build it** glowed while the line above it said that
+    /// it waits. A person presses that, and nothing happens.
+    #[gpui_kit::test]
+    fn a_button_that_cannot_be_pressed_does_not_look_like_one_that_can(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| {
+            crate::init(client, cx);
+            for make in [action_button, calm_button] {
+                let looks = |rests: bool| {
+                    let mut button = resting(make("one", "Build it", cx), rests, cx);
+                    let style = button.style();
+                    (style.opacity, style.box_shadow.clone())
+                };
+                let (seen, shadow) = looks(true);
+                assert!(seen.is_some_and(|seen| seen < 0.7), "{seen:?}");
+                assert_eq!(shadow.as_deref(), Some(&[][..]));
+                assert_eq!(looks(false).0, None);
+            }
+        });
     }
 }

@@ -205,6 +205,7 @@ fn accepted(definition: &Definition, actions: &ActionCatalogue, user: &StepId) -
                 FindingKind::Reference
                     | FindingKind::Input
                     | FindingKind::PlaceFromEarlierStep
+                    | FindingKind::ReadAsInstruction
                     | FindingKind::UsesOwnApproval
                     | FindingKind::Comparison
             )
@@ -623,7 +624,7 @@ fn what_a_form_asked_goes_by_the_words_beside_its_box_everywhere() {
             "the fourth answer from step 1",
         ]
     );
-    // The step list and the picture, inside the quotes of the message.
+    // The sentence of the step, inside the quotes of the message.
     let message = "how a notification saying \"From [the answer to 'Who sent it?' from step 1]: \
                    [the answer to the first 'How much is it?' from step 1] and [the answer to the \
                    second 'How much is it?' from step 1]. [the fourth answer from step 1]\".";
@@ -632,13 +633,6 @@ fn what_a_form_asked_goes_by_the_words_beside_its_box_everywhere() {
         .find(|line| line.step == Some(StepId::from("tell")))
         .expect("the step has a line");
     assert_eq!(line.text, format!("Do: s{message}"));
-    let scene = crate::workflows::flow::layout(&definition, &actions, &LocalZone::utc());
-    let drawn = scene
-        .boxes
-        .iter()
-        .find(|drawn| drawn.step == Some(StepId::from("tell")))
-        .expect("the step has a box");
-    assert_eq!(drawn.sentence, format!("S{message}"));
 
     // The checker, of a box that is there no more. Nobody can say what stood
     // beside it, so it goes by the short name the editor shows.
