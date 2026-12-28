@@ -566,13 +566,18 @@ fn a_workflow_says_every_step_where_it_stands_and_what_is_still_to_do() {
             .as_str()
             .is_some_and(|text| text.contains("What should it say?"))
     );
-    // It cannot be tried or turned on, and each says why.
-    for button in ["try", "turn_on"] {
+    // It can be neither tried nor run, and both say why.
+    for button in ["try", "run", "turn_on"] {
         assert_eq!(shown[button]["can"], false, "{button}");
     }
-    assert_eq!(shown["try"]["to_fix"][0], note["text"]);
-    assert_eq!(shown["turn_on"]["reasons"][0]["kind"], "not_ready");
-    assert_eq!(shown["run"]["can"], false);
+    for button in ["try", "run"] {
+        assert_eq!(shown[button]["to_fix"][0], note["text"], "{button}");
+    }
+    // It has no switch.
+    assert_eq!(
+        shown["turn_on"]["reasons"],
+        json!([{"kind": "already_on", "text": RUNS_WHEN_PRESSED}])
+    );
     assert_eq!(shown["tried"], Json::Null);
     is_the_example("workflow-response.json", &with_view(page.clone(), None));
 }
@@ -666,8 +671,18 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         fresh["try"],
         json!({"can": true, "reason": null, "to_fix": []})
     );
-    assert_eq!(fresh["turn_on"]["can"], false);
-    assert_eq!(fresh["turn_on"]["reasons"][0]["kind"], "not_tried");
+    assert_eq!(fresh["run"]["can"], true, "no try is needed first");
+    assert_eq!(
+        fresh["run"]["ask"],
+        "The first time it runs, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \
+         \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \
+         \"/home/sam/Paid\"."
+    );
+    assert_eq!(
+        fresh["turn_on"]["can"], false,
+        "it runs when Run is pressed"
+    );
+    let definition = every_day_at(8);
 
     // Everything that stops it has a kind, a suggestion last.
     let suggested = StoredProposal {
@@ -700,9 +715,8 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         .into_iter()
         .map(|reason| reason.kind)
         .collect();
-    assert_eq!(kinds, [WhyNot::NotTried, WhyNot::SuggestionWaiting]);
-    // It was tried and nothing else is in the way. The button is there, and
-    // cannot be pressed until the suggestion is answered.
+    assert_eq!(kinds, [WhyNot::SuggestionWaiting]);
+    // The button is there, and cannot be pressed until it is answered.
     let page = shown(&with_a_suggestion(&tried(&definition)));
     let waiting = &page["workflow"];
     assert_eq!(waiting["suggestions"], 1);
@@ -717,7 +731,6 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     );
     is_the_example("workflow-suggestion-response.json", &with_view(page, None));
 
-    // The helper made parts of it: the person is asked first.
     let mut record = tried(&definition);
     record.note_change(
         crate::workflow_desk::Proposer::Helper,
@@ -735,13 +748,20 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
             "to_fix": [],
         })
     );
-    assert!(record.let_try_read(&definition, &builtin_actions()));
+    assert!(record.let_try_read(&definition, None, &builtin_actions()));
     let page = shown(&seen(&definition, &record));
     let ready = &page["workflow"];
     assert_eq!(ready["try"]["can"], true);
+    // What it will do is asked before it is turned on, whoever built it.
+    let will = "Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \
+                \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".";
     assert_eq!(
         ready["turn_on"],
-        json!({"can": true, "reasons": [], "ask": ASK_HELPER_BUILT})
+        json!({
+            "can": true,
+            "reasons": [],
+            "ask": format!("When it starts by itself, this will: {will}"),
+        })
     );
     assert_eq!(
         ready["tried"],
@@ -753,7 +773,12 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
             "at_ms": AT.0,
         })
     );
-    assert_eq!(ready["run"]["can"], false, "it is off");
+    // Run now, while it is off: asked in the words of a first run.
+    assert_eq!(ready["run"]["can"], true);
+    assert_eq!(
+        ready["run"]["ask"],
+        format!("The first time it runs, this will: {will}")
+    );
     is_the_example("workflow-turn-on-response.json", &with_view(page, None));
 
     let page = shown(&seen(&definition, &on(&definition)));
@@ -763,7 +788,7 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     assert_eq!(used["turn_on"]["can"], false);
     assert_eq!(
         used["in_use"]["words"],
-        "You turned it on, from \"Sam's phone\"."
+        "You said yes to it, from \"Sam's phone\"."
     );
     assert_eq!(
         used["turn_on"]["reasons"],
@@ -805,8 +830,11 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
 /// another version is in use, it says how that one reads.
 #[test]
 fn a_changed_workflow_says_how_the_version_in_use_reads() {
-    let before = invoices_without_the_question();
-    let now = finished();
+    let set_time = every_day_at(8).when;
+    let mut before = invoices_without_the_question();
+    let mut now = finished();
+    before.when = set_time;
+    now.when = set_time;
     let mut record = on(&before);
     record.note_try(Tried::new(now.hash(), AT, true, None));
     let of = |versions: &[ArtifactVersion]| {
@@ -837,14 +865,14 @@ fn a_changed_workflow_says_how_the_version_in_use_reads() {
         assert_eq!(line["number"].as_str(), written.number.as_deref());
     }
     assert_eq!(one["in_use"]["not_read"], Json::Null);
-    assert_eq!(one["run"]["can"], false, "what is shown is not what runs");
+    // What is shown is what a press runs, once the person has said yes to it.
+    assert_eq!(one["run"]["can"], true);
     is_the_example("workflow-changed-response.json", &with_view(page, None));
 
     // The version in use is lost. Nobody can say what is new, so the person
     // is asked to read all of it, and is not told that nothing is new.
     let lost = of(&[]);
     assert_eq!(lost.widened_since_on, Vec::new());
-    assert_eq!(ask_before_turning_on(&lost), Some(ASK_NOT_KNOWN));
     let page = shown(&lost);
     let one = &page["workflow"];
     assert_eq!(one["in_use"]["lines"], Json::Null);
@@ -853,7 +881,8 @@ fn a_changed_workflow_says_how_the_version_in_use_reads() {
             .as_str()
             .is_some_and(|why| why.contains("can no longer be found"))
     );
-    assert_eq!(one["turn_on"]["ask"], ASK_NOT_KNOWN);
+    let ask = one["turn_on"]["ask"].as_str().unwrap();
+    assert!(ask.contains("Move \"a.pdf\""), "all of it is new: {ask}");
     // Turned off, it still says so: turning on is what would use it again.
     record.on = false;
     let off = shown(&seen(&now, &record));
@@ -1062,7 +1091,15 @@ fn what_a_workflow_can_do_is_never_cut() {
     let one = &page["workflow"];
     let lines = |list: &Json| list.as_array().unwrap().len();
     assert_eq!(lines(&one["can_do"]["changes"]), 400);
-    assert_eq!(lines(&one["can_now_do_more"]), 400);
+    // One sentence for a step, with both of its folders in full.
+    let more = one["can_now_do_more"].as_array().unwrap();
+    assert_eq!(more.len(), 200);
+    for (at, words) in more.iter().enumerate() {
+        for kind in ["from", "into"] {
+            let folder = format!("\"/home/sam/New {kind}/{at}\"");
+            assert!(words.as_str().unwrap().contains(&folder), "{words}");
+        }
+    }
     assert!(page.to_string().len() < 512 * 1024);
 
     // Two lines for one step are the most any action makes of one list.
@@ -1103,6 +1140,11 @@ fn a_workflow_with_much_to_fill_in_says_how_much_more_there_is() {
     assert_eq!(notes_on(&page), 50);
     assert_eq!(one["more_notes"], 4);
     assert_eq!(one["notes"], json!([]));
+    // Nothing is asked about a press that would not be taken.
+    assert_eq!(
+        (&one["run"]["can"], &one["run"]["ask"]),
+        (&json!(false), &Json::Null)
+    );
     // Every step says something before one says everything.
     for step in one["steps"].as_array().unwrap() {
         assert_ne!(step["notes"].as_array().unwrap(), &[] as &[Json]);
@@ -1996,9 +2038,9 @@ fn a_real_run_that_ended_by_a_no_never_tells_a_phone_to_answer_yes() {
     }
 }
 
-/// The workflow then says the same where it says what keeps it off.
+/// The workflow then says the same, and it stands in the way of nothing.
 #[test]
-fn a_workflow_whose_try_ended_early_says_so_and_is_still_one_to_try() {
+fn a_workflow_whose_try_ended_early_says_so_and_can_be_run() {
     let definition = finished();
     let carried = a_try_that_ended_early("run-8", |try_, asked| {
         try_.is_answered(asked, Answer::No);
@@ -2008,15 +2050,11 @@ fn a_workflow_whose_try_ended_early_says_so_and_is_still_one_to_try() {
     let mut record = DeskRecord::default();
     record.note_try(Tried::of(&result, state.ended_at().unwrap()));
     let view = seen(&definition, &record);
-    assert_eq!(view.next, Some(NextStep::Try));
     let page = shown(&view);
     let workflow = &page["workflow"];
     assert_eq!(workflow["tried"]["kind"], "said_no");
     assert_eq!(workflow["tried"]["problem"], Json::Null);
-    assert_eq!(
-        workflow["turn_on"]["reasons"],
-        json!([{"kind": "not_tried", "text": workflow["tried"]["words"]}])
-    );
+    assert_eq!(workflow["run"]["can"], true);
     is_the_example("workflow-tried-early-response.json", &with_view(page, None));
 }
 
@@ -2270,11 +2308,7 @@ fn an_act_is_answered_with_what_came_of_it() {
         press,
         WhyNot::NotReady,
         "This workflow is not ready to be tried. Fix what is listed here first.",
-        &[
-            "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow \
-           is turned on."
-                .to_owned(),
-        ],
+        &["Step 2.3 still has a blank: \"What should it say?\" Fill it in first.".to_owned()],
     );
     assert_eq!(refused["kind"], "not_ready");
     is_the_example("workflow-refused-response.json", &refused);

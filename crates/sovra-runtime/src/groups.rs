@@ -331,9 +331,15 @@ pub(crate) struct GroupRuntime {
     pub(crate) summary: tokio::sync::watch::Receiver<String>,
     commands: Sender<GroupCommand>,
     pub(crate) knowledge: GroupKnowledge,
+    /// Told once the network of groups is closed; see [`Self::stop`].
+    closed: async_channel::Receiver<()>,
     /// Owns every group task; dropping the runtime cancels them all.
     _tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
 }
+
+/// How long the other computers of a group are given to hear that this one is
+/// going, when Sovra closes.
+const CLOSING: Duration = Duration::from_secs(1);
 
 fn spawner(
     tasks: &Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
@@ -949,7 +955,10 @@ impl GroupRuntime {
         let spawn = spawner(&tasks, handle);
         let readers = knowledge.clone();
         let launch = spawn.clone();
+        let (closing, closed) = async_channel::bounded::<()>(1);
         launch(Box::pin(async move {
+            // Dropped when this task is over, which is what `stop` waits for.
+            let _closing = closing;
             let unavailable_summary = "I couldn’t check this computer’s groups. Open Groups on the computer to try again.";
             let Some(services) = services else {
                 summary_tx.send_replace(unavailable_summary.into());
@@ -1055,7 +1064,21 @@ impl GroupRuntime {
             summary,
             commands,
             knowledge,
+            closed,
             _tasks: tasks,
+        }
+    }
+
+    /// Closes the network of groups, then ends every task of theirs. Dropped
+    /// without this, the network is never closed: its own tasks go on, and
+    /// Sovra waits for them until it gives up.
+    pub(crate) async fn stop(self) {
+        self.commands.close();
+        if tokio::time::timeout(CLOSING, self.closed.recv())
+            .await
+            .is_err()
+        {
+            tracing::debug!("the network of groups did not close in time");
         }
     }
 
@@ -5372,6 +5395,7 @@ mod tests {
             summary: tokio::sync::watch::channel(String::new()).1,
             commands,
             knowledge: GroupKnowledge::default(),
+            closed: async_channel::bounded(1).1,
             _tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
         };
         assert!(worker.send(GroupCommand::Load).is_ok());

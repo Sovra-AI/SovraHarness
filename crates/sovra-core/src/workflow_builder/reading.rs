@@ -81,7 +81,7 @@ pub fn listing(rows: &[WorkflowRow], find: Option<&str>) -> Json {
 
 /// Beside the changes that wait. Without it a model takes them for something
 /// in its way, and refuses whatever else it is asked for.
-const ABOUT_WAITING: &str = "You suggested these earlier. The person accepts or declines them \
+const ABOUT_WAITING: &str = "You suggested these earlier. The person keeps or undoes them \
      beside the chat about this workflow. Until then the workflow cannot be turned on, and that \
      is all: they stop no other change. Make what the person asks for now.";
 
@@ -89,8 +89,8 @@ const ABOUT_WAITING: &str = "You suggested these earlier. The person accepts or 
 fn standing(view: &WorkflowView) -> &'static str {
     match (view.on, view.in_use.is_some()) {
         (true, _) if view.changes_not_in_use => {
-            "This workflow is on. It has changes that are not in use yet: only the person can \
-             put them into use, on the Workflows page."
+            "This workflow is on. It has changes that are not live yet: only the person can make \
+             them live, on the Workflows page."
         }
         (true, _) => "This workflow is on.",
         (false, _) if view.definition.when == When::ByHand => {

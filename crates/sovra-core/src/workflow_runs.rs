@@ -30,9 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::time_zone::LocalZone;
-use crate::workflow_desk::{
-    DeskFailure, NewToAgree, PersonAt, StaysOff, WorkflowStanding, waits_for_a_yes,
-};
+use crate::workflow_desk::{DeskFailure, NewToAgree, PersonAt, StaysOff, waits_for_a_yes};
 use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
@@ -46,8 +44,14 @@ use crate::workflows::{
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
-/// Said when somebody wants to run a workflow that is off.
-pub const IS_OFF: &str = "This workflow is off. Turn it on before you run it.";
+/// Said when a workflow was changed after the person looked at it and before
+/// they pressed **Run**.
+pub const CHANGED_BEFORE_THE_RUN: &str =
+    "This workflow changed while you were looking at it. Look at it again, then press Run.";
+/// Asked before a workflow that starts by itself is run by hand.
+pub const ASK_RUN_NOW_TOO: &str =
+    "This workflow starts by itself at its time. Do you want to run it now as well?";
+const NOT_READY_TO_RUN: &str = "This workflow is not ready to run. Fix what is listed here first.";
 /// What a screen shows for a run that waits only for runs that were stopped
 /// and have not finished their last step.
 pub const WAITS_FOR_A_STOPPED_RUN: &str =
@@ -173,12 +177,12 @@ pub enum WhyNot {
     Changed,
     /// Something is still to be filled in or fixed.
     NotReady,
-    /// It has to be tried first: its last try did not work, or ended early.
+    /// It has to be tried first. Nothing asks for that any more.
     NotTried,
     /// A change Sovra's helper suggests waits for an answer.
     SuggestionWaiting,
     Off,
-    /// It is on as it is.
+    /// There is nothing to turn on: it is on as it is, or no clock starts it.
     AlreadyOn,
     /// The person has to say yes to it first.
     Confirm,
@@ -309,6 +313,15 @@ impl WorkflowCommand {
         }
     }
 
+    /// The refusal of a press of **Run** that starts nothing yet.
+    pub fn not_yet(&self, not_yet: NotYet) -> RunRefusal {
+        RunRefusal {
+            to_fix: not_yet.to_fix,
+            new_to_agree: not_yet.new_to_agree,
+            ..self.refused(not_yet.kind, not_yet.reason)
+        }
+    }
+
     /// The refusal of this command for something a person can put right
     /// first, with what to fix.
     pub fn refused_until(&self, not_yet: NotTried) -> RunRefusal {
@@ -344,44 +357,93 @@ pub struct RunRefusal {
 // When a workflow may be run by hand
 // ---------------------------------------------------------------------------
 
-/// Whether the person may run this workflow now, and which version starts.
-///
-/// Refused, with the reason, unless the workflow is on, the version the
-/// person is looking at (`seen`) is the one in use, and the workflow either
-/// starts by hand or the person chose to run a scheduled one now.
-pub fn may_run_now(
-    standing: &WorkflowStanding,
-    seen: DefinitionHash,
-    scheduled_too: bool,
-) -> Result<DefinitionHash, Refused> {
-    if !standing.on {
-        return Err(Refused::new(WhyNot::Off, IS_OFF));
-    }
-    let Some(version) = &standing.in_use else {
-        return Err(Refused::new(
-            WhyNot::Off,
-            "This workflow has no version that can be run. Turn it on again.",
-        ));
-    };
-    if version.in_use.hash != seen {
-        return Err(Refused::new(
-            WhyNot::Changed,
-            "What you are looking at is not the version of this workflow that is in use. Turn \
-             it on as it is now, then run it.",
-        ));
-    }
-    match version.definition.when {
-        When::ByHand => {}
-        When::AtATime { .. } if scheduled_too => {}
-        When::AtATime { .. } => {
-            return Err(Refused::new(
-                WhyNot::Confirm,
-                "This workflow starts by itself at its time. To run it now as well, choose Run \
-                 now.",
-            ));
+/// Why a press of **Run** starts nothing yet. Nothing was changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotYet {
+    pub kind: WhyNot,
+    /// Why, in plain words.
+    pub reason: String,
+    /// What to fix, in the checker's words, at most [`MAX_TO_FIX_SHOWN`] and
+    /// then a count of the rest.
+    pub to_fix: Vec<String>,
+    /// What the person has to say yes to first.
+    pub new_to_agree: Option<NewToAgree>,
+}
+
+impl NotYet {
+    pub fn plain(kind: WhyNot, reason: impl Into<String>) -> Self {
+        Self {
+            kind,
+            reason: reason.into(),
+            to_fix: Vec::new(),
+            new_to_agree: None,
         }
     }
-    Ok(version.in_use.hash)
+}
+
+/// What a press of **Run** is judged by.
+#[derive(Debug, Clone, Copy)]
+pub struct RunFacts<'a> {
+    /// The workflow the person is looking at.
+    pub definition: &'a Definition,
+    /// The checker's report on it. `None` for a version that is in use
+    /// already: it was checked when it was put to use, and what is missing
+    /// since then its run asks for when it gets there.
+    pub report: Option<&'a Report>,
+    /// What in it the person has not agreed to
+    /// ([`WorkflowView::new_to_agree`](crate::workflow_desk::WorkflowView::new_to_agree)).
+    pub new_to_agree: Option<&'a NewToAgree>,
+    /// They were shown that, and said yes.
+    pub agreed: bool,
+    /// They chose to run now a workflow that starts by itself at a time.
+    pub scheduled_too: bool,
+}
+
+/// Whether the person may run what they are looking at, now.
+///
+/// It is refused while the checker has something to fix, and asked about when
+/// something in it is new to the person or when it also starts by itself. The
+/// two questions are never both asked: what is new is the one that matters, and
+/// a yes to it says that it is run now.
+pub fn may_run_now(facts: &RunFacts<'_>) -> Result<(), NotYet> {
+    let to_fix = facts.report.map(things_to_fix).unwrap_or_default();
+    if !to_fix.is_empty() {
+        return Err(NotYet {
+            to_fix,
+            ..NotYet::plain(WhyNot::NotReady, NOT_READY_TO_RUN)
+        });
+    }
+    if let Some(new) = facts.new_to_agree {
+        if facts.agreed {
+            return Ok(());
+        }
+        return Err(NotYet {
+            new_to_agree: Some(new.clone()),
+            ..NotYet::plain(WhyNot::Confirm, new.words())
+        });
+    }
+    match facts.definition.when {
+        When::AtATime { .. } if !facts.scheduled_too => {
+            Err(NotYet::plain(WhyNot::Confirm, ASK_RUN_NOW_TOO))
+        }
+        When::AtATime { .. } | When::ByHand => Ok(()),
+    }
+}
+
+/// What the checker wants fixed, in its own words: the first few, and then how
+/// many more there are.
+fn things_to_fix(report: &Report) -> Vec<String> {
+    let errors = report.errors().count();
+    let mut to_fix: Vec<String> = that_fit(report.errors(), MAX_TO_FIX_SHOWN)
+        .into_iter()
+        .map(|finding| finding.message.clone())
+        .collect();
+    match errors.saturating_sub(MAX_TO_FIX_SHOWN) {
+        0 => {}
+        1 => to_fix.push("There is 1 more thing to fix.".to_owned()),
+        more => to_fix.push(format!("There are {more} more things to fix.")),
+    }
+    to_fix
 }
 
 /// Whether `press` can name one press of **Run** or of **Try it**.
@@ -429,8 +491,8 @@ pub fn may_try_now(
             to_fix: Vec::new(),
         });
     }
-    let errors = report.errors().count();
-    if errors == 0 {
+    let to_fix = things_to_fix(report);
+    if to_fix.is_empty() {
         return match waits_for_a_yes(ask_first) {
             None => Ok(()),
             Some(reason) => Err(NotTried {
@@ -439,15 +501,6 @@ pub fn may_try_now(
                 to_fix: Vec::new(),
             }),
         };
-    }
-    let mut to_fix: Vec<String> = that_fit(report.errors(), MAX_TO_FIX_SHOWN)
-        .into_iter()
-        .map(|finding| finding.message.clone())
-        .collect();
-    match errors.saturating_sub(MAX_TO_FIX_SHOWN) {
-        0 => {}
-        1 => to_fix.push("There is 1 more thing to fix.".to_owned()),
-        more => to_fix.push(format!("There are {more} more things to fix.")),
     }
     Err(NotTried {
         kind: WhyNot::NotReady,

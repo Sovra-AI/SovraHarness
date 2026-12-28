@@ -57,7 +57,7 @@ use sovra_core::workflow_builder::{
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{
-    Decision, HelperAnswer, HelperRequest, Proposer, Used, WorkflowView, decide,
+    Decision, HelperAnswer, HelperRequest, Proposer, WorkflowView, decide,
 };
 use sovra_core::workflows::{
     ActionCatalogue, Definition, Edit, Step, StepId, WorkflowId, apply_edits, connected_tool,
@@ -1329,7 +1329,8 @@ impl ChatPort {
             &nothing_yet,
             &edits,
             Proposer::Helper,
-            Used::Never,
+            // Nothing that does not exist yet starts by itself.
+            false,
             0,
             &catalogue,
         );

@@ -95,7 +95,9 @@ fn every_change_and_everything_that_leaves_this_computer_has_a_line() {
                 let card = card_of(vec![step], &ActionCatalogue::new([spec]));
 
                 assert_eq!(!card.changes.is_empty(), changes && !only_tells, "{about}");
-                let goes = !card.sends.is_empty() || !card.looks_up.is_empty();
+                let goes = [&card.sends, &card.looks_up, &card.gives_ai]
+                    .into_iter()
+                    .any(|lines| !lines.is_empty());
                 assert_eq!(goes, leaves, "{about}");
                 assert_eq!(!card.everywhere_it_sends().is_empty(), leaves, "{about}");
                 let shown = card.text();
@@ -111,6 +113,11 @@ fn every_change_and_everything_that_leaves_this_computer_has_a_line() {
                 if !changes && !leaves {
                     assert_ne!(card.reads, Vec::<String>::new(), "{about}");
                 }
+                assert_eq!(
+                    shown.contains("to the AI you chose for your chats."),
+                    !card.gives_ai.is_empty(),
+                    "{about}: {shown}"
+                );
                 for line in card.parts().iter().flat_map(|part| &part.lines) {
                     assert!(shown.contains(line.as_str()), "{about}: {line}");
                 }
@@ -176,14 +183,17 @@ It reads:
 It can change:
 - Nothing
 
-It can send to:
-- The AI you chose for your chats. What goes there: question and text to read. That AI may be on this computer or somewhere else
-
 It will ask:
 - \"Are you okay?\" waits up to 1 day
 
+It gives a question and your answer to the AI you chose for your chats.
 It writes to you in the chat.
 "
+    );
+    // A screen that has only the four lists does not write "Nowhere".
+    assert_eq!(
+        card.everywhere_it_sends(),
+        ["The AI you chose for your chats. What goes there: a question and your answer"]
     );
 }
 

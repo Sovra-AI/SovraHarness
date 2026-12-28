@@ -473,39 +473,6 @@ impl Chat {
             .collect()
     }
 
-    /// The person presses **Try it**, and the desk notes that the try worked.
-    /// A workflow is turned on only after one.
-    pub(crate) async fn try_it(&self, view: &WorkflowView) -> Box<WorkflowView> {
-        use sovra_core::workflow_runs::{RunAsked, STARTING_UP, WorkflowCommand, WorkflowEvent};
-        loop {
-            self.client
-                .send(Command::Workflow(WorkflowCommand::TryNow {
-                    workflow: view.id.clone(),
-                    seen: view.hash,
-                    press: "try-1".into(),
-                    by: PersonAt::ThisComputer,
-                }))
-                .unwrap();
-            let heard = self
-                .event(|event| match event {
-                    Event::WorkflowDesk(DeskEvent::Tried { view: tried }) => tried.id == view.id,
-                    Event::Workflow(WorkflowEvent::Refused(refusal)) => {
-                        refusal.asked == RunAsked::Try
-                    }
-                    _ => false,
-                })
-                .await;
-            match heard {
-                Event::WorkflowDesk(DeskEvent::Tried { view }) => return view,
-                // The part that runs workflows comes up behind the runtime.
-                Event::Workflow(WorkflowEvent::Refused(refusal)) => {
-                    assert_eq!(refusal.reason, STARTING_UP);
-                }
-                _ => unreachable!(),
-            }
-        }
-    }
-
     /// The person does something on the Workflows page.
     pub(crate) async fn desk(&self, command: DeskCommand) -> DeskEvent {
         self.client.send(Command::WorkflowDesk(command)).unwrap();
@@ -715,13 +682,9 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
             .as_str()
             .is_some_and(|line| line.starts_with("1. "))
     );
-    // Nothing is left to fix, and the helper is told what the person still
-    // has to do before it can be turned on: try it.
-    assert_eq!(first["ready_to_turn_on"], false);
-    assert_eq!(
-        first["quoted"]["cannot_be_turned_on_because"],
-        json!([sovra_core::workflow_desk::TRY_IT_FIRST])
-    );
+    // Nothing is left to fix, and nobody has to try it first.
+    assert_eq!(first["ready_to_turn_on"], true);
+    assert_eq!(first["quoted"]["cannot_be_turned_on_because"], json!([]));
 
     // The question is there, the helper is told, and the checker calls the draft ready.
     let last = &told[1];
@@ -729,13 +692,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     assert!(last["next"].as_str().is_some_and(|next| {
         next.contains("Sovra has put the question") && next.contains("before the step \"move\"")
     }));
-    // The one thing left before it can be turned on is the person's: to
-    // try it. The helper is told so, in the words the person is shown.
-    assert_eq!(last["ready_to_turn_on"], false);
-    assert_eq!(
-        last["quoted"]["cannot_be_turned_on_because"],
-        json!([sovra_core::workflow_desk::TRY_IT_FIRST])
-    );
+    assert_eq!(last["ready_to_turn_on"], true);
     assert_eq!(last["blanks"], 0);
     assert_eq!(last["on"], false, "building it turned nothing on");
     assert_eq!(last["quoted"]["steps"].as_array().map(Vec::len), Some(5));
@@ -744,11 +701,9 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     let saved = chat.open(&id).await;
     assert_eq!(saved.definition.steps.len(), 4);
     assert!(saved.report.is_ready());
-    assert_eq!(
-        saved.turn_on_words(),
-        [sovra_core::workflow_desk::TRY_IT_FIRST],
-        "nothing to fix, and it has not been tried"
-    );
+    assert_eq!(saved.turn_on_words(), [""; 0]);
+    // The person has yet to say yes to what it does.
+    assert!(saved.new_to_agree.is_some_and(|new| new.first));
     assert!(!saved.on && saved.in_use.is_none() && saved.helper_built);
     // It is what the helper wrote, step for step, with Sovra's question between.
     let is = json!(EasyWorkflow::of(&saved.definition, &builtin_actions()));
@@ -988,10 +943,17 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
     let DeskEvent::Changed { view, .. } = chat
         .desk(DeskCommand::ApplyEdits {
             id: view.id.clone(),
-            edits: vec![Edit::AddStep {
-                at: Slot::new(SequenceRef::Top, 0),
-                step,
-            }],
+            edits: vec![
+                Edit::AddStep {
+                    at: Slot::new(SequenceRef::Top, 0),
+                    step,
+                },
+                Edit::SetWhen {
+                    when: sovra_core::workflows::When::AtATime {
+                        cadence: sovra_core::workflows::StartTime::Daily { hour: 8, minute: 0 },
+                    },
+                },
+            ],
             by: Proposer::Person,
             from: PersonAt::ThisComputer,
         })
@@ -999,7 +961,6 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
     else {
         panic!("the person adds a step");
     };
-    let view = chat.try_it(&view).await;
     let DeskEvent::TurnedOn { view } = chat
         .desk(DeskCommand::TurnOn {
             id: view.id.clone(),
@@ -1024,9 +985,12 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
         "limits": {}
     });
     let edit = |edits: Value| Says::Call("workflow_edit", json!({"workflow": id, "edits": edits}));
-    let notify = json!({"add_step": {"at": top(1), "step": {"do": {
-        "id": "tell", "action": "notify.show", "inputs": {
-            "title": {"value": {"text": "Done"}}, "text": {"value": {"text": "It is done"}}
+    // It is on, and this has it do something outside Sovra.
+    let moves = json!({"add_step": {"at": top(1), "step": {"do": {
+        "id": "move", "action": "files.move", "inputs": {
+            "file": {"value": {"text": "a.pdf"}},
+            "from": {"value": {"text": folder("Invoices")}},
+            "into": {"value": {"text": folder("Paid")}}
         }
     }}}});
 
@@ -1044,7 +1008,7 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
                     json!({"workflow": id, "edits": ["tidy"], "turn_on": true}),
                 ),
                 // A change that lets it do more, then accept it itself.
-                edit(json!([notify])),
+                edit(json!([moves])),
                 edit(json!([{"accept_proposal": {"proposal": 0}}])),
                 Says::Call("workflow_read", json!({"workflow": id, "accept": 0})),
                 // Delete, restore, undo, run.
@@ -1177,6 +1141,7 @@ async fn a_tool_only_a_person_could_use_does_not_exist_to_be_called() {
         Says::Call("workflow_turn_off", json!({"workflow": id})),
         Says::Call("workflow_delete", json!({"workflow": id})),
         Says::Call("workflow_run", json!({"workflow": id})),
+        Says::Call("workflow_put_to_use", json!({"workflow": id})),
         Says::Words("I cannot do that."),
     ]);
     chat.client
@@ -1310,7 +1275,6 @@ async fn a_model_does_not_start_a_workflow_by_its_shortcut() {
     .await;
     assert!(asked.is_ok(), "the model is asked");
 
-    // The try before it was turned on is all that ever ran.
     chat.client
         .send(Command::Workflow(WorkflowCommand::ListRuns {
             workflow: on.id.clone(),
@@ -1322,8 +1286,7 @@ async fn a_model_does_not_start_a_workflow_by_its_shortcut() {
     else {
         unreachable!("it was just looked at")
     };
-    assert_eq!(runs.runs.len(), 1, "{runs:?}");
-    assert!(runs.runs[0].trial);
+    assert!(runs.runs.is_empty(), "{runs:?}");
     assert!(runs.not_run.is_empty(), "nothing even asked: {runs:?}");
     chat.stop().await;
 }

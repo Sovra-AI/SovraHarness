@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "e566823a9d0598ce",
+  "view": "f89472ae5f59b43e",
   "workflow": {
     "can_do": {
       "asks": [
@@ -33,9 +33,9 @@
     "on": false,
     "questions": [],
     "run": {
-      "ask": null,
-      "can": false,
-      "reason": "This workflow is off. Turn it on before you run it.",
+      "ask": "The first time it runs, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".",
+      "can": true,
+      "reason": null,
       "to_fix": []
     },
     "steps": [
@@ -141,12 +141,12 @@
       "to_fix": []
     },
     "turn_on": {
-      "ask": null,
+      "ask": "When it starts by itself, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".",
       "can": false,
       "reasons": [
         {
-          "kind": "not_tried",
-          "text": "The try ended early, because you said no to \"Is this invoice paid?\", from \"Sam's phone\". Try it again and answer yes, to see the rest."
+          "kind": "already_on",
+          "text": "This workflow runs when you press Run. There is nothing to turn on."
         }
       ]
     },

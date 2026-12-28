@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
+use crate::workflow_desk::{HelperRequest, InUse, InUseVersion, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen,
     FilesSeen, Input, Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened,
@@ -18,8 +18,15 @@ fn run(name: &str) -> RunId {
 }
 
 fn definition(when: When) -> Definition {
+    let hello = Step::Do(DoStep {
+        id: StepId::from("hello"),
+        action: ActionName::from("chat.say"),
+        connection: None,
+        inputs: [("text".to_owned(), Input::Value(Value::text("Hello")))].into(),
+    });
     Definition {
         when,
+        steps: vec![hello],
         ..Definition::draft(workflow(), "Say hello")
     }
 }
@@ -84,69 +91,92 @@ fn a_run_says_on_the_persons_clock_what_started_it() {
 // When a workflow may be run by hand
 // ---------------------------------------------------------------------------
 
-#[test]
-fn a_workflow_that_is_on_runs_by_hand_as_the_version_in_use() {
-    let by_hand = definition(When::ByHand);
-    assert_eq!(
-        may_run_now(&standing(true, Some(&by_hand)), by_hand.hash(), false),
-        Ok(by_hand.hash())
-    );
+/// A press of **Run** on a workflow that is new to the person or not, as each
+/// of the two yeses is given or not.
+fn pressed(
+    definition: &Definition,
+    new: Option<&NewToAgree>,
+    agreed: bool,
+    scheduled_too: bool,
+) -> Result<(), NotYet> {
+    let report = check(definition, &builtin_actions());
+    may_run_now(&RunFacts {
+        definition,
+        report: Some(&report),
+        new_to_agree: new,
+        agreed,
+        scheduled_too,
+    })
 }
 
-#[test]
-fn a_workflow_that_is_off_or_was_never_on_is_not_run() {
-    let by_hand = definition(When::ByHand);
-    for standing in [
-        standing(false, None),
-        // Off, with the version that was last in use still known.
-        standing(false, Some(&by_hand)),
-    ] {
-        assert_eq!(
-            may_run_now(&standing, by_hand.hash(), true),
-            Err(Refused::new(
-                WhyNot::Off,
-                "This workflow is off. Turn it on before you run it."
-            ))
-        );
+fn moves_a_file() -> NewToAgree {
+    NewToAgree {
+        first: true,
+        goes_live: false,
+        sentences: vec!["Move the file \"a.pdf\" into \"Paid\".".to_owned()],
+        places: Vec::new(),
     }
-    // On, and nothing that can be run: said, never guessed around.
+}
+
+#[test]
+fn a_workflow_runs_at_one_press_and_whether_it_is_on_is_not_asked() {
     assert_eq!(
-        may_run_now(&standing(true, None), by_hand.hash(), false),
-        Err(Refused::new(
-            WhyNot::Off,
-            "This workflow has no version that can be run. Turn it on again."
-        ))
+        pressed(&definition(When::ByHand), None, false, false),
+        Ok(())
     );
 }
 
 #[test]
-fn only_the_version_in_use_is_run() {
-    let in_use = definition(When::ByHand);
-    let mut working = in_use.clone();
-    working.title = "Say hello, changed".into();
-    assert_ne!(working.hash(), in_use.hash());
+fn what_is_new_is_asked_about_once_in_its_own_words() {
+    let by_hand = definition(When::ByHand);
+    let new = moves_a_file();
+    let asked = pressed(&by_hand, Some(&new), false, false).unwrap_err();
+    assert_eq!(asked.kind, WhyNot::Confirm);
     assert_eq!(
-        may_run_now(&standing(true, Some(&in_use)), working.hash(), false),
-        Err(Refused::new(
-            WhyNot::Changed,
-            "What you are looking at is not the version of this workflow that is in use. Turn \
-             it on as it is now, then run it."
-        ))
+        asked.reason,
+        "The first time it runs, this will: Move the file \"a.pdf\" into \"Paid\"."
+    );
+    assert_eq!(asked.new_to_agree.as_ref(), Some(&new));
+    assert_eq!(pressed(&by_hand, Some(&new), true, false), Ok(()));
+    // The refusal of the command carries it, for the button to ask with.
+    let command = WorkflowCommand::RunNow {
+        workflow: workflow(),
+        seen: by_hand.hash(),
+        agreed: false,
+        chat: None,
+        press: "press-1".to_owned(),
+        by: PersonAt::ThisComputer,
+        scheduled_too: true,
+    };
+    let refused = command.not_yet(asked);
+    assert_eq!(refused.new_to_agree, Some(new));
+    assert_eq!(refused.press.as_deref(), Some("press-1"));
+}
+
+#[test]
+fn a_workflow_that_is_not_finished_is_not_run_and_says_what_is_missing() {
+    let mut unfinished = definition(When::ByHand);
+    unfinished.steps.clear();
+    let no = pressed(&unfinished, Some(&moves_a_file()), true, true).unwrap_err();
+    assert_eq!(no.kind, WhyNot::NotReady);
+    assert_eq!(no.to_fix.len(), 1, "{no:?}");
+    assert_eq!(
+        no.new_to_agree, None,
+        "nothing is asked that could not be done"
     );
 }
 
 #[test]
 fn a_workflow_that_starts_at_a_time_is_run_by_hand_only_when_the_person_says_so() {
     let timed = definition(at_a_time());
-    let on = standing(true, Some(&timed));
-    assert_eq!(
-        may_run_now(&on, timed.hash(), false),
-        Err(Refused::new(
-            WhyNot::Confirm,
-            "This workflow starts by itself at its time. To run it now as well, choose Run now."
-        ))
-    );
-    assert_eq!(may_run_now(&on, timed.hash(), true), Ok(timed.hash()));
+    let asked = pressed(&timed, None, false, false).unwrap_err();
+    assert_eq!(asked, NotYet::plain(WhyNot::Confirm, ASK_RUN_NOW_TOO));
+    assert_eq!(pressed(&timed, None, false, true), Ok(()));
+    // Never two questions: a yes to what is new is a yes to run it.
+    let new = moves_a_file();
+    let asked = pressed(&timed, Some(&new), false, false).unwrap_err();
+    assert!(asked.new_to_agree.is_some());
+    assert_eq!(pressed(&timed, Some(&new), true, false), Ok(()));
 }
 
 #[test]
@@ -795,7 +825,8 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
 
     // A workflow the checker would not let be turned on is not tried, and
     // the refusal lists what to fix, in the checker's own words.
-    let empty = definition(When::ByHand);
+    let mut empty = definition(When::ByHand);
+    empty.steps.clear();
     let report = check(&empty, &builtin_actions());
     let errors: Vec<String> = report
         .errors()

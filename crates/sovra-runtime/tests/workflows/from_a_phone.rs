@@ -29,7 +29,7 @@ use super::support::{
     CrashPoint, Cue, Disk, Life, Rig, Store, act, all_waiting, ask, ended, everything_stopped,
     kinds, let_run_again, question, tell, text, until, workflow,
 };
-use crate::workflow_desk::{Events, recv, stop, try_it, wait_ready};
+use crate::workflow_desk::{Events, recv, stop, wait_ready};
 
 const PHONE: &str = "Sam's phone";
 
@@ -359,15 +359,15 @@ impl Sovra {
                 match event {
                     DeskEvent::Created { view, .. }
                     | DeskEvent::Changed { view, .. }
-                    | DeskEvent::TurnedOn { view } => return view,
+                    | DeskEvent::PutToUse { view } => return view,
                     other => panic!("the desk does as it is asked: {other:?}"),
                 }
             }
         }
     }
 
-    /// A workflow with these steps that is on.
-    fn turned_on(&self, steps: Vec<Step>) -> Box<WorkflowView> {
+    /// A workflow with these steps that a person has said yes to.
+    fn in_use(&self, steps: Vec<Step>) -> Box<WorkflowView> {
         let made = self.desk(DeskCommand::CreateDraft {
             request_id: 1,
             title: "Morning note".to_owned(),
@@ -389,13 +389,12 @@ impl Sovra {
             by: Proposer::Person,
             from: PersonAt::ThisComputer,
         });
-        // A workflow is tried once before it is turned on.
-        let built = try_it(&self.client, &self.events, &built).expect("the try is noted");
-        self.desk(DeskCommand::TurnOn {
+        self.desk(DeskCommand::PutToUse {
             id: built.id.clone(),
             seen: built.hash,
-            by: PersonAt::ThisComputer,
             agreed: true,
+            chat: None,
+            by: PersonAt::ThisComputer,
         })
     }
 
@@ -466,7 +465,7 @@ fn on_the_phone() -> PersonAt {
 #[test]
 fn a_command_given_on_a_phone_is_written_down_as_given_there() {
     let sovra = Sovra::start();
-    let on = sovra.turned_on(vec![ask("ask")]);
+    let on = sovra.in_use(vec![ask("ask")]);
 
     // Run on the phone, and answered there.
     let (run, asked) = sovra.started_on_the_phone(&on, "press-1");
@@ -518,7 +517,7 @@ fn a_run_pressed_after_a_stop_says_what_it_waits_for_and_then_begins() {
         called,
         let_go: Arc::clone(&let_go),
     }));
-    let on = sovra.turned_on(vec![
+    let on = sovra.in_use(vec![
         act("say", "chat.say", [("text", text("Starting"))]),
         ask("ask"),
     ]);
@@ -586,7 +585,7 @@ fn a_run_pressed_after_a_stop_says_what_it_waits_for_and_then_begins() {
 #[test]
 fn a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops() {
     let sovra = Sovra::start();
-    let on = sovra.turned_on(vec![ask("ask")]);
+    let on = sovra.in_use(vec![ask("ask")]);
     let (run, _) = sovra.started_on_the_phone(&on, "press-1");
     sovra
         .client
@@ -606,7 +605,7 @@ fn a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops() {
 #[test]
 fn a_command_given_at_this_computer_adds_nothing_to_the_history() {
     let sovra = Sovra::start();
-    let on = sovra.turned_on(vec![ask("ask")]);
+    let on = sovra.in_use(vec![ask("ask")]);
     sovra.send(WorkflowCommand::RunNow {
         workflow: on.id.clone(),
         seen: on.hash,

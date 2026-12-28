@@ -25,9 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
 use sovra_core::workflow_chat::workflow_chat_id;
-use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, PersonAt, Proposer, TRY_IT_FIRST, WorkflowView,
-};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunRow, RunWatch, RunsState, StartAnswer, WhyNot,
@@ -568,26 +566,27 @@ impl Sovra {
     }
 
     /// Makes a workflow as a person would, a draft and then its steps as
-    /// checked edits, tries it, and turns it on.
+    /// checked edits, tries it, and puts it to use.
     fn build_of(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let view = self.make(title, steps);
         let view = self.try_it(&view);
         assert_eq!(view.turn_on_words(), Vec::<String>::new());
         assert!(view.tried.as_ref().is_some_and(|tried| tried.worked));
-        let turned_on = self.desk(DeskCommand::TurnOn {
+        let used = self.desk(DeskCommand::PutToUse {
             id: view.id.clone(),
             seen: view.hash,
-            by: PersonAt::ThisComputer,
             agreed: true,
+            chat: None,
+            by: PersonAt::ThisComputer,
         });
-        let DeskEvent::TurnedOn { view } = turned_on else {
-            panic!("the workflow is turned on: {turned_on:?}");
+        let DeskEvent::PutToUse { view } = used else {
+            panic!("the workflow is put to use: {used:?}");
         };
         view
     }
 
     /// Makes a workflow as a person would, a draft and then its steps as
-    /// checked edits. It is off, and has not been tried.
+    /// checked edits. Nobody has run it or tried it.
     fn make(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let DeskEvent::Created { view, .. } = self.desk(DeskCommand::CreateDraft {
             request_id: 1,
@@ -615,8 +614,8 @@ impl Sovra {
         let DeskEvent::Changed { view, .. } = changed else {
             panic!("the steps are added: {changed:?}");
         };
-        // It is finished, and a workflow is tried before it is turned on.
-        assert_eq!(view.turn_on_words(), [TRY_IT_FIRST]);
+        // It is finished, and nothing has to be done before it is run.
+        assert_eq!(view.turn_on_words(), [""; 0]);
         view
     }
 

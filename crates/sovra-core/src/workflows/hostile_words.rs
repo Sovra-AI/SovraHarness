@@ -134,6 +134,7 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
             &card.changes,
             &card.sends,
             &card.asks,
+            &card.gives_ai,
         ]
         .into_iter()
         .flatten()
@@ -146,7 +147,7 @@ fn no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences() {
         let headings: Vec<&str> = text
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with("- "))
-            .filter(|line| Some(*line) != card.talks)
+            .filter(|line| !card.closing().iter().any(|said| said == line))
             .collect();
         assert_eq!(
             headings,
@@ -1001,6 +1002,7 @@ fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<Strin
             card.changes,
             card.sends,
             card.asks,
+            card.gives_ai,
         ] {
             said.extend(lines);
         }
@@ -1013,6 +1015,10 @@ fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<Strin
         for (was, now) in [(before, definition), (definition, before)] {
             let found = widenings(was, now, &actions);
             said.extend(found.into_iter().map(|widening| widening.words));
+            said.extend(new_outside_since(was, now, &actions).sentences);
+        }
+        for all in [before, definition] {
+            said.extend(all_that_reaches_outside(all, &actions).sentences);
         }
         for row in definition.outline() {
             let earlier =

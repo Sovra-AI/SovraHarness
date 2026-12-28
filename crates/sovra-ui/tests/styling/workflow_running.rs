@@ -1871,7 +1871,11 @@ fn looks_in(at: usize, name: &str, folder: &str) -> Edit {
 /// The person's yes, as the desk writes it down.
 fn allowed(model: &mut Model) -> DeskEvent {
     let definition = model.definition.clone();
-    assert!(model.record.let_try_read(&definition, &builtin_actions()));
+    assert!(
+        model
+            .record
+            .let_try_read(&definition, None, &builtin_actions())
+    );
     DeskEvent::TryAllowed { view: model.view() }
 }
 

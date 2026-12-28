@@ -2,7 +2,7 @@
 
 use super::super::tests::{act, add, blank, built, list_in, seen, text};
 use super::*;
-use crate::workflows::{Definition, Edit, Value, WorkflowId};
+use crate::workflows::{Definition, Edit, StartTime, Value, WorkflowId};
 
 fn made() -> WorkflowId {
     WorkflowId::from("art-1-0")
@@ -182,7 +182,7 @@ fn what_is_wrong_is_never_called_something_to_choose() {
 #[test]
 fn a_finished_draft_is_ready_to_be_used() {
     let by_hand = from_the_helper(&built(&[add(0, tell("say"))]));
-    for next in [None, Some(NextStep::Try), Some(NextStep::TurnOn)] {
+    for next in [None, Some(NextStep::TurnOn)] {
         let view = WorkflowView {
             next,
             ..by_hand.clone()
@@ -193,7 +193,7 @@ fn a_finished_draft_is_ready_to_be_used() {
 
         let mut timed = view;
         timed.definition.when = When::AtATime {
-            cadence: crate::workflows::StartTime::Daily { hour: 9, minute: 0 },
+            cadence: StartTime::Daily { hour: 9, minute: 0 },
         };
         let look = first_look(&timed, None, None, false).unwrap();
         assert_eq!(
@@ -433,7 +433,7 @@ fn a_plan_is_compared_when_something_may_be_missing() {
     assert!(compared(2, &alone).is_some());
     let mut daily = alone;
     daily.when = When::AtATime {
-        cadence: crate::workflows::StartTime::Daily { hour: 9, minute: 0 },
+        cadence: StartTime::Daily { hour: 9, minute: 0 },
     };
     assert_eq!(compared(2, &daily), None);
     // A workflow with nothing in it is told of by itself.
@@ -542,6 +542,28 @@ fn only_one_that_starts_by_itself_is_called_off() {
     );
     let (by_hand, _) = said_after(&by_hand, &open);
     assert_eq!(look(&by_hand), "One thing is left for you to choose.");
+}
+
+/// On, with something new in it: what starts by itself is the version from before, so the
+/// reply does not sound as if the change were in use.
+#[test]
+fn a_change_that_is_not_live_yet_is_said_to_be_so() {
+    let water = serde_json::json!({ "name": "Water", "when": "every day at 15:00", "steps": [
+        { "do": "chat.say", "text": "Drink some water." }
+    ] });
+    let (water, _) = said_after(&nothing_yet(), &water);
+    let said = |waits_to_go_live| {
+        let view = WorkflowView {
+            on: true,
+            waits_to_go_live,
+            ..from_the_helper(&water)
+        };
+        let catalogue = crate::workflows::builtin_actions();
+        built_words(&nothing_yet(), &view, &catalogue, &LocalZone::utc())
+    };
+    assert!(said(true).ends_with("This is not live yet. Press Make it live to use it."));
+    let live = said(false);
+    assert!(!live.contains("live") && !live.contains("off"), "{live}");
 }
 
 /// A change to one that is on and sends something waits. It is said as what it would be,

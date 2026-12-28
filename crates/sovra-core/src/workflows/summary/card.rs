@@ -14,7 +14,7 @@ use super::{
     all_of_words, capitalised, input_name, people_words, places_named, span_words,
 };
 use crate::time_zone::LocalZone;
-use crate::workflows::builtin::BuiltinAction;
+use crate::workflows::builtin::{BuiltinAction, YOUR_AI};
 use crate::workflows::connected::{connected_tool, unknown_words};
 use crate::workflows::definition::{
     AskStep, Definition, DoStep, Input, OnExpiry, Part, Reference, Step, StepId, Who,
@@ -28,9 +28,6 @@ const IT_WRITES_AND_NOTIFIES: &str = "It writes to you in the chat and shows you
 const IT_ONLY_TALKS: &str =
     "It only talks to you. It changes nothing and nothing leaves this computer.";
 const IT_DOES_NOTHING: &str = "It changes nothing and nothing leaves this computer.";
-/// Which AI answers is chosen for the chats and can change after this was read, so the card
-/// cannot know where it is.
-const WHERE_THE_AI_IS: &str = "That AI may be on this computer or somewhere else";
 
 /// What a workflow may read, look up, change and send, and when it asks.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -42,8 +39,11 @@ pub struct CanDoCard {
     /// Who is handed something, and what.
     pub sends: Vec<String>,
     pub asks: Vec<String>,
-    /// One sentence for below the lists: how it talks to its person, or that this is all
-    /// it does.
+    /// What the AI is given: "a question", "your answer". Which AI that is, is chosen for
+    /// the chats and can change after this was read. So nobody can say here whether it is
+    /// on this computer, and nothing here says that it is.
+    pub gives_ai: Vec<String>,
+    /// How it talks to its person, or that this is all it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub talks: Option<&'static str>,
 }
@@ -71,11 +71,11 @@ pub struct CardPart {
 }
 
 impl CanDoCard {
-    /// The parts to show, in order, with [`Self::talks`] below them. There are none for a
-    /// workflow that reads, changes and sends nothing: that sentence is all there is to say.
+    /// The parts to show, in order, with [`Self::closing`] below them. There are none for a
+    /// workflow that reads, changes and sends nothing: one sentence is all there is to say.
     ///
-    /// What it changes always has its part, and so does what it sends unless something is
-    /// looked up elsewhere: that nothing leaves this computer would not be true then.
+    /// What it changes always has its part. That it sends nothing anywhere is said only
+    /// where that is sure: not when something is looked up elsewhere or the AI is asked.
     pub fn parts(&self) -> Vec<CardPart> {
         if matches!(self.talks, Some(IT_ONLY_TALKS | IT_DOES_NOTHING)) {
             return Vec::new();
@@ -109,21 +109,43 @@ impl CanDoCard {
             &self.changes,
             "Nothing",
         ));
-        if !self.sends.is_empty() || self.looks_up.is_empty() {
+        if !self.sends.is_empty() || self.looks_up.is_empty() && self.gives_ai.is_empty() {
             parts.push(part(CanDo::Send, "It can send to", &self.sends, "Nowhere"));
         }
         parts.push(part(CanDo::Ask, "It will ask", &self.asks, "Never"));
         parts
     }
 
-    /// Everywhere anything goes, look-ups too, for a screen that knows only the four lists
-    /// and writes "Nowhere" for an empty one.
+    /// The sentences below the parts: what the AI is given, and how it talks to its person.
+    pub fn closing(&self) -> Vec<String> {
+        let gives = (!self.gives_ai.is_empty())
+            .then(|| format!("It gives {} to {YOUR_AI}.", all_of_words(&self.gives_ai)));
+        gives
+            .into_iter()
+            .chain(self.talks.map(str::to_owned))
+            .collect()
+    }
+
+    /// Everywhere anything goes, look-ups and the AI too, for a screen that knows only the
+    /// four lists and writes "Nowhere" for an empty one.
     pub fn everywhere_it_sends(&self) -> Vec<String> {
         let looked = self
             .looks_up
             .iter()
             .map(|place| format!("{place}. The words it looks for go there"));
-        self.sends.iter().cloned().chain(looked).collect()
+        let asked = (!self.gives_ai.is_empty()).then(|| {
+            format!(
+                "{}. What goes there: {}",
+                capitalised(YOUR_AI),
+                all_of_words(&self.gives_ai)
+            )
+        });
+        self.sends
+            .iter()
+            .cloned()
+            .chain(looked)
+            .chain(asked)
+            .collect()
     }
 
     /// The card as text, one heading per part.
@@ -139,9 +161,12 @@ impl CanDoCard {
                 text.push('\n');
             }
         }
-        if let Some(talks) = self.talks {
+        let closing = self.closing();
+        if !closing.is_empty() {
             text.push('\n');
-            text.push_str(talks);
+        }
+        for sentence in closing {
+            text.push_str(&sentence);
             text.push('\n');
         }
         text
@@ -182,6 +207,7 @@ pub fn can_do_card(
     let nothing_else = [&card.reads, &card.looks_up, &card.changes, &card.sends]
         .into_iter()
         .all(Vec::is_empty)
+        && card.gives_ai.is_empty()
         && !asks_others;
     card.talks = if nothing_else {
         Some(if told.is_empty() && card.asks.is_empty() {
@@ -319,8 +345,8 @@ impl CanDoCard {
             }
         } else if spec.sends_to.is_none() || !asks_the_ai && connected_tool(&step.action).is_none()
         {
-            // What an app is asked, and what the AI is given, is said below: where it goes
-            // says what is read too.
+            // What is looked up in an app is said below, and so is what the AI is given:
+            // where it goes says what is read too.
             for line in listed(&spec.touches, PlaceKind::ReadsFrom) {
                 add(&mut self.reads, &line);
             }
@@ -328,7 +354,13 @@ impl CanDoCard {
         let Some(sends_to) = &spec.sends_to else {
             return;
         };
-        let looks_up = way_back.is_none() && !asks_the_ai;
+        if asks_the_ai {
+            for what in asked_of_the_ai(step, steps) {
+                add(&mut self.gives_ai, &what);
+            }
+            return;
+        }
+        let looks_up = way_back.is_none();
         let what = if looks_up {
             handed_on(step, steps)
         } else {
@@ -345,10 +377,6 @@ impl CanDoCard {
             if !what.is_empty() {
                 line.push_str(". What goes there: ");
                 line.push_str(&all_of_words(&what));
-            }
-            if asks_the_ai {
-                line.push_str(". ");
-                line.push_str(WHERE_THE_AI_IS);
             }
             add(&mut self.sends, &line);
         }
@@ -375,6 +403,27 @@ fn in_a_sentence(label: &str) -> String {
         }
         _ => label.to_owned(),
     }
+}
+
+/// What a question to the AI hands over: the question, and what is given to read.
+fn asked_of_the_ai(step: &DoStep, steps: &BTreeMap<&StepId, &Step>) -> Vec<String> {
+    let mut what = vec!["a question".to_owned()];
+    for reference in step.inputs.values().flat_map(uses) {
+        let from = steps.get(&reference.step).copied();
+        let name = match from {
+            Some(from) => Called::of(MadeBy::step(Some(from)), &reference.field).alone(),
+            None => format!("what came from {REMOVED_STEP}"),
+        };
+        let mine = matches!(from, Some(Step::AskMeFirst(asked)) if asked.who == [Who::Me]);
+        what.push(match name.as_str() {
+            "the answer" | "the choice" if mine => "your answer".to_owned(),
+            _ => name,
+        });
+    }
+    if what.len() == 1 && step.inputs.contains_key("text") {
+        what.push("a text".to_owned());
+    }
+    what
 }
 
 /// What a look-up is given that is more than the words it looks for: what an earlier step

@@ -25,12 +25,10 @@ use crate::chat_history::ChatThread;
 use crate::group::ContentHash;
 use crate::shown_words::visible;
 use crate::workflow_builder::{BuildReply, PlanCard, PlanFace, PlanId, PlanStanding};
-use crate::workflow_desk::{
-    InUse, InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView,
-};
+use crate::workflow_desk::{InUse, PersonAt, RUNS_WHEN_PRESSED, WorkflowRow, WorkflowView};
 use crate::workflow_runs::{
-    LatestRun, MadeFrom, NotRunRow, QuestionKind, QuestionRow, Refused, RunRow, RunWatch,
-    RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
+    LatestRun, MadeFrom, NotRunRow, NotYet, QuestionKind, QuestionRow, Refused, RunFacts, RunRow,
+    RunWatch, RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
 };
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Definition, EndedEarly, FieldKind, Finding, FindingKind, MAX_STEPS,
@@ -151,9 +149,9 @@ pub fn cursor_named(name: &str) -> Option<RunCursor> {
     })
 }
 
-/// Who turned a workflow on and from where: "You turned it on, from Sam's
+/// Who put a version to use and from where: "You said yes to it, from Sam's
 /// phone."
-fn turned_on_words(by: &PersonAt) -> String {
+fn put_to_use_words(by: &PersonAt) -> String {
     let from = match by {
         PersonAt::ThisComputer => ActedFrom::ThisComputer,
         PersonAt::Phone { device } => ActedFrom::phone(device),
@@ -161,7 +159,7 @@ fn turned_on_words(by: &PersonAt) -> String {
     let from = from
         .words()
         .map_or_else(String::new, |from| format!(", {from}"));
-    format!("You turned it on{from}.")
+    format!("You said yes to it{from}.")
 }
 
 fn marks(marks: &[Mark]) -> Vec<Value> {
@@ -425,41 +423,34 @@ pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
 // One workflow
 // ---------------------------------------------------------------------------
 
-/// Asked before a workflow that Sovra's helper built parts of is turned on
-/// for the first time.
-pub const ASK_HELPER_BUILT: &str =
-    "Sovra's helper built parts of this. Read what it can do before you turn it on.";
-/// Asked before a version is put into use that can do more than the one
-/// there.
-pub const ASK_CAN_DO_MORE: &str =
-    "This version can do more than the one in use. Read what it can do before you turn it on.";
-/// Asked before a version is put into use when the one there cannot be read,
-/// so nobody can say what is new.
-pub const ASK_NOT_KNOWN: &str = "Sovra cannot read the version last turned on, so it cannot say \
-                                 what is new here. Read all of what this can do before you turn \
-                                 it on.";
-/// Asked before a workflow that starts by itself is run by hand.
-pub const ASK_RUN_NOW_TOO: &str =
-    "This workflow starts by itself at its time. Do you want to run it now as well?";
 /// Said of turning on what is on as it is.
 pub const ON_ALREADY: &str = "It is on already.";
 
-/// What to ask the person before `view` is turned on, when there is something.
-pub fn ask_before_turning_on(view: &WorkflowView) -> Option<&'static str> {
-    if view.helper_built {
-        Some(ASK_HELPER_BUILT)
-    } else if view.in_use.is_some() && !view.widened_since_on.is_empty() {
-        Some(ASK_CAN_DO_MORE)
-    } else if matches!(view.in_use_reads, Some(Err(_))) {
-        Some(ASK_NOT_KNOWN)
-    } else {
-        None
+/// What to ask the person before `view` is turned on, when there is something:
+/// everything in it they have not agreed to yet.
+pub fn ask_before_turning_on(view: &WorkflowView) -> Option<String> {
+    view.new_to_agree
+        .as_ref()
+        .map(|new| new.words_on_a_phone(true))
+}
+
+/// What a phone asks with when a press of **Run** waits for a yes.
+pub fn ask_words(not_yet: NotYet) -> String {
+    match not_yet.new_to_agree {
+        Some(new) => new.words_on_a_phone(false),
+        None => not_yet.reason,
     }
 }
 
 /// Everything that stops `view` being turned on, each with the kind a phone
 /// knows it by.
 pub fn reasons_it_stays_off(view: &WorkflowView) -> Vec<Refused> {
+    if !view.starts_by_itself {
+        return vec![Refused::new(WhyNot::AlreadyOn, RUNS_WHEN_PRESSED)];
+    }
+    if on_as_it_is(view) {
+        return vec![Refused::new(WhyNot::AlreadyOn, ON_ALREADY)];
+    }
     view.turn_on_blockers
         .iter()
         .map(|reason| Refused::new(WhyNot::from(&reason.kind), reason.text.as_str()))
@@ -488,48 +479,34 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
         may_try_now(view.hash, view.hash, &view.report, &view.ask_before_try)
             .map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix)),
     );
-    // Only the version in use is run. Its definition is read only when it is
-    // the one on screen, so the one on screen can stand for it.
-    let standing = WorkflowStanding {
-        id: view.id.clone(),
-        title: view.definition.title.clone(),
-        on: view.on,
-        in_use: view.in_use.clone().map(|in_use| InUseVersion {
-            in_use,
-            definition: view.definition.clone(),
-        }),
-        turned_off: view.turned_off.clone(),
-        on_since: None,
-        home_chat: None,
+    let ready = RunFacts {
+        definition: &view.definition,
+        report: Some(&view.report),
+        new_to_agree: view.new_to_agree.as_ref(),
+        agreed: true,
+        scheduled_too: true,
     };
-    let mut run = may(may_run_now(&standing, view.hash, true)
-        .map(|_| ())
-        .map_err(|refusal| refused(&refusal.reason, &[])));
-    run["ask"] = starts_by_itself(&view.definition)
-        .then_some(ASK_RUN_NOW_TOO)
-        .into();
-    let reasons: Vec<Value> = if on_as_it_is(view) {
-        vec![json!({ "kind": "already_on", "text": ON_ALREADY })]
-    } else {
-        reasons_it_stays_off(view)
-            .iter()
-            .map(|reason| json!({ "kind": reason.kind, "text": line_of(&reason.reason) }))
-            .collect()
+    let mut run =
+        may(may_run_now(&ready).map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix)));
+    let asked = RunFacts {
+        report: None,
+        agreed: false,
+        scheduled_too: false,
+        ..ready
     };
+    // Nothing is asked about a press that is not taken.
+    let ask = (run["can"] == true).then(|| may_run_now(&asked).err().map(ask_words));
+    run["ask"] = ask.flatten().into();
+    let reasons: Vec<Value> = reasons_it_stays_off(view)
+        .iter()
+        .map(|reason| json!({ "kind": reason.kind, "text": line_of(&reason.reason) }))
+        .collect();
     let turn_on = json!({
         "can": reasons.is_empty(),
         "reasons": reasons,
         "ask": ask_before_turning_on(view),
     });
     (tried, run, turn_on)
-}
-
-/// Whether the workflow starts by itself at a time.
-pub fn starts_by_itself(definition: &Definition) -> bool {
-    match definition.when {
-        crate::workflows::When::ByHand => false,
-        crate::workflows::When::AtATime { .. } => true,
-    }
 }
 
 /// One workflow as it is now.
@@ -592,7 +569,7 @@ pub fn workflow(
             "suggestions": view.proposals.len(),
             "when": {
                 "text": when,
-                "at_a_time": starts_by_itself(&view.definition),
+                "at_a_time": view.starts_by_itself,
                 "cut": when_cut,
             },
             "steps": steps,
@@ -634,8 +611,8 @@ fn early_words(early: Option<&EndedEarly>) -> Option<&str> {
     early.map(|early| early.words.as_str())
 }
 
-/// The version last turned on: who turned it on, and how it reads when what
-/// `view` shows is another one.
+/// The version last put to use: who did it, and how it reads when what `view`
+/// shows is another one.
 fn in_use_of(in_use: &InUse, view: &WorkflowView) -> Value {
     let (lines, not_read) = match &view.in_use_reads {
         None => (None, None),
@@ -658,7 +635,7 @@ fn in_use_of(in_use: &InUse, view: &WorkflowView) -> Value {
     };
     json!({
         "hash": in_use.hash,
-        "words": turned_on_words(&in_use.by),
+        "words": put_to_use_words(&in_use.by),
         "at_ms": in_use.at.0,
         "lines": lines,
         "not_read": not_read,

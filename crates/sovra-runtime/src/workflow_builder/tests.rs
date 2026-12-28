@@ -39,7 +39,6 @@ impl Fixture {
             None,
             artifacts,
             None,
-            true,
             crate::workflows::LiveActions::fixed(sovra_core::workflows::builtin_actions()),
             crate::workflow_desk::DeskTells {
                 events: sender,
@@ -125,33 +124,6 @@ impl Fixture {
                 .expect("the desk is running");
             if let Event::WorkflowDesk(event) = event {
                 return event;
-            }
-        }
-    }
-
-    /// A try of the workflow as it is ended and worked, as whatever runs
-    /// workflows would tell the desk. A workflow is turned on only after one.
-    async fn tried(&self, view: &WorkflowView) {
-        self.desk
-            .reader()
-            .tried(
-                &view.id,
-                sovra_core::workflow_desk::Tried::new(
-                    view.hash,
-                    sovra_core::Timestamp(7),
-                    true,
-                    None,
-                ),
-            )
-            .await
-            .expect("the desk takes the news of a try");
-        loop {
-            let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
-                .await
-                .expect("the desk notes the try")
-                .expect("the desk is running");
-            if matches!(event, Event::WorkflowDesk(DeskEvent::Tried { .. })) {
-                return;
             }
         }
     }
@@ -1715,10 +1687,7 @@ async fn a_draft_is_built_in_small_edits_and_sovra_puts_the_question_in() {
     );
     // Nothing is left to fix. What is left is the person's: to try it.
     assert!(view.report.is_ready());
-    assert_eq!(
-        view.turn_on_words(),
-        [sovra_core::workflow_desk::TRY_IT_FIRST]
-    );
+    assert_eq!(view.turn_on_words(), [""; 0]);
 
     // A step that cannot be undone, with no question before it: Sovra puts it there, and
     // the helper is told.
@@ -1757,10 +1726,7 @@ async fn a_draft_is_built_in_small_edits_and_sovra_puts_the_question_in() {
         view.report.findings
     );
     // What is left is the person's: to try it, and then to turn it on.
-    assert_eq!(
-        view.turn_on_words(),
-        [sovra_core::workflow_desk::TRY_IT_FIRST]
-    );
+    assert_eq!(view.turn_on_words(), [""; 0]);
     // It is still off: building it turned nothing on.
     assert!(!view.on && view.in_use.is_none() && view.helper_built);
     let saved = fixture.open(&view.id).await;
@@ -1884,7 +1850,14 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     let DeskEvent::Changed { view, .. } = fixture
         .person(DeskCommand::ApplyEdits {
             id: view.id.clone(),
-            edits: vec![add(0, act("hello", "chat.say", &[("text", text("Hello"))]))],
+            edits: vec![
+                add(0, act("hello", "chat.say", &[("text", text("Hello"))])),
+                Edit::SetWhen {
+                    when: When::AtATime {
+                        cadence: StartTime::Daily { hour: 8, minute: 0 },
+                    },
+                },
+            ],
             by: Proposer::Person,
             from: PersonAt::ThisComputer,
         })
@@ -1892,7 +1865,6 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     else {
         panic!("the person adds a step");
     };
-    fixture.tried(&view).await;
     let DeskEvent::TurnedOn { view: on } = fixture
         .person(DeskCommand::TurnOn {
             id: view.id.clone(),
@@ -1906,9 +1878,10 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     };
     assert!(on.on);
 
-    // The helper proposes a step that lets it do more. Nothing is changed.
+    // The helper proposes a step that does something outside Sovra. Nothing is
+    // changed.
     let turn = fixture.person_writes();
-    let widening = || add(1, tell_plainly());
+    let widening = || add(1, moves_plainly());
     let BuilderAnswer::WaitingForPerson {
         view: waiting,
         says,
@@ -1922,7 +1895,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     assert_ne!(waiting.proposals[0].widens, [] as [Widening; 0]);
     // It is said as what it would be, and as not done.
     assert!(
-        says.starts_with("This change waits for you") && says.contains("saying \"It is done\""),
+        says.starts_with("This change waits for you") && says.contains("move \"a.pdf\""),
         "{says}"
     );
     let saved = fixture.open(&on.id).await;
@@ -1962,11 +1935,15 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     fixture.desk.stop().await;
 }
 
-fn tell_plainly() -> Step {
+fn moves_plainly() -> Step {
     act(
-        "tell",
-        "notify.show",
-        &[("title", text("Done")), ("text", text("It is done"))],
+        "move",
+        "files.move",
+        &[
+            ("file", text("a.pdf")),
+            ("from", text(&folder("Invoices"))),
+            ("into", text(&folder("Paid"))),
+        ],
     )
 }
 

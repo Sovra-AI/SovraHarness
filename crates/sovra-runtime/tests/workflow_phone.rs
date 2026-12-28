@@ -245,6 +245,27 @@ impl Computer {
         view
     }
 
+    /// The same, and it starts by itself every day at eight, once it is on.
+    async fn timed(&self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
+        let made = self.workflow(title, steps).await;
+        let timed = self
+            .desk(DeskCommand::ApplyEdits {
+                id: made.id,
+                edits: vec![Edit::SetWhen {
+                    when: When::AtATime {
+                        cadence: StartTime::Daily { hour: 8, minute: 0 },
+                    },
+                }],
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await;
+        let DeskEvent::Changed { view, .. } = timed else {
+            panic!("the time is set: {timed:?}")
+        };
+        view
+    }
+
     async fn desk(&self, command: DeskCommand) -> DeskEvent {
         self.client().send(Command::WorkflowDesk(command)).unwrap();
         match self
@@ -403,36 +424,11 @@ impl Phone {
         page["workflow"].clone()
     }
 
-    /// Tries the workflow and waits until the try counts.
-    async fn tries(&mut self, number: u32, view: &WorkflowView) -> RunId {
-        let tried = self
-            .does(
-                number,
-                WorkflowOperation::Try {
-                    id: view.id.clone(),
-                    seen: view.hash,
-                },
-            )
-            .await;
-        assert_eq!(tried["outcome"], "done", "{tried}");
-        let run = RunId::from(tried["run"].as_str().unwrap());
-        self.until(
-            DataQuery::Workflow {
-                id: view.id.as_str().into(),
-                view: None,
-            },
-            |page| page["workflow"]["tried"]["worked"] == true,
-        )
-        .await;
-        run
-    }
-
-    /// Tries the workflow, then turns it on.
-    async fn puts_into_use(&mut self, number: u32, view: &WorkflowView) {
-        self.tries(number, view).await;
+    /// Turns on a workflow that starts by itself.
+    async fn turns_on(&mut self, number: u32, view: &WorkflowView) {
         let on = self
             .does(
-                number + 1,
+                number,
                 WorkflowOperation::TurnOn {
                     id: view.id.clone(),
                     seen: view.hash,
@@ -472,6 +468,15 @@ fn run_now(view: &WorkflowView) -> WorkflowOperation {
     }
 }
 
+/// The same, with a yes to whatever was asked about it.
+fn run_anyway(view: &WorkflowView) -> WorkflowOperation {
+    WorkflowOperation::Run {
+        id: view.id.clone(),
+        seen: view.hash,
+        confirmed: true,
+    }
+}
+
 fn questions() -> DataQuery {
     DataQuery::WorkflowQuestions { view: None }
 }
@@ -494,7 +499,7 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
     let computer = Computer::start().await;
     computer.window(WindowState::Closed);
     let view = computer
-        .workflow("Good morning", vec![ask("ask"), say("say")])
+        .timed("Good morning", vec![ask("ask"), say("say")])
         .await;
     let mut phone = computer.phone().await;
 
@@ -507,7 +512,7 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
         list["workflows"][0]["name"],
         json!({"quoted": "Good morning"})
     );
-    assert_eq!(list["workflows"][0]["next"]["kind"], "try");
+    assert_eq!(list["workflows"][0]["next"]["kind"], "turn_on");
     // Nothing changed, so nothing is sent again.
     let same = phone
         .ask(DataQuery::Workflows {
@@ -516,15 +521,11 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
         .await;
     assert_eq!(same, json!({"unchanged": true, "view": list["view"]}));
 
-    // It has to be tried first, and is told so with a kind.
     let turn_on = || WorkflowOperation::TurnOn {
         id: view.id.clone(),
         seen: view.hash,
         confirmed: false,
     };
-    let early = phone.does(1, turn_on()).await;
-    assert_eq!(early["outcome"], "refused");
-    assert_eq!(early["kind"], "not_tried");
 
     // A question of the try is answered like any, and is marked as one.
     let tried = phone
@@ -568,7 +569,7 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
     assert_eq!(shown["on"], true);
     assert_eq!(
         shown["in_use"]["words"],
-        "You turned it on, from \"Sam's phone\"."
+        "You said yes to it, from \"Sam's phone\"."
     );
     // The computer's own screens show it too.
     let Event::WorkflowDesk(DeskEvent::TurnedOn { view: opened }) = computer
@@ -586,8 +587,10 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
     );
     assert_eq!(phone.does(5, turn_on()).await["kind"], "already_on");
 
-    // A real run, its question, and its end.
-    let ran = phone.does(6, run_now(&view)).await;
+    // A real run, its question, and its end. It starts by itself at its time,
+    // so a run now is asked about first.
+    assert_eq!(phone.does(1, run_now(&view)).await["kind"], "confirm");
+    let ran = phone.does(6, run_anyway(&view)).await;
     assert_eq!(ran["outcome"], "done", "{ran}");
     let open = phone
         .until(questions(), |page| page["questions"][0].is_object())
@@ -637,25 +640,9 @@ async fn a_phone_is_told_when_a_workflow_with_a_set_time_starts_next() {
     let computer = Computer::start().await;
     let mut phone = computer.phone().await;
     let by_hand = computer.workflow("By hand", vec![say("one")]).await;
-    let made = computer.workflow("Every morning", vec![say("one")]).await;
-    let timed = computer
-        .desk(DeskCommand::ApplyEdits {
-            id: made.id,
-            edits: vec![Edit::SetWhen {
-                when: When::AtATime {
-                    cadence: StartTime::Daily { hour: 8, minute: 0 },
-                },
-            }],
-            by: Proposer::Person,
-            from: PersonAt::ThisComputer,
-        })
-        .await;
-    let DeskEvent::Changed { view: timed, .. } = timed else {
-        panic!("the time is set: {timed:?}")
-    };
+    let timed = computer.timed("Every morning", vec![say("one")]).await;
     assert_eq!(phone.workflow(&timed.id).await.get("next_start"), None);
-    phone.puts_into_use(1, &by_hand).await;
-    phone.puts_into_use(3, &timed).await;
+    phone.turns_on(3, &timed).await;
 
     let one = |id: &WorkflowId| DataQuery::Workflow {
         id: id.as_str().into(),
@@ -695,33 +682,29 @@ async fn a_phone_is_told_when_a_workflow_with_a_set_time_starts_next() {
 #[tokio::test]
 async fn one_press_is_done_once_however_often_it_is_sent() {
     let computer = Computer::start().await;
-    let view = computer.workflow("Good morning", vec![say("say")]).await;
+    let view = computer.timed("Good morning", vec![say("say")]).await;
     let mut phone = computer.phone().await;
     phone
         .until(DataQuery::Workflows { view: None }, |page| {
             page["runs"]["state"] == "ready"
         })
         .await;
-    phone.puts_into_use(1, &view).await;
+    phone.turns_on(1, &view).await;
 
-    let first = phone.does(10, run_now(&view)).await;
+    let first = phone.does(10, run_anyway(&view)).await;
     assert_eq!(first["again"], false);
-    let second = phone.does(10, run_now(&view)).await;
+    let second = phone.does(10, run_anyway(&view)).await;
     assert_eq!(second["again"], true);
     // The connection was lost and the person presses Try again.
     let mut phone = phone.comes_back().await;
-    let third = phone.does(10, run_now(&view)).await;
+    let third = phone.does(10, run_anyway(&view)).await;
     for again in [&second, &third] {
         assert_eq!(again["outcome"], "done");
         assert_eq!(again["run"], first["run"]);
         assert_eq!(again["words"], first["words"]);
     }
     let page = phone.ask(runs(&view)).await;
-    assert_eq!(
-        page["runs"].as_array().map(Vec::len),
-        Some(2),
-        "the try, the run"
-    );
+    assert_eq!(page["runs"].as_array().map(Vec::len), Some(1), "one run");
 
     // The same name for something else is refused, and does nothing.
     let off = WorkflowOperation::TurnOff {
@@ -734,11 +717,11 @@ async fn one_press_is_done_once_however_often_it_is_sent() {
 
     // A refusal is an answer too, and is given again and not judged again.
     let refused = phone.does(12, run_now(&view)).await;
-    assert_eq!(refused["kind"], "off");
+    assert_eq!(refused["kind"], "confirm");
     let again = phone.does(12, run_now(&view)).await;
     assert_eq!(
         (&again["kind"], &again["again"]),
-        (&json!("off"), &json!(true))
+        (&json!("confirm"), &json!(true))
     );
 }
 
@@ -1167,10 +1150,6 @@ async fn how_long_a_look_of_the_phone_takes() {
     let asks = computer
         .workflow("Asks first", vec![ask("ask"), say("say")])
         .await;
-    for view in &made {
-        phone.puts_into_use(number, view).await;
-        number += 2;
-    }
     for _ in 0..RUNS_EACH {
         for view in &made {
             let ran = phone.does(number, run_now(view)).await;

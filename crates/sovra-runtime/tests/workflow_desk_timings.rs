@@ -203,6 +203,7 @@ fn view_of(event: DeskEvent) -> Box<WorkflowView> {
         DeskEvent::Opened { view }
         | DeskEvent::Changed { view, .. }
         | DeskEvent::TurnedOn { view }
+        | DeskEvent::PutToUse { view }
         | DeskEvent::TurnedOff { view } => view,
         other => panic!("a workflow: {other:?}"),
     }

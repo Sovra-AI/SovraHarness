@@ -1,4 +1,4 @@
-//! A workflow under `/`: the shortcut every workflow has that was turned on.
+//! A workflow under `/`: the shortcut every workflow has that was put to use.
 //!
 //! Workflows are not among [`SkillCatalog::skills`]. A model that looks for a skill to
 //! load, a schedule and a message from outside all look there, and none of them may start
@@ -68,7 +68,8 @@ impl Shortcuts {
 #[derive(Debug, Clone, Copy)]
 pub struct Naming<'a> {
     pub id: &'a WorkflowId,
-    /// The title of the version in use, which is the one that `/<name>` runs.
+    /// The title it was last put to use with. A name does not follow a title that is
+    /// still being typed.
     pub title: &'a str,
     pub created_at: Timestamp,
     pub shortcuts: &'a Shortcuts,
@@ -240,25 +241,30 @@ fn plain(letter: char) -> &'static str {
 /// Whether a workflow can be started, for whoever types its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
+    /// It was put to use, so its name runs it. That it does not start by itself
+    /// now, or never does, makes no difference.
     On,
+    /// It cannot be run by its name. Nothing gives this any more: every
+    /// workflow with a name was put to use.
     Off,
     /// It was deleted since Sovra started.
     Deleted,
-    /// It is on, and its version in use cannot be run. The words say why.
+    /// It cannot be opened, so nothing of it can be run. The words say why.
     CannotRun(String),
 }
 
-/// A workflow that has been turned on, as Skills and the `/` menu show it.
+/// A workflow that was put to use, as Skills and the `/` menu show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowSkill {
     pub id: WorkflowId,
     pub name: String,
     /// The names it had before.
     pub former: Vec<String>,
-    /// The title of the version in use. It is somebody's own words, so a sentence of
+    /// The title it was last put to use with. It is somebody's own words, so a sentence of
     /// Sovra's shows it in quotes.
     pub title: String,
-    /// The version in use, which is the one a run starts with.
+    /// The workflow as it is now, which is what its name runs, as **Run** does. When
+    /// something in it is new to the person they are asked first, there as here.
     pub version: DefinitionHash,
     pub standing: Standing,
     /// It also starts by itself, at a time.
@@ -309,10 +315,7 @@ impl WorkflowSkill {
         let (reason, workflow) = match &self.standing {
             Standing::Deleted => (crate::workflow_desk::GONE.to_owned(), None),
             Standing::Off => (
-                format!(
-                    "{} Open Workflows and choose {title}.",
-                    crate::workflow_runs::IS_OFF
-                ),
+                format!("Nothing was started. Open Workflows, choose {title} and press Run."),
                 Some(self.id.clone()),
             ),
             Standing::CannotRun(why) => (why.clone(), Some(self.id.clone())),
@@ -340,7 +343,7 @@ impl SkillCatalog {
             .collect()
     }
 
-    /// The workflows that have a name, those that are off and deleted included.
+    /// The workflows that have a name, those that were deleted included.
     pub fn workflows(&self) -> &[WorkflowSkill] {
         &self.workflows
     }
@@ -467,7 +470,7 @@ impl SkillCatalog {
             .filter_map(|workflow| Some((workflow.fits(query)?, workflow)))
     }
 
-    /// The workflows that are on and fit `query`, the best first: by name, then by title,
+    /// The workflows that can be run and fit `query`, the best first: by name, then by title,
     /// then by what they do. A title is found in its own script.
     pub fn search_workflows(&self, query: &str) -> Vec<&WorkflowSkill> {
         let query = query.trim().to_lowercase();

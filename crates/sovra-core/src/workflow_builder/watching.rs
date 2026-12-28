@@ -249,7 +249,6 @@ pub enum FirstThing<'a> {
     CarryOn,
     /// Choose what the helper left open, or put something right.
     Finish(&'a Finding),
-    Try,
     TurnOn,
     /// Whatever the workflow itself says.
     Nothing,
@@ -264,6 +263,7 @@ pub struct FirstLook<'a> {
 }
 
 const OFF: &str = "It is off until you turn it on.";
+const NOT_LIVE: &str = "This is not live yet. Press Make it live to use it.";
 
 /// The first thing to say of the workflow in `view`. `None` when the workflow
 /// speaks for itself: it was put to use before, or the helper had no part in it.
@@ -312,43 +312,41 @@ pub fn first_look<'a>(
     let unfinished = !start.is_empty();
     // One that is run by hand is neither on nor off.
     let by_hand = view.definition.when == When::ByHand;
-    let (rest, next) = match view.next {
-        Some(NextStep::Finish) => {
-            // What only the person can know comes before what is wrong, and a
-            // limit is neither theirs to know nor the first thing to read.
-            let choose = |finding: &&Finding| finding.kind == FindingKind::Blank;
-            let choices = view.report.errors().filter(choose).count();
-            let first = view
-                .report
-                .errors()
-                .find(choose)
-                .or_else(|| view.report.errors().next())?;
-            let rest = match (choices, view.report.errors().count()) {
-                (0, 1) => "One thing has to be put right first.".to_owned(),
-                (0, more) => format!("{more} things have to be put right first."),
-                (1, _) => "One thing is left for you to choose.".to_owned(),
-                (more, _) => format!("{more} things are left for you to choose."),
-            };
-            let off = if by_hand || unfinished {
-                String::new()
-            } else {
-                format!("{OFF} ")
-            };
-            (format!("{off}{rest}"), FirstThing::Finish(first))
-        }
-        // Nothing is left to do but to use it.
-        Some(NextStep::Try | NextStep::TurnOn) | None => {
-            let (rest, next) = match (by_hand, unfinished) {
-                (true, false) => ("It is ready. Press Run to start it.", FirstThing::Nothing),
-                (true, true) => ("You can run it as it is.", FirstThing::Nothing),
-                (false, false) => (
-                    "It is ready. Turn it on, and it starts by itself.",
-                    FirstThing::TurnOn,
-                ),
-                (false, true) => (OFF, FirstThing::TurnOn),
-            };
-            (rest.to_owned(), next)
-        }
+    let (rest, next) = if view.next == Some(NextStep::Finish) {
+        // What only the person can know comes before what is wrong, and a
+        // limit is neither theirs to know nor the first thing to read.
+        let choose = |finding: &&Finding| finding.kind == FindingKind::Blank;
+        let choices = view.report.errors().filter(choose).count();
+        let first = view
+            .report
+            .errors()
+            .find(choose)
+            .or_else(|| view.report.errors().next())?;
+        let rest = match (choices, view.report.errors().count()) {
+            (0, 1) => "One thing has to be put right first.".to_owned(),
+            (0, more) => format!("{more} things have to be put right first."),
+            (1, _) => "One thing is left for you to choose.".to_owned(),
+            (more, _) => format!("{more} things are left for you to choose."),
+        };
+        let off = if by_hand || unfinished {
+            String::new()
+        } else {
+            format!("{OFF} ")
+        };
+        (format!("{off}{rest}"), FirstThing::Finish(first))
+    } else {
+        // Nothing is left to do but to use it. The desk names no next thing for one that is
+        // run by hand, and it is still said that it is there.
+        let (rest, next) = match (by_hand, unfinished) {
+            (true, false) => ("It is ready. Press Run to start it.", FirstThing::Nothing),
+            (true, true) => ("You can run it as it is.", FirstThing::Nothing),
+            (false, false) => (
+                "It is ready. Turn it on, and it starts by itself.",
+                FirstThing::TurnOn,
+            ),
+            (false, true) => (OFF, FirstThing::TurnOn),
+        };
+        (rest.to_owned(), next)
     };
     Some(FirstLook {
         says: format!("{start}{rest}"),
@@ -439,6 +437,8 @@ pub fn built_words(
     }
     match now.when {
         When::AtATime { .. } if !view.on => said.push(OFF.to_owned()),
+        // What starts by itself is still the version from before.
+        When::AtATime { .. } if view.waits_to_go_live => said.push(NOT_LIVE.to_owned()),
         When::AtATime { .. } | When::ByHand => {}
     }
     said.join(" ")

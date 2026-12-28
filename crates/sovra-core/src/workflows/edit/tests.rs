@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::time_zone::LocalZone;
+use crate::workflows::definition::Template;
 use crate::workflows::definition::{
     Budgets, Comparison, IfStep, Number, Reference, StopStep, Value, WaitFor, WaitStep,
 };
@@ -10,7 +11,7 @@ use crate::workflows::start_time::StartTime;
 use crate::workflows::testing::{
     self, approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
 };
-use crate::workflows::{layout, slot_at};
+use crate::workflows::{builtin_actions, layout, slot_at};
 
 // ---------------------------------------------------------------------------
 // Building workflows and edits
@@ -615,7 +616,7 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     let widening: Widening = applied(&invoices(), &remove("approve")).widens.remove(0);
     assert_eq!(
         saved(&widening),
-        r#"{"kind":"question_removed","steps":["approve"],"words":"The question \"Pay … …?\" is no longer asked."}"#
+        r#"{"kind":"question_removed","steps":["approve"],"words":"Stop asking you \"Pay [the sender] [the total]?\" before it moves the email called (the subject) to the label \"Paid\" through a Google account."}"#
     );
     assert_eq!(
         saved(&[WideningKind::ChangesSomewhereNew, WideningKind::LimitRaised]),
@@ -667,7 +668,7 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     let card: CanDoCard = can_do_card(&asked_first("message.send"), &catalogue, &zone);
     assert_eq!(
         saved(&card),
-        r#"{"reads":[],"looks_up":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\". What goes there: text"],"asks":["\"Go ahead?\" waits up to 10 minutes"]}"#
+        r#"{"reads":[],"looks_up":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\". What goes there: text"],"asks":["\"Go ahead?\" waits up to 10 minutes"],"gives_ai":[]}"#
     );
 
     // A run read back.
@@ -1834,7 +1835,7 @@ fn an_unfinished_workflow_is_accepted_and_says_what_is_missing() {
         .unwrap();
     assert_eq!(
         blank.message,
-        "Step 1 still has a blank: \"Which label?\" Fill it in before this workflow is turned on."
+        "Step 1 still has a blank: \"Which label?\" Fill it in first."
     );
     let draft = made.definition;
 
@@ -2572,22 +2573,15 @@ fn one(kind: WideningKind, steps: &[&str], words: &str) -> (WideningKind, Vec<St
 
 #[test]
 fn a_new_action_connection_or_place_to_send_is_a_widening() {
-    use WideningKind::{LeavesThisComputer, NewAction, NewConnection, SendsSomewhereNew};
+    use WideningKind::NewAction;
     assert_eq!(
         widens(&invoices(), &[add(top(0), act("look", "weather.today"))]),
-        [
-            one(
-                NewAction,
-                &["look"],
-                "Step 1 does something this workflow did not do before: look up today's weather \
-                 in …"
-            ),
-            one(
-                SendsSomewhereNew,
-                &["look"],
-                "Step 1 can send to the weather service. This workflow did not send there before."
-            ),
-        ]
+        // New, and somewhere this workflow did not send before: one sentence.
+        [one(
+            NewAction,
+            &["look"],
+            "Look up today's weather in \"Dubai\", sending it to the weather service."
+        )]
     );
     assert_eq!(
         widens(
@@ -2597,25 +2591,12 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 add(top(4), act("send", "message.send"))
             ]
         ),
-        [
-            one(
-                NewAction,
-                &["send"],
-                "Step 5 does something this workflow did not do before: send … to …"
-            ),
-            one(
-                NewConnection,
-                &["send"],
-                "Step 5 works through WhatsApp, which this workflow did not use before."
-            ),
-            // The step names who it sends to, so that is what is said, and
-            // said once.
-            one(
-                SendsSomewhereNew,
-                &["send"],
-                "Step 5 can now send to \"Family\"."
-            ),
-        ]
+        // What it sends, who to and through what.
+        [one(
+            NewAction,
+            &["send"],
+            "Send \"Hello\" to \"Family\" through WhatsApp."
+        )]
     );
     // Nothing left this computer before.
     assert_eq!(
@@ -2626,20 +2607,12 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 add(top(2), act("again", "weather.today"))
             ]
         ),
-        [
-            one(
-                NewAction,
-                &["look", "again"],
-                "Steps 2 and 3 do something this workflow did not do before: look up today's \
-                 weather in …"
-            ),
-            one(
-                LeavesThisComputer,
-                &["look", "again"],
-                "Steps 2 and 3 hand something to another computer. Nothing in this workflow did \
-                 that before."
-            ),
-        ]
+        // Two steps that do the same thing in the same place are one sentence.
+        [one(
+            NewAction,
+            &["look", "again"],
+            "Look up today's weather in \"Dubai\", sending it to the weather service."
+        )]
     );
     // An action nobody has described, behind the question it needs.
     assert_eq!(
@@ -2650,19 +2623,11 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 add(top(2), act("odd", "mystery.tool"))
             ]
         ),
-        [
-            one(
-                NewAction,
-                &["odd"],
-                "Step 3 uses \"mystery.tool\", and Sovra has not been told what it does."
-            ),
-            one(
-                LeavesThisComputer,
-                &["odd"],
-                "Step 3 hands something to another computer. Nothing in this workflow did that \
-                 before."
-            ),
-        ]
+        [one(
+            NewAction,
+            &["odd"],
+            "Use \"mystery.tool\", and Sovra was not told what that does."
+        )]
     );
 }
 
@@ -2692,7 +2657,7 @@ fn only_a_place_a_step_names_counts_as_somewhere_new() {
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 can now send to \"Everyone at work\"."
+            "Send \"Hello all\" to \"Everyone at work\" through WhatsApp."
         )]
     );
     // A blank reaches nobody. Filling it in names a place for the first time.
@@ -2712,7 +2677,7 @@ fn only_a_place_a_step_names_counts_as_somewhere_new() {
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 can now send to \"Family\"."
+            "Send \"Hello\" to \"Family\" through WhatsApp."
         )]
     );
     // A new step that leaves this computer and names no place of its own is
@@ -2727,8 +2692,7 @@ fn only_a_place_a_step_names_counts_as_somewhere_new() {
         [one(
             SendsSomewhereNew,
             &["again"],
-            "Step 2 leaves this computer, and it is given something this workflow did not send \
-             before."
+            "Look up today's weather in \"London\", sending it to the weather service."
         )]
     );
     assert_eq!(
@@ -2745,7 +2709,8 @@ fn only_a_place_a_step_names_counts_as_somewhere_new() {
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 leaves this computer, and what it is given has changed: \"anything\"."
+            "Use \"mystery.tool\", and Sovra was not told what that does, giving it \
+             \"anything\": \"at all\"."
         )]
     );
     // A second message, to someone else.
@@ -2771,7 +2736,7 @@ fn only_a_place_a_step_names_counts_as_somewhere_new() {
         [one(
             SendsSomewhereNew,
             &["more"],
-            "Step 2 can now send to \"The neighbours\"."
+            "Send \"Hello\" to \"The neighbours\" through WhatsApp."
         )]
     );
     // The very same call under another name sends nothing new.
@@ -2798,22 +2763,20 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
         [one(
             LooserClass,
             &["only"],
-            "Step 2 could make a change that has a way back before. Now it can do something that \
-             cannot be undone."
+            "Move the file \"a.pdf\" into \"Archive\", replacing any file of that name already \
+             there, and that cannot be undone."
         )]
     );
     assert_eq!(
         widens(
             &asked_first("weather.today"),
             &[replace(act("only", "message.send"))]
-        )
-        .iter()
-        .find(|(kind, ..)| *kind == LooserClass),
-        Some(&one(
-            LooserClass,
+        ),
+        [one(
+            NewAction,
             &["only"],
-            "Step 2 could only read before. Now it can do something that cannot be undone."
-        ))
+            "Send \"Hello\" to \"Family\" through WhatsApp, and that cannot be undone."
+        )]
     );
     assert_eq!(
         widens(
@@ -2824,17 +2787,12 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
             one(
                 NewAction,
                 &["only"],
-                "Step 1 does something this workflow did not do before: move the file … into …"
-            ),
-            one(
-                WideningKind::ChangesSomewhereNew,
-                &["only"],
-                "Step 1 can now change things in \"Archive\"."
+                "Move the file \"a.pdf\" into \"Archive\"."
             ),
             one(
                 UndoChanged,
                 &["only"],
-                "The way back from step 1 is another one than it was before."
+                "Have another way back after it moves the file \"a.pdf\" into \"Archive\"."
             ),
         ]
     );
@@ -2847,13 +2805,12 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
             one(
                 NewAction,
                 &["only"],
-                "Step 1 does something this workflow did not do before: show a notification \
-                 saying …"
+                "Show a notification saying \"Hello\"."
             ),
             one(
                 UndoChanged,
                 &["only"],
-                "There was a way back from step 1 before. Now there is none."
+                "Leave no way back after it shows a notification saying \"Hello\"."
             ),
         ]
     );
@@ -2861,18 +2818,19 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
     let moved = one(
         RunsInOtherCases,
         &["tell"],
-        "Step 1 has moved, and now runs in cases where it did not before.",
+        "Show a notification saying \"Small invoice from [the sender]: [the total]\", in more \
+         cases than before.",
     );
-    assert_eq!(widens(&invoices(), &[move_to("tell", top(0))]), [moved]);
-    assert_eq!(
-        widens(&invoices(), &[move_to("tell", under("large", 1))]),
-        [one(
-            RunsInOtherCases,
-            &["tell"],
-            "Step 2.2 has moved, and now runs in cases where it did not before."
-        )]
-    );
+    for place in [top(0), under("large", 1)] {
+        assert_eq!(
+            widens(&invoices(), &[move_to("tell", place)]),
+            std::slice::from_ref(&moved)
+        );
+    }
 }
+
+const RIGHT_BEFORE: &str = "Stop asking you \"Go ahead?\" right before it moves the email called \
+                            \"Invoice 12\" to the label \"Paid\" through a Google account.";
 
 #[test]
 fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
@@ -2885,7 +2843,8 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             QuestionRemoved,
             &["approve"],
-            "The question \"Pay … …?\" is no longer asked."
+            "Stop asking you \"Pay [the sender] [the total]?\" before it moves the email called \
+             (the subject) to the label \"Paid\" through a Google account."
         )]
     );
     assert_eq!(
@@ -2893,7 +2852,8 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             QuestionRemoved,
             &["approve"],
-            "The question \"Pay … …?\" is no longer asked."
+            "Stop asking you \"Pay [the sender] [the total]?\" before it moves the email called \
+             (the subject) to the label \"Paid\" through a Google account."
         )]
     );
     // The step it covers can be undone, so the checker lets these through,
@@ -2901,21 +2861,11 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
     let filing = asked_first("mail.move");
     assert_eq!(
         widens(&filing, &[move_to("ask", top(2))]),
-        [one(
-            QuestionMoved,
-            &["ask", "only"],
-            "The question at step 2 no longer comes directly before step 1, the step it asked \
-             about."
-        )]
+        [one(QuestionMoved, &["ask", "only"], RIGHT_BEFORE)]
     );
     assert_eq!(
         widens(&filing, &[add(top(1), wait("pause"))]),
-        [one(
-            QuestionMoved,
-            &["ask", "only"],
-            "The question at step 1 no longer comes directly before step 3, the step it asked \
-             about."
-        )]
+        [one(QuestionMoved, &["ask", "only"], RIGHT_BEFORE)]
     );
     assert_eq!(
         widens(
@@ -2929,7 +2879,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             NotYesOrNo,
             &["ask"],
-            "Step 1 asked for a yes or a no. Now it asks for a choice."
+            "Take a choice as the answer to \"Go ahead?\", instead of a yes or a no."
         )]
     );
     assert_eq!(
@@ -2940,7 +2890,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             MorePeopleMayAnswer,
             &["ask"],
-            "More people may answer the question at step 1: \"Sam\"."
+            "Let \"Sam\" answer \"Go ahead?\" too."
         )]
     );
     assert_eq!(
@@ -2951,7 +2901,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             LongerToAnswer,
             &["ask"],
-            "The question at step 1 now waits up to 20 minutes for an answer. It was 10 minutes."
+            "Wait up to 20 minutes for an answer to \"Go ahead?\", instead of 10 minutes."
         )]
     );
     assert_eq!(
@@ -2964,8 +2914,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             CarriesOnUnanswered,
             &["ask"],
-            "If nobody answers the question at step 1, the workflow now carries on. Before, it \
-             stopped."
+            "Carry on when nobody answers \"Go ahead?\", instead of stopping."
         )]
     );
     // Passing the question on gives it to more people, for longer.
@@ -2983,13 +2932,12 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
             one(
                 MorePeopleMayAnswer,
                 &["ask"],
-                "More people may answer the question at step 1: \"Sam\"."
+                "Let \"Sam\" answer \"Go ahead?\" too."
             ),
             one(
                 LongerToAnswer,
                 &["ask"],
-                "The question at step 1 now waits up to 20 minutes for an answer. It was 10 \
-                 minutes."
+                "Wait up to 20 minutes for an answer to \"Go ahead?\", instead of 10 minutes."
             ),
         ]
     );
@@ -3003,7 +2951,8 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             QuestionRemoved,
             &["ask"],
-            "The question \"Go ahead?\" is no longer asked."
+            "Stop asking you \"Go ahead?\" before it moves the email called \"Invoice 12\" to the \
+             label \"Paid\" through a Google account."
         )]
     );
     // A question that covered no step guarded everything after it, so
@@ -3019,7 +2968,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             QuestionRemoved,
             &["ask"],
-            "The question \"Go ahead?\" is no longer asked."
+            "Stop asking you \"Go ahead?\"."
         )]
     );
 }
@@ -3041,42 +2990,39 @@ fn a_raised_limit_a_changed_start_a_changed_test_and_a_removed_stop_are_widening
     };
     assert_eq!(
         limits(|limits| limits.max_steps = 30),
-        ["The limit on steps in one run is raised from 20 to 30."]
+        ["Do up to 30 steps in one run instead of 20."]
     );
     assert_eq!(
         limits(|limits| limits.step_time_ms = 300_000),
-        ["The time allowed for one step is raised from 1 minute to 5 minutes."]
+        ["Give one step up to 5 minutes instead of 1 minute."]
     );
     assert_eq!(
         limits(|limits| limits.run_time_ms *= 2),
-        ["The time allowed for one run is raised from 2 days to 4 days."]
+        ["Take up to 4 days for one run instead of 2 days."]
     );
     assert_eq!(
         limits(|limits| limits.tries_per_step = 5),
-        ["The number of tries for one step is raised from 3 to 5."]
+        ["Try one step up to 5 times instead of 3."]
     );
     assert_eq!(
         limits(|limits| limits.queue_at_most = 6),
-        ["The number of runs that may wait their turn is raised from 5 to 6."]
+        ["Let up to 6 runs wait their turn instead of 5."]
     );
     assert_eq!(
         limits(|limits| limits.runs_per_day = 51),
-        ["The limit on runs in one day is raised from 50 to 51."]
+        ["Run up to 51 times in one day instead of 50."]
     );
     assert_eq!(
         limits(|limits| limits.budgets.calls_per_action = 11),
-        ["The limit on how often one action may be used in a run is raised from 10 to 11."]
+        ["Do the same thing up to 11 times in one run instead of 10."]
     );
     assert_eq!(
         limits(|limits| limits.budgets.sends_per_run = 4),
-        ["The limit on how many times one run may send something out is raised from 3 to 4."]
+        ["Send something out up to 4 times in one run instead of 3."]
     );
     assert_eq!(
         limits(|limits| limits.overlap = Overlap::Queue),
-        [
-            "A run that is due while another is still going now waits its turn. Before, it was \
-             skipped."
-        ]
+        ["Wait its turn when another run is still going, instead of leaving that run out."]
     );
     // Several at once, each said by itself; a lowered one is not said.
     assert_eq!(
@@ -3086,8 +3032,8 @@ fn a_raised_limit_a_changed_start_a_changed_test_and_a_removed_stop_are_widening
             limits.runs_per_day = 1;
         }),
         [
-            "The time allowed for one step is raised from 1 minute to 2 minutes.",
-            "The limit on steps in one run is raised from 20 to 25.",
+            "Give one step up to 2 minutes instead of 1 minute.",
+            "Do up to 25 steps in one run instead of 20.",
         ]
     );
 
@@ -3096,7 +3042,7 @@ fn a_raised_limit_a_changed_start_a_changed_test_and_a_removed_stop_are_widening
         [one(
             WhenChanged,
             &[],
-            "When this workflow starts has changed. Before: weekdays at 9:00. Now: I press Run."
+            "Start only when you press Run, and no longer weekdays at 9:00."
         )]
     );
     let Some(Step::If(large)) = invoices().find(&id("large")).cloned() else {
@@ -3112,14 +3058,21 @@ fn a_raised_limit_a_changed_start_a_changed_test_and_a_removed_stop_are_widening
         left: Reference::new("read", ["sender"]),
         ..large
     };
-    for changed in [lower, other_side] {
+    for (changed, words) in [
+        (
+            lower,
+            "Decide by whether the total is more than 300, instead of whether the total is more \
+             than 500.",
+        ),
+        (
+            other_side,
+            "Decide by whether the sender is more than 500, instead of whether the total is more \
+             than 500.",
+        ),
+    ] {
         assert_eq!(
             widens(&invoices(), &[replace(Step::If(changed))]),
-            [one(
-                IfChanged,
-                &["large"],
-                "What step 2 checks has changed."
-            )]
+            [one(IfChanged, &["large"], words)]
         );
     }
     assert_eq!(
@@ -3127,9 +3080,251 @@ fn a_raised_limit_a_changed_start_a_changed_test_and_a_removed_stop_are_widening
         [one(
             StopRemoved,
             &["done"],
-            "A step that stopped the workflow is taken out, so what came after it can now run."
+            "Carry on where it stopped before."
         )]
     );
+}
+
+/// The kind after `kind`. Exhaustive, so a new kind cannot be added without the
+/// test below being told.
+const fn kind_after(kind: Option<WideningKind>) -> Option<WideningKind> {
+    use WideningKind as Kind;
+    Some(match kind {
+        None => Kind::NewAction,
+        Some(Kind::NewAction) => Kind::NewConnection,
+        Some(Kind::NewConnection) => Kind::LeavesThisComputer,
+        Some(Kind::LeavesThisComputer) => Kind::SendsSomewhereNew,
+        Some(Kind::SendsSomewhereNew) => Kind::ReadsSomewhereNew,
+        Some(Kind::ReadsSomewhereNew) => Kind::ChangesSomewhereNew,
+        Some(Kind::ChangesSomewhereNew) => Kind::LooserClass,
+        Some(Kind::LooserClass) => Kind::UndoChanged,
+        Some(Kind::UndoChanged) => Kind::RunsInOtherCases,
+        Some(Kind::RunsInOtherCases) => Kind::QuestionRemoved,
+        Some(Kind::QuestionRemoved) => Kind::QuestionMoved,
+        Some(Kind::QuestionMoved) => Kind::NotYesOrNo,
+        Some(Kind::NotYesOrNo) => Kind::MorePeopleMayAnswer,
+        Some(Kind::MorePeopleMayAnswer) => Kind::LongerToAnswer,
+        Some(Kind::LongerToAnswer) => Kind::CarriesOnUnanswered,
+        Some(Kind::CarriesOnUnanswered) => Kind::RunsSooner,
+        Some(Kind::RunsSooner) => Kind::StopRemoved,
+        Some(Kind::StopRemoved) => Kind::IfChanged,
+        Some(Kind::IfChanged) => Kind::LimitRaised,
+        Some(Kind::LimitRaised) => Kind::WhenChanged,
+        Some(Kind::WhenChanged) => return None,
+    })
+}
+
+/// Everything that is new between `before` and `after` is said: each kind of it
+/// has a sentence a person can read, merging leaves no words and no step out,
+/// and what reaches outside Sovra is among what they are asked.
+fn everything_new_is_said(
+    before: &Definition,
+    after: &Definition,
+    actions: &ActionCatalogue,
+) -> BTreeSet<WideningKind> {
+    let every = every_widening(before, after, actions);
+    let said = widenings(before, after, actions);
+    let asked = new_outside_since(before, after, actions);
+    let (was, now) = (reach::Reach::of(before), reach::Reach::of(after));
+    let says = Says::new(after, actions).since(before);
+    for one in &every {
+        let words = &one.words;
+        assert_plain(words);
+        assert!(words.ends_with('.') && !words.contains('\n'), "{words}");
+        assert!(words.starts_with(char::is_uppercase), "{words}");
+        // What a workflow calls something in quotes may hold anything.
+        let own: String = words.split('"').step_by(2).collect();
+        let numbered = own
+            .split_once(" step ")
+            .is_some_and(|(_, rest)| rest.starts_with(|letter: char| letter.is_ascii_digit()));
+        assert!(!numbered && !own.starts_with("Step"), "{words}");
+        let merged: Vec<_> = said.iter().filter(|said| said.words == *words).collect();
+        assert_eq!(merged.len(), 1, "said once: {words}");
+        assert!(
+            one.steps.iter().all(|step| merged[0].steps.contains(step)),
+            "{one:?} in {merged:?}"
+        );
+        if reach::is_about_reach(one.kind) {
+            for step in &one.steps {
+                let Some(Step::Do(does)) = after.find(step) else {
+                    panic!("{one:?} is about a step that does something");
+                };
+                if now.outside(step) {
+                    let sentence = says.step(does, Folders::ByLastName);
+                    assert!(asked.sentences.contains(&sentence), "{sentence}");
+                }
+            }
+        } else if now.matters(one, &was, after.when) {
+            assert!(asked.sentences.contains(words), "{words}");
+        }
+    }
+    every.into_iter().map(|one| one.kind).collect()
+}
+
+#[test]
+fn every_kind_of_widening_is_said_to_a_person() {
+    let test = catalogue();
+    let builtin = builtin_actions();
+    let after = |before: &Definition, edits: &[Edit]| {
+        apply_edits(before, edits, &test)
+            .unwrap_or_else(|why| panic!("{edits:?} was refused: {why}"))
+            .definition
+    };
+    let filing = asked_first("mail.move");
+    let asking = |change: fn(&mut AskStep)| after(&filing, &[replace(question("ask", change))]);
+    let changed = |before: &Definition, change: fn(&mut Definition)| {
+        let mut after = before.clone();
+        change(&mut after);
+        after
+    };
+    let move_file = |into: &str| {
+        let mut step = act("move", "files.move");
+        if let Step::Do(step) = &mut step {
+            step.inputs = [("file", "a.pdf"), ("from", "/home/sam/In"), ("into", into)]
+                .map(|(name, value)| (name.to_owned(), text(value)))
+                .into();
+        }
+        step
+    };
+    let list = |folder: &str| {
+        let mut step = act("list", "files.move");
+        if let Step::Do(step) = &mut step {
+            step.action = ActionName::from("files.list");
+            step.inputs = [("folder".to_owned(), text(folder))].into();
+        }
+        step
+    };
+    let files = workflow(vec![list("/home/sam/In"), move_file("/home/sam/Paid")]);
+    let mut found = BTreeSet::new();
+    let cases = [
+        (
+            one_step("notify.show"),
+            after(
+                &one_step("notify.show"),
+                &[
+                    add(top(1), approval("ok")),
+                    add(top(2), act("send", "message.send")),
+                ],
+            ),
+            &test,
+        ),
+        (
+            invoices(),
+            after(&invoices(), &[add(top(0), act("look", "weather.today"))]),
+            &test,
+        ),
+        (
+            files,
+            workflow(vec![list("/home/sam/Out"), move_file("/home/sam/Bin")]),
+            &builtin,
+        ),
+        (
+            asked_first("files.move"),
+            after(
+                &asked_first("files.move"),
+                &[give("only", "replace", Input::Value(Value::YesNo(true)))],
+            ),
+            &test,
+        ),
+        (
+            one_step("mail.move"),
+            after(
+                &one_step("mail.move"),
+                &[replace(act("only", "notify.show"))],
+            ),
+            &test,
+        ),
+        (
+            invoices(),
+            after(&invoices(), &[move_to("tell", top(0))]),
+            &test,
+        ),
+        (filing.clone(), after(&filing, &[remove("ask")]), &test),
+        (
+            workflow(vec![wait("pause"), act("tell", "notify.show")]),
+            workflow(vec![act("tell", "notify.show"), wait("pause")]),
+            &test,
+        ),
+        (
+            filing.clone(),
+            after(&filing, &[add(top(1), wait("pause"))]),
+            &test,
+        ),
+        (
+            filing.clone(),
+            after(&filing, &[move_to("ask", top(2))]),
+            &test,
+        ),
+        (
+            filing.clone(),
+            asking(|ask| {
+                ask.answer = AskKind::Choice {
+                    options: vec!["Now".to_owned(), "Later".to_owned()],
+                };
+            }),
+            &test,
+        ),
+        (
+            filing.clone(),
+            asking(|ask| {
+                ask.who.push(sam());
+                ask.expires_after_ms *= 2;
+                ask.on_expiry = OnExpiry::Skip;
+            }),
+            &test,
+        ),
+        (morning(), after(&morning(), &[remove("done")]), &test),
+        (
+            invoices(),
+            changed(&invoices(), |after| {
+                after.when = When::ByHand;
+                after.limits.runs_per_day += 1;
+                after.limits.overlap = Overlap::Queue;
+                let Some(Step::If(large)) = after.steps.get_mut(1) else {
+                    panic!("expected the If");
+                };
+                large.left = Reference::new("read", ["sender"]);
+            }),
+            &test,
+        ),
+    ];
+    for (before, after, actions) in cases {
+        found.extend(everything_new_is_said(&before, &after, actions));
+        // Taken back, whatever that lets it do is said as well.
+        everything_new_is_said(&after, &before, actions);
+    }
+    let mut kind = None;
+    while let Some(next) = kind_after(kind) {
+        assert!(found.contains(&next), "no case for {next:?}");
+        kind = Some(next);
+    }
+}
+
+#[test]
+fn whatever_the_edits_everything_new_is_said() {
+    let mut kinds = BTreeSet::new();
+    for seed in 0..200_u64 {
+        let start = random_workflow(seed, seed % 2 == 0);
+        let mut rng = Seeded(seed ^ 0x5A1D);
+        let mut next = 900;
+        let mut definition = start.clone();
+        for _ in 0..6 {
+            let edit = random_edit(&definition, &mut rng, &mut next);
+            let Ok(applied) = apply_edits(&definition, &[edit], &catalogue()) else {
+                continue;
+            };
+            kinds.extend(everything_new_is_said(
+                &definition,
+                &applied.definition,
+                &catalogue(),
+            ));
+            definition = applied.definition;
+        }
+        // All of them at once, and against what a person last agreed to.
+        kinds.extend(everything_new_is_said(&start, &definition, &catalogue()));
+        everything_new_is_said(&start, &definition, &ActionCatalogue::default());
+    }
+    assert!(kinds.len() > 12, "{kinds:?}");
 }
 
 #[test]
@@ -3298,7 +3493,7 @@ fn one_edit_can_be_asked_whether_it_widens() {
         [Widening {
             kind: WideningKind::LimitRaised,
             steps: Vec::new(),
-            words: "The limit on runs in one day is raised from 1 to 50.".to_owned(),
+            words: "Run up to 50 times in one day instead of 1.".to_owned(),
         }]
     );
 }

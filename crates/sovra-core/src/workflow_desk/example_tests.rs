@@ -145,13 +145,9 @@ fn the_example_sovra_gives_can_be_built_tried_and_turned_on() {
     let result = trial_result(&state, &example).expect("the try ended");
     assert!(result.worked, "{result:?}");
 
-    // After that nothing stands in the way of turning it on.
+    // Nothing stands in the way of turning it on.
     let versions = [kept(&example, 5)];
     let mut record = DeskRecord::default();
-    assert_eq!(
-        view_of(&example, &record, &versions).next,
-        Some(NextStep::Try)
-    );
     assert!(record.note_try(Tried::of(&result, Timestamp(2_000))));
     let seen = view_of(&example, &record, &versions);
     assert_eq!(seen.turn_on_words(), [""; 0]);

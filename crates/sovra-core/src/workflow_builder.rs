@@ -214,8 +214,8 @@ pub enum BuilderAnswer {
         /// is left to the helper.
         says: String,
     },
-    /// The change lets the workflow do more, so it was not made. It has been
-    /// put in front of the person to accept or decline.
+    /// The workflow starts by itself and reaches outside Sovra, so the change was not
+    /// made. It has been put in front of the person to keep or undo.
     WaitingForPerson {
         view: Box<WorkflowView>,
         /// What Sovra says of it: [`waiting_words`]. Empty when that is left to the helper.

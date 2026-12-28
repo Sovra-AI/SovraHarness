@@ -128,7 +128,7 @@ impl Screen {
             &made.id,
             vec![Edit::SetWhen { when }, Edit::SetLimits { limits }],
         );
-        self.turn_on(&timed)
+        self.put_to_use(&timed)
     }
 
     /// Waits until the screen shows something about when `id` starts.
@@ -521,7 +521,7 @@ fn a_clock_that_is_not_set_uses_up_no_time() {
     let mut screen = computer.start();
     // A person's own run does not go by the clock.
     let by_hand = screen.build("By hand", vec![say("say", "By hand")]);
-    let by_hand = screen.turn_on(&by_hand);
+    let by_hand = screen.put_to_use(&by_hand);
     let run = screen.started(&by_hand, "press-1");
     screen.ended(&run);
     assert_eq!(once_written_down(&computer, &on.id), before);

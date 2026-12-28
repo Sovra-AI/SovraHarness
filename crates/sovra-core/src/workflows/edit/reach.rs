@@ -9,24 +9,25 @@
 //!   when all it is given is what the person typed.
 //! - Every other step counts.
 //!
-//! What is new is what [`widenings`] finds, about those steps. This leaves a
+//! What is new is what [`every_widening`] finds, about those steps. This leaves a
 //! sentence out only where nothing outside Sovra is reached: it never decides
 //! that a step may do something.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Widening, WideningKind, widenings};
-use crate::time_zone::LocalZone;
+use super::says::{Folders, Says};
+use super::{Widening, WideningKind, every_widening};
 use crate::workflows::builtin::BuiltinAction;
-use crate::workflows::definition::{Definition, DoStep, Step, StepId, When, references_of};
+use crate::workflows::definition::{Definition, DoStep, Input, Step, StepId, When, references_of};
 use crate::workflows::effects::{ActionCatalogue, EffectClass};
 use crate::workflows::shown::on_one_line;
-use crate::workflows::summary::{Writer, place_words};
+use crate::workflows::summary::place_words;
 
-/// What a person is asked to say yes to, in the words of the steps themselves.
+/// What a person is asked to say yes to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewInWorkflow {
-    /// One sentence for each new thing: `Move the file "a.pdf" into "Paid".`
+    /// One sentence for each new thing, which goes on after "this will":
+    /// `Move the file "a.pdf" into "Paid".`
     pub sentences: Vec<String>,
     /// The places those steps name that a sentence has only the last name of,
     /// each in full and in quotes: `"/home/sam/Paid"`.
@@ -55,18 +56,14 @@ pub fn sends_or_changes_outside(definition: &Definition, catalogue: &ActionCatal
 
 /// Everything in `now` that reaches outside Sovra, for a person who has agreed
 /// to nothing in it yet.
-pub fn all_that_reaches_outside(
-    now: &Definition,
-    catalogue: &ActionCatalogue,
-    zone: &LocalZone,
-) -> NewInWorkflow {
+pub fn all_that_reaches_outside(now: &Definition, catalogue: &ActionCatalogue) -> NewInWorkflow {
     let reach = Reach::of(now);
-    let mut said = Said::new(now, catalogue, zone);
+    let mut said = Said::new(Says::new(now, catalogue), catalogue);
     for row in now.outline() {
         if let Step::Do(step) = row.step
             && reach.outside(&step.id)
         {
-            said.step(row.step, step);
+            said.step(step);
         }
     }
     said.new
@@ -77,23 +74,22 @@ pub fn new_outside_since(
     agreed: &Definition,
     now: &Definition,
     catalogue: &ActionCatalogue,
-    zone: &LocalZone,
 ) -> NewInWorkflow {
     let was = Reach::of(agreed);
     let reach = Reach::of(now);
-    let found = widenings(agreed, now, catalogue);
+    let found = every_widening(agreed, now, catalogue);
     let about_reach: BTreeSet<&StepId> = found
         .iter()
         .filter(|one| is_about_reach(one.kind))
         .flat_map(|one| &one.steps)
         .collect();
-    let mut said = Said::new(now, catalogue, zone);
+    let mut said = Said::new(Says::new(now, catalogue).since(agreed), catalogue);
     for row in now.outline() {
         if let Step::Do(step) = row.step
             && reach.outside(&step.id)
             && (about_reach.contains(&step.id) || reach.is_given_more(&step.id, &was))
         {
-            said.step(row.step, step);
+            said.step(step);
         }
     }
     for one in found {
@@ -104,9 +100,9 @@ pub fn new_outside_since(
     said.new
 }
 
-/// Whether a widening of this kind is said by reading out the step it is about:
-/// the step names what it does and where.
-const fn is_about_reach(kind: WideningKind) -> bool {
+/// Whether a widening of this kind is said by the sentence of the step it is
+/// about, which has what it does and where.
+pub(super) const fn is_about_reach(kind: WideningKind) -> bool {
     match kind {
         WideningKind::NewAction
         | WideningKind::NewConnection
@@ -132,7 +128,7 @@ const fn is_about_reach(kind: WideningKind) -> bool {
 }
 
 /// Which steps of a workflow reach outside Sovra.
-struct Reach {
+pub(super) struct Reach {
     /// Every step's place in the order of the step list.
     order: BTreeMap<StepId, usize>,
     outside: BTreeSet<StepId>,
@@ -141,7 +137,7 @@ struct Reach {
 }
 
 impl Reach {
-    fn of(definition: &Definition) -> Self {
+    pub(super) fn of(definition: &Definition) -> Self {
         let mut order = BTreeMap::new();
         let mut outside = BTreeSet::new();
         let mut given = BTreeMap::new();
@@ -183,8 +179,16 @@ impl Reach {
         }
     }
 
-    fn outside(&self, step: &StepId) -> bool {
+    pub(super) fn outside(&self, step: &StepId) -> bool {
         self.outside.contains(step)
+    }
+
+    /// The steps whose reading ends up in the question to the AI `step`, in
+    /// the order of the step list.
+    pub(super) fn given_to(&self, step: &StepId) -> Vec<&StepId> {
+        let mut from: Vec<&StepId> = self.given.get(step).into_iter().flatten().collect();
+        from.sort_by_key(|step| self.order.get(*step));
+        from
     }
 
     /// Whether a question to the AI is given what some step read that it was
@@ -208,7 +212,7 @@ impl Reach {
 
     /// Whether `one` lets a step do something outside Sovra that it could not
     /// do in the workflow `was` is about.
-    fn matters(&self, one: &Widening, was: &Self, when: When) -> bool {
+    pub(super) fn matters(&self, one: &Widening, was: &Self, when: When) -> bool {
         match one.kind {
             // A person who starts it by hand is there each time.
             WideningKind::WhenChanged => match when {
@@ -273,33 +277,32 @@ fn kind_of(step: &DoStep) -> Kind {
 
 /// The sentences as they are gathered, each once.
 struct Said<'a> {
-    writer: Writer<'a>,
+    says: Says<'a>,
     catalogue: &'a ActionCatalogue,
     new: NewInWorkflow,
 }
 
 impl<'a> Said<'a> {
-    fn new(
-        definition: &'a Definition,
-        catalogue: &'a ActionCatalogue,
-        zone: &'a LocalZone,
-    ) -> Self {
+    fn new(says: Says<'a>, catalogue: &'a ActionCatalogue) -> Self {
         Self {
-            writer: Writer::new(definition, catalogue, zone),
+            says,
             catalogue,
             new: NewInWorkflow::default(),
         }
     }
 
-    fn step(&mut self, step: &Step, does: &DoStep) {
-        let words = self.writer.step_without_kind(step);
-        let places = self
-            .catalogue
-            .get(&does.action)
-            .into_iter()
-            .flat_map(|spec| {
+    fn step(&mut self, does: &DoStep) {
+        let words = self.says.step(does, Folders::ByLastName);
+        // Where what it gives the AI was read counts as well.
+        let reads = self.says.read_for(does);
+        let places = std::iter::once(does)
+            .chain(reads)
+            .filter_map(|does| Some((self.catalogue.get(&does.action)?, does)))
+            .flat_map(|(spec, does)| {
                 spec.places()
                     .filter_map(|(name, _)| does.inputs.get(name))
+                    // One that is still to be chosen has no name in full.
+                    .filter(|given| !matches!(given, Input::Blank { .. }))
                     .map(place_words)
             });
         for place in places {

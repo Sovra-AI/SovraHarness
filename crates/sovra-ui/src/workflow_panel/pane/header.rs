@@ -355,7 +355,7 @@ impl WorkflowPane {
                     self.run_buttons(view, false, cx)
                 }
                 Some(FirstThing::CarryOn | FirstThing::Finish(_)) => Vec::new(),
-                Some(FirstThing::Try | FirstThing::TurnOn | FirstThing::Nothing) | None => {
+                Some(FirstThing::TurnOn | FirstThing::Nothing) | None => {
                     self.run_buttons(view, true, cx)
                 }
             })

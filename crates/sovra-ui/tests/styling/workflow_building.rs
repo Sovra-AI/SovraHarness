@@ -2073,9 +2073,13 @@ fn card_shown(window: &Window) -> Vec<String> {
             shown.push(format!("- {}", line.label().unwrap_or_default()));
         }
     }
-    if there(window, "workflow-card-talks") {
-        shown.push(String::new());
-        shown.push(label(window, "workflow-card-talks"));
+    for at in 0..2_usize {
+        if there(window, ("workflow-card-closing", at)) {
+            if at == 0 {
+                shown.push(String::new());
+            }
+            shown.push(label(window, ("workflow-card-closing", at)));
+        }
     }
     shown
 }

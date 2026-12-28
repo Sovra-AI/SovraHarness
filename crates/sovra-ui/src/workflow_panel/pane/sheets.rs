@@ -166,10 +166,10 @@ impl WorkflowPane {
                 )));
             }
         }
-        if let Some(talks) = view.card.talks {
+        for (at, sentence) in view.card.closing().into_iter().enumerate() {
             card = card.child(parts::words(
-                "workflow-card-talks",
-                talks,
+                ("workflow-card-closing", at),
+                sentence,
                 Role::Note,
                 TextRole::Body,
                 Tone::Plain,

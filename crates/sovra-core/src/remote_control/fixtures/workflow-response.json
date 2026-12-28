@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "3b5c66ccd07f7834",
+  "view": "968fb4815056de22",
   "workflow": {
     "can_do": {
       "asks": [
@@ -35,8 +35,10 @@
     "run": {
       "ask": null,
       "can": false,
-      "reason": "This workflow is off. Turn it on before you run it.",
-      "to_fix": []
+      "reason": "This workflow is not ready to run. Fix what is listed here first.",
+      "to_fix": [
+        "Step 2.3 still has a blank: \"What should it say?\" Fill it in first."
+      ]
     },
     "steps": [
       {
@@ -99,7 +101,7 @@
         "notes": [
           {
             "kind": "fill_in",
-            "text": "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+            "text": "Step 2.3 still has a blank: \"What should it say?\" Fill it in first."
           }
         ],
         "number": "2.3",
@@ -138,16 +140,16 @@
       "can": false,
       "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
       "to_fix": [
-        "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+        "Step 2.3 still has a blank: \"What should it say?\" Fill it in first."
       ]
     },
     "turn_on": {
-      "ask": null,
+      "ask": "When it starts by itself, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".",
       "can": false,
       "reasons": [
         {
-          "kind": "not_ready",
-          "text": "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+          "kind": "already_on",
+          "text": "This workflow runs when you press Run. There is nothing to turn on."
         }
       ]
     },

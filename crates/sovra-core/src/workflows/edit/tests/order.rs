@@ -66,7 +66,8 @@ fn a_move_that_comes_to_run_before_a_question_is_said() {
         [Widening {
             kind: WideningKind::RunsSooner,
             steps: vec![id("move"), id("ask")],
-            words: "Step 1 now runs before the question \"Go ahead?\" is asked.".to_owned(),
+            words: "Move \"a.pdf\" from \"Inbox\" into \"Inbox\" before asking you \"Go ahead?\"."
+                .to_owned(),
         }]
     );
     // What only reads may come first: nothing is said of the order.
@@ -98,11 +99,11 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![
                 told(
                     &["tell", "ask"],
-                    "Step 1 now runs before the question \"Go ahead?\" is asked.",
+                    "Show a notification saying \"Hello\" before asking you \"Go ahead?\".",
                 ),
                 told(
                     &["tell", "pause"],
-                    "Step 1 now runs before the wait at step 3.",
+                    "Show a notification saying \"Hello\" before waiting 1 minute.",
                 ),
             ],
         ),
@@ -112,7 +113,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![move_to("ask", top(3))],
             vec![told(
                 &["tell", "ask"],
-                "Step 2 now runs before the question \"Go ahead?\" is asked.",
+                "Show a notification saying \"Hello\" before asking you \"Go ahead?\".",
             )],
         ),
         (
@@ -125,7 +126,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![move_to("ask", under("check", 0))],
             vec![told(
                 &["tell", "ask"],
-                "Step 2 can now run without the question \"Go ahead?\" being asked first.",
+                "Show a notification saying \"Hello\", sometimes without asking you \"Go ahead?\" first.",
             )],
         ),
         (
@@ -135,11 +136,11 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![
                 told(
                     &["again", "ask"],
-                    "Step 1 now runs before the question \"Go ahead?\" is asked.",
+                    "Show a notification saying \"Hello\" before asking you \"Go ahead?\".",
                 ),
                 told(
                     &["again", "pause"],
-                    "Step 1 now runs before the wait at step 3.",
+                    "Show a notification saying \"Hello\" before waiting 1 minute.",
                 ),
             ],
         ),
@@ -149,7 +150,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![add(top(1), act("more", "notify.show"))],
             vec![told(
                 &["more", "pause"],
-                "Step 2 now runs before the wait at step 3.",
+                "Show a notification saying \"Hello\" before waiting 1 minute.",
             )],
         ),
         (
@@ -158,7 +159,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![remove("pause")],
             vec![told(
                 &["tell"],
-                "Step 2 no longer waits first: a wait before it is taken out.",
+                "Show a notification saying \"Hello\" without waiting 1 minute first.",
             )],
         ),
         (
@@ -172,7 +173,8 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![move_to("ask", top(4))],
             vec![told(
                 &["tell", "file", "ask"],
-                "Steps 2 and 3 now run before the question \"Go ahead?\" is asked.",
+                "Show a notification saying \"Hello\" and move the email called \"Invoice 12\" to the label \"Paid\" \
+                 through a Google account before asking you \"Go ahead?\".",
             )],
         ),
         (
@@ -184,7 +186,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![move_to("tell", top(0))],
             vec![told(
                 &["tell", "end"],
-                "Step 1 now runs before step 2.1, which can end the workflow.",
+                "Show a notification saying \"Hello\" before it comes to where it can stop.",
             )],
         ),
         (
@@ -200,7 +202,7 @@ fn every_way_ahead_of_a_question_a_wait_or_a_stop_is_said() {
             vec![move_to("end", under("deeper", 1))],
             vec![told(
                 &["tell", "end"],
-                "Step 2 can now run in cases where step 1.1.2 ended the workflow before.",
+                "Show a notification saying \"Hello\" in cases where it stopped before.",
             )],
         ),
     ];
@@ -220,7 +222,7 @@ fn a_question_that_goes_with_its_step_is_said_when_a_later_step_relied_on_it() {
         [one(
             WideningKind::QuestionRemoved,
             &["ask"],
-            "The question \"Go ahead?\" is no longer asked."
+            "Stop asking you \"Go ahead?\" before it shows a notification saying \"Hello\"."
         )]
     );
     // The very same message under another name is asked about by a question
@@ -241,7 +243,8 @@ fn a_question_that_goes_with_its_step_is_said_when_a_later_step_relied_on_it() {
         [one(
             WideningKind::QuestionRemoved,
             &["ask"],
-            "The question \"Go ahead?\" is no longer asked."
+            "Stop asking you \"Go ahead?\" before it moves the email called \"Invoice 12\" to the \
+             label \"Paid\" through a Google account."
         )]
     );
     // With nothing after it that changes anything, nothing is left uncovered.

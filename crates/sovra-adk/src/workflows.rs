@@ -84,8 +84,8 @@ place: unless the person gave its full location, leave it blank and ask, like \"
 holds your invoices?\".
 - When a call is refused, read the reason and the fix, put that right and send the whole call \
 again.
-- When a change is waiting for the person, tell them it is on the Workflows page for them to \
-accept or decline, and stop. Do not send it again.
+- When a change is waiting for the person, tell them it stands beside this chat with Keep and \
+Undo, and stop. Do not send it again.
 - A workflow that starts by hand runs when the person presses Run: never call it on or off. One \
 that starts at a time is off until the person turns it on, from the Workflows page. Say so when \
 you finish, with what is still blank and what the workflow can now do.
@@ -103,9 +103,9 @@ const FAILED_NEXT: &str =
     "Tell the person plainly that this did not work and that nothing was changed.";
 /// The change that waits is the model's own. Told only that "a change is
 /// waiting", a model says that some other suggestion is in its way.
-const WAITING_SAY: &str = "Your change is ready and nothing is in its way. It lets the workflow \
-     do more than it could, so Sovra now shows it to the person as your suggestion, with Keep \
-     and Undo, beside the chat about this workflow. It is made when they press Keep. Tell \
+const WAITING_SAY: &str = "Your change is ready and nothing is in its way. The workflow starts by \
+     itself and does things outside Sovra, so Sovra now shows it to the person as your \
+     suggestion, with Keep and Undo, beside the chat about this workflow. It is made when they press Keep. Tell \
      them in one or two short sentences what you suggested and that Keep makes it, and end \
      your reply. Do not send this change again.";
 const DRAFT_NEXT: &str = "It is an empty draft. Add all of its steps with one call \
@@ -1080,9 +1080,9 @@ impl Tool for WorkflowTool {
                  it is made, or nothing. Each step is a flat object, written as \
                  workflow_actions shows. The result is one of: applied, with the steps as they \
                  are now; refused, with the reason and what to write, so send the whole call \
-                 again put right; or waiting_for_person, which means the change lets the \
-                 workflow do more and the person must accept it, so tell them and do not send \
-                 it again. Never give a folder you were not told in full: write \
+                 again put right; or waiting_for_person, which means the workflow is on and the \
+                 change waits until the person keeps it, so tell them and do not send it \
+                 again. Never give a folder you were not told in full: write \
                  {\"blank\":\"Which folder holds your invoices?\"}."
             }
         }
