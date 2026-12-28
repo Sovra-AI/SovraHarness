@@ -22,7 +22,7 @@ use sovra_core::workflow_builder::{
     chat_now, first_look, watching, within_bounds,
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskState, WorkflowView};
-use sovra_core::workflows::{Definition, WorkflowId};
+use sovra_core::workflows::{Definition, StepId, WorkflowId};
 use sovra_core::{Command, LocalZone, WorkspaceState};
 
 use super::{Keyboard, Sheet, WorkflowPane};
@@ -135,10 +135,29 @@ impl WorkflowPane {
         if watch.before.as_ref() == Some(&view.definition) {
             return;
         }
-        watch.before = Some(view.definition.clone());
-        if building {
-            self.count_quiet_time(cx);
+        let before = watch.before.replace(view.definition.clone());
+        if !building {
+            return;
         }
+        // The last of what was not there, in the order it is read. Somebody who
+        // comes to the building of it sees where it has got to.
+        let known = |step: &StepId| {
+            before
+                .as_ref()
+                .is_some_and(|before| before.find(step).is_some())
+        };
+        let came = view
+            .definition
+            .outline()
+            .into_iter()
+            .rev()
+            .map(|row| row.step.id())
+            .find(|step| !known(step))
+            .cloned();
+        if let Some(step) = came {
+            self.board.update(cx, |board, cx| board.step_came(step, cx));
+        }
+        self.count_quiet_time(cx);
     }
 
     /// The helper goes on after it had stopped: what was open in the board's

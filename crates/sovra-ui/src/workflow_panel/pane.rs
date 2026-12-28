@@ -1021,6 +1021,8 @@ impl WorkflowPane {
         if news && self.wanted.as_ref() == Some(workflow) && self.stage == Stage::Open {
             if going {
                 self.make_way(cx);
+            } else {
+                self.board.update(cx, BoardView::no_more_come);
             }
             self.follow(desk, News::Same, cx);
             cx.notify();

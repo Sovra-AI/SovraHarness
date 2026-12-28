@@ -76,6 +76,11 @@ const EXAMPLES: [Example; 3] = [
     },
 ];
 
+/// Whether `words` are those of an example, as it puts them into the field.
+pub(super) fn is_an_example(words: &str) -> bool {
+    EXAMPLES.iter().any(|example| example.says == words)
+}
+
 /// How much room the page has, for what is laid out by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Room {
@@ -217,7 +222,12 @@ fn field(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .border_color(b.hero_edge)
         .shadow(b.hero_shadow.clone())
         .child(
+            // No role: a screen reader hears the box in it, once.
             div()
+                .id("workflows-say")
+                .test_support()
+                .aria_label(ASKS)
+                .aria_value(shell.workflows.say.read(cx).value())
                 .flex_1()
                 .min_w_0()
                 .py(t.space.compact)

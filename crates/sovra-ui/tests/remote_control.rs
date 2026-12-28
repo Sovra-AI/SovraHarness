@@ -1572,11 +1572,11 @@ fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
         assert_eq!(shell.read(cx).workspace().session_id, chat);
-        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+        // Somebody at the computer has begun to describe one more.
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/workflows ", window, cx);
+        });
         window.render_frame(cx);
-        window.click("workflows-describe", cx);
-        window.render_frame(cx);
-        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
     })
     .unwrap();
 

@@ -40,7 +40,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement as _, ListState, ParentElement as _, Pixels, SharedString,
-    Styled as _, Subscription, Task, TestSupportExt as _, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    div,
 };
 use sovra_core::mcp::McpCommand;
 use sovra_core::workflow_desk::DeskRefusal;
@@ -344,11 +345,17 @@ impl TextBox {
         id: SharedString,
         name: SharedString,
         chips: written::Chips,
+        cx: &App,
     ) -> AnyElement {
-        let of_several = |area: AnyElement| {
+        // The kit gives a box of several lines no name of ours, so what is
+        // round it has the name, and says what the box holds. It has no role:
+        // a screen reader hears the box itself, once.
+        let of_several = |area: AnyElement, holds: SharedString| {
             div()
                 .id(id.clone())
                 .test_support()
+                .aria_label(name.clone())
+                .aria_value(holds)
                 .w_full()
                 .min_w_0()
                 .child(area)
@@ -365,10 +372,14 @@ impl TextBox {
                 Textarea::new(input)
                     .appearance(false)
                     .bordered(false)
-                    .aria_label(name)
+                    .aria_label(name.clone())
                     .into_any_element(),
+                input.read(cx).value(),
             ),
-            Self::Rich(input) => of_several(written::draw(input, name, chips)),
+            Self::Rich(input) => of_several(
+                written::draw(input, name.clone(), chips),
+                input.read(cx).value(),
+            ),
         }
     }
 }
@@ -830,14 +841,14 @@ impl StepEditor {
         self.closes = Closes::Part;
     }
 
-    /// What the editor shows. `None` before [`Self::edit`] and after the
-    /// person closes it.
-    #[must_use]
     /// The workflow as the editor was last given it.
     pub(crate) fn workflow(&self) -> &Definition {
         &self.definition
     }
 
+    /// What the editor shows. `None` before [`Self::edit`] and after the
+    /// person closes it.
+    #[must_use]
     pub fn subject(&self) -> Option<&EditorSubject> {
         self.subject.as_ref()
     }

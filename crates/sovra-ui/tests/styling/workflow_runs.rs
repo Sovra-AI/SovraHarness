@@ -17,15 +17,15 @@ use sovra_core::workflow_runs::{
     WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{
-    ActedFrom, Edit, NextStart, NotStarted, PhoneName, RunCursor, RunId, StartTime, StartedBy,
-    When, Who, WhyNotStarted,
+    ActedFrom, Edit, NextStart, NotStarted, Outcome, PhoneName, RunCursor, RunId, StartTime,
+    StartedBy, When, Who, WhyNotStarted,
 };
 use sovra_ui::design;
 
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, label, press, reveal, there, wait,
 };
-use super::workflow_running::{asked, hear, open, opened, row, watch};
+use super::workflow_running::{asked, hear, look_at, open, opened, row, watch};
 
 const WIDE: (f32, f32, u16) = (1600., 1000., 100);
 
@@ -37,7 +37,7 @@ fn morning() -> Model {
 
 fn ended(run: &str, at: i64) -> RunRow {
     RunRow {
-        status: "It ran to its end.".to_owned(),
+        status: Outcome::Done.words(),
         started_by: Some(StartedBy::AtATime {
             due_at: Timestamp(at),
         }),
@@ -62,14 +62,21 @@ fn click(desk: &Desk, cx: &mut TestAppContext, id: &'static str) {
     desk.with(cx, |window, cx| press(window, id, cx));
 }
 
-const DAY: i64 = 1_800_000_000_000;
+/// The list of its runs, behind **⋯**.
+fn past_runs(desk: &Desk, cx: &mut TestAppContext) {
+    click(desk, cx, "workflow-more");
+    click(desk, cx, "workflow-past-runs");
+}
+
+/// Monday 14 September 2020 at 8:00: long gone, so it is said with its year.
+const DAY: i64 = 1_600_070_400_000;
 
 #[gpui_kit::test]
 fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mut TestAppContext) {
     let desk = desk(cx, WIDE, ThemeMode::Dark);
     let model = morning();
     desk.open(cx, &model);
-    click(&desk, cx, "workflow-tab-runs");
+    past_runs(&desk, cx);
     desk.with(cx, |window, _| {
         assert_eq!(
             label(window, "workflow-runs-loading"),
@@ -96,15 +103,14 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
     desk.with(cx, |window, _| {
         assert_eq!(
             label(window, ("workflow-run-row", 0usize)),
-            "Simulated. Ended because a step could not be done. Nothing was changed. 15 January \
-             2027 · 8:01. It took 3 seconds. Open this run"
+            "Test run. Ended because a step could not be done. Nothing was changed. 14 September \
+             2020, 8:01, 3 seconds. Show this run on the board"
         );
         assert_eq!(
             label(window, ("workflow-run-row", 1usize)),
-            "It ran to its end. Started by itself at 8:00. 15 January 2027 · 8:00. It took 3 \
-             seconds. Open this run"
+            "Finished. Started by itself. 14 September 2020, 8:00, 3 seconds. Show this run on \
+             the board"
         );
-        assert_eq!(label(window, "workflow-run-row-0-mark-0"), "Simulated");
         assert_eq!(label(window, "workflow-runs-older"), "and 240 older runs");
         assert_eq!(
             label(window, "workflow-not-run-title"),
@@ -112,7 +118,7 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         );
         assert_eq!(
             label(window, ("workflow-not-run", 0usize)),
-            "Worth knowing: 15 January 2027 · 8:00. Sovra was closed at that time."
+            "Worth knowing: 14 September 2020, 8:00. Sovra was closed at that time."
         );
         assert_eq!(
             label(window, "workflow-not-run-kept"),
@@ -166,7 +172,7 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         assert!(!there(window, "workflow-runs-more"));
     });
 
-    // An old run opens where the workflow was looked at before.
+    // An old run is shown on the board, as it was.
     desk.with(cx, |window, cx| {
         press(window, ("workflow-run-row", 2usize), cx);
     });
@@ -178,19 +184,22 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
     );
     let mut old = watch(&model, "r0", false);
     old.in_progress = false;
+    old.status = Outcome::Done.words();
     hear(&desk, cx, opened(&model, old));
     desk.with(cx, |window, _| {
         assert!(!there(window, "workflow-runs"));
-        assert!(there(window, "workflow-run-card"));
-        assert_eq!(
-            label(window, "workflow-run-bar-words"),
-            "A run that has ended"
-        );
+        assert!(there(window, "workflow-board"));
+        let status = label(window, "workflow-status");
+        assert!(status.ends_with(": Finished"), "{status}");
+        assert!(there(window, "workflow-back-to-now"));
+        assert!(!there(window, "workflow-run"));
     });
     // The list says which one is on screen.
-    click(&desk, cx, "workflow-tab-runs");
+    past_runs(&desk, cx);
     desk.with(cx, |window, _| {
-        assert!(label(window, ("workflow-run-row", 2usize)).ends_with(" This one is on screen"));
+        let row = label(window, ("workflow-run-row", 2usize));
+        assert!(row.ends_with(" This one is on the board"), "{row}");
+        assert!(there(window, ("workflow-run-row-shown", 2usize)));
     });
 }
 
@@ -201,10 +210,10 @@ fn a_new_run_and_another_workflow_are_never_hidden_behind_the_list_of_runs(
     let desk = desk(cx, WIDE, ThemeMode::Dark);
     let model = morning();
     open(&desk, cx, &model);
-    // A try that is started from the list is shown, not left in the list, and
-    // the way of looking that was picked is there again.
-    click(&desk, cx, "workflow-tab-flow");
-    click(&desk, cx, "workflow-tab-runs");
+    // A test run that is started over the list is shown on the board.
+    past_runs(&desk, cx);
+    desk.with(cx, |window, _| assert!(there(window, "workflow-runs")));
+    click(&desk, cx, "workflow-more");
     click(&desk, cx, "workflow-try");
     let sent = asked(&desk);
     let [WorkflowCommand::TryNow { press, .. }] = sent.as_slice() else {
@@ -224,32 +233,63 @@ fn a_new_run_and_another_workflow_are_never_hidden_behind_the_list_of_runs(
     hear(&desk, cx, opened(&model, watch(&model, "t1", true)));
     desk.with(cx, |window, _| {
         assert!(!there(window, "workflow-runs"));
-        assert!(there(window, "workflow-flow-canvas"));
+        assert!(there(window, "workflow-board"));
+        assert_eq!(
+            label(window, "workflow-status"),
+            "Test run. Nothing changes"
+        );
     });
     // Another workflow opens on its steps, not on its runs.
-    desk.with(cx, |window, cx| window.click("workflow-run-close", cx));
-    click(&desk, cx, "workflow-tab-runs");
+    past_runs(&desk, cx);
     desk.with(cx, |window, _| assert!(there(window, "workflow-runs")));
     let mut other = Model::new("w2", "Evening summary", &[add(0, wait("pause"))]);
     other.turned_on();
     desk.open(cx, &other);
     desk.with(cx, |window, _| {
         assert!(!there(window, "workflow-runs"));
-        assert!(there(window, "workflow-flow-canvas"));
+        assert!(there(window, "workflow-board"));
+        assert_eq!(label(window, "workflow-status"), "Ready");
     });
 }
 
 #[gpui_kit::test]
-fn a_workflow_that_never_ran_says_what_to_press(cx: &mut TestAppContext) {
+fn a_workflow_that_never_ran_says_so(cx: &mut TestAppContext) {
     let desk = desk(cx, WIDE, ThemeMode::Light);
     let model = morning();
     open(&desk, cx, &model);
-    click(&desk, cx, "workflow-tab-runs");
+    past_runs(&desk, cx);
     desk.with(cx, |window, _| {
-        assert_eq!(
-            label(window, "workflow-runs-none"),
-            "It has not run yet. Press Try it to see what it would do."
-        );
+        assert_eq!(label(window, "workflow-runs-none"), "It has not run yet.");
+    });
+}
+
+/// How a run went stays on the board until the next one goes, whoever starts it.
+#[gpui_kit::test]
+fn the_board_goes_on_to_the_next_run_when_the_one_on_it_is_over(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let model = morning();
+    look_at(&desk, cx, &model, watch(&model, "r1", false));
+    let mut over = watch(&model, "r1", false);
+    over.in_progress = false;
+    over.status = Outcome::Done.words();
+    hear(&desk, cx, opened(&model, over));
+    hear(
+        &desk,
+        cx,
+        list(&model, vec![ended("r1", DAY)], 0, Vec::new()),
+    );
+    assert_eq!(asked(&desk), [], "it stays");
+    let both = vec![row("r2", DAY + 1), ended("r1", DAY)];
+    hear(&desk, cx, list(&model, both, 0, Vec::new()));
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::OpenRun {
+            run: RunId::from("r2")
+        }]
+    );
+    hear(&desk, cx, opened(&model, watch(&model, "r2", false)));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-status"), "Running");
     });
 }
 
@@ -442,7 +482,11 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
     desk.list(cx, models.iter().map(Model::row).collect());
     // Nothing is known of any run yet, so nothing is said of one.
     desk.with(cx, |window, _| {
-        assert!(!there(window, ("workflows-row-last", 0usize)));
+        assert!(!there(window, ("workflows-row-result", 0usize)));
+        assert_eq!(
+            label(window, ("workflows-row-when", 0usize)),
+            "Runs when you press it"
+        );
     });
     let latest = |at: usize, last: RunRow, going: usize, needs_you: bool| LatestRun {
         workflow: models[at].id(),
@@ -465,21 +509,17 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
         },
     );
     desk.with(cx, |window, _| {
-        let last = |at: usize| label(window, ("workflows-row-last", at));
+        let result = |at: usize| label(window, ("workflows-row-result", at));
+        assert_eq!(result(0), "Finished on 14 September 2020");
+        assert_eq!(result(1), "Running");
+        assert_eq!(result(2), "Needs you");
         assert_eq!(
-            last(0),
-            "Last run 15 January 2027 · 8:00. It ran to its end."
+            label(window, ("workflows-row-answer", 2usize)),
+            "Answer c-asks"
         );
-        assert_eq!(label(window, ("workflows-row-running", 1usize)), "Running");
-        assert_eq!(
-            label(window, ("workflows-row-running", 2usize)),
-            "Needs you"
-        );
-        assert_eq!(
-            last(3),
-            "Last try 15 January 2027 · 8:00. It ran to its end."
-        );
-        assert!(!there(window, ("workflows-row-last", 4usize)));
+        assert_eq!(result(3), "Test run on 14 September 2020");
+        assert!(!there(window, ("workflows-row-result", 4usize)));
+        assert_eq!(label(window, ("workflows-row-run", 4usize)), "Run e-never");
         // The row says it all by one name.
         let name = label(window, ("workflows-row", 2usize));
         assert!(name.contains("Needs you."), "{name}");
@@ -596,8 +636,7 @@ fn skipped() -> NotStarted {
 #[gpui_kit::test]
 fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) {
     const NEXT: &str = "Next: Wednesday 18 May 2033 at 8:00.";
-    const SKIPPED: &str = "Did not start on Tuesday 17 May 2033 at 8:00. The run before it was \
-                           still going, so this one was skipped.";
+    const SKIPPED: &str = "Did not start on Tuesday 17 May 2033 at 8:00";
     let desk = desk(cx, WIDE, ThemeMode::Dark);
     let mut model = Model::new(
         "w1",
@@ -615,17 +654,16 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
     let at = NextStart::At(Timestamp(LATER));
     desk.list(cx, vec![model.row()]);
     desk.with(cx, |window, _| {
-        assert!(!there(window, ("workflows-row-next", 0usize)));
+        assert!(!label(window, ("workflows-row", 0usize)).contains("Next"));
     });
     hear(&desk, cx, set_time(&model, at, Some(skipped())));
-    let next_in_row = |window: &Window| label(window, ("workflows-row-next", 0usize));
     desk.with(cx, |window, _| {
-        assert_eq!(next_in_row(window), NEXT);
         assert_eq!(
-            label(window, ("workflows-row-not-started", 0usize)),
-            SKIPPED
+            label(window, ("workflows-row-when", 0usize)),
+            "Every weekday at 8:00"
         );
-        // The row says both by its one name.
+        assert_eq!(label(window, ("workflows-row-result", 0usize)), SKIPPED);
+        // The row says it all by its one name.
         let name = label(window, ("workflows-row", 0usize));
         assert!(name.contains(NEXT) && name.contains(SKIPPED), "{name}");
     });
@@ -635,18 +673,19 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
     let due = NextStart::Due(now);
     hear(&desk, cx, set_time(&model, due, None));
     desk.with(cx, |window, _| {
-        let said = next_in_row(window);
+        let name = label(window, ("workflows-row", 0usize));
         assert!(
-            said.starts_with("Due at ") && said.ends_with(". Starts in a moment."),
-            "{said}"
+            name.contains(" Due at ") && name.contains(". Starts in a moment."),
+            "{name}"
         );
-        assert!(!there(window, ("workflows-row-not-started", 0usize)));
+        assert!(!there(window, ("workflows-row-result", 0usize)));
     });
 
     // Nothing starts while everything is stopped, so no time is named.
     hear(&desk, cx, standing(Some(stopped())));
     desk.with(cx, |window, _| {
-        assert!(!there(window, ("workflows-row-next", 0usize)));
+        let name = label(window, ("workflows-row", 0usize));
+        assert!(!name.contains("Due at") && !name.contains("Next"), "{name}");
     });
     hear(&desk, cx, standing(None));
 
@@ -660,20 +699,17 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
     };
     let said = status(&desk, cx);
     assert!(
-        said.starts_with("Due at ") && said.ends_with(". Starts in a moment."),
+        said.starts_with("Due at ") && said.ends_with(". Starts in a moment"),
         "{said}"
     );
     hear(&desk, cx, set_time(&model, at, None));
-    assert_eq!(status(&desk, cx), NEXT);
-    // With every start stopped there is nothing to say that the switch does not.
+    assert_eq!(status(&desk, cx), NEXT.trim_end_matches('.'));
+    // With every start stopped no time is named, and it is said why.
     hear(&desk, cx, standing(Some(stopped())));
-    desk.with(cx, |window, _| assert!(!there(window, "workflow-status")));
-    hear(&desk, cx, standing(None));
-    hear(&desk, cx, set_time(&model, at, None));
-    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
-    assert_eq!(status(&desk, cx), format!("Changes not in use yet. {NEXT}"));
-    hear(&desk, cx, standing(Some(stopped())));
-    assert_eq!(status(&desk, cx), "Changes not in use yet");
+    assert_eq!(status(&desk, cx), "Ready");
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-everything-stopped"));
+    });
 }
 
 #[gpui_kit::test]
@@ -681,7 +717,7 @@ fn a_run_that_started_late_says_when_it_was_due(cx: &mut TestAppContext) {
     let desk = desk(cx, WIDE, ThemeMode::Light);
     let model = morning();
     desk.open(cx, &model);
-    click(&desk, cx, "workflow-tab-runs");
+    past_runs(&desk, cx);
     let late = |run, by_ms| RunRow {
         started_by: Some(StartedBy::AtATime {
             due_at: Timestamp(DAY),
@@ -693,15 +729,15 @@ fn a_run_that_started_late_says_when_it_was_due(cx: &mut TestAppContext) {
     desk.with(cx, |window, _| {
         assert_eq!(
             label(window, ("workflow-run-row", 0usize)),
-            "It ran to its end. Started by itself at 20:00. It was due at 8:00. Most likely \
-             Sovra was closed or the computer was asleep then. 15 January 2027 · 20:00. It took \
-             3 seconds. Open this run"
+            "Finished. Started by itself at 20:00. It was due at 8:00. Most likely Sovra was \
+             closed or the computer was asleep then. 14 September 2020, 20:00, 3 seconds. Show \
+             this run on the board"
         );
         // Two minutes late has no known reason, and both times still agree with the clock.
         assert_eq!(
             label(window, ("workflow-run-row", 1usize)),
-            "It ran to its end. Started by itself at 8:02. It was due at 8:00. 15 January 2027 \
-             · 8:02. It took 3 seconds. Open this run"
+            "Finished. Started by itself at 8:02. It was due at 8:00. 14 September 2020, 8:02, \
+             3 seconds. Show this run on the board"
         );
     });
 }
@@ -712,11 +748,23 @@ fn when_a_workflow_starts_next_fits_every_size_in_both_themes(cx: &mut TestAppCo
         for mode in MODES {
             let where_ = format!("{size:?} {mode:?}");
             let desk = desk(cx, size, mode);
-            let mut model = morning();
+            let mut model = Model::new(
+                "w1",
+                "Morning summary",
+                &[
+                    add(0, wait("pause")),
+                    Edit::SetWhen {
+                        when: When::AtATime {
+                            cadence: StartTime::Weekdays { hour: 8, minute: 0 },
+                        },
+                    },
+                ],
+            );
+            model.turned_on();
             desk.list(cx, vec![model.row()]);
             let next = NextStart::At(Timestamp(LATER));
             hear(&desk, cx, set_time(&model, next, Some(skipped())));
-            let lines = ["workflows-row-next", "workflows-row-not-started"];
+            let lines = ["workflows-row-when", "workflows-row-result"];
             for line in lines {
                 desk.with(cx, |window, cx| {
                     reveal(window, "sovra-workflows-view", (line, 0usize), cx);
@@ -737,17 +785,14 @@ fn when_a_workflow_starts_next_fits_every_size_in_both_themes(cx: &mut TestAppCo
                 window.click(row, cx);
             });
             desk.tell(cx, model.opened());
-            // Its longest form.
-            desk.tell(cx, model.edit(&[add(1, wait("again"))]));
-            desk.with(cx, |window, cx| {
-                reveal(window, "workflow-pane", "workflow-status", cx);
+            desk.with(cx, |window, _| {
                 check_fits(
                     window,
                     &["workflow-name", "workflow-status", "workflow-actions"],
                     &where_,
                 );
                 assert!(
-                    label(window, "workflow-status").contains(" Next: "),
+                    label(window, "workflow-status").starts_with("Next: "),
                     "{where_}"
                 );
                 window.remove_window();
@@ -799,13 +844,9 @@ fn the_list_of_runs_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
                     }],
                 ),
             );
-            click(&desk, cx, "workflow-tab-runs");
+            past_runs(&desk, cx);
             desk.with(cx, |window, cx| {
-                check_fits(
-                    window,
-                    &["workflow-run-again", "workflow-try", "workflow-runs"],
-                    &where_,
-                );
+                check_fits(window, &["workflow-actions", "workflow-sheet"], &where_);
                 assert_eq!(
                     window.find("workflow-runs").role(),
                     Some(Role::Group),

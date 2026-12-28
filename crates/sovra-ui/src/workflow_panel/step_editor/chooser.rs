@@ -803,6 +803,7 @@ impl StepEditor {
                 SharedString::from(FieldId::ActionSearch.dom()),
                 SharedString::from(asks.to_owned()),
                 super::written::Chips::default(),
+                cx,
             )))
             .into_any_element()
     }

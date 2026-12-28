@@ -303,7 +303,9 @@ impl Shell {
             // It said why, and the words are still in the message box.
             return;
         }
-        if self.state.session_id == left {
+        // Something else that is being written there is kept: the words may come from
+        // the page or from a phone.
+        if holds_them && self.state.session_id == left {
             self.clear_composer(window, cx);
         } else if holds_them {
             // The words go to the new chat, so the one that was left does not keep them.
@@ -404,10 +406,17 @@ impl Shell {
     }
 
     /// An example's words go into the field, for the person to send or to
-    /// change first.
+    /// change first. They take the place of another example, and stand under
+    /// what the person has written.
     fn begin_with(&self, words: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.workflows.say.update(cx, |say, cx| {
-            say.set_value(words, window, cx);
+            let typed = say.value().trim().to_owned();
+            let begins = if typed.is_empty() || page::is_an_example(&typed) {
+                words.to_owned()
+            } else {
+                format!("{typed}\n{words}")
+            };
+            say.set_value(begins, window, cx);
             say.focus(window, cx);
         });
         cx.notify();

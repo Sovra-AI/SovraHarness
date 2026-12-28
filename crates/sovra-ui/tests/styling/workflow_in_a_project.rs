@@ -240,13 +240,13 @@ fn a_workflow_is_planned_and_built_in_a_projects_chat(cx: &mut TestAppContext) {
         }
         build.ends(cx, BuildReply::Ended);
         build.desk.with(cx, |window, cx| {
-            assert!(there(window, "workflow-picture"), "{where_}");
+            assert!(there(window, "workflow-board"), "{where_}");
             assert_eq!(
-                label(window, "workflow-first"),
-                "Choose it now. Open step 1",
+                label(window, "workflow-status"),
+                "1 thing to fill in",
                 "{where_}"
             );
-            window.click("workflow-first", cx);
+            workflow_building::press(window, "workflow-status-go", cx);
         });
         assert!(
             build
@@ -385,15 +385,19 @@ fn the_conversation_is_drawn_again_when_it_moves_between_chat_and_a_project(
     }
 }
 
-/// What **Describe a task in chat** does with a project's chat open last: the new
-/// workflow is planned in an ordinary chat, and no words are lost anywhere.
+/// A workflow asked for on its page with a project's chat open last is planned in an
+/// ordinary chat, and no words are lost anywhere.
 #[gpui_kit::test]
 fn a_new_workflow_is_not_planned_in_a_projects_chat_from_the_workflows_page(
     cx: &mut TestAppContext,
 ) {
     let describe = |desk: &Desk, cx: &mut TestAppContext| {
         go(desk, cx, NavTab::Workflows);
-        desk.with(cx, |window, cx| window.click("workflows-describe", cx));
+        desk.with(cx, |window, cx| {
+            window.click("workflows-say", cx);
+            window.input("count my invoices", cx);
+            window.press("enter", cx);
+        });
     };
     for typed_in_chat in ["", "every Monday"] {
         for typed_in_the_project in ["", "Ask Malik for the quote"] {
@@ -412,13 +416,11 @@ fn a_new_workflow_is_not_planned_in_a_projects_chat_from_the_workflows_page(
             assert_eq!(desk.tab(cx), NavTab::Chat, "{where_}");
             assert_eq!(project(&desk, cx), None, "{where_}");
             assert_eq!(desk.session(cx), ordinary, "{where_}: the chat open before");
-            assert_eq!(
-                held(&desk, cx),
-                format!("/workflows {typed_in_chat}"),
-                "{where_}"
-            );
+            // It is asked there, and what was being written there stays.
+            assert_eq!(held(&desk, cx), typed_in_chat, "{where_}");
             // Nobody asked for a chat of the project.
-            assert_eq!(linked_and_asked(&desk), (vec![], vec![]), "{where_}");
+            let asked = (ordinary, "/workflows count my invoices".to_owned());
+            assert_eq!(linked_and_asked(&desk), (vec![], vec![asked]), "{where_}");
             open_the_project(&desk, cx);
             assert_eq!(desk.session(cx), of_the_project, "{where_}");
             assert_eq!(held(&desk, cx), typed_in_the_project, "{where_}");
@@ -453,9 +455,13 @@ fn a_new_workflow_finds_an_empty_chat_behind_a_project_and_a_workflow(cx: &mut T
     assert_ne!(own, empty);
     open_the_project(&desk, cx);
     go(&desk, cx, NavTab::Workflows);
-    desk.with(cx, |window, cx| window.click("workflows-describe", cx));
+    desk.with(cx, |window, cx| {
+        window.click("workflows-say", cx);
+        window.input("count my invoices", cx);
+        window.press("enter", cx);
+    });
     assert_eq!(desk.session(cx), empty);
-    assert_eq!(held(&desk, cx), "/workflows every Monday");
+    assert_eq!(held(&desk, cx), "every Monday");
 }
 
 /// A skill tried from its page goes to an ordinary chat, and its words are in the box

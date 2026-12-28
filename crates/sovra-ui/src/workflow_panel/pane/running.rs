@@ -864,9 +864,17 @@ impl WorkflowPane {
             }
             WorkflowEvent::Runs { runs: page } if page.workflow == wanted => {
                 self.running.unlisted = false;
-                // One that goes is on the board, whoever started it. One that
-                // waits for the person comes before a newer one that does not.
-                if self.running.shown.is_none() && !self.running.is_pressed() {
+                // One that goes is on the board, whoever started it, in the
+                // place of one that is over. One that waits for the person
+                // comes before a newer one that does not.
+                let over = |shown: &Shown| {
+                    shown.when == When::Now
+                        && page
+                            .runs
+                            .iter()
+                            .any(|row| row.run == shown.run && !row.in_progress)
+                };
+                if self.running.shown.as_ref().is_none_or(over) && !self.running.is_pressed() {
                     let going = || page.runs.iter().filter(|row| row.in_progress);
                     if let Some(row) = going().find(|row| row.needs_you).or_else(|| going().next())
                     {
@@ -1279,8 +1287,8 @@ mod tests {
         running.start_over();
         let second = running.name_a_press(Start::Try);
         // A yes is another press than the one that asked for it.
-        let run = running.name_a_press(Start::Run { agreed: false });
-        let yes = running.name_a_press(Start::Run { agreed: true });
+        let run = running.name_a_press(Start::Run(Yes::NotAsked));
+        let yes = running.name_a_press(Start::Run(Yes::ToWhatIsNew));
         assert!(first != second && second != run && run != yes);
         // Nor do two launches of Sovra give the same one.
         assert_ne!(first, Running::new(8).name_a_press(Start::Try));

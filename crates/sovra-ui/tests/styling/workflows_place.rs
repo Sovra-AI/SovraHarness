@@ -1,6 +1,6 @@
-//! Workflows has a place: a page that says what a workflow is, one way into chat
-//! to describe a task, and the `/workflows` shortcut with its other names. Words
-//! after the shortcut go to Sovra's helper.
+//! Workflows has a place: a page that asks what Sovra should do, with one field
+//! for the answer, and the `/workflows` shortcut with its other names. What is
+//! written in the field and words after the shortcut go to Sovra's helper.
 
 #![allow(
     clippy::unwrap_used,
@@ -21,6 +21,8 @@ use sovra_ui::{Shell, design};
 use crate::nav;
 
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
+/// What the page asks, over the field for the answer.
+const ASKS: &str = "What should Sovra do for you?";
 const EXAMPLE: &str =
     "Every weekday at nine, count the files in my Invoices folder and tell me how many there are.";
 
@@ -178,10 +180,10 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 let column = window.find("workflows-column").bounds();
                 within(column, page, "the column", &where_);
 
-                // What it is, in plain words, with one everyday example.
+                // One question, how it is answered, and something to begin with.
                 let title = window.find("workflows-title");
                 assert_eq!(title.role(), Some(Role::Heading), "{where_}");
-                assert_eq!(title.label(), Some("Workflows"), "{where_}");
+                assert_eq!(title.label(), Some(ASKS), "{where_}");
                 assert!(
                     in_view(title.bounds(), page),
                     "the heading starts below the fold at {where_}"
@@ -189,36 +191,17 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 let what = window.find("workflows-what");
                 assert_eq!(what.role(), Some(Role::Note), "{where_}");
                 assert!(
-                    what.label()
-                        .is_some_and(|words| words.contains("the same way every time")),
+                    what.label().is_some_and(|words| words.contains("Run")),
                     "{where_}: {:?}",
                     what.label()
-                );
-                let example = window.find("workflows-example");
-                assert_eq!(example.role(), Some(Role::Note), "{where_}");
-                assert!(
-                    example.label().is_some_and(|words| words.contains(EXAMPLE)),
-                    "{where_}: {:?}",
-                    example.label()
-                );
-                // It says plainly what this version can do, and names no
-                // workflow it does not have.
-                let status = window.find("workflows-status");
-                assert_eq!(status.role(), Some(Role::Note), "{where_}");
-                assert!(
-                    status
-                        .label()
-                        .is_some_and(|words| words.contains("starts by itself once it is on")),
-                    "{where_}: {:?}",
-                    status.label()
                 );
                 assert!(
                     window.try_find("workflows-open-skills").is_none(),
                     "{where_}"
                 );
-                let action = window.find("workflows-describe");
-                assert_eq!(action.label(), Some("Describe a task in chat"), "{where_}");
-                assert_ne!(action.disabled(), Some(true), "{where_}");
+                let send = window.find("workflows-send");
+                assert_eq!(send.label(), Some("Build it"), "{where_}");
+                assert_ne!(send.disabled(), Some(true), "{where_}");
 
                 // Every part keeps to the column, in the order a person reads it,
                 // and can be scrolled to in the smallest pane.
@@ -226,9 +209,10 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 for part in [
                     "workflows-title",
                     "workflows-what",
-                    "workflows-example",
-                    "workflows-describe",
-                    "workflows-status",
+                    "workflows-say",
+                    "workflows-examples",
+                    "workflows-list-title",
+                    "workflows-new",
                 ] {
                     reveal(window, part, cx);
                     let column = window.find("workflows-column").bounds();
@@ -241,20 +225,26 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                     );
                     above = Some(top);
                 }
-                let (action, status) = (
-                    window.find("workflows-describe").bounds(),
-                    window.find("workflows-status").bounds(),
+                let (say, send) = (
+                    window.find("workflows-say").bounds(),
+                    window.find("workflows-send").bounds(),
                 );
                 assert!(
-                    !action.intersects(&status),
-                    "the action covers the note under it at {where_}: {action:?} {status:?}"
+                    !say.intersects(&send),
+                    "the button covers the field at {where_}: {say:?} {send:?}"
                 );
+                assert!(say.size.width > send.size.width, "{where_}: {say:?}");
+                for example in EXAMPLES {
+                    reveal(window, example, cx);
+                    let column = window.find("workflows-column").bounds();
+                    within(window.find(example).bounds(), column, example, &where_);
+                }
 
                 if width >= 2560. {
-                    // Reading width, centred: no full-bleed text on a large monitor.
+                    // Capped and centred: no full-bleed text on a large monitor.
                     let cap = design::tokens(cx)
-                        .layout
-                        .reading_width
+                        .board
+                        .page_width
                         .to_pixels(window.rem_size());
                     assert!(
                         column.size.width <= cap + px(2.),
@@ -268,7 +258,7 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                         "the column is not centred at {where_}: {left:?} / {right:?}"
                     );
                     // With room to spare the whole page is seen at once.
-                    for part in ["workflows-describe", "workflows-status"] {
+                    for part in ["workflows-say", "workflows-new"] {
                         assert!(
                             in_view(window.find(part).bounds(), page),
                             "{part} is below the fold at {where_}"
@@ -283,8 +273,23 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
     }
 }
 
+/// The three things to begin with.
+const EXAMPLES: [&str; 3] = [
+    "workflows-example-check-in",
+    "workflows-example-tasks",
+    "workflows-example-invoices",
+];
+
+fn field(window: &Window) -> String {
+    window
+        .find("workflows-say")
+        .value()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 #[gpui_kit::test]
-fn describe_a_task_is_reached_by_keyboard_and_starts_the_shortcut_in_chat(cx: &mut TestAppContext) {
+fn what_is_written_on_the_page_goes_to_the_helper_by_keyboard_alone(cx: &mut TestAppContext) {
     for size in SIZES {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let where_ = format!("{size:?} {mode:?}");
@@ -294,41 +299,81 @@ fn describe_a_task_is_reached_by_keyboard_and_starts_the_shortcut_in_chat(cx: &m
                 window.render_frame(cx);
                 nav::click_in_sidebar(window, "nav-workflows", cx);
                 window.render_frame(cx);
+                // Tab goes through the field to its button and the examples.
+                let mut reached = Vec::new();
                 for _ in 0..60 {
                     window.press("tab", cx);
-                    if window.find("workflows-describe").focused() == Some(true) {
+                    window.render_frame(cx);
+                    for part in ["workflows-send", EXAMPLES[0]] {
+                        if window.find(part).focused() == Some(true) {
+                            reached.push(part);
+                        }
+                    }
+                    if reached.len() == 2 {
                         break;
                     }
                 }
-                assert_eq!(
-                    window.find("workflows-describe").focused(),
-                    Some(true),
-                    "Tab never reaches Describe a task in chat at {where_}"
-                );
+                assert_eq!(reached, ["workflows-send", EXAMPLES[0]], "{where_}");
+                // An example puts its words into the field, with the keyboard
+                // after them. Nothing is sent yet.
                 window.press("enter", cx);
                 window.render_frame(cx);
+                assert!(field(window).starts_with("Say hello"), "{where_}");
                 assert_eq!(
                     shell.read(cx).workspace().active_tab,
-                    NavTab::Chat,
+                    NavTab::Workflows,
                     "{where_}"
                 );
-                assert_eq!(message_box(window), "/workflows ", "{where_}");
-                // The keyboard is in the message box: the next words go after
-                // the shortcut, and Enter sends them to Sovra's helper.
+                window.press("secondary-a", cx);
                 window.input("file my invoices", cx);
                 window.render_frame(cx);
-                assert_eq!(
-                    message_box(window),
-                    "/workflows file my invoices",
-                    "{where_}"
-                );
-                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                assert_eq!(field(window), "file my invoices", "{where_}");
+                window.press("enter", cx);
                 window.render_frame(cx);
             })
             .unwrap();
+            cx.run_until_parked();
             asks_the_helper(&desk, "file my invoices", &where_, cx);
         }
     }
+}
+
+/// An example takes the place of another one. What the person wrote stays.
+#[gpui_kit::test]
+fn an_example_takes_nothing_away_that_was_written(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Light);
+    let shell = desk.shell.clone();
+    let on_the_page = |cx: &mut TestAppContext, act: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(desk.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            act(window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    on_the_page(cx, &|_, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+    });
+    // The button with nothing written begins it: the keyboard goes to the field.
+    on_the_page(cx, &|window, cx| window.click("workflows-send", cx));
+    on_the_page(cx, &|window, cx| window.input("Be kind", cx));
+    on_the_page(cx, &|window, _| assert_eq!(field(window), "Be kind"));
+    on_the_page(cx, &|window, cx| window.click(EXAMPLES[1], cx));
+    on_the_page(cx, &|window, _| {
+        let words = field(window);
+        assert!(words.starts_with("Be kind\nEvery Monday"), "{words}");
+    });
+    on_the_page(cx, &|window, cx| {
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+        window.click(EXAMPLES[1], cx);
+    });
+    on_the_page(cx, &|window, cx| window.click(EXAMPLES[2], cx));
+    on_the_page(cx, &|window, _| {
+        assert!(!field(window).contains("Every Monday"), "{}", field(window));
+    });
+    asked_no_ai(&desk.commands);
 }
 
 fn shows_workflows(shell: &Entity<Shell>, window: &mut Window, cx: &mut App, how: &str) {
@@ -338,11 +383,7 @@ fn shows_workflows(shell: &Entity<Shell>, window: &mut Window, cx: &mut App, how
         NavTab::Workflows,
         "{how} opens Workflows"
     );
-    assert_eq!(
-        window.find("workflows-title").label(),
-        Some("Workflows"),
-        "{how}"
-    );
+    assert_eq!(window.find("workflows-title").label(), Some(ASKS), "{how}");
 }
 
 #[gpui_kit::test]
@@ -557,6 +598,8 @@ fn with_only_the_key_missing_a_task_stays_in_the_message_box(cx: &mut TestAppCon
     }
 }
 
+const MINE: &str = "Dear Sam, about Friday";
+
 #[gpui_kit::test]
 fn a_chat_with_files_is_left_for_a_new_one_and_a_draft_is_kept(cx: &mut TestAppContext) {
     let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
@@ -597,46 +640,31 @@ fn a_chat_with_files_is_left_for_a_new_one_and_a_draft_is_kept(cx: &mut TestAppC
     .unwrap();
     asks_the_helper(&desk, "file my invoices", "a chat with files", cx);
 
-    // Describe a task in chat keeps what was already being written.
+    // What is asked for on the page leaves a message that is being written.
     let desk = self::desk(cx, (1280., 820., 100), ThemeMode::Light);
     let shell = desk.shell.clone();
     cx.update_window(desk.window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.fill_composer_draft("file my invoices", window, cx);
-            shell.select_tab(NavTab::Workflows, cx);
-        });
-        window.render_frame(cx);
-        reveal(window, "workflows-describe", cx);
-        window.click("workflows-describe", cx);
-        window.render_frame(cx);
-        assert_eq!(message_box(window), "/workflows file my invoices");
-        shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
-    })
-    .unwrap();
-    asks_the_helper(&desk, "file my invoices", "a draft", cx);
-}
-
-/// The button of Workflows that leads to the message box finds it with somebody's words
-/// in it. What they are about to send is not thrown away.
-#[gpui_kit::test]
-fn the_button_keeps_a_message_that_was_not_sent(cx: &mut TestAppContext) {
-    const MINE: &str = "Dear Sam, about Friday";
-    let desk = desk(cx, (1280., 900., 100), ThemeMode::Dark);
-    let shell = desk.shell.clone();
-    cx.update_window(desk.window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        shell.update(cx, |shell, cx| {
-            shell.select_tab(NavTab::Chat, cx);
             shell.fill_composer_draft(MINE, window, cx);
             shell.select_tab(NavTab::Workflows, cx);
         });
-
-        // The bare shortcut goes in front of it.
-        reveal(window, "workflows-describe", cx);
-        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        window.click("workflows-say", cx);
+        window.input("file my invoices", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        asked_of_the_helper(&desk),
+        ["/workflows file my invoices"],
+        "a draft"
+    );
+    cx.update_window(desk.window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
-        assert_eq!(message_box(window), format!("/workflows {MINE}"));
+        assert_eq!(message_box(window), MINE);
         window.remove_window();
     })
     .unwrap();
@@ -727,7 +755,8 @@ fn a_switched_off_skill_is_said_on_the_page_and_in_chat(cx: &mut TestAppContext)
         // The page offers the way to turn it back on, not a button that does nothing.
         nav::click_in_sidebar(window, "nav-workflows", cx);
         window.render_frame(cx);
-        assert!(window.try_find("workflows-describe").is_none());
+        assert!(window.try_find("workflows-say").is_none());
+        assert!(window.try_find("workflows-send").is_none());
         reveal(window, "workflows-skill-off", cx);
         assert!(
             window

@@ -23,6 +23,7 @@ mod carry;
 mod gave;
 mod keys;
 mod lanes;
+mod newest;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -163,6 +164,7 @@ pub struct BoardView {
     marked: Spot,
     /// What to bring into sight, and for how many more frames to look.
     show: Option<(Stop, u8)>,
+    newest: newest::Newest,
 }
 
 impl std::fmt::Debug for BoardView {
@@ -209,6 +211,7 @@ impl BoardView {
         .detach();
         let rows = design::list_state(2, window, cx);
         editor.update(cx, |editor, _| editor.lies_in(rows.clone()));
+        Self::notice_scrolling(&rows, cx);
         let nothing = Board {
             start: Start {
                 words: String::new(),
@@ -244,6 +247,7 @@ impl BoardView {
             by_keys: false,
             marked: Spot::default(),
             show: None,
+            newest: newest::Newest::default(),
         }
     }
 
@@ -288,6 +292,7 @@ impl BoardView {
         self.choosing = None;
         self.carry = Carry::Nothing;
         self.show = None;
+        self.newest = newest::Newest::default();
         self.run = None;
         self.fresh.clear();
         self.all_of.clear();
@@ -816,7 +821,7 @@ impl Render for BoardView {
             )
             .child(self.mark_in_sight())
             .children(self.carried_card(window, cx))
-            .children(self.hint(cx))
+            .children(self.hint(cx).or_else(|| self.way_to_the_newest(cx)))
             .children(picker)
     }
 }

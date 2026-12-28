@@ -263,6 +263,7 @@ impl StepEditor {
                 SharedString::from(field.dom()),
                 SharedString::from(name.to_owned()),
                 chips,
+                cx,
             )))
             .children(after)
             .into_any_element()

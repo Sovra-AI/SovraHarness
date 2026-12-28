@@ -269,7 +269,11 @@ fn a_long_question_is_read_to_its_end_before_a_yes(cx: &mut TestAppContext) {
             assert_eq!(first.label(), Some("Read to the end first"));
 
             read_through(window, 0, OVER_THE_BOARD, cx);
-            assert!(!is_off(window, "yes"), "{size:?}: the end was reached");
+            assert!(
+                !is_off(window, "yes"),
+                "{size:?}: the end was reached: {}",
+                says(window, 0, "read-first")
+            );
             assert!(!there(window, part(0, "read-first")), "{size:?}");
             // Looking back up takes nothing away.
             reveal(window, OVER_THE_BOARD, ("workflow-question", 0usize), cx);
@@ -1035,7 +1039,13 @@ fn tab_to(window: &mut Window, name: &str, cx: &mut App) {
 #[gpui_kit::test]
 fn enter_held_or_pressed_twice_answers_one_question(cx: &mut TestAppContext) {
     for in_the_pane in [true, false] {
-        let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+        // The pane has the questions where it covers the chat.
+        let size = if in_the_pane {
+            (900., 800., 100)
+        } else {
+            (1600., 1000., 100)
+        };
+        let desk = desk(cx, size, ThemeMode::Light);
         let model = morning();
         open(&desk, cx, &model);
         if !in_the_pane {
@@ -1096,8 +1106,8 @@ fn enter_held_or_pressed_twice_answers_one_question(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
-    // In the pane, the next Tab goes on in the pane.
-    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    // In the pane, which covers the chat here, the next Tab goes on in the pane.
+    let desk = desk(cx, (900., 800., 100), ThemeMode::Dark);
     let model = morning();
     open(&desk, cx, &model);
     let asks = short(&model, "r1", "sure");
@@ -1149,7 +1159,7 @@ fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn what_a_press_started_brings_its_question_into_view_unless_the_person_read_on(
+fn what_a_press_started_has_its_question_in_view_wherever_the_person_reads(
     cx: &mut TestAppContext,
 ) {
     for reads_on in [false, true] {
@@ -1182,12 +1192,15 @@ fn what_a_press_started_brings_its_question_into_view_unless_the_person_read_on(
         let asks = short(&model, "r1", "sure");
         ask(&desk, cx, &[short(&model, "r9", "other")]);
         ask(&desk, cx, &[asks]);
+        // It stands over the board, which goes on being read under it.
         desk.with(cx, |window, cx| {
             frames(window, cx);
-            let pane = window.find(OVER_THE_BOARD).bounds();
+            let area = window.find(OVER_THE_BOARD).bounds();
             let title = window.find(part(0, "title")).bounds();
-            let in_view = title.top() >= pane.top() - px(1.) && title.top() < pane.bottom();
-            assert_eq!(in_view, !reads_on, "{title:?} in {pane:?}");
+            assert!(
+                title.top() >= area.top() - px(1.) && title.top() < area.bottom(),
+                "{title:?} in {area:?}"
+            );
             window.remove_window();
         });
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
@@ -1370,7 +1383,7 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
             };
             ask(&desk, cx, std::slice::from_ref(&asks));
             desk.with(cx, |window, cx| {
-                check_fits(window, &["workflow-questions", "workflow-pane"], &where_);
+                check_fits(window, &["workflow-actions", "workflow-notices"], &where_);
                 // A line of a question is never as long as a wide window.
                 let widest = design::tokens(cx).layout.reading_width;
                 let card = window.find(("workflow-question", 0_usize)).bounds();
@@ -1519,7 +1532,7 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
             show(cx, NavTab::Workflows);
             desk.with(cx, |window, _| {
                 assert_eq!(
-                    label(window, ("workflows-row-when", 0_usize)),
+                    label(window, ("workflows-row-result", 0_usize)),
                     "Needs you",
                     "{where_}"
                 );

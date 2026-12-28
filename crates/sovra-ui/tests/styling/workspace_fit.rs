@@ -460,10 +460,10 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                     cx,
                     &fit,
                     "sovra-workflows-view",
-                    "workflows-describe",
+                    "workflows-send",
                     Some(CappedColumn {
                         id: "workflows-column",
-                        cap: |tokens| tokens.layout.reading_width,
+                        cap: |tokens| tokens.board.page_width,
                     }),
                 );
 

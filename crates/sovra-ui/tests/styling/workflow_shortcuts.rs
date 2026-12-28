@@ -494,7 +494,7 @@ fn what_came_of_it_stands_in_the_workflow(cx: &mut TestAppContext) {
 
     send(cx, 1);
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-run"), "Run this workflow");
+        assert_eq!(label(window, "workflow-run"), "Run this workflow now");
         assert_eq!(window.find("workflow-run").disabled(), Some(true));
     });
     // Sent again before there is an answer: that is one press.
@@ -656,11 +656,8 @@ fn the_chat_says_what_came_of_the_name_in_one_line_that_leads_to_the_run(cx: &mu
         desk.with(cx, |window, cx| {
             window.click(("workflow-line-open", 0usize), cx);
         });
-        let open = Command::WorkflowDesk(DeskCommand::Open {
-            id: workflow.id.clone(),
-        });
-        assert_eq!(everything(&desk).first(), Some(&open));
-        desk.tell(cx, mine.opened());
+        // Its run is on the board beside the chat already.
+        assert_eq!(everything(&desk), []);
         hear(&desk, cx, opened(&mine, watch(&mine, "r1", false)));
         desk.with(cx, |window, _| {
             assert!(label(window, "workflow-status").starts_with("Running"));
