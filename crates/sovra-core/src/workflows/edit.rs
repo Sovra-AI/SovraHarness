@@ -1713,8 +1713,8 @@ pub enum WideningKind {
     /// other ones. It can do no more than before, so [`widenings`] leaves it
     /// out; what leaves Sovra is still something else.
     OtherWords,
-    /// A question asks something else, or offers other choices or boxes, and its
-    /// answer decides what is done outside Sovra. Like [`Self::OtherWords`] it lets
+    /// A question asks something else, or offers other choices or boxes, and something
+    /// outside Sovra can still be done after it. Like [`Self::OtherWords`] it lets
     /// the workflow do no more than before; the person answers something else.
     OtherQuestion,
 }
@@ -1797,24 +1797,19 @@ fn each_once(every: Vec<(Widening, bool)>) -> (Vec<Widening>, bool) {
 /// What is found, as it is gathered: each with whether something in its words
 /// had to be cut.
 struct Found<'a> {
-    /// Who writes the words: about the workflow as it was, and as it is now.
-    says: [&'a Says<'a>; 2],
+    /// Who writes the words about the workflow as it is now. What is said of the one it
+    /// was is there to compare with: only what is new can be cut.
+    says: &'a Says<'a>,
     every: Vec<(Widening, bool)>,
 }
 
 impl Found<'_> {
     fn push(&mut self, kind: WideningKind, steps: Vec<StepId>, words: impl FnOnce() -> String) {
         // What was said to compare something is no part of these words.
-        self.has_cut();
+        self.says.has_cut();
         let words = on_one_line(&words());
-        let cut = self.has_cut();
+        let cut = self.says.has_cut();
         self.every.push((Widening { kind, steps, words }, cut));
-    }
-
-    fn has_cut(&self) -> bool {
-        // Both are asked: each starts afresh with that.
-        let [before, now] = self.says.map(Says::has_cut);
-        before || now
     }
 }
 
@@ -1842,7 +1837,7 @@ fn every_widening_asked(
     let said_before = Says::new(before, catalogue);
     let says = Says::new(after, catalogue).since(before);
     let mut found = Found {
-        says: [&said_before, &says],
+        says: &says,
         every: Vec::new(),
     };
     new_actions(&was, &now, &says, &mut found);
@@ -2181,8 +2176,12 @@ fn other_words(
     for (_, step) in now.does().filter(|(_, step)| reach.outside(&step.id)) {
         let is_other = match same_step_before(was, step) {
             Some(old) => {
+                let mut given = given_otherwise(old, step).into_iter();
                 reach.tells_more(&step.id, reach_before, &old.id)
-                    || !given_otherwise(old, step).is_empty()
+                    || given.any(|name| {
+                        let both = old.inputs.get(name).zip(step.inputs.get(name));
+                        !both.is_some_and(|(was, now)| questions.hands_the_same(was, now))
+                    })
             }
             None => !was.does().any(|(_, old)| {
                 same_call(old, step) && !reach.tells_more(&step.id, reach_before, &old.id)
@@ -2202,8 +2201,8 @@ fn other_words(
     }
 }
 
-/// Every question that is another one than before, where something outside Sovra comes
-/// after it and no sentence of [`other_words`] says so.
+/// Every question that is another one than before, where something outside Sovra can
+/// still be reached from it and no sentence of [`other_words`] says so.
 fn other_questions(
     now: &Reading<'_>,
     reach: &Reach,
@@ -2232,7 +2231,14 @@ fn other_questions(
             }
             let whom = old.who != ask.who;
             let was = said_before.asks_instead_of(old, ask, whom);
-            format!("{words}, instead of {was}.")
+            if was != says.asks_instead_of(ask, old, whom) {
+                format!("{words}, instead of {was}.")
+            } else if questions.show_the_same_steps(old, ask) {
+                format!("{words}, not quite as it was before.")
+            } else {
+                // Two steps can give something of the same name.
+                format!("{words}, showing what another step gave than before.")
+            }
         });
     }
 }
