@@ -30,6 +30,7 @@ mod memory;
 mod native_components;
 mod native_ui;
 mod opencode;
+mod openrouter;
 mod orchestrator;
 mod pool_cards;
 mod project;
@@ -639,7 +640,7 @@ impl AdkHarness {
         timeouts: adk_model::HttpTimeouts,
     ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
-            ProviderKind::OpenRouter => Arc::new(
+            ProviderKind::OpenRouter => openrouter::ReasoningOpenRouterClient::wrap(
                 adk_model::OpenRouterClient::new(
                     adk_model::OpenRouterConfig::new(&secret.0, &model.id)
                         .with_base_url(&connection.base_url)
@@ -711,25 +712,26 @@ impl AdkHarness {
                 if connection.base_url.starts_with("http://") {
                     anthropic = anthropic.allow_insecure_http();
                 }
-                let plain = thinking::anthropic_budget(model, thinking)
-                    .map(|budget| {
-                        adk_model::AnthropicClient::new(anthropic.clone())
+                let budget = thinking::anthropic_budget(model, thinking);
+                let configured = thinking::anthropic_config(anthropic.clone(), model, thinking);
+                let plain = configured
+                    .thinking
+                    .is_some()
+                    .then(|| {
+                        adk_model::AnthropicClient::new(anthropic)
                             .and_then(|client| client.with_timeouts(timeouts))
-                            .map(|client| (budget, client.with_retry_config(retry.clone())))
+                            .map(|client| client.with_retry_config(retry.clone()))
                     })
                     .transpose()
                     .map_err(Error::ModelInit)?;
-                let anthropic = thinking::anthropic_config(anthropic, model, thinking);
                 let client: Arc<dyn Llm> = Arc::new(
-                    adk_model::AnthropicClient::new(anthropic)
+                    adk_model::AnthropicClient::new(configured)
                         .and_then(|client| client.with_timeouts(timeouts))
                         .map_err(Error::ModelInit)?
                         .with_retry_config(retry),
                 );
                 match plain {
-                    Some((budget, plain)) => {
-                        thinking::BudgetRoute::wrap(client, Arc::new(plain), budget)
-                    }
+                    Some(plain) => thinking::BudgetRoute::wrap(client, Arc::new(plain), budget),
                     None => client,
                 }
             }
