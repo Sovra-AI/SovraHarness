@@ -40,11 +40,12 @@ pub use sight::{
     list_state, mark_in_sight, row_follows_keyboard, scroll_by, scroll_by_key,
     scrolls_before_its_page, sight_probe,
 };
-pub(crate) use spinner::{redraw_with_spinners, sliding};
+pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
-    FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,
-    primary_button, quiet_icon_button, round_icon_button, text_button, title_button,
+    FitsPane, SovraStyled, Surface, TextRole, action_button, bar_button, button, calm_button,
+    markdown_style, page_header, primary_button, quiet_icon_button, round_icon_button, text_button,
+    title_button,
 };
 pub(crate) use styles::{announced, slash_pill, text_with_slash_pills};
 pub use tokens::{

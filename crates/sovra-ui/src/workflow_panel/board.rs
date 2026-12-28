@@ -202,6 +202,8 @@ impl BoardView {
     /// the step for a place. The board shows what the editor shows.
     pub fn new(editor: Entity<StepEditor>, window: &Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        let rows = design::list_state(2, window, cx);
+        editor.update(cx, |editor, _| editor.lies_in(rows.clone()));
         let nothing = Board {
             start: Start {
                 words: String::new(),
@@ -226,7 +228,7 @@ impl BoardView {
             looked_into: HashSet::new(),
             // The board is one stop for the Tab key.
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
-            list: design::list_state(2, window, cx),
+            list: rows,
             room: 0,
             cursor: None,
             choosing: None,
@@ -481,7 +483,7 @@ impl BoardView {
 
     /// Takes the card of `step` away. There is no question: it can be undone,
     /// and the pane says so.
-    fn remove(&mut self, step: &StepId, cx: &mut Context<Self>) {
+    pub(crate) fn remove(&mut self, step: &StepId, cx: &mut Context<Self>) {
         if !self.may_change() {
             return;
         }

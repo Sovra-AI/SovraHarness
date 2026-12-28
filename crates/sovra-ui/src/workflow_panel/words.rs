@@ -9,9 +9,9 @@
 //! without a window.
 
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
-use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
+use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow};
 use sovra_core::workflow_runs::LatestRun;
-use sovra_core::workflows::{Sentence, StartedBy, StepId, When, in_quotes, time_on_the_clock};
+use sovra_core::workflows::{StartedBy, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
 /// What is gone for good when the workflow called `title` is deleted. Said
@@ -26,36 +26,6 @@ pub(crate) fn what_goes(title: &str) -> String {
 /// What a person need not fear for then. It stands beside [`what_goes`].
 pub(crate) const WHAT_STAYS: &str =
     "The files, folders and notes its runs made stay, and so does its chat.";
-
-/// "3 things", "1 thing".
-fn things(count: usize) -> String {
-    if count == 1 {
-        "1 thing".to_owned()
-    } else {
-        format!("{count} things")
-    }
-}
-
-/// The state of an open workflow in one line, under its name. The switch beside
-/// it says **On** or **Off**, so this says what that does not. `None` when there is
-/// nothing to add: a workflow with a set time has its next start to say.
-pub(crate) fn status_line(view: &WorkflowView) -> Option<String> {
-    let to_fill = view.report.errors().count();
-    let waiting = view.proposals.len();
-    // Whether it has ever been in use decides between a draft and "Off".
-    let was_on = view.in_use.is_some();
-    Some(match (view.on, view.changes_not_in_use) {
-        (true, true) => "Changes not in use yet".to_owned(),
-        (true, false) => match view.definition.when {
-            When::ByHand => "Runs when you press Run".to_owned(),
-            When::AtATime { .. } => return None,
-        },
-        (false, _) if to_fill > 0 && was_on => format!("Off: {} to fill in", things(to_fill)),
-        (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
-        (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
-        (false, _) => view.next?.words().to_owned(),
-    })
-}
 
 /// "On" or "Off", in a word.
 pub(crate) const fn on_word(on: bool) -> &'static str {
@@ -218,76 +188,6 @@ pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
         })
         .collect();
     said.join(" and ")
-}
-
-/// How one line of a suggestion differs from the workflow as it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LineMark {
-    Same,
-    /// The step is in both, and reads differently.
-    Changed,
-    /// The step is only in the workflow as it would be.
-    New,
-    /// The step is only in the workflow as it is now.
-    TakenOut,
-}
-
-impl LineMark {
-    /// The word shown beside the line. `None` for a line that is the same.
-    pub(crate) const fn word(self) -> Option<&'static str> {
-        match self {
-            Self::Same => None,
-            Self::Changed => Some("Changed"),
-            Self::New => Some("New"),
-            Self::TakenOut => Some("Taken out"),
-        }
-    }
-}
-
-fn find<'a>(lines: &'a [Sentence], step: &StepId) -> Option<&'a Sentence> {
-    lines.iter().find(|line| line.step.as_ref() == Some(step))
-}
-
-/// Marks each line of `lines` against `other`, the same workflow before or
-/// after a change. A line is matched by its step, never by its place, since
-/// one new step moves every number after it. `missing` is the mark for a step
-/// `other` does not have: [`LineMark::New`] when `lines` is the workflow as it
-/// would be, [`LineMark::TakenOut`] when it is the workflow as it is.
-pub(crate) fn mark_lines(
-    lines: &[Sentence],
-    other: &[Sentence],
-    missing: LineMark,
-) -> Vec<LineMark> {
-    lines
-        .iter()
-        .map(|line| {
-            if let Some(step) = &line.step {
-                return match find(other, step) {
-                    Some(there) if there.text == line.text => LineMark::Same,
-                    Some(_) => LineMark::Changed,
-                    None => missing,
-                };
-            }
-            // The line for when it starts, or a heading such as "Otherwise:".
-            let there = other
-                .iter()
-                .any(|there| there.step.is_none() && there.text == line.text);
-            if there {
-                LineMark::Same
-            } else {
-                LineMark::Changed
-            }
-        })
-        .collect()
-}
-
-/// A line of the workflow as a person reads it: "2.1. Ask me first: …".
-pub(crate) fn numbered(line: &Sentence) -> String {
-    let text = visible(&line.text);
-    match &line.number {
-        Some(number) => format!("{number}. {text}"),
-        None => text.into_owned(),
-    }
 }
 
 #[cfg(test)]

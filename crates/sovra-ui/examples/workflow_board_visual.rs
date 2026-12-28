@@ -20,10 +20,9 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px,
 use sovra_core::mcp::{McpPhase, McpService, McpState, parse_tool_list, service_id_for};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflows::{
-    ANSWER, ActionCatalogue, AskKind, AskStep, BuiltinAction, Comparison, Definition, DoStep, Edit,
-    Gave, IfStep, Input, NO, OnExpiry, Reference, SequenceRef, Slot, Step, StepId, StepState,
-    StepView, Template, Value, Who, WorkflowId, YES, apply_edits, check, connected_name,
-    readable_answer,
+    ActionCatalogue, AskKind, AskStep, BuiltinAction, Definition, DoStep, Edit, Gave, IfStep,
+    Input, NO, OnExpiry, SequenceRef, Slot, Step, StepId, StepState, StepView, Template, Value,
+    Who, WorkflowId, YES, apply_edits, check, connected_name, readable_answer, two_paths,
 };
 use sovra_core::{LocalZone, Timestamp};
 use sovra_ui::design;
@@ -107,9 +106,6 @@ fn weekly() -> Vec<Step> {
             on_expiry: OnExpiry::Refuse,
         }),
         Step::If(IfStep {
-            id: id("which"),
-            left: Reference::new("ask", [ANSWER]),
-            test: Comparison::Equals { value: text(YES) },
             then: vec![
                 Step::Do(DoStep {
                     id: id("find"),
@@ -131,6 +127,7 @@ fn weekly() -> Vec<Step> {
                 BuiltinAction::ChatSay,
                 &[("text", text("All right. I will ask again next Monday."))],
             )],
+            ..two_paths(&id("ask"), id("which"))
         }),
     ]
 }

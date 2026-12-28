@@ -28,7 +28,7 @@ use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanStanding};
 use sovra_core::workflow_chat::is_workflow_chat;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
-use sovra_core::workflows::RunId;
+use sovra_core::workflows::{Definition, Edit, RunId};
 use sovra_core::{AgUiWidget, Command, NavTab, WorkspaceState};
 
 use crate::RuntimeClient;
@@ -39,6 +39,7 @@ use crate::workflow_panel::builds::Builds;
 use crate::workflow_panel::pane::Seen;
 use crate::workflow_panel::pane::running::RESUMED;
 use crate::workflow_panel::parts::{self, Tone};
+use crate::workflow_panel::what_makes;
 use crate::workflow_panel::words;
 
 /// The built-in skill behind this page. Its shortcut is what the page's buttons
@@ -69,6 +70,8 @@ pub(crate) struct WorkflowsPage {
     naming: bool,
     /// The request a new workflow was asked for with, until it is answered.
     creating: Option<u64>,
+    /// What goes into the new workflow, when it is a copy of another one.
+    copying: Option<Vec<Edit>>,
     next_request: u64,
     /// Why the last new workflow was not made, beside the name that was typed.
     create_problem: Option<String>,
@@ -107,6 +110,7 @@ impl WorkflowsPage {
             name_input,
             naming: false,
             creating: None,
+            copying: None,
             next_request: 0,
             create_problem: None,
             list_problem: None,
@@ -421,6 +425,31 @@ impl Shell {
         cx.notify();
     }
 
+    /// **Make a copy**: a new workflow with the same steps. It opens when the
+    /// desk says it is saved. It has not run, and nobody has agreed to it.
+    pub(crate) fn copy_workflow(&mut self, of: &Definition, cx: &mut Context<Self>) {
+        if self.workflows.creating.is_some() {
+            return;
+        }
+        self.workflows.next_request += 1;
+        let request_id = self.workflows.next_request;
+        let sent = send(
+            DeskCommand::CreateDraft {
+                request_id,
+                title: format!("Copy of {}", of.title),
+                description: of.description.clone(),
+                by: Proposer::Person,
+                chat: None,
+            },
+            cx,
+        );
+        if sent {
+            self.workflows.creating = Some(request_id);
+            self.workflows.copying = Some(what_makes(of));
+        }
+        cx.notify();
+    }
+
     /// **Stop everything** and **Let workflows run again**.
     fn ask_of_all_workflows(&mut self, command: WorkflowCommand, cx: &mut Context<Self>) {
         self.workflows.notice = None;
@@ -475,6 +504,8 @@ impl Shell {
     pub(crate) fn workflow_desk_event(&mut self, event: &DeskEvent, cx: &mut Context<Self>) {
         let page = &mut self.workflows;
         let mut open = None;
+        let mut filled = None;
+        let mut not_copied = None;
         match event {
             DeskEvent::Listed { .. } => page.list_problem = None,
             DeskEvent::Created {
@@ -483,6 +514,11 @@ impl Shell {
                 page.creating = None;
                 page.naming = false;
                 page.create_problem = None;
+                filled = page
+                    .copying
+                    .take()
+                    .filter(|edits| !edits.is_empty())
+                    .map(|edits| (view.id.clone(), edits));
                 open = Some(view.id.clone());
             }
             DeskEvent::Refused {
@@ -491,7 +527,8 @@ impl Shell {
                 ..
             } if page.creating == Some(*request_id) => {
                 page.creating = None;
-                page.create_problem = Some(refusal.words());
+                not_copied = page.copying.take().map(|_| refusal.words());
+                page.create_problem = not_copied.is_none().then(|| refusal.words());
             }
             DeskEvent::Failed {
                 request_id: Some(request_id),
@@ -499,7 +536,8 @@ impl Shell {
                 ..
             } if page.creating == Some(*request_id) => {
                 page.creating = None;
-                page.create_problem = Some(message.clone());
+                not_copied = page.copying.take().map(|_| message.clone());
+                page.create_problem = not_copied.is_none().then(|| message.clone());
             }
             // Nothing was named: it was the list that could not be read.
             DeskEvent::Failed {
@@ -544,6 +582,22 @@ impl Shell {
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => {}
+        }
+        if let Some((id, edits)) = filled {
+            let from = crate::workflow_panel::person_at(&self.state, cx);
+            send(
+                DeskCommand::ApplyEdits {
+                    id,
+                    edits,
+                    by: Proposer::Person,
+                    from,
+                },
+                cx,
+            );
+        }
+        if let Some(why) = not_copied {
+            self.workflow_pane
+                .update(cx, |pane, cx| pane.could_not(why, cx));
         }
         let zone = self.state.local_zone_or_utc();
         let desk = &self.state.workflow_desk;

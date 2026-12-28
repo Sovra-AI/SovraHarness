@@ -13,9 +13,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::workflows::{
     CardKind, EarlierResult, Input, Names, Piece, Reference, Shape, Step, StepId, Template, Wanted,
@@ -252,8 +252,7 @@ impl StepEditor {
     /// The box for `field`, with `after` at its end.
     pub(super) fn boxed(
         &mut self,
-        field: &FieldId,
-        name: &str,
+        (field, name): (&FieldId, &str),
         input: &TextBox,
         asks: bool,
         after: Option<AnyElement>,
@@ -271,13 +270,11 @@ impl StepEditor {
         };
         Self::frame(asks, input.has_keyboard(window, cx), cx)
             .px(t.space.hair)
-            .child(
-                div().flex_1().min_w_0().child(input.draw(
-                    SharedString::from(field.dom()),
-                    SharedString::from(name.to_owned()),
-                    chips,
-                )),
-            )
+            .child(div().flex_1().min_w_0().child(input.draw(
+                SharedString::from(field.dom()),
+                SharedString::from(name.to_owned()),
+                chips,
+            )))
             .children(after)
             .into_any_element()
     }
@@ -293,7 +290,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.field(field, accepted, placeholder, window, cx);
-        self.boxed(field, name, &input, false, None, window, cx)
+        self.boxed((field, name), &input, false, None, window, cx)
     }
 
     /// A text box with its label, one line of help, and what is said about
@@ -401,7 +398,13 @@ impl StepEditor {
                         })
                         .toggled(current)
                         .accessibility_label(words.clone())
-                        .child(div().min_w_0().whitespace_normal().text_center().child(words))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_center()
+                                .child(words),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             pick(this, at, window, cx);
                         }))
@@ -456,7 +459,7 @@ impl StepEditor {
         self.chips.insert(owner.clone(), chips);
         let input = self.field(&field, &accepted, placeholder, window, cx);
         let empty = asks && input.text(cx).trim().is_empty();
-        let framed = self.boxed(&field, label, &input, empty, None, window, cx);
+        let framed = self.boxed((&field, label), &input, empty, None, window, cx);
         v_flex()
             .w_full()
             .min_w_0()
@@ -494,14 +497,18 @@ impl StepEditor {
                 .child(
                     Self::quiet(
                         format!("workflow-step-{}-add", picker.dom()),
-                        if open { IconName::Minus } else { IconName::Plus },
+                        if open {
+                            IconName::Minus
+                        } else {
+                            IconName::Plus
+                        },
                         "Use something from an earlier step",
                         cx,
                     )
                     .toggled(open)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.picker = (this.picker.as_ref() != Some(&toggles))
-                            .then(|| toggles.clone());
+                        this.picker =
+                            (this.picker.as_ref() != Some(&toggles)).then(|| toggles.clone());
                         cx.notify();
                     }))
                     .map(design::in_sight),
@@ -632,7 +639,11 @@ impl StepEditor {
                             "{words}, from \u{201c}{}\u{201d}",
                             step.title
                         )))
-                        .child(look::chip(words, hue, cx).py(t.space.hair).px(t.space.small))
+                        .child(
+                            look::chip(words, hue, cx)
+                                .py(t.space.hair)
+                                .px(t.space.small),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.source_picked(&picked, window, cx);
                         }))
@@ -646,7 +657,10 @@ impl StepEditor {
             }
             rows.push(
                 h_flex()
-                    .id(SharedString::from(format!("workflow-step-source-step-{}", step.step)))
+                    .id(SharedString::from(format!(
+                        "workflow-step-source-step-{}",
+                        step.step
+                    )))
                     .w_full()
                     .min_w_0()
                     .items_start()

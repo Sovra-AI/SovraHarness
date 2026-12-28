@@ -14,8 +14,8 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, Window, div,
+    AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div,
 };
 use sovra_core::workflows::{Hue, Part, Piece, Reference, StepId, Template};
 
@@ -208,7 +208,11 @@ pub(super) fn put_in(
         let picked = state.selected_range();
         let before = text.get(..picked.start).unwrap_or_default();
         // Two values, or a word and a value, would run into each other.
-        if before.chars().next_back().is_some_and(|last| !last.is_whitespace()) {
+        if before
+            .chars()
+            .next_back()
+            .is_some_and(|last| !last.is_whitespace())
+        {
             state.replace(" ", window, cx);
         }
         // The box takes a piece wherever its writing mark can be.
@@ -225,11 +229,7 @@ pub(super) fn put_in(
 }
 
 /// The writing mark goes to the end of the text, where a person goes on.
-pub(super) fn go_to_end(
-    input: &Entity<TextareaState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub(super) fn go_to_end(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) {
     input.update(cx, |state, cx| {
         let end = state.value().len();
         state.set_selected_range(end..end, cx);
@@ -238,11 +238,7 @@ pub(super) fn go_to_end(
 }
 
 /// The box with its chips.
-pub(super) fn draw(
-    input: &Entity<TextareaState>,
-    name: SharedString,
-    chips: Chips,
-) -> AnyElement {
+pub(super) fn draw(input: &Entity<TextareaState>, name: SharedString, chips: Chips) -> AnyElement {
     Textarea::new(input)
         .appearance(false)
         .bordered(false)
@@ -252,15 +248,13 @@ pub(super) fn draw(
             let hue = chips
                 .get(token.id().as_ref())
                 .map_or(Hue::Flow, |(_, hue)| *hue);
-            div()
-                .max_w(piece.available_width())
-                .child(
-                    look::chip(token.label().clone(), hue, cx)
-                        .line_height(piece.line_height())
-                        .when(piece.is_selected(), |chip| {
-                            chip.bg(look::tone(hue, cx).ink.alpha(0.4))
-                        }),
-                )
+            div().max_w(piece.available_width()).child(
+                look::chip(token.label().clone(), hue, cx)
+                    .line_height(piece.line_height())
+                    .when(piece.is_selected(), |chip| {
+                        chip.bg(look::tone(hue, cx).ink.alpha(0.4))
+                    }),
+            )
         })
         .into_any_element()
 }

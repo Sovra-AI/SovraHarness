@@ -24,7 +24,6 @@ use crate::chat_view::member_avatar;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::skill_library::tile;
-use crate::workflow_panel::pane::running::Version;
 use crate::workflow_panel::person_at;
 use crate::workflow_panel::words::visible;
 
@@ -145,9 +144,9 @@ impl Shell {
     fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) -> Option<String> {
         let by = person_at(&self.state, cx);
         self.open_workflow(runs.id.clone(), cx);
-        self.workflow_pane.update(cx, |pane, cx| {
-            pane.run(Version::InUse(runs.version), runs.by_itself, by, cx)
-        })
+        let chat = self.saved_chat_on_screen(cx);
+        self.workflow_pane
+            .update(cx, |pane, cx| pane.run(runs.version, (by, chat), cx))
     }
 
     /// The workflows that fit what is searched for on Skills.
@@ -161,8 +160,6 @@ struct Runs {
     id: WorkflowId,
     title: String,
     version: DefinitionHash,
-    /// It has a time of its own, so this is **Run now**.
-    by_itself: bool,
 }
 
 impl Runs {
@@ -171,7 +168,6 @@ impl Runs {
             id: workflow.id.clone(),
             title: workflow.title.clone(),
             version: workflow.version,
-            by_itself: workflow.by_itself,
         }
     }
 }

@@ -10,8 +10,9 @@
 use std::collections::BTreeMap;
 
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
-    OnExpiry, Reference, SequenceRef, Slot, Step, StopStep, Template, WaitFor, WaitStep, Who,
+    ActionCatalogue, ActionName, AskKind, AskStep, Comparison, Definition, DoStep, Edit, IfStep,
+    Input, OnExpiry, Reference, SequenceRef, Slot, Step, StopStep, Template, WaitFor, WaitStep,
+    Who,
 };
 
 /// How long a new **Wait** waits, and how long a new question waits for its
@@ -32,30 +33,6 @@ pub(crate) enum StepKind {
 }
 
 impl StepKind {
-    /// The word on screen, the same one the picture heads a box with.
-    pub(crate) const fn title(self) -> &'static str {
-        match self {
-            Self::Do => "Do",
-            Self::AskMeFirst => "Ask me first",
-            Self::If => "If",
-            Self::Wait => "Wait",
-            Self::Stop => "Stop",
-        }
-    }
-
-    /// One line on what the kind is for.
-    pub(crate) const fn about(self) -> &'static str {
-        match self {
-            Self::Do => "Do one thing, such as move a file or show a message.",
-            Self::AskMeFirst => "Stop and ask you a yes-or-no question before going on.",
-            Self::If => {
-                "Do some steps only when an earlier step found something, and others when it did not."
-            }
-            Self::Wait => "Wait a while before the next step.",
-            Self::Stop => "End the workflow here and say why.",
-        }
-    }
-
     /// A stable name for the kind's button.
     pub(crate) const fn key(self) -> &'static str {
         match self {
@@ -123,7 +100,7 @@ pub(crate) fn cannot_add(
 ) -> Option<&'static str> {
     match kind {
         StepKind::If if nearest_result(definition, slot).is_none() => Some(
-            "An If looks at what an earlier step found, and no step comes before this place. Add \
+            "This looks at what an earlier step gave, and there is none before this place. Add \
              another step first.",
         ),
         StepKind::Do | StepKind::AskMeFirst | StepKind::If | StepKind::Wait | StepKind::Stop => {
@@ -194,6 +171,37 @@ pub(crate) fn new_step(
             message: Template::plain(NEW_STOP_WORDS),
         }),
     })
+}
+
+/// The changes that make an empty workflow the same as `of`, for a copy of it.
+/// Every step keeps the name it has: names are a workflow's own.
+pub(crate) fn what_makes(of: &Definition) -> Vec<Edit> {
+    let empty = Definition::draft(of.id.clone(), "");
+    let mut edits: Vec<Edit> = of
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, index),
+            step: step.clone(),
+        })
+        .collect();
+    if of.when != empty.when {
+        edits.push(Edit::SetWhen { when: of.when });
+    }
+    if of.limits != empty.limits {
+        edits.push(Edit::SetLimits { limits: of.limits });
+    }
+    let (labels, notes) = (&of.editor.labels, &of.editor.notes);
+    edits.extend(labels.iter().map(|(step, label)| Edit::SetLabel {
+        step: step.clone(),
+        label: label.clone(),
+    }));
+    edits.extend(notes.iter().map(|(step, note)| Edit::SetNote {
+        step: step.clone(),
+        note: note.clone(),
+    }));
+    edits
 }
 
 #[cfg(test)]

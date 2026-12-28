@@ -1,141 +1,52 @@
-//! Trying, running and stopping the workflow the pane shows.
+//! Running and stopping the workflow the pane shows.
 //!
-//! **Try it**, **Run** and **Turn on** stand beside the switch, and the one the
-//! workflow needs next stands out ([`next`]). A press is named once, here, and
-//! that name goes with it unchanged, so a press that is delivered twice is
-//! still one run. While something of this workflow runs, and for as long as a
-//! run is looked at, a bar stands over the pane and does not scroll away: it
-//! says what is going on, and holds **Stop**.
+//! There is one button. **Run** is the person's yes to the workflow as it is on
+//! the board: what is typed on an open card is saved first, and when it would
+//! do something outside Sovra that they have not agreed to, it asks once, under
+//! the button ([`Asking`]). A press is named once, here, and that name goes
+//! with it unchanged, so a press that is delivered twice is still one run. A
+//! yes is another press, with a name of its own.
 //!
 //! What a run does is read from `sovra_core::workflow_runs::RunsState`. The
 //! pane keeps only which run the person is looking at, and the press that has
 //! no answer yet.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _,
-    button::{Button, ButtonVariants},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, button::ButtonVariants, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    AnyElement, App, Context, IntoElement as _, ParentElement as _, Role, Styled as _, div,
 };
 use sovra_core::Command;
-use sovra_core::workflow_desk::{DeskCommand, NextStep, PersonAt, StaysOff, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, PersonAt};
 use sovra_core::workflow_runs::{
     EverythingStopped, RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot,
     WorkflowCommand, WorkflowEvent,
 };
-use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, When, WorkflowId};
+use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, WorkflowId};
 
-use super::{FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
+use super::{Asking, FirstTry, Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::design::{self, TextRole};
 use crate::shell::Shell;
-use crate::workflow_panel::apps::{what_a_try_does, what_a_try_is};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::questions::Place;
-use crate::workflow_panel::{EditorSubject, StepEditor, words};
+use crate::workflow_panel::{EditorSubject, StepEditor};
 
 /// Said when something typed cannot be saved, so what is on screen is not yet
 /// what would be tried.
 const SAVE_FIRST: &str =
     "You have not saved what you typed. Save it or leave it, then press again.";
-/// Why **Run** cannot be pressed while the working copy is not in use, with the
-/// ways on that there are. Undo goes back no further than the last time a
-/// version was brought back or Sovra was started.
-fn why_run_waits(view: &WorkflowView) -> String {
-    const FIRST: &str = "Run starts the version in use. Use your changes first";
-    if view.can_undo {
-        return format!("{FIRST}, or undo them.");
-    }
-    view.versions.iter().find(|row| row.in_use).map_or_else(
-        || format!("{FIRST}."),
-        |row| {
-            format!(
-                "{FIRST}, or restore {} under Versions.",
-                words::version_title(row)
-            )
-        },
-    )
-}
-
 /// Said once workflows were let run again from here.
 pub(crate) const RESUMED: &str = "Workflows may run again. Runs that were stopped stay stopped.";
-
-/// The button that stands out in the pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Next {
-    /// The way to the first thing to fill in or fix.
-    Finish,
-    Try,
-    /// The way to the change that waits for an answer: nothing else is left.
-    Answer,
-    TurnOn,
-    /// The way to the changes that can be put into use.
-    Use,
-    Run,
-    /// Nothing: it is on, and it runs by itself.
-    Nothing,
-}
-
-/// Which button stands out for the workflow in `view`. What is left to do is
-/// the desk's to say ([`NextStep`]), so that this pane, the list and a phone
-/// never point at different things.
-pub(super) fn next(view: &WorkflowView) -> Next {
-    if view.on && !view.changes_not_in_use {
-        return if by_hand(view) {
-            Next::Run
-        } else {
-            Next::Nothing
-        };
-    }
-    match view.next {
-        Some(NextStep::Finish) => Next::Finish,
-        Some(NextStep::Try) => Next::Try,
-        Some(NextStep::TurnOn) if !view.on => Next::TurnOn,
-        Some(NextStep::TurnOn) => Next::Use,
-        // Nothing is left to do but to answer.
-        None if suggestion_waits(view) => Next::Answer,
-        None => Next::Nothing,
-    }
-}
-
-/// The button of the header that stands out. While everything is stopped
-/// neither a try nor a run can start, and the one that lets workflows run
-/// again stands out in its place.
-const fn stands_out(next: Next, all_stopped: bool) -> Next {
-    match next {
-        Next::Try | Next::Run if all_stopped => Next::Nothing,
-        Next::Finish
-        | Next::Try
-        | Next::Answer
-        | Next::TurnOn
-        | Next::Use
-        | Next::Run
-        | Next::Nothing => next,
-    }
-}
-
-/// Whether a change Sovra's helper suggests keeps this version out of use.
-fn suggestion_waits(view: &WorkflowView) -> bool {
-    view.turn_on_blockers
-        .iter()
-        .any(|reason| reason.kind == StaysOff::SuggestionWaiting)
-}
-
-const fn by_hand(view: &WorkflowView) -> bool {
-    matches!(view.definition.when, When::ByHand)
-}
 
 /// The two ways a press here starts something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
     Try,
-    Run { scheduled_too: bool },
+    /// `agreed`: the person was shown what is new in it and said yes.
+    Run {
+        agreed: bool,
+    },
 }
 
 /// Which version of the workflow a press is for.
@@ -156,6 +67,8 @@ struct Press {
     /// Made up once, and sent unchanged.
     name: String,
     by: PersonAt,
+    /// The chat the person is in, where a run talks.
+    chat: Option<String>,
     /// The version that was on screen. `None` when something the person typed
     /// or moved was still being saved: it counts for that version then.
     read: Option<DefinitionHash>,
@@ -190,9 +103,20 @@ impl NotDone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Shown {
     pub(super) run: RunId,
-    /// Known before the run itself arrives, so that a try is never without
-    /// the word **Simulated**.
+    /// Known before the run itself arrives.
     pub(super) trial: bool,
+    pub(super) when: When,
+}
+
+/// Which workflow a run is shown on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum When {
+    /// It goes, or was started here: the workflow as it is now.
+    Now,
+    /// It was over when it was opened: the workflow as it was then.
+    Before,
+    /// It was asked for by name, and is one or the other once it is here.
+    ToBeSeen,
 }
 
 /// Where the pane goes without another press. Only the last thing the person
@@ -200,22 +124,10 @@ pub(super) struct Shown {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Goes {
     Nowhere,
-    /// The workflow was just opened: to a run of it that is going, as soon as
-    /// the list of runs says there is one.
-    ToWhatIsGoing,
-    /// **Try it** or **Run** was pressed: to what that starts.
+    /// **Run** or **Test run** was pressed: to what that starts.
     ToWhatStarts,
     /// What was started is on screen: to the first question it asks.
     ToItsQuestion,
-}
-
-/// What the line under the workflow's state says about a run, so that it can
-/// go once it is no longer so.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Said {
-    words: String,
-    /// The run that started. `None` for a stop.
-    started: Option<RunId>,
 }
 
 /// What the pane keeps about running its workflow.
@@ -232,7 +144,6 @@ pub(super) struct Running {
     refused: Option<NotDone>,
     pub(super) shown: Option<Shown>,
     goes: Goes,
-    said: Option<Said>,
     /// Workflows were let run again here, and nothing was done since.
     resumed: bool,
     /// The list of runs was refused, because Sovra was starting up. It is
@@ -255,7 +166,6 @@ impl Running {
             refused: None,
             shown: None,
             goes: Goes::Nowhere,
-            said: None,
             resumed: false,
             unlisted: false,
             older: None,
@@ -284,7 +194,11 @@ impl Running {
         self.press.as_ref().is_some_and(|press| press.name == name)
     }
 
-    /// **Try it** or **Run** was pressed and has no answer yet.
+    pub(super) fn is_stopping(&self) -> bool {
+        self.waits == Waits::Stop
+    }
+
+    /// **Run** or **Test run** was pressed and has no answer yet.
     pub(super) const fn is_pressed(&self) -> bool {
         self.press.is_some()
     }
@@ -348,9 +262,9 @@ enum Waits {
     Resume,
 }
 
-/// What **Stop** in the bar stops.
+/// What **Stop** stops.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Stops {
+pub(super) enum Stops {
     One(RunId),
     All(WorkflowId),
 }
@@ -382,7 +296,7 @@ impl WorkflowPane {
 
     /// The runs of this workflow that are going and are not the one shown,
     /// newest first.
-    fn others_going<'a>(&self, runs: &'a RunsState) -> Vec<&'a RunRow> {
+    pub(super) fn others_going<'a>(&self, runs: &'a RunsState) -> Vec<&'a RunRow> {
         let shown = self.running.shown.as_ref().map(|shown| &shown.run);
         runs.listed
             .as_deref()
@@ -397,24 +311,21 @@ impl WorkflowPane {
             .unwrap_or_default()
     }
 
-    /// Whether a try of this workflow is being started or is going, on
-    /// screen or not.
-    pub(super) fn is_being_tried(&self, cx: &App) -> bool {
-        let starting = self
-            .running
-            .press
-            .as_ref()
-            .is_some_and(|press| press.start == Start::Try);
-        starting
-            || self.runs(cx).is_some_and(|runs| {
-                self.shown_in(runs)
-                    .is_some_and(|run| run.trial && run.in_progress)
-                    || self.others_going(runs).iter().any(|run| run.trial)
-            })
+    pub(super) fn all_stopped<'a>(&self, cx: &'a App) -> Option<&'a EverythingStopped> {
+        self.runs(cx)?.standing.everything_stopped.as_ref()
     }
 
-    fn all_stopped<'a>(&self, cx: &'a App) -> Option<&'a EverythingStopped> {
-        self.runs(cx)?.standing.everything_stopped.as_ref()
+    /// What **Stop** would stop now, and how many runs that is. `None` when
+    /// nothing of this workflow goes.
+    pub(super) fn to_stop(&self, runs: &RunsState) -> Option<(Stops, usize)> {
+        if let Some(run) = self.shown_in(runs).filter(|run| run.in_progress) {
+            return Some((Stops::One(run.run.clone()), 1));
+        }
+        match self.others_going(runs).as_slice() {
+            [] => None,
+            [one] => Some((Stops::One(one.run.clone()), 1)),
+            many => Some((Stops::All(self.wanted.clone()?), many.len())),
+        }
     }
 
     /// The run that is looked at.
@@ -422,8 +333,20 @@ impl WorkflowPane {
         self.running.shown.as_ref().map(|shown| shown.run.clone())
     }
 
-    /// The questions this workflow waits on, as their cards.
+    /// Whether a question is answered in the pane. It is where the pane covers
+    /// the chat that has it.
+    pub(super) fn asks_in_the_pane(&self, cx: &App) -> bool {
+        self.shell
+            .upgrade()
+            .is_none_or(|shell| shell.read(cx).side.covers_chat())
+    }
+
+    /// The questions this workflow waits on, as their cards, where the pane is
+    /// the place to answer them.
     pub(super) fn questions(&self, cx: &App) -> Option<AnyElement> {
+        if !self.asks_in_the_pane(cx) {
+            return None;
+        }
         let shell = self.shell.upgrade()?;
         let shell = shell.read(cx);
         let questions = &shell.workflow_questions;
@@ -460,40 +383,113 @@ impl WorkflowPane {
 
     /// Asks for the runs of the workflow that was just opened, and to be told
     /// when they change.
-    pub(super) fn list_runs(&mut self, catch_up: bool, cx: &mut Context<Self>) {
+    pub(super) fn list_runs(&mut self, cx: &mut Context<Self>) {
         let Some(workflow) = self.wanted.clone() else {
             return;
         };
-        if catch_up {
-            self.running.goes = Goes::ToWhatIsGoing;
-        }
         self.running.unlisted = !Self::send_run(WorkflowCommand::ListRuns { workflow }, cx);
     }
 
-    /// **Run**, wherever it is pressed: the button here, the workflow's card
-    /// on Skills, and its name sent in chat. `scheduled_too` is set where the
-    /// button says **Run now**.
+    /// The chat the person is in, saved so that a run can talk there. A chat
+    /// that was never saved is taken for one that was deleted.
+    fn chat_to_run_from(&self, cx: &mut Context<Self>) -> Option<String> {
+        self.shell
+            .update(cx, |shell, cx| shell.saved_chat_on_screen(cx))
+            .ok()
+            .flatten()
+    }
+
+    /// **Run** in the header, for the version `read`.
+    pub(super) fn press_run(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
+        self.fresh.clear();
+        let Some(view) = self.open_view(cx) else {
+            return;
+        };
+        // What is left to fill in is where a run would stop, so that comes
+        // first: the card it is on opens.
+        if view.hash == read && view.report.errors().next().is_some() {
+            self.go_to_what_is_left(cx);
+            return;
+        }
+        let new = view.new_to_agree.clone().filter(|_| view.hash == read);
+        let nothing_open = self.editor.read(cx).subject().is_none() && self.in_flight.is_empty();
+        if let Some(new) = new.filter(|_| nothing_open) {
+            self.running.refused = None;
+            self.ask_first(Asking::Run { read, new }, cx);
+            return;
+        }
+        let by = self.person_at(cx);
+        let chat = self.chat_to_run_from(cx);
+        self.press(
+            Start::Run { agreed: false },
+            Version::OnScreen(read),
+            (by, chat),
+            cx,
+        );
+    }
+
+    /// **Run it**, under what is new: the same with the person's yes, as
+    /// another press.
+    pub(super) fn agree_and_run(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
+        self.asking = None;
+        let now = self.open_view(cx).map(|view| view.hash);
+        if now != Some(read) {
+            self.look_again(cx);
+            return;
+        }
+        let by = self.person_at(cx);
+        let chat = self.chat_to_run_from(cx);
+        self.press(
+            Start::Run { agreed: true },
+            Version::OnScreen(read),
+            (by, chat),
+            cx,
+        );
+    }
+
+    /// **Test run**: shows what each step would do. Folders that Sovra's helper
+    /// chose are asked about first.
+    pub(super) fn press_test(&mut self, cx: &mut Context<Self>) {
+        let Some(read) = self.open_view(cx).map(|view| view.hash) else {
+            return;
+        };
+        let by = self.person_at(cx);
+        self.press(Start::Try, Version::OnScreen(read), (by, None), cx);
+    }
+
+    /// **Run** where this pane is not looked at: on the workflow's card on
+    /// Skills, and by its name sent in chat.
     ///
     /// Gives back the name of the press, which its answer has too. `None` when
     /// a press before it is not answered yet, or when this one could not be
     /// sent, and that is said here.
     pub(crate) fn run(
         &mut self,
-        version: Version,
-        scheduled_too: bool,
-        by: PersonAt,
+        version: DefinitionHash,
+        (by, chat): (PersonAt, Option<String>),
         cx: &mut Context<Self>,
     ) -> Option<String> {
         if self.running.press.is_some() {
             return None;
         }
-        self.press(Start::Run { scheduled_too }, version, by, cx);
+        self.press(
+            Start::Run { agreed: false },
+            Version::InUse(version),
+            (by, chat),
+            cx,
+        );
         self.running.press.as_ref().map(|press| press.name.clone())
     }
 
-    /// **Try it** or **Run** was pressed. What was typed and not saved is
-    /// saved first, so that what is tried is what the person sees.
-    fn press(&mut self, start: Start, version: Version, by: PersonAt, cx: &mut Context<Self>) {
+    /// Something was pressed that starts a run. What was typed and not saved is
+    /// saved first, so that what runs is what the person sees.
+    fn press(
+        &mut self,
+        start: Start,
+        version: Version,
+        (by, chat): (PersonAt, Option<String>),
+        cx: &mut Context<Self>,
+    ) {
         if self.running.press.is_some() {
             return;
         }
@@ -507,13 +503,15 @@ impl WorkflowPane {
         self.running.refused = None;
         self.running.resumed = false;
         self.problem = None;
-        self.more_open = false;
+        self.menu_open = false;
+        self.asking = None;
         self.sheet = Sheet::None;
         self.running.goes = Goes::ToWhatStarts;
         self.running.press = Some(Press {
             start,
             name,
             by,
+            chat,
             read: (!saving).then_some(read),
             sent: false,
         });
@@ -523,8 +521,7 @@ impl WorkflowPane {
             if self.editor.read(cx).is_asking() {
                 self.running.press = None;
                 self.running.refused = Some(NotDone::because(SAVE_FIRST));
-                self.keyboard = Some(Keyboard::Editor);
-                self.reveal.set(Some(Reveal::Editor));
+                self.keyboard = Some(Keyboard::Board);
             }
         }
         if !saving {
@@ -563,7 +560,8 @@ impl WorkflowPane {
         }
         let id = view.id.clone();
         self.problem = None;
-        self.close_sheet(cx);
+        self.asking = None;
+        self.keyboard = Some(Keyboard::Pane);
         if self.send(DeskCommand::LetTryRead { id, seen: read }, cx) {
             let name = self.running.name_a_press(Start::Try);
             let by = self.person_at(cx);
@@ -573,6 +571,7 @@ impl WorkflowPane {
                 start: Start::Try,
                 name,
                 by,
+                chat: None,
                 read: Some(read),
                 sent: false,
             });
@@ -590,7 +589,7 @@ impl WorkflowPane {
                 .is_some_and(|press| press.start == Start::Try)
         {
             self.running.press = None;
-            self.open_sheet(Sheet::TryReads { read: now }, cx);
+            self.ask_first(Asking::TryReads { read: now }, cx);
             return;
         }
         let (Some(workflow), Some(press)) = (self.wanted.clone(), &mut self.running.press) else {
@@ -598,7 +597,11 @@ impl WorkflowPane {
         };
         press.sent = true;
         let Press {
-            start, name, by, ..
+            start,
+            name,
+            by,
+            chat,
+            ..
         } = press.clone();
         let command = match start {
             Start::Try => WorkflowCommand::TryNow {
@@ -607,14 +610,15 @@ impl WorkflowPane {
                 press: name,
                 by,
             },
-            Start::Run { scheduled_too } => WorkflowCommand::RunNow {
+            Start::Run { agreed } => WorkflowCommand::RunNow {
                 workflow,
                 seen: now,
                 press: name,
                 by,
-                scheduled_too,
-                agreed: false,
-                chat: None,
+                // The person sees when it starts by itself, and means now.
+                scheduled_too: true,
+                agreed,
+                chat,
             },
         };
         if !Self::send_run(command, cx) {
@@ -623,7 +627,7 @@ impl WorkflowPane {
         }
     }
 
-    fn stop(&mut self, what: Stops, cx: &mut Context<Self>) {
+    pub(super) fn stop(&mut self, what: Stops, cx: &mut Context<Self>) {
         let by = self.person_at(cx);
         self.running.refused = None;
         let sent = Self::send_run(
@@ -665,7 +669,14 @@ impl WorkflowPane {
     /// Shows the run that asks a question, with the question in sight.
     pub(crate) fn show_question(&mut self, run: RunId, trial: bool, cx: &mut Context<Self>) {
         if self.run_on_screen().as_ref() != Some(&run) {
-            self.show_run(Shown { run, trial }, cx);
+            self.show_run(
+                Shown {
+                    run,
+                    trial,
+                    when: When::ToBeSeen,
+                },
+                cx,
+            );
         }
         self.running.stay();
         self.sheet = Sheet::None;
@@ -673,18 +684,16 @@ impl WorkflowPane {
         cx.notify();
     }
 
-    /// Shows a run in place of the workflow, and asks to be told about it.
-    /// There is no other way to a run: one that was not asked for would stand
-    /// still on screen.
+    /// Shows a run on the board, and asks to be told about it. There is no
+    /// other way to a run: one that was not asked for would stand still on
+    /// screen.
     pub(super) fn show_run(&mut self, shown: Shown, cx: &mut Context<Self>) {
         let run = shown.run.clone();
-        self.leave_runs_tab();
         self.running.stay();
-        self.unsay();
         self.running.resumed = false;
         self.running.shown = Some(shown);
         self.sheet = Sheet::None;
-        self.more_open = false;
+        self.menu_open = false;
         self.renaming = false;
         Self::send_run(WorkflowCommand::OpenRun { run }, cx);
     }
@@ -692,55 +701,15 @@ impl WorkflowPane {
     /// A press here started `run`. It is shown when the person opened nothing
     /// else since. Otherwise it is in the list of runs, and what they look at
     /// stays.
-    fn started(&mut self, run: Shown, words: String, cx: &mut Context<Self>) {
-        let started = Some(run.run.clone());
+    fn started(&mut self, run: RunId, trial: bool, cx: &mut Context<Self>) {
         if self.running.goes == Goes::ToWhatStarts {
-            self.reveal.set(Some(Reveal::Run));
-            self.show_run(run, cx);
+            let shown = Shown {
+                run,
+                trial,
+                when: When::Now,
+            };
+            self.show_run(shown, cx);
             self.running.goes = Goes::ToItsQuestion;
-        }
-        self.say(words, started);
-    }
-
-    /// Says something about a run under the workflow's state.
-    fn say(&mut self, words: String, started: Option<RunId>) {
-        self.happened = Some(words.clone());
-        self.running.said = Some(Said { words, started });
-    }
-
-    /// Takes back what was said about a run, unless something else was said
-    /// since.
-    fn unsay(&mut self) {
-        if let Some(said) = self.running.said.take()
-            && self.happened.as_ref() == Some(&said.words)
-        {
-            self.happened = None;
-        }
-    }
-
-    /// "It has started" goes once that run has ended: how it ended is said on
-    /// its card and in the list.
-    fn unsay_what_ended(&mut self, runs: &RunsState) {
-        let Some(run) = self
-            .running
-            .said
-            .as_ref()
-            .and_then(|said| said.started.as_ref())
-        else {
-            return;
-        };
-        let watched = runs
-            .watched
-            .as_deref()
-            .is_some_and(|watched| watched.run == *run && !watched.in_progress);
-        let listed = runs.listed.as_deref().is_some_and(|listed| {
-            listed
-                .runs
-                .iter()
-                .any(|row| row.run == *run && !row.in_progress)
-        });
-        if watched || listed {
-            self.unsay();
         }
     }
 
@@ -761,16 +730,45 @@ impl WorkflowPane {
 
     /// Puts the run on screen away. A run that is going goes on.
     pub(super) fn leave_run(&mut self, cx: &mut Context<Self>) {
-        if self.running.shown.take().is_none() {
+        if self.running.shown.is_none() {
             return;
         }
         self.running.stay();
-        self.unsay();
-        self.keyboard = Some(Keyboard::Pane);
+        self.keyboard = Some(Keyboard::Board);
+        self.let_go_of_the_run(cx);
+    }
+
+    /// The same, for something the person did that is not about the run.
+    pub(super) fn let_go_of_the_run(&mut self, cx: &mut Context<Self>) {
+        self.running.shown = None;
         // Nothing holds the shell here: this is always a press in the pane.
         self.shell
             .update(cx, |shell, _| shell.close_watched_run())
             .ok();
+        cx.notify();
+    }
+
+    /// A question the run waits with was asked for: it is brought into sight,
+    /// in the pane or in the chat beside it.
+    pub(super) fn go_to_the_question(&mut self, cx: &mut Context<Self>) {
+        self.running.stay();
+        self.sheet = Sheet::None;
+        if self.asks_in_the_pane(cx) {
+            self.reveal.set(Some(Reveal::Questions));
+        } else {
+            let shell = self.shell.clone();
+            let workflow = self.wanted.clone();
+            // The chat is the shell's, and it may change this pane in turn.
+            cx.defer(move |cx| {
+                shell
+                    .update(cx, |shell, cx| {
+                        if let Some(workflow) = workflow {
+                            shell.show_question_in_chat(&workflow, cx);
+                        }
+                    })
+                    .ok();
+            });
+        }
         cx.notify();
     }
 
@@ -792,22 +790,12 @@ impl WorkflowPane {
         match event {
             WorkflowEvent::TryAnswered { press, answer, .. } if self.running.is_press(press) => {
                 self.running.press = None;
-                let run = Shown {
-                    run: answer.run().clone(),
-                    trial: true,
-                };
-                self.started(run, answer.words(), cx);
+                self.started(answer.run().clone(), true, cx);
             }
             WorkflowEvent::StartAnswered { press, answer, .. } if self.running.is_press(press) => {
                 self.running.press = None;
                 match answer.run() {
-                    Some(run) => {
-                        let run = Shown {
-                            run: run.clone(),
-                            trial: false,
-                        };
-                        self.started(run, answer.words(), cx);
-                    }
+                    Some(run) => self.started(run.clone(), false, cx),
                     None => {
                         self.running.refused = Some(NotDone {
                             kind: answer.why_not(),
@@ -818,24 +806,28 @@ impl WorkflowPane {
             }
             WorkflowEvent::Runs { runs: page } if page.workflow == wanted => {
                 self.running.unlisted = false;
-                if self.running.goes == Goes::ToWhatIsGoing {
-                    self.running.stay();
-                    // One that waits for the person comes before a newer one
-                    // that does not.
+                // One that goes is on the board, whoever started it. One that
+                // waits for the person comes before a newer one that does not.
+                if self.running.shown.is_none() && !self.running.is_pressed() {
                     let going = || page.runs.iter().filter(|row| row.in_progress);
                     if let Some(row) = going().find(|row| row.needs_you).or_else(|| going().next())
                     {
+                        let (sheet, renaming, menu) =
+                            (self.sheet.clone(), self.renaming, self.menu_open);
                         self.show_run(
                             Shown {
                                 run: row.run.clone(),
                                 trial: row.trial,
+                                when: When::Now,
                             },
                             cx,
                         );
+                        // Nobody pressed for it, so nothing that is open closes.
+                        (self.sheet, self.renaming, self.menu_open) = (sheet, renaming, menu);
                     }
                 }
             }
-            WorkflowEvent::Standing(_) if self.running.unlisted => self.list_runs(false, cx),
+            WorkflowEvent::Standing(_) if self.running.unlisted => self.list_runs(cx),
             WorkflowEvent::Stopped {
                 what,
                 stopped,
@@ -844,14 +836,11 @@ impl WorkflowPane {
             } if self.is_about(what, stopped, runs) => {
                 self.running.waits = Waits::Nothing;
                 self.running.refused = None;
-                if !stopped.is_empty() && !matches!(what, StopWhat::TurnedOff(_)) {
-                    self.say("Stopped.".to_owned(), None);
-                }
                 if let Some((_, why)) = not_stopped.first() {
                     self.running.refused = Some(NotDone::because(why.clone()));
                 }
             }
-            WorkflowEvent::Refused(refusal) => self.run_refused(refusal, &wanted, runs),
+            WorkflowEvent::Refused(refusal) => self.run_refused(refusal, &wanted, runs, cx),
             WorkflowEvent::Failed { message } if self.waits() => {
                 self.running.press = None;
                 self.running.waits = Waits::Nothing;
@@ -880,7 +869,6 @@ impl WorkflowPane {
             | WorkflowEvent::FinishedNow { .. }
             | WorkflowEvent::Failed { .. } => {}
         }
-        self.unsay_what_ended(runs);
         self.go_to_its_question(runs);
         self.draw_run(runs, cx);
         cx.notify();
@@ -914,7 +902,13 @@ impl WorkflowPane {
         }
     }
 
-    fn run_refused(&mut self, refusal: &RunRefusal, wanted: &WorkflowId, runs: &RunsState) {
+    fn run_refused(
+        &mut self,
+        refusal: &RunRefusal,
+        wanted: &WorkflowId,
+        runs: &RunsState,
+        cx: &mut Context<Self>,
+    ) {
         let ours = match (&refusal.press, &refusal.workflow, &refusal.run) {
             (Some(press), _, _) => self.running.is_press(press),
             (None, Some(workflow), _) => workflow == wanted,
@@ -928,7 +922,15 @@ impl WorkflowPane {
             return;
         }
         match refusal.asked {
-            RunAsked::Run | RunAsked::Try => self.running.press = None,
+            RunAsked::Run | RunAsked::Try => {
+                self.running.press = None;
+                if let (Some(new), Some(read)) = (&refusal.new_to_agree, self.shown) {
+                    // All that is missing is the person's yes.
+                    let new = new.clone();
+                    self.ask_first(Asking::Run { read, new }, cx);
+                    return;
+                }
+            }
             RunAsked::StopRun | RunAsked::StopWorkflow | RunAsked::ResumeEverything => {
                 self.running.waits = Waits::Nothing;
             }
@@ -970,148 +972,20 @@ impl WorkflowPane {
     // Drawing
     // -----------------------------------------------------------------------
 
-    /// **Try it**, **Turn on** and **Run**, for the row that holds the switch.
-    /// `may_stand_out` is false beside another button that is the marked one.
-    pub(super) fn run_buttons(
-        &self,
-        view: &WorkflowView,
-        may_stand_out: bool,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let next = stands_out(next(view), self.all_stopped(cx).is_some());
-        // Where the chat under the pane waits for an answer, the way back there
-        // is what stands out.
-        let marked = may_stand_out && !self.is_asked_in_chat(cx);
-        let read = view.hash;
-        let pressed = self.running.press.as_ref().map(|press| press.start);
-        // While a run is looked at that is still going, the bar over the pane
-        // is where it is stopped or left.
-        let busy = pressed.is_some() || self.watching_one_go(cx);
-        let a_try = what_a_try_does(&self.apps.a_try_looks_in(&view.definition));
-        let mut row = vec![
-            design::button(
-                "workflow-try",
-                if pressed == Some(Start::Try) {
-                    "Starting…"
-                } else {
-                    "Try it"
-                },
-                cx,
-            )
-            .icon(IconName::Eye)
-            .when(next == Next::Try && marked, ButtonVariants::primary)
-            .disabled(busy)
-            .accessibility_label(SharedString::from(format!(
-                "Try it. {}",
-                a_try.trim_end_matches('.')
-            )))
-            .tooltip(SharedString::from(format!(
-                "Shows what each step would do. {a_try}"
-            )))
-            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                // A double click is one press, however soon the first is over.
-                if event.click_count() == 1 {
-                    let by = pane.person_at(cx);
-                    pane.press(Start::Try, Version::OnScreen(read), by, cx);
-                }
-            }))
-            .map(design::in_sight)
-            .into_any_element(),
-        ];
-        if next == Next::TurnOn {
-            row.push(
-                design::button("workflow-turn-on", "Turn on", cx)
-                    .when(marked, ButtonVariants::primary)
-                    .disabled(busy)
-                    .accessibility_label("Turn on this workflow")
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.turn_on(read, false, cx)))
-                    .map(design::in_sight)
-                    .into_any_element(),
-            );
-        }
-        if next == Next::Answer {
-            row.push(
-                Self::see_the_change(cx)
-                    .primary()
-                    .disabled(busy)
-                    .map(design::in_sight)
-                    .into_any_element(),
-            );
-        }
-        // The changes stand right under this row, with their own button. A run
-        // on screen comes between.
-        if next == Next::Use && self.looking_at_a_run() {
-            row.push(
-                design::button("workflow-see-changes", "See your changes", cx)
-                    .primary()
-                    .disabled(busy)
-                    .accessibility_label("See your changes, and use them")
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.leave_run(cx);
-                        pane.reveal.set(Some(Reveal::Changes));
-                    }))
-                    .map(design::in_sight)
-                    .into_any_element(),
-            );
-        }
-        if view.on {
-            let scheduled_too = !by_hand(view);
-            let start = Start::Run { scheduled_too };
-            row.push(
-                design::button(
-                    "workflow-run",
-                    if pressed == Some(start) {
-                        "Starting…"
-                    } else if scheduled_too {
-                        "Run now"
-                    } else {
-                        "Run"
-                    },
-                    cx,
-                )
-                .icon(IconName::Play)
-                .when(next == Next::Run, ButtonVariants::primary)
-                .disabled(busy || view.changes_not_in_use)
-                .accessibility_label(if scheduled_too {
-                    "Run this workflow now"
-                } else {
-                    "Run this workflow"
-                })
-                .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                    if event.click_count() == 1 {
-                        let by = pane.person_at(cx);
-                        pane.run(Version::OnScreen(read), scheduled_too, by, cx);
-                    }
-                }))
-                .map(design::in_sight)
-                .into_any_element(),
-            );
-        }
-        row
-    }
-
-    /// What stands under the buttons: why the last press did nothing, with
-    /// what to put right, and why **Run** cannot be pressed.
-    pub(super) fn run_lines(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Why the last press did nothing, with what to put right and the way past
+    /// it, and that everything is stopped. `None` when there is nothing to say.
+    pub(super) fn run_lines(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let refused = self.running.refused.as_ref();
-        let run_waits = view.on && view.changes_not_in_use;
-        // While only a stop is in the way, lifting it is what comes next.
-        let stopped = self.everything_stopped(matches!(next(view), Next::Try | Next::Run), cx);
-        if refused.is_none() && !run_waits && stopped.is_none() {
+        let stopped = self.everything_stopped(cx);
+        if refused.is_none() && stopped.is_none() {
             return None;
         }
-        // Each reason the switch cannot be pressed is listed under it already.
-        let listed = if view.on {
-            Vec::new()
-        } else {
-            view.turn_on_words()
-        };
         Some(
             v_flex()
                 .w_full()
                 .min_w_0()
-                .gap(t.space.hair)
+                .gap(t.space.compact)
                 .children(stopped)
                 .children(refused.map(|refused| {
                     parts::said(
@@ -1123,14 +997,9 @@ impl WorkflowPane {
                     )
                 }))
                 .children(refused.into_iter().flat_map(|refused| {
-                    refused
-                        .to_fix
-                        .iter()
-                        .filter(|fix| !listed.contains(&fix.as_str()))
-                        .enumerate()
-                        .map(|(at, fix)| {
-                            parts::signed(("workflow-run-fix", at), Sign::ToFix, fix.clone(), cx)
-                        })
+                    refused.to_fix.iter().enumerate().map(|(at, fix)| {
+                        parts::signed(("workflow-run-fix", at), Sign::ToFix, fix.clone(), cx)
+                    })
                 }))
                 .children(
                     refused
@@ -1156,16 +1025,6 @@ impl WorkflowPane {
                             )
                         }),
                 )
-                .children(run_waits.then(|| {
-                    parts::words(
-                        "workflow-run-why",
-                        why_run_waits(view),
-                        Role::Note,
-                        TextRole::Caption,
-                        Tone::Quiet,
-                        cx,
-                    )
-                }))
                 .into_any_element(),
         )
     }
@@ -1176,7 +1035,7 @@ impl WorkflowPane {
         let button = match kind {
             // How many runs there may be at once and in a day is up to the
             // person.
-            WhyNot::Limit => design::button("workflow-run-limits", "Open its limits", cx)
+            WhyNot::Limit => design::calm_button("workflow-run-limits", "Open its limits", cx)
                 .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx)))
                 .map(design::in_sight),
             WhyNot::Changed
@@ -1197,55 +1056,27 @@ impl WorkflowPane {
         Some(h_flex().w_full().min_w_0().child(button).into_any_element())
     }
 
-    /// The way to the change Sovra's helper suggests, which is shown with its
-    /// two answers further down the pane.
-    pub(super) fn see_the_change(cx: &Context<Self>) -> Button {
-        design::button("workflow-see-change", "See the change", cx)
-            .accessibility_label("See the change Sovra's helper suggests")
-            .on_click(cx.listener(|pane, _, _, cx| {
-                pane.leave_run(cx);
-                pane.sheet = Sheet::None;
-                pane.keyboard = Some(Keyboard::Pane);
-                pane.reveal.set(Some(Reveal::Suggestion));
-                cx.notify();
-            }))
-    }
-
-    fn stop_button(
-        &self,
-        id: &'static str,
-        what: Stops,
-        label: String,
-        name: String,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let label = if self.running.waits == Waits::Stop {
-            "Stopping…".to_owned()
-        } else {
-            label
-        };
-        design::button(id, label, cx)
-            .icon(IconName::Square)
-            .accessibility_label(name)
-            .on_click(cx.listener(move |pane, _, _, cx| pane.stop(what.clone(), cx)))
-            .map(design::in_sight)
-    }
-
-    /// For the card of the run on screen while it is going: how many others
-    /// are, and the way to stop all of them with it.
+    /// How many other runs of it are going beside the one on the board, with the
+    /// way to see one and to stop all of them.
     pub(super) fn others_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let runs = self.runs(cx)?;
-        let others = self.others_going(runs).len();
-        if others == 0 || !self.watching_one_go(cx) {
-            return None;
-        }
+        let others = self.others_going(runs);
+        let first = others.first()?;
+        // Alone, it is the one **Stop** is about, and it is on the board soon.
+        self.shown_in(runs)?;
         let t = design::tokens(cx);
-        let all = format!("Stop all {} runs", others + 1);
-        let words = if others == 1 {
+        let going = usize::from(self.watching_one_go(cx)) + others.len();
+        let shown = Shown {
+            run: first.run.clone(),
+            trial: first.trial,
+            when: When::Now,
+        };
+        let words = if others.len() == 1 {
             "1 other run of this workflow is going.".to_owned()
         } else {
-            format!("{others} other runs of this workflow are going.")
+            format!("{} other runs of this workflow are going.", others.len())
         };
+        let all = Stops::All(self.wanted.clone()?);
         Some(
             h_flex()
                 .w_full()
@@ -1258,19 +1089,26 @@ impl WorkflowPane {
                         "workflow-run-others",
                         words,
                         Role::Note,
-                        TextRole::Body,
-                        Tone::Plain,
+                        TextRole::Detail,
+                        Tone::Quiet,
                         cx,
                     )
                     .w_auto(),
                 )
-                .child(self.stop_button(
-                    "workflow-stop-all",
-                    Stops::All(self.wanted.clone()?),
-                    all.clone(),
-                    all,
-                    cx,
-                ))
+                .child(
+                    design::text_button("workflow-run-show", "Show it", cx)
+                        .accessibility_label("Show it: the other run that is going")
+                        .on_click(cx.listener(move |pane, _, _, cx| {
+                            pane.show_run(shown.clone(), cx);
+                        }))
+                        .map(design::in_sight),
+                )
+                .children((going > 1).then(|| {
+                    design::text_button("workflow-stop-all", format!("Stop all {going}"), cx)
+                        .accessibility_label(format!("Stop all {going} runs"))
+                        .on_click(cx.listener(move |pane, _, _, cx| pane.stop(all.clone(), cx)))
+                        .map(design::in_sight)
+                }))
                 .into_any_element(),
         )
     }
@@ -1278,7 +1116,7 @@ impl WorkflowPane {
     /// That nothing runs until the person says so and who stopped it all, with
     /// the way to start again. The button comes first and stays where it is
     /// once it was pressed, so nothing takes its place under the pointer.
-    fn everything_stopped(&self, first: bool, cx: &Context<Self>) -> Option<AnyElement> {
+    fn everything_stopped(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let stopped = self.all_stopped(cx);
         if stopped.is_none() && !self.running.resumed {
             return None;
@@ -1306,7 +1144,7 @@ impl WorkflowPane {
                 .gap(t.space.small)
                 .child(
                     parts::run_again("workflow-run-again", resuming, cx)
-                        .when(first && stop.is_some(), ButtonVariants::primary)
+                        .when(stop.is_some(), ButtonVariants::primary)
                         .disabled(resuming || stop.is_none())
                         .on_click(cx.listener(move |pane, _, _, cx| {
                             if let Some(stop) = stop.clone() {
@@ -1325,166 +1163,11 @@ impl WorkflowPane {
                 .into_any_element(),
         )
     }
-
-    /// The bar over the pane, while something of this workflow is going and
-    /// while a run is looked at. It is outside what scrolls, so **Stop** and
-    /// the word **Simulated** are always in sight.
-    pub(super) fn run_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let t = design::tokens(cx);
-        let runs = self.runs(cx)?;
-        let workflow = self.wanted.as_ref()?;
-        let shown = self.shown_in(runs);
-        let others = self.others_going(runs);
-        let looked_at = self.running.shown.as_ref();
-        if looked_at.is_none() && others.is_empty() {
-            return None;
-        }
-        let needs_you = |run: &RunId| runs.questions.iter().any(|one| one.run == *run);
-        let (icon, words) = match (looked_at, shown, others.as_slice()) {
-            (Some(looked_at), _, _) if looked_at.trial => {
-                let looks_in = self.run_looks_in(runs);
-                (IconName::Eye, what_a_try_is(&looks_in).to_owned())
-            }
-            (Some(looked_at), Some(run), _) if run.in_progress => {
-                match going_words(run.waiting_its_turn, needs_you(&looked_at.run)) {
-                    Some(said) => said,
-                    None if only_waits(run) => (IconName::Clock, "Waiting".to_owned()),
-                    None => (IconName::LoaderCircle, RUNNING.to_owned()),
-                }
-            }
-            (Some(_), Some(_), _) => (IconName::Flag, "A run that has ended".to_owned()),
-            (Some(_), None, _) => (IconName::LoaderCircle, "Opening this run…".to_owned()),
-            (None, _, [one]) if one.trial => (IconName::Eye, "A try is going".to_owned()),
-            // Whether it does a step or waits for a time is not known here, so
-            // its sign is neither.
-            (None, _, [one]) => going_words(one.waiting_its_turn, one.needs_you)
-                .unwrap_or_else(|| (IconName::Play, RUNNING.to_owned())),
-            (None, _, many) => (IconName::Play, format!("{} runs are going", many.len())),
-        };
-        let going = shown.filter(|run| run.in_progress);
-        let all = others.len() + usize::from(going.is_some());
-        let every = |label: String| (Stops::All(workflow.clone()), label.clone(), label);
-        // The one that is looked at has a Stop of its own.
-        let stop = match (going, others.as_slice()) {
-            (Some(run), _) => Some((
-                Stops::One(run.run.clone()),
-                "Stop".to_owned(),
-                if run.trial {
-                    "Stop this try".to_owned()
-                } else {
-                    "Stop this run".to_owned()
-                },
-            )),
-            (None, [one]) => Some((
-                Stops::One(one.run.clone()),
-                "Stop".to_owned(),
-                "Stop the run that is going".to_owned(),
-            )),
-            (None, [_, _, ..]) => Some(every(format!("Stop all {all} runs"))),
-            (None, []) => None,
-        };
-        // Another run that is going is a press away, unless one is looked at
-        // that is still going itself.
-        let to_show = others.first().filter(|_| going.is_none()).map(|row| Shown {
-            run: row.run.clone(),
-            trial: row.trial,
-        });
-        let words = SharedString::from(words);
-        Some(
-            h_flex()
-                .id("workflow-run-bar")
-                .test_support()
-                .role(Role::Group)
-                .aria_label("What is running")
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.small)
-                .px(t.space.small)
-                .py(t.space.compact)
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .sovra_surface(Surface::Matte, cx)
-                .child(
-                    design::announced(
-                        h_flex()
-                            .id("workflow-run-bar-words")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(words.clone()),
-                    )
-                    // It keeps its width, and the buttons go under it where one
-                    // line has no room for all of them.
-                    .flex_grow_1()
-                    .flex_shrink_0()
-                    .max_w_full()
-                    .items_center()
-                    .gap(t.space.compact)
-                    .child(design::status_icon(icon, |icon| {
-                        icon.size(t.layout.icon_small)
-                            .flex_shrink_0()
-                            .text_color(cx.theme().primary)
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(words),
-                    ),
-                )
-                .children(stop.map(|(what, label, name)| {
-                    self.stop_button("workflow-stop", what, label, name, cx)
-                }))
-                .children(to_show.map(|shown| {
-                    design::button("workflow-run-show", "Show it", cx)
-                        .accessibility_label("Show it: the run that is going")
-                        .on_click(cx.listener(move |pane, _, _, cx| {
-                            pane.show_run(shown.clone(), cx);
-                        }))
-                        .map(design::in_sight)
-                }))
-                .children(looked_at.is_some().then(|| {
-                    design::button(
-                        "workflow-run-close",
-                        // A narrow pane keeps the bar to one line.
-                        if self.width_class == WidthClass::Compact {
-                            "Back"
-                        } else {
-                            "Back to editing"
-                        },
-                        cx,
-                    )
-                    .accessibility_label("Back to editing")
-                    .tooltip("A run that is going goes on")
-                    .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
-                    .map(design::in_sight)
-                }))
-                .into_any_element(),
-        )
-    }
-}
-
-const RUNNING: &str = "Running";
-
-/// What a run that is going waits for, in a word or two, with its icon.
-/// `None` when it is neither a person nor its turn.
-fn going_words(waits_its_turn: bool, needs_you: bool) -> Option<(IconName, String)> {
-    if needs_you {
-        Some((IconName::Hand, "Needs you".to_owned()))
-    } else if waits_its_turn {
-        Some((IconName::Clock, "Waiting its turn".to_owned()))
-    } else {
-        None
-    }
 }
 
 /// Whether a run only waits for a time to come, and does no step meanwhile.
 /// That can be for days, so nothing on the screen moves for it.
-fn only_waits(run: &RunWatch) -> bool {
+pub(super) fn only_waits(run: &RunWatch) -> bool {
     let any = |state: StepState| run.steps.iter().any(|step| step.state == state);
     any(StepState::Waiting) && !any(StepState::Running)
 }
@@ -1505,93 +1188,29 @@ impl Shell {
     fn close_watched_run(&mut self) {
         self.state.workflow_runs.close_run();
     }
+
+    /// The chat on screen, saved so that a workflow may write in it. One that
+    /// was never saved is taken for one that was deleted.
+    pub(crate) fn saved_chat_on_screen(&self, cx: &mut Context<Self>) -> Option<String> {
+        let chat = &self.state.session_id;
+        let thread = self
+            .state
+            .threads
+            .iter()
+            .find(|thread| thread.id == *chat && thread.is_active())?;
+        cx.global::<RuntimeClient>()
+            .0
+            .send(Command::SaveChatThread {
+                thread: Box::new(thread.clone()),
+            })
+            .ok()?;
+        Some(chat.clone())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use sovra_core::workflow_desk::{DeskRecord, Tried, ViewParts, view};
-    use sovra_core::workflows::{
-        Definition, StartTime, Step, StepId, WaitFor, WaitStep, builtin_actions,
-    };
-    use sovra_core::{LocalZone, Timestamp};
-
     use super::*;
-
-    fn waits(minutes: u64, when: When) -> Definition {
-        let mut definition = Definition::draft(WorkflowId::from("w"), "Mine");
-        definition.when = when;
-        definition.steps = vec![Step::Wait(WaitStep {
-            id: StepId::from("pause"),
-            wait: WaitFor::Duration {
-                ms: minutes * 60_000,
-            },
-        })];
-        definition
-    }
-
-    fn seen(definition: &Definition, record: &DeskRecord) -> WorkflowView {
-        view(
-            &ViewParts {
-                definition,
-                record,
-                versions: &[],
-                proposals: &[],
-                can_undo: false,
-                can_redo: false,
-                created_at: Timestamp(0),
-                updated_at: Timestamp(0),
-                now: Timestamp(0),
-            },
-            &builtin_actions(),
-            &LocalZone::utc(),
-        )
-    }
-
-    #[test]
-    fn a_try_comes_first_then_turning_on_then_running() {
-        let made = waits(1, When::ByHand);
-        let mut record = DeskRecord::default();
-        let tried = |record: &mut DeskRecord, of: &Definition, worked: bool| {
-            record.note_try(Tried::new(of.hash(), Timestamp(1), worked, Some("No")));
-        };
-        // Nothing in it: the way to its first step, not a try that is refused.
-        let empty = Definition::draft(WorkflowId::from("w"), "Mine");
-        assert_eq!(next(&seen(&empty, &record)), Next::Finish);
-        // Finished and never tried, or tried in vain.
-        assert_eq!(next(&seen(&made, &record)), Next::Try);
-        tried(&mut record, &made, false);
-        assert_eq!(next(&seen(&made, &record)), Next::Try);
-        tried(&mut record, &made, true);
-        assert_eq!(next(&seen(&made, &record)), Next::TurnOn);
-        record.turn_on(made.hash(), 0, PersonAt::ThisComputer, Timestamp(2));
-        assert_eq!(next(&seen(&made, &record)), Next::Run);
-
-        // Changed while it is on: the changes are tried, then used.
-        let changed = waits(2, When::ByHand);
-        assert_eq!(next(&seen(&changed, &record)), Next::Try);
-        tried(&mut record, &changed, true);
-        assert_eq!(next(&seen(&changed, &record)), Next::Use);
-
-        // One that starts by itself needs nothing once it is on.
-        let nine = When::AtATime {
-            cadence: StartTime::Weekdays { hour: 9, minute: 0 },
-        };
-        let by_itself = waits(1, nine);
-        record.turn_on(by_itself.hash(), 1, PersonAt::ThisComputer, Timestamp(3));
-        assert_eq!(next(&seen(&by_itself, &record)), Next::Nothing);
-    }
-
-    #[test]
-    fn nothing_that_would_be_refused_stands_out_while_everything_is_stopped() {
-        for next in [Next::Try, Next::Run] {
-            assert_eq!(stands_out(next, true), Next::Nothing);
-            assert_eq!(stands_out(next, false), next);
-        }
-        // What a stop has nothing to do with is still what comes next.
-        for next in [Next::Finish, Next::Answer, Next::TurnOn, Next::Use] {
-            assert_eq!(stands_out(next, true), next);
-        }
-    }
 
     #[test]
     fn no_two_presses_have_one_name() {
@@ -1600,13 +1219,13 @@ mod tests {
         // Another workflow is opened: the count goes on.
         running.start_over();
         let second = running.name_a_press(Start::Try);
-        let run = running.name_a_press(Start::Run {
-            scheduled_too: false,
-        });
-        assert!(first != second && second != run);
+        // A yes is another press than the one that asked for it.
+        let run = running.name_a_press(Start::Run { agreed: false });
+        let yes = running.name_a_press(Start::Run { agreed: true });
+        assert!(first != second && second != run && run != yes);
         // Nor do two launches of Sovra give the same one.
         assert_ne!(first, Running::new(8).name_a_press(Start::Try));
-        for name in [first, second, run] {
+        for name in [first, second, run, yes] {
             assert!(sovra_core::workflow_runs::press_is_sound(&name));
         }
     }

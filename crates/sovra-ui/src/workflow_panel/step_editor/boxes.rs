@@ -150,7 +150,7 @@ impl StepEditor {
             FieldId::Text(Owner::Input(name)) => {
                 input(name).is_some_and(|(wanted, _)| is_written(wanted))
             }
-            FieldId::Text(Owner::Question) => asked.is_some(),
+            FieldId::Text(Owner::Question) | FieldId::Expires => asked.is_some(),
             FieldId::Text(Owner::Message) => matches!(step, Some(Step::Stop(_))),
             FieldId::Folder(name) => {
                 input(name).is_some_and(|(wanted, _)| is_a_folder(wanted))
@@ -168,7 +168,6 @@ impl StepEditor {
             FieldId::WhoName => {
                 asked.is_some_and(|asked| !matches!(asked.who.as_slice(), [Who::Me] | []))
             }
-            FieldId::Expires => asked.is_some(),
             FieldId::ElseName | FieldId::ElseExpires => asked
                 .is_some_and(|asked| matches!(asked.on_expiry, OnExpiry::AskSomeoneElse { .. })),
             FieldId::CompareValue => compared.is_some_and(|step| {

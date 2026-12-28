@@ -10,8 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, Styled as _, TestSupportExt as _, Window, div,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflows::{Finding, FindingKind, Severity, StepId};
 
@@ -56,7 +56,7 @@ impl StepEditor {
         ));
         let t = design::tokens(cx);
         Some(
-            Self::card_note("workflow-step-leave", Role::Alert, asked.clone(), cx)
+            Self::card_note("workflow-step-leave".into(), Role::Alert, asked.clone(), cx)
                 .child(
                     div()
                         .w_full()
@@ -95,18 +95,18 @@ impl StepEditor {
     /// Something a person has to see before they go on, set apart from the
     /// fields.
     fn card_note(
-        id: impl Into<SharedString>,
+        id: SharedString,
         role: Role,
-        said: impl Into<SharedString>,
+        said: SharedString,
         cx: &App,
     ) -> impl IntoElement + ParentElement + use<> {
         let t = design::tokens(cx);
         design::announced(
             v_flex()
-                .id(id.into())
+                .id(id)
                 .test_support()
                 .role(role)
-                .aria_label(shown(said.into())),
+                .aria_label(shown(said)),
         )
         .w_full()
         .min_w_0()
@@ -360,7 +360,7 @@ impl StepEditor {
                 }
             }))
             .child(
-                Self::card_note(id, Role::Alert, said.clone(), cx)
+                Self::card_note(id.into(), Role::Alert, said.clone(), cx)
                     .child(
                         div()
                             .w_full()
@@ -533,7 +533,12 @@ impl StepEditor {
     }
 
     /// The fields of what is shown. `None` when it is not in the workflow yet.
-    fn fields(&mut self, more: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Fields> {
+    fn fields(
+        &mut self,
+        more: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Fields> {
         let definition = self.definition.clone();
         match self.subject.clone()? {
             EditorSubject::Step(id) => {

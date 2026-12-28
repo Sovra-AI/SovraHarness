@@ -245,6 +245,8 @@ pub(crate) struct Questions {
     around: ScrollHandle,
     /// The end of a question to bring into view when it is next drawn.
     go_to: Option<(String, End)>,
+    /// The question whose answers get the keyboard when it is next drawn.
+    take_keyboard: Option<String>,
 }
 
 fn id_of(at: usize, part: &str) -> SharedString {
@@ -276,6 +278,7 @@ impl Questions {
             chat_scroll: ScrollHandle::new(),
             around: ScrollHandle::new(),
             go_to: None,
+            take_keyboard: None,
         }
     }
 
@@ -1415,10 +1418,10 @@ impl Render for Questions {
         let Some(workflow) = shell.workflow_on_screen(cx) else {
             return div().into_any_element();
         };
-        let in_pane = shell.workflow_pane_on_screen(cx).is_some();
+        let in_pane = shell.pane_that_asks(cx).is_some();
         let on_screen = shell.workflow_run_on_screen(cx);
         let around = shell
-            .workflow_pane_on_screen(cx)
+            .pane_that_asks(cx)
             .map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
         let zone = shell.workspace().local_zone_or_utc();
         let mut questions: Vec<Rc<QuestionRow>> = shell
@@ -1446,6 +1449,13 @@ impl Render for Questions {
                         .any(|question| question.key() == not_taken.question)
             })
             .map(|not_taken| not_taken.why.clone());
+        if let Some(kept) = self
+            .take_keyboard
+            .take()
+            .and_then(|question| self.kept.get(&question))
+        {
+            kept.answers.focus(window, cx);
+        }
         let this = &*self;
         let cx = &*cx;
         let place = if in_pane {
@@ -1484,6 +1494,13 @@ impl Shell {
     fn workflow_pane_on_screen<'a>(&self, cx: &'a App) -> Option<&'a WorkflowPane> {
         let pane = self.workflow_pane.read(cx);
         (pane.shows() && pane.beside() == self.state.session_id).then_some(pane)
+    }
+
+    /// The pane, where it covers the chat: a question is then answered in it.
+    /// Beside a chat that is in sight, the chat is where Sovra asks.
+    fn pane_that_asks<'a>(&self, cx: &'a App) -> Option<&'a WorkflowPane> {
+        self.workflow_pane_on_screen(cx)
+            .filter(|_| self.side.covers_chat())
     }
 
     /// The workflow whose questions belong on screen now: the one open in the
@@ -1526,6 +1543,21 @@ impl Shell {
         cx.notify();
     }
 
+    /// Brings the question of `workflow` that stands in the chat into sight,
+    /// with the keyboard on its answers.
+    pub(crate) fn show_question_in_chat(&self, workflow: &WorkflowId, cx: &mut Context<Self>) {
+        let first = self
+            .state
+            .workflow_runs
+            .questions_of(workflow)
+            .next()
+            .map(QuestionRow::key);
+        self.workflow_questions.update(cx, |questions, cx| {
+            questions.take_keyboard = first;
+            cx.notify();
+        });
+    }
+
     /// Opens a workflow on one of its runs.
     pub(crate) fn open_run(
         &mut self,
@@ -1545,10 +1577,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// The questions of the workflow whose chat is on screen, over the message
-    /// box, while the pane beside the chat does not show them.
+    /// The questions of the workflow that is on screen, over the message box,
+    /// while no pane covers the chat.
     pub(crate) fn chat_questions(&self, cx: &App) -> Option<Entity<Questions>> {
-        if self.workflow_pane_on_screen(cx).is_some() {
+        if self.pane_that_asks(cx).is_some() {
             return None;
         }
         let workflow = self.workflow_on_screen(cx)?;

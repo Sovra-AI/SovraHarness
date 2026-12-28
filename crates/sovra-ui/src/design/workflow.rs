@@ -326,6 +326,14 @@ pub struct BoardTokens {
     pub action: Rems,
     pub action_radius: Pixels,
     pub hero_radius: Rems,
+    /// The least of the board that stays in sight under what is said over it.
+    pub board_least: Rems,
+    /// How far down the soft light at the top of the pane reaches.
+    pub glow_height: Rems,
+    /// The question under **Run**.
+    pub asking_width: Rems,
+    /// The least room a workflow's name takes before its buttons go under it.
+    pub name_least: Rems,
     pub canvas: Hsla,
     pub surface: Hsla,
     /// A surface over the others: the step list, a menu, a card under the pointer.
@@ -529,6 +537,10 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         action: rem(36.),
         action_radius: px(11.),
         hero_radius: rem(18.),
+        board_least: rem(96.),
+        glow_height: rem(260.),
+        asking_width: rem(340.),
+        name_least: rem(150.),
         canvas,
         surface,
         raise: if dark { colour(0x22_23_2b) } else { surface },

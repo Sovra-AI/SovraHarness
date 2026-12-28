@@ -1,0 +1,355 @@
+//! The one line under a workflow's name: how it stands now.
+//!
+//! It says one thing at a time, in this order: that it waits for the person,
+//! that it runs, that something has to be filled in, how the last run ended,
+//! when it starts next, and else that it is ready. Everything it is decided
+//! from is in [`Facts`], so that it is tested without a window.
+
+use sovra_core::workflows::Outcome;
+
+/// What stands in front of the line. The words say it as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    Nothing,
+    /// Something is going on.
+    Busy,
+    /// The person has to do something.
+    You,
+    Good,
+    Bad,
+    /// It waits for a time, or its turn.
+    Clock,
+}
+
+/// Where a press on the line leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LeadsTo {
+    /// The first card something is left to fill in on.
+    WhatIsLeft,
+    /// The question a run waits with.
+    TheQuestion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Status {
+    pub(super) words: String,
+    pub(super) mark: Mark,
+    pub(super) leads_to: Option<LeadsTo>,
+}
+
+/// A run that is going, or an older one that is looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Run {
+    /// It was asked for and is not here yet.
+    Coming,
+    Going {
+        trial: bool,
+        needs_you: bool,
+        /// The question stands in the chat beside the pane.
+        in_the_chat: bool,
+        waits_its_turn: bool,
+        /// What it says while it only waits for a time: "Waiting until 9:00."
+        until: Option<String>,
+    },
+    /// An older run is looked at. It started then, and stands or ended so.
+    Past { when: String, status: String },
+}
+
+/// The last run of it that is over, and how long ago that was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Last {
+    pub(super) status: String,
+    pub(super) ago: String,
+    pub(super) trial: bool,
+}
+
+/// What stops it from running, and how many things that are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Left {
+    #[default]
+    Nothing,
+    /// Only the person can say them.
+    ToFillIn(usize),
+    ToPutRight(usize),
+}
+
+impl Left {
+    fn words(self) -> Option<String> {
+        let (count, to_do) = match self {
+            Self::Nothing => return None,
+            Self::ToFillIn(count) => (count, "to fill in"),
+            Self::ToPutRight(count) => (count, "to put right"),
+        };
+        let things = if count == 1 { "thing" } else { "things" };
+        Some(format!("{count} {things} {to_do}"))
+    }
+}
+
+/// What the line is decided from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Facts {
+    /// What the helper is doing, while it builds the workflow.
+    pub(super) being_built: Option<String>,
+    pub(super) run: Option<Run>,
+    pub(super) left: Left,
+    pub(super) waits_for_a_yes: bool,
+    /// The helper is writing about it, and it was put to use before.
+    pub(super) helper_works: bool,
+    pub(super) last: Option<Last>,
+    /// When it starts next by itself.
+    pub(super) next: Option<String>,
+    /// It starts by itself, and its switch is off.
+    pub(super) paused: bool,
+}
+
+fn first_capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str()
+    })
+}
+
+/// How a run that is over ended, in as few words as say it, with when.
+/// `status` is the run's own sentence.
+pub(super) fn ended_words(status: &str, ago: &str) -> (String, Mark) {
+    if status == Outcome::Done.words() {
+        return (format!("Finished {ago}"), Mark::Good);
+    }
+    // A run can say a lot about its end. All of it is on the card it ended at
+    // and over the board; here is the first sentence.
+    let first = status
+        .split_once(". ")
+        .map_or(status, |(first, _)| first)
+        .trim_end_matches('.');
+    (format!("{first}. {}", first_capital(ago)), Mark::Bad)
+}
+
+pub(super) fn status(facts: &Facts) -> Status {
+    let plain = |words: String, mark: Mark| Status {
+        words,
+        mark,
+        leads_to: None,
+    };
+    if let Some(says) = &facts.being_built {
+        return plain(says.clone(), Mark::Busy);
+    }
+    match &facts.run {
+        Some(Run::Coming) => return plain("Starting\u{2026}".to_owned(), Mark::Busy),
+        Some(Run::Going {
+            needs_you: true,
+            in_the_chat,
+            ..
+        }) => {
+            return Status {
+                words: if *in_the_chat {
+                    "Waiting for you in the chat"
+                } else {
+                    "Waiting for you"
+                }
+                .to_owned(),
+                mark: Mark::You,
+                leads_to: Some(LeadsTo::TheQuestion),
+            };
+        }
+        Some(Run::Going {
+            waits_its_turn: true,
+            ..
+        }) => return plain("Waiting its turn".to_owned(), Mark::Clock),
+        Some(Run::Going {
+            until: Some(until), ..
+        }) => return plain(until.trim_end_matches('.').to_owned(), Mark::Clock),
+        Some(Run::Going { trial: true, .. }) => {
+            return plain("Test run. Nothing changes".to_owned(), Mark::Busy);
+        }
+        Some(Run::Going { .. }) => return plain("Running".to_owned(), Mark::Busy),
+        Some(Run::Past { when, status }) => {
+            let (_, mark) = ended_words(status, when);
+            return plain(
+                format!("{when}: {}", status.trim_end_matches('.')),
+                if mark == Mark::Good {
+                    mark
+                } else {
+                    Mark::Clock
+                },
+            );
+        }
+        None => {}
+    }
+    if facts.helper_works {
+        return plain("Sovra is working on it".to_owned(), Mark::Busy);
+    }
+    if let Some(words) = facts.left.words() {
+        return Status {
+            words,
+            mark: Mark::You,
+            leads_to: Some(LeadsTo::WhatIsLeft),
+        };
+    }
+    if facts.waits_for_a_yes {
+        return plain("A change is waiting for your answer".to_owned(), Mark::You);
+    }
+    let next = facts.next.as_deref().map(|next| next.trim_end_matches('.'));
+    if let Some(last) = &facts.last {
+        let (mut words, mark) = if last.trial {
+            (format!("Test run {}", last.ago), Mark::Nothing)
+        } else {
+            ended_words(&last.status, &last.ago)
+        };
+        if let Some(next) = next {
+            words.push_str(". ");
+            words.push_str(next);
+        } else if facts.paused {
+            words.push_str(". Paused");
+        }
+        return plain(words, mark);
+    }
+    match next {
+        Some(next) => plain(next.to_owned(), Mark::Clock),
+        None if facts.paused => plain("Paused".to_owned(), Mark::Nothing),
+        None => plain("Ready".to_owned(), Mark::Nothing),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn going() -> Run {
+        Run::Going {
+            trial: false,
+            needs_you: false,
+            in_the_chat: true,
+            waits_its_turn: false,
+            until: None,
+        }
+    }
+
+    fn done(ago: &str) -> Option<Last> {
+        Some(Last {
+            status: Outcome::Done.words(),
+            ago: ago.to_owned(),
+            trial: false,
+        })
+    }
+
+    fn says(facts: &Facts) -> String {
+        status(facts).words
+    }
+
+    #[test]
+    fn the_line_says_one_thing_and_what_needs_the_person_comes_first() {
+        let mut facts = Facts {
+            run: Some(Run::Going {
+                trial: false,
+                needs_you: true,
+                in_the_chat: true,
+                waits_its_turn: false,
+                until: None,
+            }),
+            left: Left::ToFillIn(2),
+            waits_for_a_yes: true,
+            last: done("yesterday"),
+            next: Some("Next: Monday 4 January at 9:00.".to_owned()),
+            ..Facts::default()
+        };
+        assert_eq!(says(&facts), "Waiting for you in the chat");
+        assert_eq!(status(&facts).leads_to, Some(LeadsTo::TheQuestion));
+        facts.run = Some(going());
+        assert_eq!(says(&facts), "Running");
+        facts.run = None;
+        assert_eq!(says(&facts), "2 things to fill in");
+        assert_eq!(status(&facts).leads_to, Some(LeadsTo::WhatIsLeft));
+        facts.left = Left::ToPutRight(1);
+        assert_eq!(says(&facts), "1 thing to put right");
+        facts.left = Left::Nothing;
+        assert_eq!(says(&facts), "A change is waiting for your answer");
+        facts.waits_for_a_yes = false;
+        assert_eq!(
+            says(&facts),
+            "Finished yesterday. Next: Monday 4 January at 9:00"
+        );
+        facts.last = None;
+        assert_eq!(says(&facts), "Next: Monday 4 January at 9:00");
+        facts.next = None;
+        assert_eq!(says(&facts), "Ready");
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_is_never_called_finished() {
+        let (words, mark) = ended_words(
+            "It stopped at a step that did not work. The file was not there.",
+            "just now",
+        );
+        assert_eq!(words, "It stopped at a step that did not work. Just now");
+        assert_eq!(mark, Mark::Bad);
+        let (words, mark) = ended_words(&Outcome::Done.words(), "just now");
+        assert_eq!((words.as_str(), mark), ("Finished just now", Mark::Good));
+    }
+
+    #[test]
+    fn a_workflow_run_by_hand_is_never_called_on_or_off() {
+        for facts in [
+            Facts::default(),
+            Facts {
+                last: done("just now"),
+                ..Facts::default()
+            },
+            Facts {
+                run: Some(going()),
+                ..Facts::default()
+            },
+        ] {
+            let words = says(&facts).to_lowercase();
+            for word in ["on", "off", "paused"] {
+                assert!(
+                    !words
+                        .split(|c: char| !c.is_alphabetic())
+                        .any(|one| one == word),
+                    "{words}"
+                );
+            }
+        }
+        // One that starts by itself says that it does not now.
+        let paused = Facts {
+            paused: true,
+            ..Facts::default()
+        };
+        assert_eq!(says(&paused), "Paused");
+    }
+
+    #[test]
+    fn a_test_run_says_that_nothing_changes() {
+        let trial = |run| Facts {
+            run: Some(run),
+            ..Facts::default()
+        };
+        let mut run = going();
+        if let Run::Going { trial, .. } = &mut run {
+            *trial = true;
+        }
+        assert_eq!(says(&trial(run)), "Test run. Nothing changes");
+        let after = Facts {
+            last: Some(Last {
+                status: "The try worked.".to_owned(),
+                ago: "just now".to_owned(),
+                trial: true,
+            }),
+            ..Facts::default()
+        };
+        assert_eq!(says(&after), "Test run just now");
+    }
+
+    #[test]
+    fn an_older_run_says_when_it_was() {
+        let past = Facts {
+            run: Some(Run::Past {
+                when: "Today \u{b7} 9:12".to_owned(),
+                status: Outcome::Done.words(),
+            }),
+            left: Left::ToFillIn(3),
+            ..Facts::default()
+        };
+        assert!(says(&past).starts_with("Today \u{b7} 9:12: "));
+        assert_eq!(status(&past).mark, Mark::Good);
+    }
+}

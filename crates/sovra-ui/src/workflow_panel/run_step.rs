@@ -1,25 +1,23 @@
-//! One step of a run, as a person reads it: where it stands, and under that
-//! what it did or why it did not work. In a try, a step that was shown and
-//! not done says what it would do, with exactly what it would be given, where
-//! each value will come from, what would put it back and which answer that
-//! rests on.
+//! What a card says about its step of a run when its **Details** are open: when
+//! it ran and what it was given; and in a test run what the step would do, with
+//! exactly what it would be given, where each value will come from, what would
+//! put it back and which answer that rests on.
 //!
 //! Every sentence about a step is written by `sovra_core::workflows::run_view`
-//! and shown as it is. The step list and the card beside the picture both draw
-//! a step through this file, so the two cannot say it two ways.
+//! and shown as it is. What the step gave is on the card itself
+//! (`board/gave.rs`), in a form a person can read: never as an app sent it.
 
 use std::fmt::Write as _;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::LocalZone;
-use sovra_core::workflows::{AppExchange, StepView, WouldInput, WouldView};
+use sovra_core::workflows::{AppExchange, StepState, StepView, WouldInput, WouldView};
 
-use super::flow_canvas::{StepState, state_ink};
 use super::parts::{self, Tone, shown};
 use super::words;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -37,7 +35,7 @@ pub(super) struct Around<'a> {
 /// The state of a step in a word or two. In a connected app a try says which of the two
 /// it was: it looks there for real, and only shows what would change anything.
 pub(super) fn state_words(step: &StepView, around: Around<'_>) -> String {
-    let state = StepState::from(step.state);
+    let state = step.state;
     match (state, around.app) {
         (StepState::Done, Some(app)) if around.trial => format!("Really looked in {app}"),
         (StepState::WouldDo, Some(app)) => format!("Would do in {app}"),
@@ -45,13 +43,9 @@ pub(super) fn state_words(step: &StepView, around: Around<'_>) -> String {
     }
 }
 
-/// "What Notion was given", and "What came back from Notion".
-fn exchange_heads(app: Option<&str>) -> (String, String) {
-    let app = app.unwrap_or("the app");
-    (
-        format!("What {app} was given"),
-        format!("What came back from {app}, in its own words"),
-    )
+/// "What Notion was given".
+fn given_head(app: Option<&str>) -> String {
+    format!("What {} was given", app.unwrap_or("the app"))
 }
 
 /// "File: invoice.pdf".
@@ -80,43 +74,6 @@ fn time_words(step: &StepView, zone: &LocalZone) -> Option<String> {
     Some(said)
 }
 
-/// Everything about a step of a run as sentences, for a screen reader and a
-/// phone: its state first.
-pub(super) fn said(step: &StepView, around: Around<'_>) -> Vec<String> {
-    let mut said = vec![format!("{}.", state_words(step, around))];
-    let Some(would) = &step.would else {
-        said.extend(step.why.clone());
-        said.extend(time_words(step, around.zone));
-        if let Some(exchange) = &step.exchange {
-            let (gave, answered) = exchange_heads(around.app);
-            if !exchange.given.is_empty() {
-                let given: Vec<String> = exchange.given.iter().map(given_words).collect();
-                said.push(format!("{gave}: {}.", given.join(". ")));
-            }
-            // The whole answer is read where it stands, in a block of its own.
-            if exchange.came_back.is_some() {
-                said.push(format!("{answered} is under this."));
-            }
-        }
-        return said;
-    };
-    said.push(would.sentence.clone());
-    if !would.because.is_empty() {
-        said.push(would.because.clone());
-    }
-    said.extend(would.assuming.iter().map(|one| assumes(one)));
-    for given in &would.given {
-        said.push(format!("{}.", given_words(given)));
-        said.extend(given.comes_from.clone());
-    }
-    said.extend(would.put_back.clone());
-    said.extend(would.covers.clone());
-    if would.shortened {
-        said.push(SHORTENED.to_owned());
-    }
-    said
-}
-
 const SHORTENED: &str = "Some of this is too long to show here, so it was cut.";
 
 fn assumes(answer: &str) -> String {
@@ -124,35 +81,6 @@ fn assumes(answer: &str) -> String {
 }
 
 /// The state of a step: its icon and its word.
-pub(super) fn state_tag(
-    id: SharedString,
-    step: &StepView,
-    around: Around<'_>,
-    cx: &App,
-) -> AnyElement {
-    let t = design::tokens(cx);
-    let state = StepState::from(step.state);
-    let word = SharedString::from(state_words(step, around));
-    h_flex()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(word.clone())
-        .max_w_full()
-        .min_w_0()
-        .items_center()
-        .gap(t.space.hair)
-        .sovra_text(TextRole::Caption, cx)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(design::status_icon(state.icon(), |icon| {
-            icon.size(t.layout.icon_small)
-                .flex_shrink_0()
-                .text_color(state_ink(state, cx))
-        }))
-        .child(div().min_w_0().whitespace_normal().child(word))
-        .into_any_element()
-}
-
 /// What stands under a step's state. `None` when there is nothing to say: a
 /// step the run has not come to.
 pub(super) fn details(
@@ -169,7 +97,7 @@ pub(super) fn details(
     if step.would.is_none() {
         if let Some(why) = &step.why {
             let id = format!("{prefix}-why");
-            lines.push(if wants_a_look(StepState::from(step.state)) {
+            lines.push(if wants_a_look(step.state) {
                 with_icon(id, IconName::CircleAlert, why.clone(), cx)
             } else {
                 plain(id, why.clone(), cx)
@@ -192,9 +120,8 @@ pub(super) fn details(
     })
 }
 
-/// What a connected app was given and what it answered. Both are what somebody else
-/// wrote or may have written, so they stand apart, under a line that says whose they are,
-/// and never read as something Sovra says.
+/// What a connected app was given. It may be what somebody else wrote, so it stands apart,
+/// under a line that says whose it is, and never reads as something Sovra says.
 fn exchange_lines(
     prefix: &str,
     exchange: &AppExchange,
@@ -202,7 +129,7 @@ fn exchange_lines(
     cx: &App,
 ) -> Vec<AnyElement> {
     let t = design::tokens(cx);
-    let (gave, answered) = exchange_heads(app);
+    let gave = given_head(app);
     let block = |id: String, head: String, inside: Vec<AnyElement>| {
         let head = shown(head);
         v_flex()
@@ -251,35 +178,6 @@ fn exchange_lines(
             .map(|(at, given)| plain(format!("{prefix}-gave-{at}"), given_words(given), cx))
             .collect();
         blocks.push(block(format!("{prefix}-gave"), gave, given));
-    }
-    if let Some(came_back) = &exchange.came_back {
-        // The core has marked every character in it that does not show, and kept its lines.
-        let words = if came_back.is_empty() {
-            "Nothing: the answer was empty.".to_owned()
-        } else {
-            came_back.clone()
-        };
-        let mut inside = vec![
-            div()
-                .id(SharedString::from(format!("{prefix}-answer-text")))
-                .test_support()
-                .role(Role::Note)
-                .aria_label(words.clone())
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .child(words)
-                .into_any_element(),
-        ];
-        if exchange.shortened {
-            inside.push(quiet(
-                format!("{prefix}-answer-cut"),
-                "The answer goes on. The steps after this one were given all of it.".to_owned(),
-                cx,
-            ));
-        }
-        blocks.push(block(format!("{prefix}-answer"), answered, inside));
     }
     blocks
 }

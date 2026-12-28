@@ -9,7 +9,7 @@
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, ClockTime, Comparison, Definition,
     DoStep, Edit, IfStep, Input, Number, OnExpiry, Part, Reference, Shape, StartTime, Step, StepId,
-    StopStep, Template, Value, Wanted, WaitFor, WaitStep, When, Who, earlier_results, typed_clock,
+    StopStep, Template, Value, WaitFor, WaitStep, Wanted, When, Who, earlier_results, typed_clock,
 };
 
 use super::super::step_words::{SpanUnit, join_span, shape_of, starting_inputs};
@@ -290,10 +290,7 @@ impl StepEditor {
     fn written_input(&self, input: &str, template: Template) -> Result<Vec<Edit>, String> {
         let step = self.the_do()?;
         let wanted = self.spec_of(step).and_then(|spec| spec.inputs.get(input));
-        let has_values = template
-            .0
-            .iter()
-            .any(|part| matches!(part, Part::From(_)));
+        let has_values = template.0.iter().any(|part| matches!(part, Part::From(_)));
         if !has_values {
             let words: String = template
                 .0

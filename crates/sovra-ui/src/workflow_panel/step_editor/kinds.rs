@@ -16,8 +16,7 @@ use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActionName, ActionSpec, AnswerWith, AskKind, AskStep, BuiltinAction, CallTest, ClockTime,
     Comparison, DoStep, Edit, EffectClass, FieldKind, FormField, IfStep, Input, InputSpec,
-    OnExpiry, Piece, Shape, Step, StopStep, Value, WaitFor, WaitStep, Who,
-    connected_tool,
+    OnExpiry, Piece, Shape, Step, StopStep, Value, WaitFor, WaitStep, Who, connected_tool,
 };
 
 use super::super::look;
@@ -61,12 +60,14 @@ fn called(action: &ActionName, input: &str) -> Option<(&'static str, &'static st
         (BuiltinAction::NotifyShow, "text") => Some(("Message", "What it should tell you")),
         (BuiltinAction::NoteSave, "title") => Some(("Name of the note", "A few words")),
         (BuiltinAction::NoteSave, "text") => Some(("What to write", "What the note should say")),
-        (BuiltinAction::AiAnswer, "question") => {
-            Some(("What the AI should do", "Such as: say which tasks are due this week"))
-        }
-        (BuiltinAction::AiAnswer | BuiltinAction::AiYesNo, "text") => {
-            Some(("What it reads", "Write a text, or use one from an earlier step"))
-        }
+        (BuiltinAction::AiAnswer, "question") => Some((
+            "What the AI should do",
+            "Such as: say which tasks are due this week",
+        )),
+        (BuiltinAction::AiAnswer | BuiltinAction::AiYesNo, "text") => Some((
+            "What it reads",
+            "Write a text, or use one from an earlier step",
+        )),
         (BuiltinAction::AiYesNo, "question") => {
             Some(("What the AI decides", "Such as: is any of this urgent?"))
         }
@@ -201,16 +202,19 @@ impl StepEditor {
         // put right by choosing again. That is the first thing to do with it.
         let lost = spec.is_none();
         if lost {
-            fields.main.extend(self.what_it_does(&step.action, window, cx));
+            fields
+                .main
+                .extend(self.what_it_does(&step.action, window, cx));
         }
         if let Some(spec) = spec {
             let order = input_order(spec);
-            let (first, later): (Vec<&String>, Vec<&String>) = order.into_iter().partition(|name| {
-                spec.inputs.get(*name).is_some_and(|input| input.required)
-                    || step.inputs.contains_key(*name)
-                    || self.has_words_about(name)
-                    || !self.findings_beside(name, &names).is_empty()
-            });
+            let (first, later): (Vec<&String>, Vec<&String>) =
+                order.into_iter().partition(|name| {
+                    spec.inputs.get(*name).is_some_and(|input| input.required)
+                        || step.inputs.contains_key(*name)
+                        || self.has_words_about(name)
+                        || !self.findings_beside(name, &names).is_empty()
+                });
             for name in first {
                 let field = self.input_of(step, spec, name, &names, window, cx);
                 fields.main.extend(field);
@@ -281,7 +285,9 @@ impl StepEditor {
                 }
             }
             if !lost {
-                fields.more.extend(self.what_it_does(&step.action, window, cx));
+                fields
+                    .more
+                    .extend(self.what_it_does(&step.action, window, cx));
             }
         }
         fields
@@ -300,8 +306,10 @@ impl StepEditor {
         let wanted = spec.inputs.get(name)?;
         let given = step.inputs.get(name);
         let friendly = called(&step.action, name);
-        let label =
-            friendly.map_or_else(|| label_of(name, &wanted.label), |(label, _)| label.to_owned());
+        let label = friendly.map_or_else(
+            || label_of(name, &wanted.label),
+            |(label, _)| label.to_owned(),
+        );
         let blank = matches!(given, Some(Input::Blank { .. }) | None);
         // A question of its own, by Sovra's helper or by the person, says what
         // is wanted better than anything else.
@@ -414,7 +422,7 @@ impl StepEditor {
 
     /// The values a chip stands for, in a box of their own, with the way to
     /// take them out: for an input that is given one whole.
-    fn given_from(&self, name: &str, label: &str, pieces: &[Piece], cx: &mut Context<Self>) -> AnyElement {
+    fn given_from(name: &str, label: &str, pieces: &[Piece], cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let of = name.to_owned();
         let words = shown(sovra_core::workflows::line_words(pieces));
@@ -493,7 +501,7 @@ impl StepEditor {
         let empty = wanted.required && matches!(given, Some(Input::Blank { .. }) | None);
         if let Some(pieces) = given.and_then(|given| self.pieces(given)) {
             parts.push(Self::label(label, cx));
-            parts.push(self.given_from(name, label, &pieces, cx));
+            parts.push(Self::given_from(name, label, &pieces, cx));
             if from_a_step {
                 parts.extend(self.earlier_link(&picker, window, cx));
             }
@@ -565,7 +573,7 @@ impl StepEditor {
             };
             let input = self.field(&field, &accepted, hint, window, cx);
             let still = empty && input.text(cx).trim().is_empty();
-            parts.push(self.boxed(&field, label, &input, still, None, window, cx));
+            parts.push(self.boxed((&field, label), &input, still, None, window, cx));
             parts.extend(self.field_notes(&field, cx));
         } else if !from_a_step {
             parts.push(Self::help(
@@ -819,11 +827,7 @@ impl StepEditor {
                 } else {
                     "You press Go ahead and it goes on. A no ends the workflow here."
                 };
-                answer = answer.child(Self::help(
-                    "workflow-step-answer-says".to_owned(),
-                    says,
-                    cx,
-                ));
+                answer = answer.child(Self::help("workflow-step-answer-says".to_owned(), says, cx));
             }
             AnswerWith::Choice => answer = answer.children(self.choice_rows(step, window, cx)),
             AnswerWith::YesOrNo | AnswerWith::OwnWords => {}
@@ -869,7 +873,14 @@ impl StepEditor {
             let remove = design::quiet_icon_button(
                 ("workflow-step-choice-remove", at),
                 IconName::X,
-                format!("Take out {}", if option.is_empty() { "this choice" } else { option }),
+                format!(
+                    "Take out {}",
+                    if option.is_empty() {
+                        "this choice"
+                    } else {
+                        option
+                    }
+                ),
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -883,12 +894,7 @@ impl StepEditor {
                         Ok(())
                     })
                 };
-                this.send_reshaping(
-                    &FieldId::AnswerKind,
-                    Some(&FieldId::Choice(at)),
-                    build,
-                    cx,
-                );
+                this.send_reshaping(&FieldId::AnswerKind, Some(&FieldId::Choice(at)), build, cx);
             }))
             .map(design::in_sight);
             let name = format!("Choice {}", at + 1);
@@ -898,23 +904,28 @@ impl StepEditor {
                 .flex_shrink_0()
                 .child(remove)
                 .into_any_element();
-            rows.push(self.boxed(&field, &name, &input, false, Some(after), window, cx));
+            rows.push(self.boxed((&field, &name), &input, false, Some(after), window, cx));
             rows.extend(self.field_notes(&field, cx));
         }
         rows.push(
-            Self::quiet("workflow-step-choice-add", IconName::Plus, "Add a choice", cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.save_rows(None, cx);
-                    let built = this.with_ask(|ask| {
-                        if let AskKind::Choice { options } = &mut ask.answer {
-                            options.push(format!("Choice {}", options.len() + 1));
-                        }
-                        Ok(())
-                    });
-                    this.send_or_say(&FieldId::AnswerKind, built, cx);
-                }))
-                .map(design::in_sight)
-                .into_any_element(),
+            Self::quiet(
+                "workflow-step-choice-add",
+                IconName::Plus,
+                "Add a choice",
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.save_rows(None, cx);
+                let built = this.with_ask(|ask| {
+                    if let AskKind::Choice { options } = &mut ask.answer {
+                        options.push(format!("Choice {}", options.len() + 1));
+                    }
+                    Ok(())
+                });
+                this.send_or_say(&FieldId::AnswerKind, built, cx);
+            }))
+            .map(design::in_sight)
+            .into_any_element(),
         );
         rows
     }
@@ -963,7 +974,7 @@ impl StepEditor {
                     .child(remove)
                     .into_any_element()
             });
-            let framed = self.boxed(&field, &name, &input, false, after, window, cx);
+            let framed = self.boxed((&field, &name), &input, false, after, window, cx);
             let kind = Self::choices(
                 &format!("workflow-step-detail-kind-{at}"),
                 "",
@@ -1027,8 +1038,8 @@ impl StepEditor {
             [Who::Person { name }, ..] => Some(name.clone()),
             [Who::Me, ..] => Some(String::new()),
         };
-        let mut who = Self::group("workflow-step-who-part", "Who may answer", cx).child(
-            Self::choices(
+        let mut who =
+            Self::group("workflow-step-who-part", "Who may answer", cx).child(Self::choices(
                 "workflow-step-who",
                 "Who answers",
                 vec![
@@ -1053,8 +1064,7 @@ impl StepEditor {
                     this.send_or_say(&FieldId::Who, built, cx);
                 }),
                 cx,
-            ),
-        );
+            ));
         if step.who.len() > 1 {
             let names: Vec<&str> = step.who.iter().map(Who::words).collect();
             who = who.child(Self::help(
@@ -1169,12 +1179,7 @@ impl StepEditor {
     // Choose a path
     // -----------------------------------------------------------------------
 
-    fn if_fields(
-        &mut self,
-        step: &IfStep,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Fields {
+    fn if_fields(&mut self, step: &IfStep, window: &mut Window, cx: &mut Context<Self>) -> Fields {
         let t = design::tokens(cx);
         let mut main = self.top_notes(&FieldNames::new(), cx);
         let left = self.looked_at_shape(step);
@@ -1245,8 +1250,8 @@ impl StepEditor {
             Comparison::IsOneOf { .. } => 4,
         };
         let codes: Vec<u8> = offered.iter().map(|(_, code)| *code).collect();
-        let mut compare = Self::group("workflow-step-compare-part", "What to check", cx).child(
-            Self::choices(
+        let mut compare =
+            Self::group("workflow-step-compare-part", "What to check", cx).child(Self::choices(
                 "workflow-step-compare",
                 "Check that it",
                 offered.into_iter().map(|(option, _)| option).collect(),
@@ -1287,8 +1292,7 @@ impl StepEditor {
                     this.send_reshaping(&FieldId::Compare, None, build, cx);
                 }),
                 cx,
-            ),
-        );
+            ));
         let wanted = compared_shape(&step.test, left);
         match &step.test {
             Comparison::IsEmpty => {}
@@ -1377,7 +1381,7 @@ impl StepEditor {
         if asks {
             parts.push(Self::label_of_a_need("This", true, cx));
         }
-        parts.push(self.boxed(&field, "Compare with", &input, asks, None, window, cx));
+        parts.push(self.boxed((&field, "Compare with"), &input, asks, None, window, cx));
         parts.extend(self.field_notes(&field, cx));
         parts
     }
@@ -1428,30 +1432,35 @@ impl StepEditor {
                 .child(remove)
                 .into_any_element();
             let name = format!("Value {}", at + 1);
-            rows.push(self.boxed(&field, &name, &input, false, Some(after), window, cx));
+            rows.push(self.boxed((&field, &name), &input, false, Some(after), window, cx));
             rows.extend(self.field_notes(&field, cx));
         }
         let adds = wanted.clone();
         rows.push(
-            Self::quiet("workflow-step-one-of-add", IconName::Plus, "Add a value", cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.save_rows(None, cx);
-                    let built = this.with_if(|step| {
-                        if let Comparison::IsOneOf { values } = &mut step.test {
-                            values.push(match adds {
-                                Shape::Number => Value::number(0),
-                                Shape::YesNo => Value::YesNo(true),
-                                Shape::Text | Shape::List(_) | Shape::Record(_) => {
-                                    Value::text(format!("Value {}", values.len() + 1))
-                                }
-                            });
-                        }
-                        Ok(())
-                    });
-                    this.send_or_say(&FieldId::Compare, built, cx);
-                }))
-                .map(design::in_sight)
-                .into_any_element(),
+            Self::quiet(
+                "workflow-step-one-of-add",
+                IconName::Plus,
+                "Add a value",
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.save_rows(None, cx);
+                let built = this.with_if(|step| {
+                    if let Comparison::IsOneOf { values } = &mut step.test {
+                        values.push(match adds {
+                            Shape::Number => Value::number(0),
+                            Shape::YesNo => Value::YesNo(true),
+                            Shape::Text | Shape::List(_) | Shape::Record(_) => {
+                                Value::text(format!("Value {}", values.len() + 1))
+                            }
+                        });
+                    }
+                    Ok(())
+                });
+                this.send_or_say(&FieldId::Compare, built, cx);
+            }))
+            .map(design::in_sight)
+            .into_any_element(),
         );
         rows
     }
@@ -1472,8 +1481,8 @@ impl StepEditor {
             more: Vec::new(),
         };
         let until = matches!(step.wait, WaitFor::Until { .. });
-        let mut wait = Self::group("workflow-step-wait-part", "How long to wait", cx).child(
-            Self::choices(
+        let mut wait =
+            Self::group("workflow-step-wait-part", "How long to wait", cx).child(Self::choices(
                 "workflow-step-wait-kind",
                 "Wait",
                 vec![
@@ -1501,8 +1510,7 @@ impl StepEditor {
                     this.send_or_say(&FieldId::WaitKind, built, cx);
                 }),
                 cx,
-            ),
-        );
+            ));
         match step.wait {
             WaitFor::Duration { .. } => {
                 wait = wait.child(self.span_field(&FieldId::WaitFor, "How long", "", window, cx));

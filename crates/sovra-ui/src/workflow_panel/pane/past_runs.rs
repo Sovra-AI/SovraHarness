@@ -1,9 +1,9 @@
-//! **Runs**: every run and every try of the workflow, the newest first, and
-//! the starts that did not happen with the reason.
+//! **Past runs**, behind **⋯**: every run and every test run of the workflow,
+//! the newest first, and the starts that did not happen with the reason.
 //!
 //! The list is `sovra_core::workflow_runs::RunsState::listed`. It comes a page
 //! at a time, and says how many older ones there are. A run that is pressed is
-//! opened in the picture and the list as it was (`run_view.rs`).
+//! shown on the board as it was (`run_view.rs`).
 
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,8 +15,8 @@ use sovra_core::LocalZone;
 use sovra_core::workflow_runs::{NotRunRow, RunRow, STARTING_UP, WorkflowCommand, WorkflowRuns};
 use sovra_core::workflows::RunCursor;
 
-use super::running::Shown;
-use super::{Reveal, WorkflowPane};
+use super::running::{Shown, When};
+use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::words;
@@ -26,7 +26,7 @@ use crate::workflow_panel::words;
 fn marks(row: &RunRow) -> Vec<&'static str> {
     let mut marks = Vec::new();
     if row.trial {
-        marks.push("Simulated");
+        marks.push("Test run");
     }
     if row.needs_you {
         marks.push("Needs you");
@@ -54,19 +54,26 @@ fn older_words(older: u64, all_kept: bool) -> String {
 
 impl WorkflowPane {
     /// The runs of this pane's workflow, once they are here.
-    fn listed_runs<'a>(&self, cx: &'a gpui_kit::App) -> Option<&'a WorkflowRuns> {
+    pub(super) fn listed_runs<'a>(&self, cx: &'a gpui_kit::App) -> Option<&'a WorkflowRuns> {
         self.runs(cx)?
             .listed
             .as_deref()
             .filter(|listed| Some(&listed.workflow) == self.wanted.as_ref())
     }
 
-    /// Opens a run from the list in the picture or the steps, as it was.
+    pub(super) fn open_past_runs(&mut self, cx: &mut Context<Self>) {
+        // It was refused while Sovra was starting up.
+        if self.running.is_unlisted() {
+            self.list_runs(cx);
+        }
+        self.open_sheet(Sheet::PastRuns, cx);
+    }
+
+    /// Shows a run from the list on the board, as it was.
     fn open_past_run(&mut self, run: Shown, cx: &mut Context<Self>) {
-        // Also when it is on screen already.
-        self.leave_runs_tab();
         self.running.stay();
-        self.reveal.set(Some(Reveal::Run));
+        // Also when it is on the board already.
+        self.close_sheet(cx);
         if self.running.shown.as_ref() != Some(&run) {
             self.show_run(run, cx);
         }
@@ -83,7 +90,7 @@ impl WorkflowPane {
         }
     }
 
-    pub(super) fn runs_tab(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn past_runs(&self, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let tab = v_flex()
             .id("workflow-runs")
@@ -92,7 +99,6 @@ impl WorkflowPane {
             .aria_label("Runs of this workflow, newest first")
             .w_full()
             .min_w_0()
-            .max_w(t.layout.reading_width)
             .gap(t.space.small);
         let quiet =
             |id: &'static str, words: String| parts::said(id, words, Role::Status, Tone::Quiet, cx);
@@ -109,12 +115,12 @@ impl WorkflowPane {
                 .into_any_element();
         };
         let shown = self.running.shown.as_ref().map(|shown| &shown.run);
-        tab.children(listed.runs.is_empty().then(|| {
-            quiet(
-                "workflow-runs-none",
-                "It has not run yet. Press Try it to see what it would do.".to_owned(),
-            )
-        }))
+        tab.children(
+            listed
+                .runs
+                .is_empty()
+                .then(|| quiet("workflow-runs-none", "It has not run yet.".to_owned())),
+        )
         .children(
             listed
                 .runs
@@ -143,13 +149,18 @@ impl WorkflowPane {
         name.push(' ');
         name.push_str(&about);
         name.push_str(if shown {
-            " This one is on screen"
+            " This one is on the board"
         } else {
-            " Open this run"
+            " Show this run on the board"
         });
         let opens = Shown {
             run: row.run.clone(),
             trial: row.trial,
+            when: if row.in_progress {
+                When::Now
+            } else {
+                When::Before
+            },
         };
         design::button(("workflow-run-row", at), "", cx)
             .w_full()
@@ -326,9 +337,9 @@ mod tests {
             "Started by itself at 0:00. 1 January 1970 · 0:00. It took 1 minute and 5 seconds."
         );
         (row.trial, row.in_progress, row.needs_you) = (true, true, true);
-        assert_eq!(marks(&row), ["Simulated", "Needs you"]);
+        assert_eq!(marks(&row), ["Test run", "Needs you"]);
         (row.needs_you, row.waiting_its_turn) = (false, true);
-        assert_eq!(marks(&row), ["Simulated", "Waiting its turn"]);
+        assert_eq!(marks(&row), ["Test run", "Waiting its turn"]);
     }
 
     #[test]

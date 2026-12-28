@@ -1,9 +1,8 @@
-//! What the step list and the step editor both need to know about a step:
-//! its kind and icon, what an earlier step gives back that it may use, how a
-//! length of time is typed, and what a new step starts as.
+//! What the step editor needs to know about a step: what an earlier step gives
+//! back that it may use, how a length of time is typed, and what a new step
+//! starts as.
 //!
-//! Nothing here changes a workflow. Every sentence about a step comes from
-//! `sovra_core::workflows::sentences`, whether a workflow is right is the
+//! Nothing here changes a workflow. Whether a workflow is right is the
 //! checker's business, and what a step may use from the steps before it is
 //! `sovra_core::workflows::earlier_results`, which asks the checker's own
 //! rules.
@@ -14,35 +13,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, BoxKind, BuiltinAction, Comparison, Definition,
-    DoStep, Input, MAX_READ_DEPTH, Reference, Severity, Shape, Slot, Step, StepId, Wanted,
-    earlier_results,
+    ActionCatalogue, ActionName, ActionSpec, BuiltinAction, Definition, DoStep, Input,
+    MAX_READ_DEPTH, Reference, Shape, Slot, Step, StepId, Wanted, earlier_results,
 };
 
 use super::apps::WorkflowApps;
 use super::new_step::{StepKind, cannot_add, new_step as started};
-
-pub(super) const fn kind_of(step: &Step) -> BoxKind {
-    match step {
-        Step::Do(_) => BoxKind::Do,
-        Step::AskMeFirst(_) => BoxKind::AskMeFirst,
-        Step::If(_) => BoxKind::If,
-        Step::Wait(_) => BoxKind::Wait,
-        Step::Stop(_) => BoxKind::Stop,
-    }
-}
-
-/// The icons of each kind of box and of each mark are the picture's own: one
-/// table, so a step looks the same in the picture, the list and the editor.
-pub(super) use super::flow_canvas::{app_icon, kind_icon, mark_icon};
-
-/// How a finding is told apart from another without colour: an icon and a word.
-pub(super) const fn finding_look(severity: Severity) -> (IconName, &'static str) {
-    match severity {
-        Severity::Error => (IconName::CircleX, "Needs fixing"),
-        Severity::Warning => (IconName::Info, "Worth knowing"),
-    }
-}
 
 /// A button whose words go on to a second line where one line has no room, so
 /// that nothing is cut off in a narrow pane at a large text size.
@@ -86,32 +62,6 @@ pub(super) fn action_words(apps: &WorkflowApps, name: &ActionName) -> Option<Act
             title: pick.title.to_owned(),
             about: pick.description.to_owned(),
         })
-}
-
-// ---------------------------------------------------------------------------
-// Blanks
-// ---------------------------------------------------------------------------
-
-/// The question of every blank a step still holds, in the order of its inputs.
-/// A blank with no question reads as what it is.
-pub(super) fn blanks_of(step: &Step) -> Vec<String> {
-    let question = |input: &Input| match input {
-        Input::Blank { ask } => Some(match ask.trim() {
-            "" => "Something to fill in".to_owned(),
-            ask => ask.to_owned(),
-        }),
-        Input::Value(_) | Input::From(_) | Input::Template(_) => None,
-    };
-    match step {
-        Step::Do(step) => step.inputs.values().filter_map(question).collect(),
-        Step::If(step) => match &step.test {
-            Comparison::Equals { value }
-            | Comparison::Contains { value }
-            | Comparison::IsMoreThan { value } => question(value).into_iter().collect(),
-            Comparison::IsEmpty | Comparison::IsOneOf { .. } => Vec::new(),
-        },
-        Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_) => Vec::new(),
-    }
 }
 
 /// The question a new blank starts with: the input's own label, asked.
@@ -213,9 +163,6 @@ pub(super) enum NewStep {
 }
 
 impl NewStep {
-    /// The kinds that are not an action, in the order a chooser shows them.
-    pub(super) const OTHERS: [Self; 4] = [Self::AskMeFirst, Self::If, Self::Wait, Self::Stop];
-
     /// The kind of step this is, as the pane's own chooser names it. Its
     /// title, the line about it and the step it starts as are that chooser's
     /// (`new_step`), so a step added from here and one added from the
@@ -228,16 +175,6 @@ impl NewStep {
             Self::Wait => StepKind::Wait,
             Self::Stop => StepKind::Stop,
         }
-    }
-
-    pub(super) const fn icon(&self) -> IconName {
-        kind_icon(match self {
-            Self::Do(_) => BoxKind::Do,
-            Self::AskMeFirst => BoxKind::AskMeFirst,
-            Self::If => BoxKind::If,
-            Self::Wait => BoxKind::Wait,
-            Self::Stop => BoxKind::Stop,
-        })
     }
 }
 
@@ -316,19 +253,6 @@ pub(super) fn new_step(
         .ok_or_else(|| "This Sovra does not have that action.".to_owned())
 }
 
-/// How many steps sit under `step`, however deep.
-pub(super) fn steps_inside(step: &Step) -> usize {
-    let mut count = 0;
-    let mut left = vec![step];
-    while let Some(step) = left.pop() {
-        if let Step::If(inner) = step {
-            count += inner.then.len() + inner.otherwise.len();
-            left.extend(inner.then.iter().chain(&inner.otherwise));
-        }
-    }
-    count
-}
-
 /// Whether the question called `ask` stands directly before a step that
 /// cannot be undone. The engine then needs it to ask yes or no, and never to
 /// carry on when nobody answers.
@@ -371,7 +295,11 @@ pub(super) fn guards_final(
 
 /// Whether the step that stands at `slot` now cannot be undone, so that a
 /// question put there is what lets it go on.
-pub(super) fn is_final_at(definition: &Definition, catalogue: &ActionCatalogue, slot: &Slot) -> bool {
+pub(super) fn is_final_at(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    slot: &Slot,
+) -> bool {
     match definition
         .sequence(&slot.sequence)
         .and_then(|steps| steps.get(slot.index))

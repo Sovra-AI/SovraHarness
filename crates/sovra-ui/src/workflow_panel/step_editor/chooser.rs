@@ -295,7 +295,15 @@ fn heading(words: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 /// A line with a tile, a name and maybe a few words about it.
-fn option(id: String, face: &Face, hue: Hue, name: &str, about: &str, on: bool, cx: &App) -> Button {
+fn option(
+    id: String,
+    face: &Face,
+    hue: Hue,
+    name: &str,
+    about: &str,
+    on: bool,
+    cx: &App,
+) -> Button {
     let t = design::tokens(cx);
     let b = &t.board;
     let said = if about.is_empty() {
@@ -303,47 +311,50 @@ fn option(id: String, face: &Face, hue: Hue, name: &str, about: &str, on: bool, 
     } else {
         format!("{name}. {about}")
     };
-    gpui_kit::Styled::rounded(design::button(SharedString::from(id), "", cx), b.tile_radius)
-        .ghost()
-        .w_full()
-        .h_auto()
-        .min_h(b.option_height)
-        .justify_start()
-        .gap(t.space.small)
-        .px(t.space.compact)
-        .py(t.space.compact)
-        .when(on, |row| row.bg(b.hover))
-        .selected_for_reader(on)
-        .accessibility_label(shown(said))
-        .child(look::tile(face, hue, TileSize::Small, cx))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .child(
+    gpui_kit::Styled::rounded(
+        design::button(SharedString::from(id), "", cx),
+        b.tile_radius,
+    )
+    .ghost()
+    .w_full()
+    .h_auto()
+    .min_h(b.option_height)
+    .justify_start()
+    .gap(t.space.small)
+    .px(t.space.compact)
+    .py(t.space.compact)
+    .when(on, |row| row.bg(b.hover))
+    .selected_for_reader(on)
+    .accessibility_label(shown(said))
+    .child(look::tile(face, hue, TileSize::Small, cx))
+    .child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .items_start()
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_left()
+                    .sovra_text(TextRole::Body, cx)
+                    .text_color(cx.theme().foreground)
+                    .child(shown(name.to_owned())),
+            )
+            .when(!about.is_empty(), |row| {
+                row.child(
                     div()
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
                         .text_left()
-                        .sovra_text(TextRole::Body, cx)
-                        .text_color(cx.theme().foreground)
-                        .child(shown(name.to_owned())),
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(shown(about.to_owned())),
                 )
-                .when(!about.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .text_left()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(shown(about.to_owned())),
-                    )
-                }),
-        )
+            }),
+    )
 }
 
 /// A line of the list the keyboard can be on without having the focus itself.
@@ -530,10 +541,10 @@ impl StepEditor {
         match pick {
             Pick::Kind(kind) => {
                 if let Some(step) = step_of(*kind) {
-                    self.picked(&step, cx);
+                    self.chosen(&step, cx);
                 }
             }
-            Pick::Thing(action) => self.picked(&NewStep::Do(action.clone()), cx),
+            Pick::Thing(action) => self.chosen(&NewStep::Do(action.clone()), cx),
             Pick::App(id) => self.turn_to(Page::App(id.clone()), window, cx),
             Pick::ConnectAnApp => self.turn_to(Page::Connect, window, cx),
             Pick::Connect(app) => {
@@ -576,7 +587,7 @@ impl StepEditor {
 
     /// A person picked what a step does: for a new step that adds it, and for
     /// a step that is there it changes its action.
-    fn picked(&mut self, picked: &NewStep, cx: &mut Context<Self>) {
+    fn chosen(&mut self, picked: &NewStep, cx: &mut Context<Self>) {
         let Some(step) = self.step_id().cloned() else {
             self.add(picked, cx);
             return;
@@ -725,11 +736,7 @@ impl StepEditor {
                 )
             }
             Page::Joining(app) => (
-                Self::page_name(
-                    Some(&Face::of(CardKind::App, Some(app.name))),
-                    app.name,
-                    cx,
-                ),
+                Self::page_name(Some(&Face::of(CardKind::App, Some(app.name))), app.name, cx),
                 vec![self.joining(app, cx)],
             ),
         };
@@ -851,9 +858,7 @@ impl StepEditor {
         };
         let kinds: Vec<AnyElement> = self
             .kinds()
-            .map(|kind| {
-                cell(self.line_of(&Pick::Kind(kind), marked, true, cx)).into_any_element()
-            })
+            .map(|kind| cell(self.line_of(&Pick::Kind(kind), marked, true, cx)).into_any_element())
             .collect();
         let odd = kinds.len() % 2 == 1;
         let services = self.apps.services().to_vec();
@@ -1707,7 +1712,11 @@ impl StepEditor {
         let name = app
             .clone()
             .unwrap_or_else(|| "An app that is not connected here".to_owned());
-        let row = |id: &'static str, over: &'static str, words: String, face: Option<Face>, cx: &mut Context<Self>| {
+        let row = |id: &'static str,
+                   over: &'static str,
+                   words: String,
+                   face: Option<Face>,
+                   cx: &mut Context<Self>| {
             let other_app = id == "workflow-step-which-app";
             v_flex()
                 .w_full()
@@ -1793,8 +1802,9 @@ impl StepEditor {
                         .to_owned(),
                 ),
             };
-            parts
-                .extend(help.map(|help| Self::help("workflow-step-does-help".to_owned(), &help, cx)));
+            parts.extend(
+                help.map(|help| Self::help("workflow-step-does-help".to_owned(), &help, cx)),
+            );
         }
         if self.choosing_action {
             let before = self.first_box.take();
@@ -1850,7 +1860,12 @@ mod tests {
             assert_eq!(listed, 1, "{}", pick.title);
             assert!(KINDS.contains(&CardKind::of_action(&action)));
         }
-        for other in [NewStep::AskMeFirst, NewStep::If, NewStep::Wait, NewStep::Stop] {
+        for other in [
+            NewStep::AskMeFirst,
+            NewStep::If,
+            NewStep::Wait,
+            NewStep::Stop,
+        ] {
             let listed = KINDS
                 .into_iter()
                 .filter(|kind| step_of(*kind).as_ref() == Some(&other))

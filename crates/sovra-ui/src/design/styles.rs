@@ -38,6 +38,8 @@ pub enum TextRole {
     Caption,
     /// What a page is about, over its one field.
     Hero,
+    /// The name of the one thing a pane is about.
+    Title,
     /// The name of a step, of a workflow in a list and of a choice.
     Item,
     /// The line under a name.
@@ -91,6 +93,7 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Reading => (1.0, 1.7, FontWeight::NORMAL),
             TextRole::Caption => (0.75, 1.5, FontWeight::NORMAL),
             TextRole::Hero => (2.0625, 1.2, FontWeight::SEMIBOLD),
+            TextRole::Title => (1.125, 1.35, FontWeight::SEMIBOLD),
             TextRole::Item => (0.9375, 1.4, FontWeight::MEDIUM),
             TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
         };
@@ -278,6 +281,31 @@ pub fn quiet_icon_button(
         .text_color(tokens(cx).text_secondary)
         .accessibility_label(name.clone())
         .tooltip(name)
+}
+
+/// The one press that matters most where it stands: **Run**, **Answer**, send.
+pub fn action_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let t = tokens(cx);
+    let b = &t.board;
+    button(id, label, cx)
+        .primary()
+        .rounded(b.action_radius)
+        .min_h(b.action)
+        .bg(b.action_fill)
+        .text_color(b.action_ink)
+        .shadow(b.action_shadow.clone())
+}
+
+/// A press beside one of those, which stays quiet: **Stop**, **Undo**.
+pub fn calm_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let t = tokens(cx);
+    let b = &t.board;
+    button(id, label, cx)
+        .ghost()
+        .rounded(b.action_radius)
+        .min_h(b.action)
+        .bg(b.hover)
+        .text_color(cx.theme().foreground)
 }
 
 /// A press among small words: "See all 5", "Details". It has no box of its own.

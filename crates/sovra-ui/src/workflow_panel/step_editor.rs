@@ -220,10 +220,7 @@ impl FieldId {
     /// Whether the field is one of several that are numbered by where they
     /// stand, so that adding or removing one moves the others.
     const fn is_numbered(&self) -> bool {
-        matches!(
-            self,
-            Self::Choice(_) | Self::FormLabel(_) | Self::OneOf(_)
-        )
+        matches!(self, Self::Choice(_) | Self::FormLabel(_) | Self::OneOf(_))
     }
 }
 
@@ -275,7 +272,9 @@ enum BoxKind {
     Lines,
     /// Its text can hold values from earlier steps. `one_line` is one that
     /// ends with Enter.
-    Rich { one_line: bool },
+    Rich {
+        one_line: bool,
+    },
 }
 
 /// Whether the computer's own folder window is open.
@@ -814,6 +813,11 @@ impl StepEditor {
     /// What the editor shows. `None` before [`Self::edit`] and after the
     /// person closes it.
     #[must_use]
+    /// The workflow as the editor was last given it.
+    pub(crate) fn workflow(&self) -> &Definition {
+        &self.definition
+    }
+
     pub fn subject(&self) -> Option<&EditorSubject> {
         self.subject.as_ref()
     }
@@ -1313,7 +1317,8 @@ impl StepEditor {
                 let only_written_so = untouched && !again && was_given == given;
                 // While a person is writing, what they wrote is not written
                 // over by the same thing said another way.
-                let is_the_same = || matches!(self.edits_for(field, &shown), Ok(edits) if edits.is_empty());
+                let is_the_same =
+                    || matches!(self.edits_for(field, &shown), Ok(edits) if edits.is_empty());
                 if only_written_so || (input.has_keyboard(window, cx) && is_the_same()) {
                     now_accepted = Some(shown);
                 } else {
@@ -1379,9 +1384,9 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> TextBox {
         match kind {
-            BoxKind::Line => TextBox::Line(
-                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
-            ),
+            BoxKind::Line => {
+                TextBox::Line(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
+            }
             BoxKind::Lines => TextBox::Lines(cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder(placeholder)
@@ -1427,14 +1432,16 @@ impl StepEditor {
             InputEvent::Focus => cx.notify(),
         };
         match input {
-            TextBox::Line(input) => cx
-                .subscribe_in(input, window, move |this, _, event, window, cx| {
+            TextBox::Line(input) => {
+                cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                     heard(this, event, window, cx);
-                }),
-            TextBox::Lines(input) | TextBox::Rich(input) => cx
-                .subscribe_in(input, window, move |this, _, event, window, cx| {
+                })
+            }
+            TextBox::Lines(input) | TextBox::Rich(input) => {
+                cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                     heard(this, event, window, cx);
-                }),
+                })
+            }
         }
     }
 
@@ -1524,7 +1531,7 @@ impl StepEditor {
                 self.saving = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SAVES_AFTER).await;
                     // The editor may be gone, and then there is nothing to save.
-                    let _ = this.update(cx, |this, cx| this.save_what_is_typed(cx));
+                    let _ = this.update(cx, Self::save_what_is_typed);
                 }));
             }
         }

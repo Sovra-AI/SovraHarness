@@ -1,27 +1,26 @@
 //! The Workflow panel: a workflow shown beside the chat.
 //!
-//! - `flow_canvas`: the picture of a workflow ([`FlowCanvas`]). It is given a
-//!   scene and reports what the person did; it never changes a workflow. The
-//!   one table of icons for each kind of step and each mark is its own.
-//! - `steps_list`: the same workflow as numbered sentences ([`StepsList`]),
-//!   which can do by keyboard everything the picture can. It reports what the
-//!   person did and changes nothing either.
-//! - `step_editor`: where one step, what starts the workflow, or its limits
-//!   are filled in, and where a new step is chosen ([`StepEditor`]). It
-//!   reports checked edits and asks the pane for the folder window.
-//! - `pane`: the pane beside the chat that owns all three. It reads the open
-//!   workflow from the desk's state, sends what the person does as desk
-//!   commands, and holds the header, the bands, the tabs and the sheets.
-//! - `step_words`: what the list and the editor both know about a step: what
-//!   an earlier step gives back, how a length of time is typed, a new step.
+//! - `board`: the workflow as a column of cards joined by a line, where it is
+//!   read, changed and watched ([`BoardView`]). It reports what the person did
+//!   and never changes a workflow.
+//! - `step_editor`: what is open on the board: the fields of one card, or the
+//!   list a new step is chosen from ([`StepEditor`]). It reports checked edits
+//!   and asks the pane for the folder window.
+//! - `pane`: the pane beside the chat that owns both. It reads the open workflow
+//!   from the desk's state, sends what the person does as desk commands, and
+//!   holds the header, what is said around the board, and the sheets.
+//! - `look`: the tile, the colour and the sign of each kind of step and of each
+//!   state, for the board, the list of workflows and the chat.
+//! - `step_words`: what the editor knows about a step: how a length of time is
+//!   typed, what a step may use, a new step.
 //! - `new_step`: the step each kind starts as when it is added.
 //! - `builds`: which builds of Sovra's helper the pane shows, and in which
 //!   chat.
 //! - `fixes`: which part of the pane puts a finding of the checker right.
-//! - `questions`: the card of a question a run waits on, in the pane and in
-//!   the workflow's own chat.
-//! - `run_step`: one step of a run or a try, as the list and the card beside
-//!   the picture both show it.
+//! - `questions`: a question a run waits on, in the chat and, where the pane
+//!   covers the chat, in the pane.
+//! - `run_step`: when a step of a run ran, what it was given and what a test run
+//!   would do.
 //! - `access`: **What may workflows do here?** about one connected app, for this panel
 //!   and the Connections page.
 //! - `apps`: everything a workflow can use, Sovra's own and what the connected apps
@@ -37,7 +36,6 @@ pub(crate) mod apps;
 pub mod board;
 pub(crate) mod builds;
 mod fixes;
-pub mod flow_canvas;
 pub(crate) mod look;
 mod new_step;
 pub(crate) mod pane;
@@ -48,14 +46,12 @@ pub(crate) mod redraws;
 mod run_step;
 pub mod step_editor;
 mod step_words;
-pub mod steps_list;
 pub(crate) mod used_by;
 pub(crate) mod words;
 
 pub(crate) use about::about_strip;
 pub use apps::WorkflowApps;
 pub use board::{BoardEvent, BoardView, Changes, Fresh, RunOnBoard};
-pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
 
 /// Where the person who is pressing something is: at this computer, or at the
 /// paired phone whose press this is, by the name they gave it.
@@ -79,7 +75,5 @@ pub(crate) fn person_at(
         device: named.unwrap_or_else(|| "A paired phone".to_owned()),
     }
 }
-pub use step_editor::{
-    EditorHeight, EditorSubject, FolderWindow, StepEditor, StepEditorEvent, Unfinished,
-};
-pub use steps_list::{RunSteps, StepsList, StepsListEvent};
+pub(crate) use new_step::what_makes;
+pub use step_editor::{EditorSubject, FolderWindow, StepEditor, StepEditorEvent, Unfinished};

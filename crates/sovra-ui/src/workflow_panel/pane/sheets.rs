@@ -1,26 +1,22 @@
-//! What opens inside the pane in place of the picture and the list: the card
-//! of what a workflow can do, its kept versions, and the questions asked
-//! before something that matters (deleting, restoring, and using a version
-//! that can do more). A step is opened in the step editor (`editing.rs`).
+//! What **⋯** opens in the board's place: what a workflow is allowed to do, its
+//! past runs (`past_runs.rs`), its kept versions, and the question before it is
+//! deleted.
 //!
-//! Every sheet has a heading and **Close**, takes the keyboard when it opens,
+//! Every sheet has a heading and a way back, takes the keyboard when it opens,
 //! and closes with Escape.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Sizable as _, button::ButtonVariants, h_flex, v_flex};
+use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{
-    CanDoCard, Definition, DefinitionHash, Finding, FindingKind, Severity,
-};
+use sovra_core::workflows::{CanDoCard, Definition, Finding, FindingKind, Severity};
 
 use super::{Sheet, WorkflowPane};
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::fixes::{Clock, Fix, asks_the_app, the_question};
 use crate::workflow_panel::parts::{self, Sign, Tone};
@@ -45,12 +41,18 @@ impl WorkflowPane {
     pub(super) fn sheet(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         match &self.sheet {
             Sheet::None => div().into_any_element(),
-            Sheet::CanDo => {
-                self.frame("workflow-card", "What this can do", self.card(view, cx), cx)
+            Sheet::CanDo => self.frame(
+                "workflow-card",
+                "What it is allowed to do",
+                self.card(view, cx),
+                cx,
+            ),
+            Sheet::PastRuns => {
+                self.frame("workflow-runs-sheet", "Past runs", self.past_runs(cx), cx)
             }
             Sheet::Versions { restore } => self.frame(
                 "workflow-versions-sheet",
-                "Versions",
+                "Earlier versions",
                 self.versions(view, *restore, cx),
                 cx,
             ),
@@ -60,35 +62,10 @@ impl WorkflowPane {
                 Self::delete(view, &self.called(view, cx), *sure, cx),
                 cx,
             ),
-            Sheet::UseVersion { read } => self.frame(
-                "workflow-use-sheet",
-                match view.in_use_reads {
-                    Some(Err(_)) => "Read what this can do before you use it",
-                    Some(Ok(_)) | None => "This version can do more than the one in use",
-                },
-                self.use_version(view, *read, cx),
-                cx,
-            ),
-            Sheet::HelperBuilt { read } => self.frame(
-                "workflow-first-sheet",
-                "Turn it on?",
-                self.helper_built(view, *read, cx),
-                cx,
-            ),
-            Sheet::TryReads { read } => self.frame(
-                "workflow-try-sheet",
-                if view.ask_before_try.len() == 1 {
-                    "May a try read this folder?"
-                } else {
-                    "May a try read these folders?"
-                },
-                Self::try_reads(view, *read, cx),
-                cx,
-            ),
         }
     }
 
-    /// The outside of every sheet: its heading, Close, and the keyboard.
+    /// The outside of every sheet: the way back, its heading, and the keyboard.
     fn frame(
         &self,
         id: &'static str,
@@ -107,34 +84,33 @@ impl WorkflowPane {
             // Holds the keyboard for the sheet; Tab goes on to its buttons.
             .tab_stop(false)
             .w_full()
+            .max_w(t.layout.reading_width)
+            .mx_auto()
             .min_w_0()
             .flex_shrink_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
+            .gap(t.space.medium)
+            .px(t.space.medium)
+            .pt(t.space.small)
+            .pb(t.space.large)
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .items_start()
-                    .gap(t.space.small)
-                    .child(parts::heading("workflow-sheet-title", title, cx).flex_1())
+                    .items_center()
+                    .gap(t.space.compact)
                     .child(
-                        design::button("workflow-sheet-close", "Close", cx)
-                            .small()
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
-                            .map(design::in_sight),
-                    ),
+                        design::quiet_icon_button(
+                            "workflow-sheet-close",
+                            IconName::ArrowLeft,
+                            "Back to the workflow",
+                            cx,
+                        )
+                        .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+                        .map(design::in_sight),
+                    )
+                    .child(parts::heading("workflow-sheet-title", title, cx).flex_1()),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .max_w(t.layout.reading_width)
-                    .gap(t.space.small)
-                    .child(body),
-            )
+            .child(v_flex().w_full().min_w_0().gap(t.space.small).child(body))
             .into_any_element()
     }
 
@@ -191,7 +167,7 @@ impl WorkflowPane {
         }
         card = card.child(parts::heading(
             "workflow-card-errors-title",
-            "Before it can be turned on",
+            "Before it can run",
             cx,
         ));
         let mut errors = view
@@ -205,7 +181,7 @@ impl WorkflowPane {
                 if being_built {
                     "Sovra's helper is still building it."
                 } else {
-                    "Nothing in the workflow stops it being turned on."
+                    "Nothing stops it."
                 },
                 Role::Note,
                 TextRole::Body,
@@ -225,7 +201,6 @@ impl WorkflowPane {
                     &format!("workflow-card-error-go-{at}"),
                     finding,
                     &view.definition,
-                    false,
                     cx,
                 ));
         }
@@ -249,7 +224,6 @@ impl WorkflowPane {
                     &format!("workflow-card-warning-go-{at}"),
                     finding,
                     &view.definition,
-                    false,
                     cx,
                 ));
         }
@@ -306,13 +280,11 @@ impl WorkflowPane {
     }
 
     /// The buttons under a finding that open the parts it can be put right in.
-    /// The first of them stands out when it is what the workflow needs next.
     pub(super) fn ways_to_fix(
         &self,
         id: &str,
         finding: &Finding,
         definition: &Definition,
-        stands_out: bool,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
@@ -327,9 +299,8 @@ impl WorkflowPane {
                 .flex_wrap()
                 .gap(t.space.compact)
                 .children(ways.into_iter().enumerate().map(|(at, fix)| {
-                    let words = fix.words(definition);
+                    let words = fix.words();
                     wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
-                        .when(stands_out && at == 0, ButtonVariants::primary)
                         .on_click(cx.listener(move |pane, _, window, cx| {
                             pane.put_right(fix.clone(), window, cx);
                         }))
@@ -346,12 +317,21 @@ impl WorkflowPane {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut list = v_flex().w_full().min_w_0().gap(t.space.small);
+        let mut list = v_flex().w_full().min_w_0().gap(t.space.small).child(
+            h_flex().w_full().min_w_0().child(
+                design::calm_button("workflow-keep", "Keep it as it is now", cx)
+                    .accessibility_label("Keep the workflow as it is now as a version")
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
+                    }))
+                    .map(design::in_sight),
+            ),
+        );
         if view.versions.is_empty() {
             list = list.child(parts::words(
                 "workflow-versions-none",
-                "No version is kept yet. One is kept each time you turn the workflow on, and \
-                 when you press Keep this version under More.",
+                "No version is kept yet. One is kept each time you run the workflow after a \
+                 change, and when you press the button here.",
                 Role::Note,
                 TextRole::Body,
                 Tone::Plain,
@@ -399,9 +379,12 @@ impl WorkflowPane {
                 .aria_label(format!("{title}, kept {when}"))
                 .w_full()
                 .min_w_0()
-                .gap(t.space.hair)
-                .p(t.space.small)
-                .sovra_surface(Surface::Subtle, cx)
+                .gap(t.space.compact)
+                .p(t.board.card_padding)
+                .rounded(t.board.card_radius)
+                .border_1()
+                .border_color(t.board.line)
+                .bg(t.board.surface)
                 .child(
                     h_flex()
                         .w_full()
@@ -412,7 +395,7 @@ impl WorkflowPane {
                         .child(
                             div()
                                 .min_w_0()
-                                .sovra_text(TextRole::SectionTitle, cx)
+                                .sovra_text(TextRole::Item, cx)
                                 .child(title.clone()),
                         )
                         .children(row.in_use.then(|| {
@@ -454,8 +437,7 @@ impl WorkflowPane {
                 .child(parts::said(
                     "workflow-restore-ask",
                     format!(
-                        "Bring {title} back as the workflow you are working on? The version in \
-                         use does not change, and the workflow as it is now is kept as a version \
+                        "Bring {title} back? The workflow as it is now is kept as a version \
                          first, so nothing is lost."
                     ),
                     Role::Note,
@@ -469,7 +451,7 @@ impl WorkflowPane {
                         .flex_wrap()
                         .gap(t.space.small)
                         .child(
-                            design::primary_button("workflow-restore-yes", "Restore it", cx)
+                            design::action_button("workflow-restore-yes", "Bring it back", cx)
                                 .on_click(cx.listener(move |pane, _, _, cx| {
                                     pane.sheet = Sheet::Versions { restore: None };
                                     pane.ask(|id| DeskCommand::RestoreVersion { id, version }, cx);
@@ -477,7 +459,7 @@ impl WorkflowPane {
                                 .map(design::in_sight),
                         )
                         .child(
-                            design::button("workflow-restore-no", "Not now", cx)
+                            design::calm_button("workflow-restore-no", "Not now", cx)
                                 .on_click(cx.listener(|pane, _, _, cx| {
                                     pane.sheet = Sheet::Versions { restore: None };
                                     cx.notify();
@@ -502,9 +484,8 @@ impl WorkflowPane {
         entry
             .child(
                 h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::button(("workflow-version-restore", at), "Restore this version", cx)
-                        .small()
-                        .accessibility_label(format!("Restore {title}"))
+                    design::calm_button(("workflow-version-restore", at), "Bring it back", cx)
+                        .accessibility_label(format!("Bring {title} back"))
                         .on_click(cx.listener(move |pane, _, _, cx| {
                             pane.sheet = Sheet::Versions {
                                 restore: Some(version),
@@ -520,7 +501,7 @@ impl WorkflowPane {
     /// Delete asks twice, and a workflow that is on is turned off first.
     fn delete(view: &WorkflowView, title: &str, sure: bool, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let keep = design::button("workflow-delete-no", "Keep it", cx)
+        let keep = design::calm_button("workflow-delete-no", "Keep it", cx)
             .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
             .map(design::in_sight);
         let row = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
@@ -530,8 +511,8 @@ impl WorkflowPane {
                 .child(parts::said(
                     "workflow-delete-on",
                     format!(
-                        "“{title}” is on. A workflow that is on has to be turned off before it \
-                         can be deleted, so that nothing is deleted while it is in use."
+                        "“{title}” starts by itself. Switch that off first, so that nothing is \
+                         deleted while it is in use."
                     ),
                     Role::Note,
                     Tone::Plain,
@@ -539,7 +520,7 @@ impl WorkflowPane {
                 ))
                 .child(
                     row.child(
-                        design::button("workflow-delete-turn-off", "Turn it off", cx)
+                        design::button("workflow-delete-turn-off", "Switch it off", cx)
                             .on_click(cx.listener(|pane, _, _, cx| {
                                 pane.turn_off(cx);
                             }))
@@ -595,197 +576,4 @@ impl WorkflowPane {
             .child(answers)
             .into_any_element()
     }
-
-    /// What this version can do that the one in use cannot, shown before it
-    /// is put into use, and asked once.
-    fn use_version(
-        &self,
-        view: &WorkflowView,
-        read: DefinitionHash,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        // What the version in use can do is not known, so there is no list of
-        // what is more: the person reads all of it.
-        let unknown = match &view.in_use_reads {
-            Some(Err(why)) => Some(why.clone()),
-            Some(Ok(_)) | None => None,
-        };
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .children(unknown.map(|why| {
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.small)
-                    .child(parts::said(
-                        "workflow-use-why",
-                        why,
-                        Role::Note,
-                        Tone::Plain,
-                        cx,
-                    ))
-                    .child(self.card(view, cx))
-            }))
-            .children(view.widened_since_on.iter().enumerate().map(|(at, more)| {
-                parts::signed(
-                    ("workflow-use-widens", at),
-                    Sign::CanDo,
-                    more.words.clone(),
-                    cx,
-                )
-            }))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        design::primary_button("workflow-use-yes", "Use this version", cx)
-                            .on_click(cx.listener(move |pane, _, _, cx| {
-                                pane.turn_on(read, true, cx);
-                            }))
-                            .map(design::in_sight),
-                    )
-                    .child(
-                        design::button("workflow-use-no", "Not now", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
-                            .map(design::in_sight),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// Sovra's helper built parts of this workflow and it has never been on.
-    /// Nobody was asked about those changes one by one, so everything the
-    /// workflow can do is shown before the first turn-on, and asked once.
-    fn helper_built(
-        &self,
-        view: &WorkflowView,
-        read: DefinitionHash,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .child(parts::said(
-                "workflow-first-why",
-                "Sovra's helper built parts of this. Read what it can do once it is on:",
-                Role::Note,
-                Tone::Plain,
-                cx,
-            ))
-            .child(self.card(view, cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        design::primary_button("workflow-first-yes", "Turn it on", cx)
-                            .on_click(cx.listener(move |pane, _, _, cx| {
-                                pane.turn_on(read, true, cx);
-                            }))
-                            .map(design::in_sight),
-                    )
-                    .child(
-                        design::button("workflow-first-no", "Not now", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
-                            .map(design::in_sight),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// Before the first try: the folders Sovra's helper chose, each in full,
-    /// what a try does there, and one yes for all of them.
-    fn try_reads(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let one = view.ask_before_try.len() == 1;
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .child(parts::said(
-                "workflow-try-why",
-                if one {
-                    "Sovra's helper chose this folder. You have not been asked about it yet."
-                } else {
-                    "Sovra's helper chose these folders. You have not been asked about them yet."
-                },
-                Role::Note,
-                Tone::Plain,
-                cx,
-            ))
-            .child(
-                v_flex()
-                    .id("workflow-try-folders")
-                    .test_support()
-                    .role(Role::List)
-                    .aria_label("What a try would read")
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.compact)
-                    .pl(t.space.medium)
-                    .children(view.ask_before_try.iter().enumerate().map(|(at, folder)| {
-                        parts::words(
-                            ("workflow-try-folder", at),
-                            parts::shown(folder.clone()),
-                            Role::ListItem,
-                            TextRole::Body,
-                            Tone::Plain,
-                            cx,
-                        )
-                    })),
-            )
-            .child(parts::said(
-                "workflow-try-does",
-                "A try reads there to show you what each step would do. It changes nothing and \
-                 sends nothing. For another folder, press Not now and choose it in its step.",
-                Role::Note,
-                Tone::Plain,
-                cx,
-            ))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        design::primary_button("workflow-try-yes", "Try it", cx)
-                            .accessibility_label(if one {
-                                "Try it, and let it read this folder"
-                            } else {
-                                "Try it, and let it read these folders"
-                            })
-                            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                                // The second half of a double click on the
-                                // button that asked has read nothing.
-                                if event.click_count() == 1 {
-                                    pane.let_try_read(read, cx);
-                                }
-                            }))
-                            .map(design::in_sight),
-                    )
-                    .child(
-                        design::button("workflow-try-no", "Not now", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
-                            .map(design::in_sight),
-                    ),
-            )
-            .into_any_element()
-    }
 }
-
-/// What a person is told about a workflow Sovra's helper built parts of,
-/// until they turn it on for the first time. The words are the ones the
-/// desk's own contract gives for it (`WorkflowView::helper_built`).
-pub(super) const HELPER_BUILT: &str =
-    "Sovra's helper built parts of this. Read what it can do before you turn it on.";

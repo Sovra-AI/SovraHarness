@@ -285,16 +285,6 @@ pub(crate) fn listed(names: &[String]) -> String {
     }
 }
 
-/// The one word over a try. One that really looks in an app is not simulated all the way,
-/// so it is called what it is.
-pub(crate) const fn what_a_try_is(apps: &[String]) -> &'static str {
-    if apps.is_empty() {
-        "Simulated"
-    } else {
-        "A try"
-    }
-}
-
 /// What a try does and does not do, when it really looks in `apps`.
 pub(crate) fn what_a_try_does(apps: &[String]) -> String {
     if apps.is_empty() {
