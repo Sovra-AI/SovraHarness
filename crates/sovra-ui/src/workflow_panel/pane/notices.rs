@@ -5,6 +5,8 @@
 //!
 //! Everything else is on the cards and in the line under the workflow's name.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -12,13 +14,14 @@ use gpui_kit::{
     ParentElement, Pixels, Role, SharedString, StatefulInteractiveElement, Styled as _,
     TestSupportExt as _, Window, div, relative,
 };
-use sovra_core::workflow_desk::{DeskCommand, NewToAgree, Proposal, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, NewToAgree, Proposal, TEST_RUN_WILL, WorkflowView};
 use sovra_core::workflow_runs::{MadeFrom, RunWatch};
-use sovra_core::workflows::{DefinitionHash, Outcome, TryEnd};
+use sovra_core::workflows::{DefinitionHash, Outcome, StepId, TryEnd};
 
 use super::run_view::Drawn;
 use super::{Asking, BeforeRun, Keyboard, Refused, Reveal, WorkflowPane};
 use crate::design::{self, PopupSide, SovraStyled as _, TextRole};
+use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::apps::what_a_try_does;
 use crate::workflow_panel::fixes::Fix;
 use crate::workflow_panel::parts::{self, Sign, Tone};
@@ -40,6 +43,9 @@ const fn how_a_test_ended(end: TryEnd) -> (&'static str, Sign) {
 struct Question {
     title: String,
     lines: Vec<String>,
+    /// The step in which all of a line can be read that is cut for its length,
+    /// by the place of the line.
+    whole_in: BTreeMap<usize, StepId>,
     /// Under the lines, in small words.
     places: Vec<String>,
     also: Option<String>,
@@ -52,6 +58,7 @@ impl Question {
         Self {
             title: title.to_owned(),
             lines: new.sentences.clone(),
+            whole_in: new.whole_in.clone(),
             places: new.places.clone(),
             also: new.also().map(str::to_owned),
             yes,
@@ -352,7 +359,7 @@ impl WorkflowPane {
                     .find_map(|fix| match fix {
                         Fix::Open(subject) => Some(subject),
                         Fix::LookAgain { step, .. } | Fix::Connect { step, .. } => {
-                            Some(crate::workflow_panel::EditorSubject::Step(step))
+                            Some(EditorSubject::Step(step))
                         }
                         Fix::Rename
                         | Fix::MoreTime { .. }
@@ -362,7 +369,7 @@ impl WorkflowPane {
                     })
                     .or_else(|| {
                         let step = finding.step.clone()?;
-                        Some(crate::workflow_panel::EditorSubject::Step(step))
+                        Some(EditorSubject::Step(step))
                     })
             })
         });
@@ -624,6 +631,7 @@ impl WorkflowPane {
             } => Question {
                 title: words.clone(),
                 lines: Vec::new(),
+                whole_in: BTreeMap::new(),
                 places: Vec::new(),
                 also: None,
                 yes: "Run it now",
@@ -645,17 +653,12 @@ impl WorkflowPane {
                 "Switch it on: it may do this by itself from now on",
             ),
             Asking::TryReads { .. } => Question {
-                title: if view.ask_before_try.len() == 1 {
-                    "May the test run read this folder?".to_owned()
-                } else {
-                    "May the test run read these folders?".to_owned()
-                },
+                title: TEST_RUN_WILL.to_owned(),
                 lines: view.ask_before_try.clone(),
+                whole_in: view.whole_before_try.clone(),
+                // Its sentences have every folder in full.
                 places: Vec::new(),
-                also: Some(
-                    "Sovra's helper chose it. A test run changes nothing and sends nothing."
-                        .to_owned(),
-                ),
+                also: None,
                 yes: "Test run",
                 yes_name: "Yes, start the test run",
             },
@@ -675,6 +678,22 @@ impl WorkflowPane {
         cx.notify();
     }
 
+    /// Leads from a line that is cut for its length to the card that has all of
+    /// it. The question is put away for it, and comes again with the next press.
+    fn read_all_of_it(at: usize, step: StepId, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // It is among the lines, so it starts where they do.
+        design::text_button(("workflow-asking-whole", at), "Read all of it", cx)
+            .accessibility_label("Read all of it in its step")
+            .mx_0()
+            .px_0()
+            .on_click(cx.listener(move |pane, _, _, cx| {
+                pane.asking = None;
+                pane.go_to(EditorSubject::Step(step.clone()), cx);
+                cx.notify();
+            }))
+            .map(design::in_sight)
+    }
+
     /// The question under **Run**, in place of a page of settings.
     pub(super) fn asked_first(
         &self,
@@ -687,6 +706,7 @@ impl WorkflowPane {
         let Question {
             title,
             lines,
+            whole_in,
             places,
             also,
             yes,
@@ -752,16 +772,23 @@ impl WorkflowPane {
                             .bg(b.accent),
                     )
                     .child(
-                        parts::words(
-                            ("workflow-asking-line", at),
-                            line,
-                            Role::ListItem,
-                            TextRole::Body,
-                            Tone::Plain,
-                            cx,
-                        )
-                        .flex_1()
-                        .w_auto(),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .child(parts::words(
+                                ("workflow-asking-line", at),
+                                line,
+                                Role::ListItem,
+                                TextRole::Body,
+                                Tone::Plain,
+                                cx,
+                            ))
+                            .children(
+                                whole_in
+                                    .get(&at)
+                                    .map(|step| Self::read_all_of_it(at, step.clone(), cx)),
+                            ),
                     )
             }))
             .children((!places.is_empty()).then(|| {

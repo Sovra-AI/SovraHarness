@@ -1385,6 +1385,9 @@ pub struct WorkflowView {
     /// **Test run** ([`DeskCommand::LetTryRead`]), and one sent all the same is
     /// refused.
     pub ask_before_try: Vec<String>,
+    /// The step in which all of such a sentence can be read when it is cut for
+    /// its length, by the place of the sentence in the list.
+    pub whole_before_try: BTreeMap<usize, StepId>,
     /// The try that counts of the workflow exactly as it is now: when it
     /// ended, whether it worked, and the first problem when it did not. A try
     /// that worked stays here when a later one did not; how each try went is
@@ -1432,7 +1435,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         (Some(_), None) => Agreed::ToThis,
         (Some(_), Some(Ok(Some(version)))) => Agreed::To(&version.definition),
     };
-    let ask_before_try = record.asks_before_try(definition, agreed, catalogue);
+    let before_try = record.asks_before_try(definition, agreed, catalogue);
     let new_to_agree = new_to_agree(agreed, definition, record, catalogue);
     match in_use {
         Some(Ok(Some(version))) => {
@@ -1508,7 +1511,8 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         turn_on_blockers,
         next: None,
         helper_built: record.helper_built(),
-        ask_before_try,
+        ask_before_try: before_try.sentences,
+        whole_before_try: before_try.whole_in,
         tried,
     };
     seen.next = NextStep::of(&seen);

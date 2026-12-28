@@ -2250,6 +2250,7 @@ fn a_phone_asks_only_what_it_can_show_whole() {
             .collect(),
         places: Vec::new(),
         shortened: false,
+        whole_in: BTreeMap::new(),
     };
     let short = of(2);
     assert_eq!(short.words_on_a_phone(false), Some(short.words()));

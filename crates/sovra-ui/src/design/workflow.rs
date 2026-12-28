@@ -437,7 +437,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         dot_step: rem(24.),
         dot: px(2.),
         faded: 0.42,
-        rests: 0.5,
+        rests: pick(0.5, 0.62),
         drag_slop: rem(4.),
         drag_origin_opacity: 0.35,
         field_radius: rem(11.),

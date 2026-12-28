@@ -600,8 +600,8 @@ impl WorkflowPane {
         self.send_press_for(now, cx);
     }
 
-    /// The person says yes to the folders **Try it** named, in the workflow
-    /// they read them in. The try goes once the desk has written the yes down.
+    /// The person says yes to what the test run would really do, in the workflow
+    /// they read it in. The try goes once the desk has written the yes down.
     pub(super) fn let_try_read(&mut self, read: DefinitionHash, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
@@ -633,7 +633,7 @@ impl WorkflowPane {
 
     /// Sends the press that stands here, for the version `now`.
     fn send_press_for(&mut self, now: DefinitionHash, cx: &mut Context<Self>) {
-        // A try would read what the helper chose: the person is asked first.
+        // A try would do something they have not agreed to: they are asked first.
         if self.first_try == FirstTry::AsksFirst
             && self
                 .running

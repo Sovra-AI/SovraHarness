@@ -116,6 +116,7 @@ fn moves_a_file() -> NewToAgree {
         sentences: vec!["Move the file \"a.pdf\" into \"Paid\".".to_owned()],
         places: Vec::new(),
         shortened: false,
+        whole_in: std::collections::BTreeMap::new(),
     }
 }
 
@@ -137,7 +138,7 @@ fn what_is_new_is_asked_about_once_in_its_own_words() {
         asked.reason,
         "The first time it runs, this will: Move the file \"a.pdf\" into \"Paid\"."
     );
-    assert_eq!(asked.new_to_agree.as_ref(), Some(&new));
+    assert_eq!(asked.new_to_agree.as_deref(), Some(&new));
     assert_eq!(pressed(&by_hand, Some(&new), true, false), Ok(()));
     // The refusal of the command carries it, for the button to ask with.
     let command = WorkflowCommand::RunNow {

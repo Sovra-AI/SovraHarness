@@ -317,7 +317,7 @@ impl WorkflowCommand {
     pub fn not_yet(&self, not_yet: NotYet) -> RunRefusal {
         RunRefusal {
             to_fix: not_yet.to_fix,
-            new_to_agree: not_yet.new_to_agree,
+            new_to_agree: not_yet.new_to_agree.map(|new| *new),
             ..self.refused(not_yet.kind, not_yet.reason)
         }
     }
@@ -367,7 +367,7 @@ pub struct NotYet {
     /// then a count of the rest.
     pub to_fix: Vec<String>,
     /// What the person has to say yes to first.
-    pub new_to_agree: Option<NewToAgree>,
+    pub new_to_agree: Option<Box<NewToAgree>>,
 }
 
 impl NotYet {
@@ -418,7 +418,7 @@ pub fn may_run_now(facts: &RunFacts<'_>) -> Result<(), NotYet> {
             return Ok(());
         }
         return Err(NotYet {
-            new_to_agree: Some(new.clone()),
+            new_to_agree: Some(Box::new(new.clone())),
             ..NotYet::plain(WhyNot::Confirm, new.words())
         });
     }

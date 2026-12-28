@@ -72,6 +72,9 @@ pub struct NewInWorkflow {
     /// A text or a list in the sentences was too long and is cut. Each says how
     /// much of it is missing.
     pub cut: bool,
+    /// By its place in the list, the step a sentence that is cut is about. All
+    /// of it can be read there.
+    pub whole_in: BTreeMap<usize, StepId>,
 }
 
 impl NewInWorkflow {
@@ -185,7 +188,7 @@ pub(crate) fn new_outside(
         let is_said = is_about_reach(one.kind);
         let does_not_apply = about_how_often && asks.about == AskedFor::TestRun;
         if !is_said && !does_not_apply && reach.matters(one, &was, now.when) {
-            said.words(one.words.clone(), *cut);
+            said.words(one.words.clone(), *cut, one.steps.first());
         }
     }
     said.new
@@ -537,13 +540,19 @@ impl<'a> Said<'a> {
                 self.new.places.push(place);
             }
         }
-        self.words(words, cut);
+        self.words(words, cut, Some(&does.id));
     }
 
-    fn words(&mut self, words: String, cut: bool) {
-        self.new.cut |= cut;
-        if !self.new.sentences.contains(&words) {
-            self.new.sentences.push(words);
+    fn words(&mut self, words: String, cut: bool, about: Option<&StepId>) {
+        let said = &mut self.new;
+        said.cut |= cut;
+        let known = said.sentences.iter().position(|one| *one == words);
+        let at = known.unwrap_or_else(|| {
+            said.sentences.push(words);
+            said.sentences.len() - 1
+        });
+        if let (true, Some(step)) = (cut, about) {
+            said.whole_in.entry(at).or_insert_with(|| step.clone());
         }
     }
 }

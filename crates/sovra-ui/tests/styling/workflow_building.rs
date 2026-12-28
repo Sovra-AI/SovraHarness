@@ -12,7 +12,7 @@
 )]
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
     App, AppContext as _, Bounds, ElementId, Entity, Pixels, Point, ScrollDelta, TestAppContext,
     Window, point, px, size,
@@ -1008,7 +1008,7 @@ fn a_change_that_waits_for_a_yes_is_in_sight(cx: &mut TestAppContext) {
         let waits = model.proposed(vec![add(12, note("keep", "Today", "All is well"))]);
         desk.tell(cx, waits);
         for _ in 0..4 {
-            desk.with(cx, |window, cx| window.render_frame(cx));
+            desk.with(cx, TestWindowExt::render_frame);
         }
         desk.with(cx, |window, _| {
             assert!(window.find("workflow-card-keep").visible(), "{size:?}");
@@ -1018,7 +1018,7 @@ fn a_change_that_waits_for_a_yes_is_in_sight(cx: &mut TestAppContext) {
         desk.with(cx, |window, cx| bring(window, "workflow-start", cx));
         desk.tell(cx, model.opened());
         for _ in 0..4 {
-            desk.with(cx, |window, cx| window.render_frame(cx));
+            desk.with(cx, TestWindowExt::render_frame);
         }
         desk.with(cx, |window, _| {
             assert!(window.find("workflow-start").visible(), "{size:?}");

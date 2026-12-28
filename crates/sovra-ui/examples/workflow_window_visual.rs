@@ -460,6 +460,37 @@ impl Window {
         self.tell(cx, Event::WorkflowDesk(opened(&kept)))
     }
 
+    /// A test run of the first workflow, which looks for a very long text.
+    fn asks_to_try(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
+        let first = &self.kept[0];
+        let long = "every task that is due this week and belongs to me, ".repeat(30);
+        let definition = apply_edits(
+            &first.definition,
+            &[Edit::SetInput {
+                step: sovra_core::workflows::StepId::from("find"),
+                input: "query".to_owned(),
+                give: text(&long),
+            }],
+            &self.catalogue,
+        )
+        .map_err(|refused| format!("{refused:?}"))?
+        .definition;
+        let changed = Kept {
+            changed_at: first.changed_at,
+            definition,
+            record: DeskRecord::default(),
+            versions: Vec::new(),
+        };
+        self.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Opened {
+                view: changed.view(&self.catalogue),
+            }),
+        )?;
+        self.click(cx, "workflow-more")?;
+        self.click(cx, "workflow-try")
+    }
+
     /// The helper suggests something that lets the first workflow do more.
     fn suggests(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
         let first = &self.kept[0];
@@ -704,7 +735,7 @@ fn main() -> Drawn<()> {
             for scene in [
                 "page", "board", "plus", "step", "start", "menu", "run", "turn", "write", "done",
                 "old", "past", "versions", "can", "plan", "needs", "build", "keep", "choice",
-                "talk",
+                "talk", "try",
             ] {
                 let file = format!("window-{name}-{theme}-{scene}");
                 if !file.contains(&only) {
@@ -775,6 +806,7 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
         "start" => window.click(cx, "workflow-start"),
         "menu" => window.click(cx, "workflow-more"),
         "run" => window.click(cx, "workflow-run"),
+        "try" => window.asks_to_try(cx),
         "turn" => window.runs(cx, &WAITS, true),
         "write" => {
             let mut asks = question(&window.kept[0].definition);

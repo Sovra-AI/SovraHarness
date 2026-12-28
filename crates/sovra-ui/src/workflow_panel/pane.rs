@@ -110,7 +110,8 @@ enum Asking {
         read: DefinitionHash,
         new: NewToAgree,
     },
-    /// **Test run**: Sovra's helper chose folders that it would really read.
+    /// **Test run**: it would really look something up, read a folder or give
+    /// the AI what it read, and the person has not agreed to that.
     TryReads { read: DefinitionHash },
 }
 
@@ -186,7 +187,7 @@ struct InFlight {
 enum FirstTry {
     /// It tries the workflow.
     AsPressed,
-    /// Sovra's helper chose folders a try would read: it asks about them.
+    /// A try would really do something the person has not agreed to: it asks.
     AsksFirst,
 }
 
