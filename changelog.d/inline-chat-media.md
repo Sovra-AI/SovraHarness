@@ -25,3 +25,10 @@
   `render_image` rejects arbitrary local filesystem paths, HTML/SVG/Mermaid
   remain source-only previews on desktop, and `ArtifactKind::Screen` stays
   confined to the sealed plugin browser.
+- **Chrome browsing screenshots in chat.** When Sovra drives Chrome, the
+  extension captures bounded JPEG screenshots of each step (skipped when a
+  visible payment field or filled password field is on screen) and posts them
+  inline as maximizable `ChatMediaKind::Image` cards on desktop and paired
+  phones via `DataQuery::Media`. Screenshot bytes are stored locally as managed
+  chat attachments, stripped before tool results reach the model, and never
+  persisted as base64 in chat history.

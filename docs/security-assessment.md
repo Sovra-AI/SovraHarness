@@ -641,7 +641,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), and answering waiting terminal and messaging cards, only with a choice that card offers |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
-| Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 
 **Review coverage and evidence limits.**

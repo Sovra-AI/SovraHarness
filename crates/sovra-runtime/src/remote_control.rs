@@ -175,6 +175,7 @@ pub(crate) struct RemoteData {
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
     pub(crate) workspace_locked_or_signed_out: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) live_attachments: crate::chat_media::LiveChatAttachments,
     pub(crate) playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
 }
 
@@ -201,6 +202,7 @@ impl RemoteData {
             connectors: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            live_attachments: crate::chat_media::LiveChatAttachments::default(),
             playback: None,
         }
     }
@@ -532,6 +534,7 @@ impl RemoteData {
                     self.artifacts.as_ref(),
                     memory,
                     self.files.as_ref(),
+                    Some(&self.live_attachments),
                     self.playback.as_ref(),
                 )
                 .await
@@ -2152,6 +2155,7 @@ pub(crate) async fn answer_media_query(
     artifacts: Option<&crate::artifacts::ArtifactRuntime>,
     memory: Option<&Arc<dyn MemoryStore>>,
     files: Option<&Arc<dyn sovra_core::files::FileStore>>,
+    live_attachments: Option<&crate::chat_media::LiveChatAttachments>,
     playback: Option<&Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
 ) -> Result<serde_json::Value, (ErrorCode, String)> {
     use base64::Engine as _;
@@ -2519,55 +2523,62 @@ pub(crate) async fn answer_media_query(
                     "A chat is required to read this attachment.".to_owned(),
                 )
             })?;
-            let memory = memory.ok_or_else(|| {
-                (
-                    ErrorCode::StorageUnavailable,
-                    "Chat history is unavailable on this computer.".to_owned(),
-                )
-            })?;
-            let thread = memory
-                .chat_thread(chat)
-                .await
-                .map_err(|e| (ErrorCode::StorageUnavailable, e.to_string()))?
-                .filter(sovra_core::ChatThread::is_active)
-                .ok_or_else(|| {
-                    (
-                        ErrorCode::InvalidRequest,
-                        "This file is unavailable in this chat.".to_owned(),
-                    )
-                })?;
-            let file = thread
-                .messages
-                .iter()
-                .flat_map(|m| &m.attachments)
-                .find(|f| f.id == id)
-                .ok_or_else(|| {
-                    (
-                        ErrorCode::InvalidRequest,
-                        "This file is unavailable in this chat.".to_owned(),
-                    )
-                })?;
+            let resolved =
+                crate::chat_media::resolve_chat_attachment(chat, id, memory, live_attachments)
+                    .await
+                    .map_err(|msg| {
+                        let code = if msg.starts_with("Could not") {
+                            ErrorCode::StorageUnavailable
+                        } else {
+                            ErrorCode::InvalidRequest
+                        };
+                        (code, msg)
+                    })?;
             if thumbnail {
-                if file.thumbnail.is_empty()
-                    || file.thumbnail.len() > 256 * 1024
-                    || offset > file.thumbnail.len()
-                {
+                let thumb = match &resolved {
+                    crate::chat_media::ResolvedChatAttachment::Attachment(file)
+                        if !file.thumbnail.is_empty() =>
+                    {
+                        file.thumbnail.clone()
+                    }
+                    _ => {
+                        let store = files
+                            .ok_or_else(|| {
+                                (
+                                    ErrorCode::StorageUnavailable,
+                                    "Attachment storage is unavailable.".to_owned(),
+                                )
+                            })?
+                            .clone();
+                        let key = id.to_owned();
+                        tokio::task::spawn_blocking(move || store.load(&key))
+                            .await
+                            .map_err(|_| {
+                                (
+                                    ErrorCode::StorageUnavailable,
+                                    "The preview could not be read.".to_owned(),
+                                )
+                            })?
+                            .map_err(|e| (ErrorCode::InvalidRequest, e.to_string()))?
+                            .attachment
+                            .thumbnail
+                    }
+                };
+                if thumb.is_empty() || thumb.len() > 256 * 1024 || offset > thumb.len() {
                     return Err((
                         ErrorCode::InvalidRequest,
                         "This preview is unavailable.".to_owned(),
                     ));
                 }
-                let end = offset
-                    .saturating_add(MEDIA_CHUNK_BYTES)
-                    .min(file.thumbnail.len());
-                let next = (end < file.thumbnail.len()).then_some(end);
+                let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(thumb.len());
+                let next = (end < thumb.len()).then_some(end);
                 return Ok(response(
                     "preview.png".to_owned(),
                     "image/png".to_owned(),
                     ChatMediaKind::Image,
-                    file.thumbnail.len() as u64,
+                    thumb.len() as u64,
                     None,
-                    file.thumbnail[offset..end].to_vec(),
+                    thumb[offset..end].to_vec(),
                     next,
                 ));
             }
@@ -2580,8 +2591,14 @@ pub(crate) async fn answer_media_query(
                 })?
                 .clone();
             let key = id.to_owned();
-            let mime = file.mime_type.clone();
-            let declared_size = file.size_bytes;
+            let (mime, declared_size) = match &resolved {
+                crate::chat_media::ResolvedChatAttachment::Attachment(file) => {
+                    (file.mime_type.clone(), file.size_bytes)
+                }
+                crate::chat_media::ResolvedChatAttachment::MediaWidget(item) => {
+                    (item.mime_type.clone(), item.size_bytes.unwrap_or(0))
+                }
+            };
             let (name, bytes, more) = tokio::task::spawn_blocking(move || {
                 let mut collected = Vec::new();
                 let mut file_name = String::new();

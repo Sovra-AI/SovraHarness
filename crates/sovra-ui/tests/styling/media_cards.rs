@@ -507,3 +507,78 @@ fn media_cards_and_lightbox_fit_supported_sizes(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui_kit::test]
+fn image_media_card_prefetches_thumbnail_and_expands_on_click(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_handle = None;
+    let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_handle = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let session_id = shell_handle
+        .as_ref()
+        .unwrap()
+        .read_with(cx, |s, _| s.workspace().session_id.clone());
+
+    let chrome_shot = ChatMediaItem {
+        id: format!("attachment-{session_id}-chrome-1-1"),
+        title: "Chrome · Example".to_owned(),
+        file_name: "chrome-step-1.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        media_kind: ChatMediaKind::Image,
+        size_bytes: Some(TINY_PNG.len() as u64),
+        duration_ms: None,
+        language: None,
+        preview_text: Some("https://example.com".to_owned()),
+        source: ChatMediaSource::Attachment {
+            chat_id: session_id.clone(),
+            attachment_id: "chrome-1-1".to_owned(),
+        },
+    };
+    push_widget(
+        &events,
+        &session_id,
+        "m-chrome",
+        AgUiWidget::MediaItem(chrome_shot),
+    );
+    settle(cx);
+
+    let mut req_id = None;
+    while let Ok(cmd) = commands.try_recv() {
+        if let Command::LoadMediaPreview { request_id, .. } = cmd {
+            req_id = Some(request_id);
+        }
+    }
+    let req_id = req_id.expect("image card eagerly dispatches LoadMediaPreview");
+
+    events
+        .send_blocking(Event::MediaPreviewLoaded {
+            request_id: req_id,
+            result: Ok(LoadedMediaPreview {
+                title: "Chrome · Example".to_owned(),
+                file_name: "chrome-step-1.png".to_owned(),
+                mime_type: "image/png".to_owned(),
+                media_kind: ChatMediaKind::Image,
+                size_bytes: Some(TINY_PNG.len() as u64),
+                duration_ms: None,
+                language: None,
+                text: None,
+                image_bytes: TINY_PNG.to_vec(),
+                truncated: false,
+            }),
+        })
+        .unwrap();
+    settle(cx);
+
+    let _ = cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("media-image-preview", 0usize)).is_some());
+        window.click(("media-image-preview", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("media-fullscreen-overlay").is_some());
+        assert!(window.try_find("media-fullscreen-close").is_some());
+    });
+}

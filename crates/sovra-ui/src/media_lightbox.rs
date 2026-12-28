@@ -30,7 +30,9 @@ use crate::widgets::media_card::{
 };
 
 /// Maximum entries retained in the in-memory lightbox preview cache.
-const PREVIEW_CACHE_LIMIT: usize = 16;
+const PREVIEW_CACHE_LIMIT: usize = 32;
+/// Maximum in-flight inline image preview fetches at once.
+const INLINE_PREFETCH_LIMIT: usize = 16;
 const FULL_TABLE_MAX_ROWS: usize = 200;
 const FULL_TABLE_MAX_COLS: usize = 32;
 
@@ -58,7 +60,11 @@ impl Shell {
         let focus_handle = cx.focus_handle();
         let cached = self.media_preview_cache.get(&item.id).cloned();
         let (loaded, cached_image, loading, request_id) = if let Some(preview) = cached {
-            let image = decode_preview_image(&preview);
+            let image = self
+                .media_inline_images
+                .get(&item.id)
+                .cloned()
+                .or_else(|| decode_preview_image(&preview));
             (Some(preview), image, false, None)
         } else {
             let needs_load = matches!(
@@ -131,37 +137,109 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn prefetch_inline_media_images(&mut self, cx: &mut Context<Self>) {
+        if self.media_inline_requests.len() >= INLINE_PREFETCH_LIMIT {
+            return;
+        }
+        let mut to_fetch = Vec::new();
+        for msg in self.state.messages.iter().rev() {
+            for widget in &msg.widgets {
+                let sovra_core::AgUiWidget::MediaItem(item) = widget else {
+                    continue;
+                };
+                if item.media_kind != ChatMediaKind::Image || item.mime_type == "image/svg+xml" {
+                    continue;
+                }
+                if self.media_inline_images.contains_key(&item.id)
+                    || self.media_preview_cache.contains_key(&item.id)
+                    || self.media_inline_requests.values().any(|id| id == &item.id)
+                {
+                    continue;
+                }
+                to_fetch.push((item.id.clone(), item.source.clone()));
+                if self.media_inline_requests.len() + to_fetch.len() >= INLINE_PREFETCH_LIMIT {
+                    break;
+                }
+            }
+            if self.media_inline_requests.len() + to_fetch.len() >= INLINE_PREFETCH_LIMIT {
+                break;
+            }
+        }
+        for (item_id, source) in to_fetch {
+            self.media_preview_seq = self.media_preview_seq.wrapping_add(1);
+            let req_id = format!("media-preview-{}", self.media_preview_seq);
+            let sent = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::LoadMediaPreview {
+                    request_id: req_id.clone(),
+                    source,
+                })
+                .is_ok();
+            if sent {
+                self.media_inline_requests.insert(req_id, item_id);
+            }
+        }
+    }
+
     pub(crate) fn handle_media_preview_loaded(
         &mut self,
         request_id: &str,
         result: Result<LoadedMediaPreview, String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(lightbox) = self.media_lightbox.as_mut() else {
-            return;
-        };
-        if lightbox.request_id.as_deref() != Some(request_id) {
+        let inline_item_id = self.media_inline_requests.remove(request_id);
+        let lightbox_match = self
+            .media_lightbox
+            .as_ref()
+            .is_some_and(|lb| lb.request_id.as_deref() == Some(request_id));
+        if !lightbox_match && inline_item_id.is_none() {
             return;
         }
-        lightbox.loading = false;
-        lightbox.request_id = None;
         match result {
             Ok(preview) => {
-                let image = decode_preview_image(&preview);
-                if self.media_preview_cache.len() >= PREVIEW_CACHE_LIMIT {
-                    self.media_preview_cache.clear();
+                let decoded = decode_preview_image(&preview);
+                let cache_key = if lightbox_match {
+                    self.media_lightbox
+                        .as_ref()
+                        .map(|lb| lb.item.id.clone())
+                        .or(inline_item_id)
+                } else {
+                    inline_item_id
+                };
+                if let Some(key) = cache_key {
+                    if self.media_preview_cache.len() >= PREVIEW_CACHE_LIMIT {
+                        self.media_preview_cache.clear();
+                    }
+                    self.media_preview_cache
+                        .insert(key.clone(), preview.clone());
+                    if let Some(image) = decoded.clone() {
+                        if self.media_inline_images.len() >= PREVIEW_CACHE_LIMIT {
+                            self.media_inline_images.clear();
+                        }
+                        self.media_inline_images.insert(key.clone(), image);
+                    }
+                    if let Some(lightbox) = self.media_lightbox.as_mut()
+                        && (lightbox_match || lightbox.item.id == key)
+                    {
+                        lightbox.loading = false;
+                        lightbox.request_id = None;
+                        lightbox.cached_image = decoded;
+                        lightbox.loaded = Some(preview);
+                        lightbox.error = None;
+                    }
                 }
-                self.media_preview_cache
-                    .insert(lightbox.item.id.clone(), preview.clone());
-                lightbox.cached_image = image;
-                lightbox.loaded = Some(preview);
-                lightbox.error = None;
+                cx.notify();
             }
             Err(message) => {
-                lightbox.error = Some(message);
+                if lightbox_match && let Some(lightbox) = self.media_lightbox.as_mut() {
+                    lightbox.loading = false;
+                    lightbox.request_id = None;
+                    lightbox.error = Some(message);
+                    cx.notify();
+                }
             }
         }
-        cx.notify();
     }
 
     pub(crate) fn toggle_media_audio(&mut self, item: &ChatMediaItem, cx: &mut Context<Self>) {

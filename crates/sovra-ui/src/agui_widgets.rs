@@ -35,15 +35,20 @@ pub(crate) fn spoken_markdown(text: &str) -> String {
     text.replace(['*', '`'], "")
 }
 
+/// Borrowed media playback state and preview caches passed to inline chat widgets.
+pub(crate) struct MediaRenderContext<'a> {
+    pub(crate) playback: &'a sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) preview_cache:
+        &'a std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) inline_images:
+        &'a std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
+}
+
 pub(crate) fn render_agui_widget(
     widget: &AgUiWidget,
     index: usize,
     artifacts: &sovra_core::artifacts::ArtifactLibrary,
-    media_playback: &sovra_core::media_playback::MediaPlaybackState,
-    media_preview_cache: &std::collections::HashMap<
-        String,
-        sovra_core::media_playback::LoadedMediaPreview,
-    >,
+    media: &MediaRenderContext<'_>,
     pi: &crate::raspberry_pi_gpio_view::PiChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
@@ -93,7 +98,7 @@ pub(crate) fn render_agui_widget(
         } => {
             let running = deployments.get(artifact_id).map(String::as_str);
             let saved = artifacts.get(artifact_id);
-            let cached = media_preview_cache.get(artifact_id);
+            let cached = media.preview_cache.get(artifact_id);
             render_artifact_saved(
                 artifact_id,
                 title,
@@ -109,9 +114,9 @@ pub(crate) fn render_agui_widget(
         AgUiWidget::MediaItem(item) => crate::widgets::media_card::render_media_card(
             item,
             index,
-            media_playback,
-            media_preview_cache.get(&item.id),
-            None,
+            media.playback,
+            media.preview_cache.get(&item.id),
+            media.inline_images.get(&item.id).cloned(),
             cx,
         ),
         AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),

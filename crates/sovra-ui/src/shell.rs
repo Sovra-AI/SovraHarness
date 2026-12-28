@@ -173,6 +173,9 @@ pub struct Shell {
     pub(crate) media_playback: sovra_core::media_playback::MediaPlaybackState,
     pub(crate) media_preview_cache:
         std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) media_inline_requests: std::collections::HashMap<String, String>,
+    pub(crate) media_inline_images:
+        std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
     pub(crate) media_preview_seq: u64,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
@@ -804,6 +807,7 @@ impl Shell {
                         only_streamed_words && !shell.state.messages.is_empty();
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
                             shell.observe_voice(event, cx);
@@ -1236,6 +1240,18 @@ impl Shell {
                         {
                             shell.handle_media_preview_loaded(request_id, result.clone(), cx);
                         }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. })
+                            || matches!(
+                                &event,
+                                sovra_core::Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(item),
+                                } if *session_id == shell.state.session_id
+                                    && item.media_kind == sovra_core::chat_media::ChatMediaKind::Image
+                            )
+                        {
+                            prefetch_media = true;
+                        }
                         // The chat helper read the message and understood the person
                         // wants to make software: take them to Code's Start page, as
                         // words caught before sending do. Only from the chat they are
@@ -1605,6 +1621,9 @@ impl Shell {
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
+                    if prefetch_media {
+                        shell.prefetch_inline_media_images(cx);
+                    }
                     if only_streamed_words && !persisted {
                         // About a hundred of these arrive a second while a reply
                         // is written: the conversation is redrawn, the cached
@@ -1915,6 +1934,8 @@ impl Shell {
             media_lightbox: None,
             media_playback: sovra_core::media_playback::MediaPlaybackState::Idle,
             media_preview_cache: std::collections::HashMap::new(),
+            media_inline_requests: std::collections::HashMap::new(),
+            media_inline_images: std::collections::HashMap::new(),
             media_preview_seq: 0,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
@@ -4029,6 +4050,7 @@ impl Shell {
             }
             self.history_overlay_open = false;
             self.chat.follow_latest();
+            self.prefetch_inline_media_images(cx);
         }
         self.refresh(cx);
     }

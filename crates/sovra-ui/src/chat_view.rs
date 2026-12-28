@@ -1378,8 +1378,14 @@ fn render_assistant_segment(
         chat,
         media_playback,
         media_preview_cache,
+        media_inline_images,
         ..
     } = shell;
+    let media_ctx = crate::agui_widgets::MediaRenderContext {
+        playback: media_playback,
+        preview_cache: media_preview_cache,
+        inline_images: media_inline_images,
+    };
     let t = design::tokens(cx);
     let markdown = chat
         .markdown
@@ -1448,8 +1454,7 @@ fn render_assistant_segment(
                         widget,
                         index * 10 + widget_index,
                         &state.artifacts,
-                        media_playback,
-                        media_preview_cache,
+                        &media_ctx,
                         &chat.pi,
                         cx,
                     )
@@ -1603,8 +1608,7 @@ fn render_assistant_segment(
                         stopped.as_ref().unwrap_or(widget),
                         index * 10 + widget_index,
                         &state.artifacts,
-                        media_playback,
-                        media_preview_cache,
+                        &media_ctx,
                         &chat.pi,
                         cx,
                     )

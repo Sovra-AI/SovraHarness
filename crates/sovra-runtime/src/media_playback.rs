@@ -316,6 +316,7 @@ pub(crate) async fn load_media_preview(
     artifacts: Option<&ArtifactRuntime>,
     memory: Option<&Arc<dyn MemoryStore>>,
     files: Option<&Arc<dyn FileStore>>,
+    live_attachments: Option<&crate::chat_media::LiveChatAttachments>,
     playback: Option<&Arc<dyn AudioPlaybackDevice>>,
 ) -> Result<LoadedMediaPreview, String> {
     match source {
@@ -558,28 +559,29 @@ pub(crate) async fn load_media_preview(
             chat_id,
             attachment_id,
         } => {
-            let memory = memory.ok_or("Chat history is unavailable on this computer.")?;
             let store = files
                 .ok_or("Attachment storage is unavailable on this computer.")?
                 .clone();
-            let thread = memory
-                .chat_thread(&chat_id)
-                .await
-                .map_err(|_| "Could not verify this attachment.".to_owned())?
-                .filter(sovra_core::ChatThread::is_active)
-                .ok_or("This conversation is no longer available.")?;
-            let att = thread
-                .messages
-                .iter()
-                .flat_map(|m| &m.attachments)
-                .find(|a| a.id == attachment_id)
-                .ok_or("This attachment is not available in this chat.")?
-                .clone();
+            let resolved = crate::chat_media::resolve_chat_attachment(
+                &chat_id,
+                &attachment_id,
+                memory,
+                live_attachments,
+            )
+            .await?;
+            let widget_title = match &resolved {
+                crate::chat_media::ResolvedChatAttachment::MediaWidget(item) => {
+                    Some(item.title.clone())
+                }
+                crate::chat_media::ResolvedChatAttachment::Attachment(_) => None,
+            };
             let key = attachment_id;
             let loaded = tokio::task::spawn_blocking(move || store.load(&key))
                 .await
                 .map_err(|_| "Could not read this attachment.".to_owned())?
                 .map_err(|e| e.to_string())?;
+            let att = loaded.attachment;
+            let title = widget_title.unwrap_or_else(|| att.name.clone());
             let media_kind = ChatMediaKind::from_mime_and_name(&att.mime_type, &att.name);
             let duration_ms = loaded.media.first().and_then(|m| m.duration_millis);
             let (image_bytes, text, truncated) = match media_kind {
@@ -610,7 +612,7 @@ pub(crate) async fn load_media_preview(
                 }
             };
             Ok(LoadedMediaPreview {
-                title: att.name.clone(),
+                title,
                 file_name: att.name.clone(),
                 mime_type: att.mime_type,
                 media_kind,

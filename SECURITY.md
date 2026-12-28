@@ -221,10 +221,15 @@ and plugin-deadline checks:
 - The Chrome plugin drives a separate Chrome profile once the person asks for a
   web task; it does not ask again for each page. What it reads can go to the
   selected model provider. Words on a page can try to mislead the model. The
-  helper refuses password and payment fields. While that window is open, Chrome
-  listens on a random local debugging port, so another program running as the
-  same person can control that window and any site signed in there. The everyday
-  Chrome profile is not used. [Chrome](docs/plugins.md#chrome).
+  helper refuses password and payment fields. After each step, the helper sends
+  a bounded viewport screenshot to Sovra so it can be displayed inline in chat
+  (and on paired phones via `DataQuery::Media`); screenshots are skipped when a
+  payment field or filled password field is visible on screen, and screenshot
+  bytes are stored locally and never sent to the model provider. While that
+  window is open, Chrome listens on a random local debugging port, so another
+  program running as the same person can control that window and any site
+  signed in there. The everyday Chrome profile is not used.
+  [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the

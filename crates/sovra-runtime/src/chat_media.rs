@@ -305,6 +305,120 @@ fn artifact_preview_text(item: &Artifact) -> Option<String> {
     }
 }
 
+/// Maximum live (not-yet-persisted) attachments tracked per chat.
+const MAX_LIVE_ATTACHMENTS_PER_CHAT: usize = 64;
+/// Maximum chats retained in [`LiveChatAttachments`].
+const MAX_LIVE_ATTACHMENT_CHATS: usize = 32;
+
+type LiveAttachmentList = Vec<(String, Vec<sovra_core::files::Attachment>)>;
+
+/// Bounded in-memory index of managed attachments emitted during an active turn
+/// (such as Chrome step screenshots) before `SaveChatThread` persists the message.
+#[derive(Clone, Default)]
+pub(crate) struct LiveChatAttachments(Arc<std::sync::RwLock<LiveAttachmentList>>);
+
+impl LiveChatAttachments {
+    pub(crate) fn insert(&self, chat_id: &str, attachment: sovra_core::files::Attachment) {
+        let mut guard = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, list)) = guard.iter_mut().find(|(id, _)| id == chat_id) {
+            if let Some(existing) = list.iter_mut().find(|a| a.id == attachment.id) {
+                *existing = attachment;
+            } else {
+                if list.len() >= MAX_LIVE_ATTACHMENTS_PER_CHAT {
+                    list.remove(0);
+                }
+                list.push(attachment);
+            }
+            return;
+        }
+        if guard.len() >= MAX_LIVE_ATTACHMENT_CHATS {
+            guard.remove(0);
+        }
+        guard.push((chat_id.to_owned(), vec![attachment]));
+    }
+
+    pub(crate) fn get(
+        &self,
+        chat_id: &str,
+        attachment_id: &str,
+    ) -> Option<sovra_core::files::Attachment> {
+        let guard = self
+            .0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .iter()
+            .find(|(id, _)| id == chat_id)
+            .and_then(|(_, list)| list.iter().find(|a| a.id == attachment_id).cloned())
+    }
+
+    pub(crate) fn remove_chat(&self, chat_id: &str) {
+        let mut guard = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.retain(|(id, _)| id != chat_id);
+    }
+}
+
+pub(crate) enum ResolvedChatAttachment {
+    Attachment(sovra_core::files::Attachment),
+    MediaWidget(ChatMediaItem),
+}
+
+/// Authorize a chat attachment from persisted `message.attachments`, persisted
+/// `AgUiWidget::MediaItem` cards referencing `ChatMediaSource::Attachment`, or
+/// live in-flight turn attachments (never allowing inactive/deleted chats).
+pub(crate) async fn resolve_chat_attachment(
+    chat_id: &str,
+    attachment_id: &str,
+    memory: Option<&Arc<dyn MemoryStore>>,
+    live: Option<&LiveChatAttachments>,
+) -> Result<ResolvedChatAttachment, String> {
+    if let Some(memory) = memory
+        && let Some(thread) = memory
+            .chat_thread(chat_id)
+            .await
+            .map_err(|_| "Could not verify this attachment.".to_owned())?
+    {
+        if !thread.is_active() {
+            return Err("This conversation is no longer available.".into());
+        }
+        if let Some(att) = thread
+            .messages
+            .iter()
+            .flat_map(|m| &m.attachments)
+            .find(|a| a.id == attachment_id)
+        {
+            return Ok(ResolvedChatAttachment::Attachment(att.clone()));
+        }
+        if let Some(item) = thread
+            .messages
+            .iter()
+            .flat_map(|m| &m.widgets)
+            .find_map(|w| match w {
+                sovra_core::AgUiWidget::MediaItem(item) => match &item.source {
+                    ChatMediaSource::Attachment {
+                        chat_id: c,
+                        attachment_id: a,
+                    } if c == chat_id && a == attachment_id => Some(item),
+                    _ => None,
+                },
+                _ => None,
+            })
+        {
+            return Ok(ResolvedChatAttachment::MediaWidget(item.clone()));
+        }
+    }
+    if let Some(att) = live.and_then(|cache| cache.get(chat_id, attachment_id)) {
+        return Ok(ResolvedChatAttachment::Attachment(att));
+    }
+    Err("This attachment is not available in this chat.".into())
+}
+
 /// Validate that a `ChatMediaItem` referenced by `Command::PresentInChat` points
 /// to an authorized, existing item in `session_id`'s scope.
 pub(crate) async fn validate_present_in_chat(
@@ -313,6 +427,7 @@ pub(crate) async fn validate_present_in_chat(
     meetings: Option<&Meetings>,
     artifacts: Option<&ArtifactRuntime>,
     memory: Option<&Arc<dyn MemoryStore>>,
+    live_attachments: Option<&LiveChatAttachments>,
     playback: Option<&Arc<dyn AudioPlaybackDevice>>,
 ) -> Result<ChatMediaItem, String> {
     match &item.source {
@@ -418,23 +533,22 @@ pub(crate) async fn validate_present_in_chat(
             chat_id,
             attachment_id,
         } => {
-            let memory = memory.ok_or("Chat history is unavailable on this computer.")?;
-            let thread = memory
-                .chat_thread(chat_id)
-                .await
-                .map_err(|_| "Could not check this attachment.".to_owned())?
-                .filter(sovra_core::ChatThread::is_active)
-                .ok_or("This conversation is no longer available.")?;
-            let att = thread
-                .messages
-                .iter()
-                .flat_map(|m| &m.attachments)
-                .find(|a| a.id == *attachment_id)
-                .ok_or("This attachment is not available in this chat.")?;
+            let resolved =
+                resolve_chat_attachment(chat_id, attachment_id, memory, live_attachments).await?;
             let mut validated = item.clone();
-            validated.size_bytes = Some(att.size_bytes);
-            validated.mime_type.clone_from(&att.mime_type);
-            validated.media_kind = ChatMediaKind::from_mime_and_name(&att.mime_type, &att.name);
+            match resolved {
+                ResolvedChatAttachment::Attachment(att) => {
+                    validated.size_bytes = Some(att.size_bytes);
+                    validated.mime_type = att.mime_type;
+                    validated.media_kind =
+                        ChatMediaKind::from_mime_and_name(&validated.mime_type, &att.name);
+                }
+                ResolvedChatAttachment::MediaWidget(widget) => {
+                    validated.size_bytes = widget.size_bytes;
+                    validated.mime_type = widget.mime_type;
+                    validated.media_kind = widget.media_kind;
+                }
+            }
             Ok(validated)
         }
     }
@@ -448,6 +562,7 @@ pub(crate) struct RuntimeChatMediaProvider {
     pub(crate) artifacts: Option<ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) files: Option<Arc<dyn FileStore>>,
+    pub(crate) live_attachments: LiveChatAttachments,
     pub(crate) playback: Option<Arc<dyn AudioPlaybackDevice>>,
 }
 
@@ -459,7 +574,7 @@ impl std::fmt::Debug for RuntimeChatMediaProvider {
             .field("has_memory", &self.memory.is_some())
             .field("has_files", &self.files.is_some())
             .field("has_playback", &self.playback.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -862,26 +977,36 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                 }
             }
             "attachment" => {
-                let memory = self
-                    .memory
-                    .as_ref()
-                    .ok_or("Chat history is unavailable on this computer.")?;
                 let chat_id = scope_id.unwrap_or(session_id);
                 if chat_id != session_id {
                     return Err("This attachment belongs to a different chat.".into());
                 }
-                let thread = memory
-                    .chat_thread(chat_id)
-                    .await
-                    .map_err(|_| "Could not check this attachment.".to_owned())?
-                    .filter(sovra_core::ChatThread::is_active)
-                    .ok_or("This conversation is no longer available.")?;
-                let att = thread
-                    .messages
-                    .iter()
-                    .flat_map(|m| &m.attachments)
-                    .find(|a| a.id == id)
-                    .ok_or("This attachment is not available in this chat.")?;
+                let resolved = resolve_chat_attachment(
+                    chat_id,
+                    id,
+                    self.memory.as_ref(),
+                    Some(&self.live_attachments),
+                )
+                .await?;
+                let (title, file_name, mime_type, size_bytes, media_kind) = match resolved {
+                    ResolvedChatAttachment::Attachment(att) => {
+                        let kind = ChatMediaKind::from_mime_and_name(&att.mime_type, &att.name);
+                        (
+                            att.name.clone(),
+                            att.name,
+                            att.mime_type,
+                            Some(att.size_bytes),
+                            kind,
+                        )
+                    }
+                    ResolvedChatAttachment::MediaWidget(item) => (
+                        item.title,
+                        item.file_name,
+                        item.mime_type,
+                        item.size_bytes,
+                        item.media_kind,
+                    ),
+                };
                 let mut duration_ms = None;
                 let mut preview_text = None;
                 if let Some(store) = &self.files {
@@ -896,21 +1021,20 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                         }
                     }
                 }
-                let media_kind = ChatMediaKind::from_mime_and_name(&att.mime_type, &att.name);
-                let language = language_from_name(&att.name);
+                let language = language_from_name(&file_name);
                 Ok(ChatMediaItem {
-                    id: att.id.clone(),
-                    title: att.name.clone(),
-                    file_name: att.name.clone(),
-                    mime_type: att.mime_type.clone(),
+                    id: id.to_owned(),
+                    title,
+                    file_name,
+                    mime_type,
                     media_kind,
-                    size_bytes: Some(att.size_bytes),
+                    size_bytes,
                     duration_ms,
                     language,
                     preview_text,
                     source: ChatMediaSource::Attachment {
                         chat_id: chat_id.to_owned(),
-                        attachment_id: att.id.clone(),
+                        attachment_id: id.to_owned(),
                     },
                 })
             }
@@ -1149,7 +1273,11 @@ mod tests {
                     purpose: ModelPurpose::Documents,
                     sections: 1,
                     note: None,
-                    thumbnail: Vec::new(),
+                    thumbnail: if mime == "image/png" {
+                        bytes.clone()
+                    } else {
+                        Vec::new()
+                    },
                 },
                 text: String::from_utf8(bytes.clone()).unwrap_or_default(),
                 media: vec![sovra_core::files::MediaPart {
@@ -1414,6 +1542,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1438,6 +1567,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1463,6 +1593,7 @@ mod tests {
                 Some(&artifacts),
                 Some(&memory),
                 Some(&files),
+                None,
                 Some(&playback),
             )
             .await
@@ -1480,6 +1611,7 @@ mod tests {
                 Some(&artifacts),
                 Some(&memory),
                 Some(&files),
+                None,
                 Some(&playback),
             )
             .await
@@ -1497,6 +1629,7 @@ mod tests {
                 Some(&artifacts),
                 Some(&memory),
                 Some(&files),
+                None,
                 Some(&playback),
             )
             .await
@@ -1515,6 +1648,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1539,6 +1673,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1561,6 +1696,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1579,6 +1715,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1597,6 +1734,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1621,6 +1759,7 @@ mod tests {
                 Some(&artifacts),
                 Some(&memory),
                 Some(&files),
+                None,
                 Some(&playback),
             )
             .await
@@ -1639,6 +1778,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1660,6 +1800,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1685,6 +1826,7 @@ mod tests {
                 Some(&artifacts),
                 Some(&memory),
                 Some(&files),
+                None,
                 Some(&playback),
             )
             .await
@@ -1702,6 +1844,7 @@ mod tests {
             Some(&artifacts),
             Some(&memory),
             Some(&files),
+            None,
             Some(&playback),
         )
         .await
@@ -1771,5 +1914,177 @@ mod tests {
             std::os::unix::fs::symlink(&source_file, &link).unwrap();
             assert!(open_regular_nofollow(&link, MAX_PROJECT_SOURCE_BYTES).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn live_and_widget_backed_chrome_attachments_work_and_deny_deleted_chats() {
+        let png = vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+            96, 130,
+        ];
+        let files: Arc<dyn FileStore> = Arc::new(TestFileStore(vec![(
+            "chrome-1-1".into(),
+            png.clone(),
+            "image/png".into(),
+        )]));
+        let live = LiveChatAttachments::default();
+        let att = Attachment {
+            id: "chrome-1-1".into(),
+            name: "chrome-step-1.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes: png.len() as u64,
+            purpose: ModelPurpose::Images,
+            sections: 1,
+            note: None,
+            thumbnail: png.clone(),
+        };
+        live.insert("chat-live", att);
+
+        let memory: Arc<dyn MemoryStore> = Arc::new(TestMemory {
+            threads: Mutex::new(vec![]),
+            artifacts: Mutex::new(vec![]),
+        });
+
+        // 1. Live in-flight attachment (chat not saved yet) serves thumbnail & full image.
+        let live_thumb = crate::remote_control::answer_media_query(
+            "attachment",
+            Some("chat-live"),
+            "chrome-1-1",
+            None,
+            0,
+            true,
+            None,
+            None,
+            Some(&memory),
+            Some(&files),
+            Some(&live),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(live_thumb["mime"], "image/png");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(live_thumb["data"].as_str().unwrap())
+                .unwrap(),
+            png
+        );
+
+        let live_full = crate::remote_control::answer_media_query(
+            "attachment",
+            Some("chat-live"),
+            "chrome-1-1",
+            None,
+            0,
+            false,
+            None,
+            None,
+            Some(&memory),
+            Some(&files),
+            Some(&live),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(live_full["data"].as_str().unwrap())
+                .unwrap(),
+            png
+        );
+
+        // 2. After restart (live empty), persisted widget-backed attachment serves thumbnail & preview.
+        let widget_item = ChatMediaItem {
+            id: "attachment-chat-saved-chrome-1-1".into(),
+            title: "Chrome · Example".into(),
+            file_name: "chrome-step-1.png".into(),
+            mime_type: "image/png".into(),
+            media_kind: ChatMediaKind::Image,
+            size_bytes: Some(png.len() as u64),
+            duration_ms: None,
+            language: None,
+            preview_text: Some("https://example.com".into()),
+            source: ChatMediaSource::Attachment {
+                chat_id: "chat-saved".into(),
+                attachment_id: "chrome-1-1".into(),
+            },
+        };
+        let mut saved_thread = ChatThread::new("chat-saved", Timestamp(10));
+        saved_thread.title = "Browse".into();
+        saved_thread.messages.push(ChatMessage::assistant(
+            "m1",
+            "Opened example.com",
+            "Now",
+            vec![sovra_core::AgUiWidget::MediaItem(widget_item)],
+        ));
+        let mut deleted_thread = ChatThread::new("chat-live", Timestamp(20));
+        deleted_thread.title = "Deleted".into();
+        deleted_thread.deleted_at = Some(Timestamp(21));
+        let memory_after: Arc<dyn MemoryStore> = Arc::new(TestMemory {
+            threads: Mutex::new(vec![saved_thread, deleted_thread]),
+            artifacts: Mutex::new(vec![]),
+        });
+
+        let saved_thumb = crate::remote_control::answer_media_query(
+            "attachment",
+            Some("chat-saved"),
+            "chrome-1-1",
+            None,
+            0,
+            true,
+            None,
+            None,
+            Some(&memory_after),
+            Some(&files),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(saved_thumb["data"].as_str().unwrap())
+                .unwrap(),
+            png
+        );
+
+        let preview = crate::media_playback::load_media_preview(
+            ChatMediaSource::Attachment {
+                chat_id: "chat-saved".into(),
+                attachment_id: "chrome-1-1".into(),
+            },
+            None,
+            None,
+            Some(&memory_after),
+            Some(&files),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.title, "Chrome · Example");
+        assert_eq!(preview.image_bytes, png);
+
+        // 3. Deleted chat is denied even if still present in LiveChatAttachments.
+        assert!(
+            crate::remote_control::answer_media_query(
+                "attachment",
+                Some("chat-live"),
+                "chrome-1-1",
+                None,
+                0,
+                false,
+                None,
+                None,
+                Some(&memory_after),
+                Some(&files),
+                Some(&live),
+                None,
+            )
+            .await
+            .is_err()
+        );
     }
 }

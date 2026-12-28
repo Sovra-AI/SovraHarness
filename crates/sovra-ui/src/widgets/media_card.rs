@@ -802,10 +802,14 @@ pub(crate) fn render_media_card(
         }
         ChatMediaKind::Image => {
             if let Some(image) = thumbnail {
+                let click_item = item.clone();
                 card = card.child(
                     div()
                         .id(("media-image-preview", key))
                         .test_support()
+                        .role(Role::Button)
+                        .aria_label(format!("Expand {}", item.title))
+                        .cursor_pointer()
                         .w_full()
                         .max_h(t.media.inline_image_max_height)
                         .overflow_hidden()
@@ -814,6 +818,9 @@ pub(crate) fn render_media_card(
                         .flex()
                         .items_center()
                         .justify_center()
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.open_media_lightbox(click_item.clone(), window, cx);
+                        }))
                         .child(
                             img(image)
                                 .max_h(t.media.inline_image_max_height)
@@ -821,11 +828,15 @@ pub(crate) fn render_media_card(
                                 .rounded(t.radius.small),
                         ),
                 );
-            } else if let Some(note) = preview_text {
+            }
+            if let Some(note) = preview_text
+                && !note.trim().is_empty()
+            {
                 card = card.child(
                     div()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
+                        .text_ellipsis()
                         .child(note.to_owned()),
                 );
             }
