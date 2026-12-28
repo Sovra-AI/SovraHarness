@@ -840,8 +840,8 @@ impl Walk<'_> {
                 outcome: Outcome::Failed {
                     step: step.id.clone(),
                     reason: format!(
-                        "{} was started in this try, and it is a step Sovra only shows. Sovra \
-                         did not go on with it.",
+                        "{} was started in this test run, and it is a step Sovra only shows. \
+                         Sovra did not go on with it.",
                         self.called(&step.id)
                     ),
                 },

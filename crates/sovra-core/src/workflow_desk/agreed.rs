@@ -10,14 +10,18 @@
 //! to, and never with the change before it, so many small changes cannot add up
 //! to something nobody was asked about.
 
+use super::DeskRecord;
 use crate::workflows::{
-    ActionCatalogue, Definition, NewInWorkflow, When, all_that_reaches_outside, new_outside_since,
+    ActionCatalogue, AskedFor, Asks, Definition, NewInWorkflow, When, new_outside,
 };
 
 /// Said under what is new when the workflow also starts by itself.
 const LIVE_TOO: &str = "It will do this from now on when it starts by itself, too.";
-/// The most letters a question holds on a phone before it counts the rest.
+/// The most letters a question holds on a phone.
 const MOST_ON_A_PHONE: usize = 2_000;
+/// Why a phone cannot say yes to something it cannot show in full.
+pub const TOO_LONG_FOR_A_PHONE: &str =
+    "What is new in it is too long for a phone. Read all of it on your computer first.";
 
 /// What a person says yes to before a workflow runs, starts by itself or goes
 /// live as it is now. There is none when nothing in it is new to them.
@@ -33,6 +37,9 @@ pub struct NewToAgree {
     /// The folders and addresses those sentences have only the last name of,
     /// in full and in quotes.
     pub places: Vec<String>,
+    /// A text or a list in the sentences was too long to be said whole. The
+    /// sentence says how much of it is missing.
+    pub shortened: bool,
 }
 
 impl NewToAgree {
@@ -69,44 +76,17 @@ impl NewToAgree {
         self.under(self.lead_of_the_switch())
     }
 
-    /// The same for a phone, where one question has to stay short: past a few
-    /// thousand letters it says how many more things there are. The page it
-    /// stands on says all of what the workflow can do.
-    pub fn words_on_a_phone(&self, switch: bool) -> String {
-        let lead = if switch {
-            self.lead_of_the_switch()
+    /// The same for a phone, or `None` when a phone cannot show all of it: a
+    /// text in it is shortened, or it is longer than one question can be there.
+    /// Nobody says yes to words they were not shown, so the yes is then given on
+    /// the computer ([`TOO_LONG_FOR_A_PHONE`]).
+    pub fn words_on_a_phone(&self, switch: bool) -> Option<String> {
+        let words = if switch {
+            self.words_of_the_switch()
         } else {
-            self.lead()
+            self.words()
         };
-        let all = self.under(lead);
-        if all.chars().count() <= MOST_ON_A_PHONE {
-            return all;
-        }
-        let mut words = lead.to_owned();
-        let mut left = MOST_ON_A_PHONE;
-        let mut said = 0;
-        for sentence in &self.sentences {
-            let Some(after) = left.checked_sub(sentence.chars().count()) else {
-                break;
-            };
-            left = after;
-            said += 1;
-            words.push(' ');
-            words.push_str(sentence);
-        }
-        let left_out = match self.sentences.len() - said {
-            // What was left out are the places in full.
-            0 => String::new(),
-            1 => " And 1 more thing.".to_owned(),
-            more => format!(" And {more} more things."),
-        };
-        words.push_str(&left_out);
-        words.push_str(" Read all of what it can do first.");
-        if let Some(also) = self.also() {
-            words.push(' ');
-            words.push_str(also);
-        }
-        words
+        (!self.shortened && words.chars().count() <= MOST_ON_A_PHONE).then_some(words)
     }
 
     fn under(&self, lead: &str) -> String {
@@ -153,25 +133,31 @@ impl<'a> Agreed<'a> {
     }
 }
 
-/// What to ask before `now` runs. `on` says whether it starts by itself.
+/// What to ask before `now` runs, for the workflow `record` is about.
 pub(super) fn new_to_agree(
     agreed: Agreed<'_>,
     now: &Definition,
-    on: bool,
+    record: &DeskRecord,
     catalogue: &ActionCatalogue,
 ) -> Option<NewToAgree> {
-    let (first, new) = match agreed {
-        Agreed::ToThis => return None,
-        Agreed::Never => (true, all_that_reaches_outside(now, catalogue)),
-        Agreed::NotKnown => (false, all_that_reaches_outside(now, catalogue)),
-        Agreed::To(before) => (false, new_outside_since(before, now, catalogue)),
+    if matches!(agreed, Agreed::ToThis) {
+        return None;
+    }
+    let asks = Asks {
+        about: AskedFor::Run,
+        wrote: &|step, input| record.wrote(step, input),
     };
-    let NewInWorkflow { sentences, places } = new;
-    (!sentences.is_empty()).then_some(NewToAgree {
-        first,
-        goes_live: on,
+    let NewInWorkflow {
         sentences,
         places,
+        cut,
+    } = new_outside(agreed.definition(now), now, catalogue, asks);
+    (!sentences.is_empty()).then_some(NewToAgree {
+        first: matches!(agreed, Agreed::Never),
+        goes_live: record.on,
+        sentences,
+        places,
+        shortened: cut,
     })
 }
 

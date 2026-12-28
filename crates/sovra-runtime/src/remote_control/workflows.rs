@@ -28,7 +28,7 @@ use sovra_core::remote_control::{
 };
 use sovra_core::workflow_builder::{PlanId, PlanStanding};
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, DeskFailure, HelperAnswer, PersonAt, WorkflowView,
+    DeskCommand, DeskEvent, DeskFailure, HelperAnswer, PersonAt, TOO_LONG_FOR_A_PHONE, WorkflowView,
 };
 use sovra_core::workflow_runs::{QuestionRow, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{DefinitionHash, RunId, Who, WorkflowId};
@@ -61,7 +61,7 @@ const NO_ANSWER: &str =
     "Sovra did not answer in time. It may have been done. Look before you press again.";
 const NOT_THIS_KIND: &str = "That is not an answer to this question.";
 const ONLY_A_TRY: &str = "This is a real run, and a real run gives every question its full time. \
-                          Only a try can be moved on.";
+                          Only a test run can be moved on.";
 
 // ---------------------------------------------------------------------------
 // Presses
@@ -591,6 +591,19 @@ impl Shared {
                 seen,
                 confirmed,
             } => {
+                // Whatever the phone says yes to, it was not shown all of this.
+                // Where that cannot be looked up, the yes is not taken either.
+                match self.view(&id).await {
+                    Ok(view) => {
+                        if view.hash == seen
+                            && let Some(refused) = pages::too_long_for_a_phone(&view)
+                        {
+                            return Went::refused(refused.kind, refused.reason);
+                        }
+                    }
+                    Err(NoView::Gone(why)) => return Went::refused(WhyNot::Gone, why),
+                    Err(NoView::Failed(why)) => return Went::refused(WhyNot::NotNow, why),
+                }
                 self.ask_runs(WorkflowCommand::RunNow {
                     workflow: id,
                     seen,
@@ -724,14 +737,18 @@ impl Shared {
             WorkflowEvent::Resumed => Went::done("Workflows can run again."),
             WorkflowEvent::Answered { .. } => Went::done("Sovra has your answer."),
             WorkflowEvent::FinishedNow { .. } => {
-                Went::done("The try went on as if nobody had answered.")
+                Went::done("The test run went on as if nobody had answered.")
             }
-            WorkflowEvent::Refused(refusal) => Went::Refused {
-                kind: refusal.kind,
-                reason: refusal
-                    .new_to_agree
-                    .map_or(refusal.reason, |new| new.words_on_a_phone(false)),
-                to_fix: refusal.to_fix,
+            WorkflowEvent::Refused(refusal) => match refusal.new_to_agree {
+                None => Went::Refused {
+                    kind: refusal.kind,
+                    reason: refusal.reason,
+                    to_fix: refusal.to_fix,
+                },
+                Some(new) => match new.words_on_a_phone(false) {
+                    Some(ask) => Went::refused(refusal.kind, ask),
+                    None => Went::refused(WhyNot::NotReady, TOO_LONG_FOR_A_PHONE),
+                },
             },
             WorkflowEvent::Failed { message } => Went::refused(WhyNot::NotNow, message),
             WorkflowEvent::Run { .. }
@@ -774,7 +791,7 @@ impl Shared {
                 to_fix: reasons.iter().map(|one| one.reason.clone()).collect(),
             };
         }
-        // Asked only of a workflow that could be turned on, so a person is
+        // Asked only of a workflow that could be turned on from here, so a person is
         // never asked to agree to what is then refused.
         if !confirmed && let Some(ask) = pages::ask_before_turning_on(&view) {
             return Went::refused(WhyNot::Confirm, ask);

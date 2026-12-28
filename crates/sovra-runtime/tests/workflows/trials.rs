@@ -661,8 +661,8 @@ async fn a_trial_of_a_copy_that_was_not_kept_is_ended_in_plain_words_after_a_res
     assert_eq!(over.set_aside, None);
     // The sentence blames no step: none was at fault. A list of runs shows
     // the same one, under a word of its own.
-    let words = "Ended before it was finished. Sovra was closed while this was being tried, and \
-                 the copy of the workflow it was trying was not kept. Try it again. Nothing was \
+    let words = "Ended before it was finished. Sovra was closed during this test run, and the copy \
+                 of the workflow it was made from was not kept. Start it again. Nothing was \
                  changed.";
     assert_eq!(over.status_words(), words);
     let listed = rig.disk.listed(&pay().id);

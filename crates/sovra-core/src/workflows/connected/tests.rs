@@ -9,7 +9,7 @@ use crate::workflows::{
 };
 
 /// A service that behaves as Notion's does, and one that nobody checked.
-pub(in crate::workflows) fn services() -> Vec<McpService> {
+pub(crate) fn services() -> Vec<McpService> {
     let tools = json!({ "tools": [
         { "name": "notion-search", "title": "Search", "description": "Search the workspace",
           "inputSchema": { "type": "object", "required": ["query"], "properties": {

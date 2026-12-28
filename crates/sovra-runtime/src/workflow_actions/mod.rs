@@ -62,10 +62,10 @@ pub(crate) use connected::ConnectedRunner;
 const NO_TIME_LEFT: &str = "The time this step was given had run out before it started.";
 const CANNOT_ASK: &str = "This action has no way to ask whether it already happened.";
 /// What a call of a trial run is told when it would do anything but read.
-const ONLY_TRIED: &str = "This was only being tried, so Sovra did not change anything.";
+const ONLY_TRIED: &str = "This was only a test run, so Sovra did not change anything.";
 /// What a trial run is told when it asks whether a call already happened.
 const ONLY_TRIED_NOTHING_TO_FIND: &str =
-    "This was only being tried, so Sovra changed nothing and has nothing to look for.";
+    "This was only a test run, so Sovra changed nothing and has nothing to look for.";
 
 /// Every runner there is, as the one the driver is given.
 pub(crate) struct Runners {

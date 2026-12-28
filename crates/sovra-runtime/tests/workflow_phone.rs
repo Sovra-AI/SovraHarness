@@ -494,6 +494,63 @@ fn runs(view: &WorkflowView) -> DataQuery {
 // The whole way, with the window closed
 // ---------------------------------------------------------------------------
 
+/// The attack: more that is new than a phone shows, so that a person would say yes to
+/// what they never saw. Whatever the phone says, nothing is agreed to from there.
+#[tokio::test]
+async fn a_yes_from_a_phone_to_more_than_it_can_show_is_refused() {
+    let computer = Computer::start().await;
+    computer.window(WindowState::Closed);
+    let reads = |at: usize| {
+        let inputs = [
+            ("folder", "/home/sam/Letters".to_owned()),
+            ("file", format!("{} {at}.txt", "a letter ".repeat(20))),
+        ];
+        Step::Do(DoStep {
+            id: StepId::from(format!("read-{at}").as_str()),
+            action: ActionName::from("files.read_text"),
+            connection: None,
+            inputs: inputs
+                .map(|(name, words)| (name.to_owned(), Input::Value(Given::text(words))))
+                .into(),
+        })
+    };
+    let view = computer
+        .timed("Read my letters", (0..20).map(reads).collect())
+        .await;
+    let mut phone = computer.phone().await;
+    phone
+        .until(DataQuery::Workflows { view: None }, |page| {
+            page["runs"]["state"] == "ready"
+        })
+        .await;
+    let page = phone.workflow(&view.id).await;
+    let too_long =
+        "What is new in it is too long for a phone. Read all of it on your computer first.";
+    assert_eq!(page["run"]["can"], false);
+    assert_eq!(page["run"]["reason"], too_long);
+    assert_eq!(page["run"]["ask"], Value::Null);
+    assert_eq!(page["turn_on"]["ask"], Value::Null);
+
+    let turn_on = |confirmed: bool| WorkflowOperation::TurnOn {
+        id: view.id.clone(),
+        seen: view.hash,
+        confirmed,
+    };
+    for (number, act) in [(1, run_now(&view)), (2, run_anyway(&view))] {
+        let refused = phone.does(number, act).await;
+        assert_eq!(refused["kind"], "not_ready", "{refused}");
+        assert_eq!(refused["reason"], too_long);
+    }
+    for (number, act) in [(3, turn_on(false)), (4, turn_on(true))] {
+        let refused = phone.does(number, act).await;
+        assert_eq!(refused["kind"], "not_ready", "{refused}");
+        assert_eq!(refused["to_fix"], json!([too_long]));
+    }
+    let page = phone.workflow(&view.id).await;
+    assert_eq!(page["on"], false);
+    assert_eq!(page["in_use"], Value::Null, "nothing was agreed to");
+}
+
 #[tokio::test]
 async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
     let computer = Computer::start().await;
@@ -966,8 +1023,8 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
     let list = phone.ask(DataQuery::Workflows { view: None }).await;
     assert_eq!(list["workflows"].as_array().map(Vec::len), Some(1));
 
-    // The helper chose a folder that a try would read. The phone says why it
-    // cannot be tried yet, and a try sent all the same is refused.
+    // A test run would read a folder nobody said yes to. The phone says why it
+    // cannot start one yet, and one that is sent all the same is refused.
     let folder = crate::workflow_chat_tools::folder("Private");
     let id = made[0]["workflow"].as_str().unwrap().to_owned();
     computer
@@ -997,7 +1054,7 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
     let shown = &page["workflow"];
     assert_eq!(shown["try"]["can"], false);
     let why = format!(
-        "Sovra's helper chose a folder this reads: {}. Try it on your computer first.",
+        "This test run will: List the files in {}. Say yes to that on your computer first.",
         sovra_core::workflows::in_quotes(&folder)
     );
     assert_eq!(shown["try"]["reason"], why);

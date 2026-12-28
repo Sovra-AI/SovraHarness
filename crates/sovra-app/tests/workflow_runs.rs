@@ -627,11 +627,23 @@ impl Sovra {
         view
     }
 
-    /// Presses **Try it**, says yes to whatever the try asks, and gives back
+    /// Says yes to what a test run of it does, when anything is asked.
+    fn lets_test(&mut self, view: &WorkflowView) {
+        if !view.ask_before_try.is_empty() {
+            let answer = self.desk(DeskCommand::LetTryRead {
+                id: view.id.clone(),
+                seen: view.hash,
+            });
+            assert!(matches!(answer, DeskEvent::TryAllowed { .. }), "{answer:?}");
+        }
+    }
+
+    /// Presses **Test run**, says yes to whatever it asks, and gives back
     /// the workflow as the desk shows it once the try has ended and been
     /// noted. A Sovra that has just started says so, and the same press is
     /// made again.
     fn try_it(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        self.lets_test(view);
         let press = format!("try-{}", view.hash);
         let pressed = |sovra: &Self| {
             sovra.send(WorkflowCommand::TryNow {
@@ -756,8 +768,9 @@ impl Sovra {
         }
     }
 
-    /// Presses **Try it** and gives back the trial run that started.
+    /// Presses **Test run** and gives back the trial run that started.
     fn trying(&mut self, view: &WorkflowView, press: &str) -> RunId {
+        self.lets_test(view);
         self.send(WorkflowCommand::TryNow {
             workflow: view.id.clone(),
             seen: view.hash,
