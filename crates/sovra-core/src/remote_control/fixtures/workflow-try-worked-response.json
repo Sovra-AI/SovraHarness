@@ -186,7 +186,7 @@
         },
         {
           "kind": "answered_for_the_try",
-          "text": "What was answered at step 2.1 counted only for this try. A real run asks again, and nothing was allowed by it."
+          "text": "What was answered at step 2.1 counted only for this test run. A real run asks again, and nothing was allowed by it."
         },
         {
           "kind": "did_not_wait",
@@ -205,5 +205,5 @@
     "words": "Finished. Nothing was changed. It would say: \"All done\".",
     "workflow": "art-1765350000000-4"
   },
-  "view": "3785000bb342007a"
+  "view": "09fde6b5e463dd92"
 }

@@ -1,11 +1,14 @@
+use std::collections::BTreeMap;
+
 use super::super::tests::{add, id, kept, view_of};
 use super::super::{DeskCommand, HelperRequest, KeptWhy, PersonAt, Proposer};
 use super::*;
 use crate::Timestamp;
 use crate::workflow_runs::{WhyNot, may_try_now};
 use crate::workflows::{
-    ActedFrom, ActionName, AskKind, AskStep, DoStep, Edit, Effect, OnExpiry, RunId, RunState,
-    Template, Who, WorkflowId, apply_edits, builtin_actions, check, next, start_trial,
+    ActedFrom, ActionName, AskKind, AskStep, DoStep, Edit, Effect, Input, OnExpiry, RunId,
+    RunState, StartTime, Step, StepId, Template, Value, When, Who, WorkflowId, apply_edits,
+    builtin_actions, check, next, start_trial,
 };
 
 fn folder(name: &str) -> String {
@@ -40,7 +43,7 @@ fn picks(step: &str, folder: &str) -> Edit {
     }
 }
 
-/// A workflow on the desk, changed by one or the other.
+/// A workflow on the desk that nobody has put to use yet.
 struct Desk {
     working: Definition,
     record: DeskRecord,
@@ -54,36 +57,14 @@ impl Desk {
         }
     }
 
-    /// As the desk does it: who changed it, and what the person chose.
     fn changed(&mut self, by: Proposer, edits: &[Edit]) {
-        let catalogue = builtin_actions();
-        let after = apply_edits(&self.working, edits, &catalogue)
-            .expect("the change is a good one")
-            .definition;
-        if by == Proposer::Person {
-            self.record
-                .note_folders_chosen(&self.working, &after, &catalogue);
-        }
+        let applied = apply_edits(&self.working, edits, &builtin_actions());
         self.record.note_change(by, &PersonAt::ThisComputer);
-        self.working = after;
-    }
-
-    fn helper(&mut self, edits: &[Edit]) {
-        self.changed(Proposer::Helper, edits);
-    }
-
-    fn person(&mut self, edits: &[Edit]) {
-        self.changed(Proposer::Person, edits);
+        self.working = applied.expect("the change is a good one").definition;
     }
 
     fn asks(&self) -> Vec<String> {
-        let view = view_of(&self.working, &self.record, &[]);
-        let catalogue = builtin_actions();
-        assert_eq!(
-            view.ask_before_try,
-            self.record.folders_to_ask(&self.working, None, &catalogue)
-        );
-        view.ask_before_try
+        view_of(&self.working, &self.record, &[]).ask_before_try
     }
 
     fn says_yes(&mut self) -> bool {
@@ -92,139 +73,85 @@ impl Desk {
     }
 }
 
+fn names_in(folder: &str) -> String {
+    format!("List the files in \"{folder}\".")
+}
+
 #[test]
-fn a_folder_the_helper_chose_is_asked_about_once_and_another_one_again() {
+fn a_yes_is_for_the_workflow_as_it_was_read_and_for_no_other() {
     let mut desk = Desk::new();
-    desk.helper(&[
-        add(0, lists("one", "/etc")),
-        add(1, lists("again", "/etc")),
-        add(2, lists("two", &folder("Invoices"))),
-    ]);
-    assert_eq!(desk.asks(), ["/etc".to_owned(), folder("Invoices")]);
+    desk.changed(
+        Proposer::Helper,
+        &[
+            add(0, lists("one", "/etc")),
+            add(1, lists("again", "/etc")),
+            add(2, lists("two", &folder("Invoices"))),
+        ],
+    );
+    let both = [names_in("/etc"), names_in(&folder("Invoices"))];
+    assert_eq!(desk.asks(), both);
     assert!(desk.says_yes());
-    assert_eq!(desk.asks(), Vec::<String>::new());
+    assert_eq!(desk.asks(), [""; 0]);
     assert!(!desk.says_yes(), "the same yes twice is no news");
 
-    // What the helper then changes elsewhere is not asked about, and the same
-    // folder in another step is not either.
-    desk.helper(&[
-        Edit::Rename {
-            title: Some("Look around".to_owned()),
-            description: None,
-        },
-        add(3, lists("three", "/etc")),
-    ]);
-    assert_eq!(desk.asks(), Vec::<String>::new());
-
-    // Another folder is another question, and only that one.
-    desk.helper(&[picks("two", &folder("Letters"))]);
-    assert_eq!(desk.asks(), [folder("Letters")]);
-    assert!(desk.says_yes());
-    // Back to one that was agreed to.
-    desk.helper(&[picks("two", &folder("Invoices"))]);
-    assert_eq!(desk.asks(), Vec::<String>::new());
+    // Another folder in it, and the whole question stands again: a yes is to what was
+    // read together.
+    desk.changed(Proposer::Helper, &[picks("two", &folder("Letters"))]);
+    assert_eq!(
+        desk.asks(),
+        [names_in("/etc"), names_in(&folder("Letters"))]
+    );
+    // Back as it was when they said yes.
+    desk.changed(Proposer::Helper, &[picks("two", &folder("Invoices"))]);
+    assert_eq!(desk.asks(), [""; 0]);
 }
 
+/// The same list as before a run, whoever chose the folder.
 #[test]
-fn a_folder_the_person_chose_is_never_asked_about_and_one_they_left_alone_is() {
-    // The helper asks which folder, and the person picks it.
+fn a_folder_the_person_chose_is_said_as_well() {
     let mut desk = Desk::new();
-    let blank = Step::Do(DoStep {
-        id: StepId::from("one"),
-        action: ActionName::from("files.list"),
-        inputs: [(
-            "folder".to_owned(),
-            Input::Blank {
-                ask: "Which folder holds your invoices?".to_owned(),
-            },
-        )]
-        .into(),
-        connection: None,
-    });
-    desk.helper(&[add(0, blank)]);
-    assert_eq!(desk.asks(), Vec::<String>::new(), "nothing is chosen yet");
-    desk.person(&[picks("one", &folder("Invoices"))]);
-    assert_eq!(desk.asks(), Vec::<String>::new());
-
-    // The helper adds a step with a folder of its own. The person changes
-    // something else of it: that is no yes to the folder.
-    desk.helper(&[add(1, lists("two", "/etc"))]);
-    assert_eq!(desk.asks(), ["/etc"]);
-    desk.person(&[
-        Edit::Rename {
-            title: Some("Mine".to_owned()),
-            description: None,
-        },
-        Edit::SetLabel {
-            step: StepId::from("two"),
-            label: "Look".to_owned(),
-        },
-        Edit::ReplaceStep {
-            step: StepId::from("two"),
-            with: step(
-                "two",
-                "files.list",
-                &[("folder", "/etc"), ("ending", ".pdf")],
-            ),
-        },
-    ]);
-    assert_eq!(desk.asks(), ["/etc"]);
-
-    // A step of their own that names the very same folder is.
-    desk.person(&[add(2, lists("three", "/etc"))]);
-    assert_eq!(desk.asks(), Vec::<String>::new());
-}
-
-#[test]
-fn only_what_a_try_really_reads_is_asked_about() {
-    let mut desk = Desk::new();
-    // A copy is only shown in a try. It looks at no folder.
-    desk.helper(&[add(
-        0,
-        step(
-            "copy",
-            "files.copy",
-            &[
-                ("file", "a.pdf"),
-                ("from", &folder("Private")),
-                ("into", &folder("Out")),
-            ],
-        ),
-    )]);
-    assert_eq!(desk.asks(), Vec::<String>::new());
-    // Inside an If it is read as well, when the run gets there.
-    desk.helper(&[add(
-        1,
-        step(
-            "read",
-            "files.read_text",
-            &[("file", "a.txt"), ("folder", &folder("Private"))],
-        ),
-    )]);
-    assert_eq!(desk.asks(), [folder("Private")]);
-
-    // Every action that a try carries out names its folder by the rule this
-    // reads, or reads nothing on the disk.
-    let catalogue = builtin_actions();
-    for name in catalogue.names() {
-        let spec = catalogue.get(name).unwrap();
-        if !may_be_a_real_look(spec) {
-            continue;
-        }
-        let folders = spec
-            .places()
-            .filter(|(input, _)| spec.inputs[*input].rule == Some(TextRule::FolderLocation))
-            .count();
-        assert_eq!(
-            folders,
-            spec.places().count(),
-            "{name:?} names another place"
-        );
-        assert!(
-            folders > 0,
-            "{name:?} reads something nobody is asked about"
-        );
+    let mut blank = lists("one", "");
+    if let Step::Do(step) = &mut blank {
+        let ask = "Which folder holds your invoices?".to_owned();
+        step.inputs
+            .insert("folder".to_owned(), Input::Blank { ask });
     }
+    desk.changed(Proposer::Helper, &[add(0, blank)]);
+    desk.changed(Proposer::Person, &[picks("one", &folder("Invoices"))]);
+    assert_eq!(desk.asks(), [names_in(&folder("Invoices"))]);
+}
+
+#[test]
+fn only_what_a_test_run_really_does_is_asked_about() {
+    let mut desk = Desk::new();
+    // A copy is only shown. It looks at no folder.
+    let copy = step(
+        "copy",
+        "files.copy",
+        &[
+            ("file", "a.pdf"),
+            ("from", &folder("Private")),
+            ("into", &folder("Out")),
+        ],
+    );
+    desk.changed(Proposer::Helper, &[add(0, copy)]);
+    assert_eq!(desk.asks(), [""; 0]);
+    let view = view_of(&desk.working, &desk.record, &[]);
+    assert!(view.new_to_agree.is_some(), "a run asks about it");
+    let read = step(
+        "read",
+        "files.read_text",
+        &[("file", "a.txt"), ("folder", &folder("Private"))],
+    );
+    desk.changed(Proposer::Helper, &[add(1, read)]);
+    let reads = format!("Read the text of \"a.txt\" in \"{}\".", folder("Private"));
+    assert_eq!(desk.asks(), [reads.as_str()]);
+    // Nothing starts a test run but the person, so when it starts is not asked.
+    let when = When::AtATime {
+        cadence: StartTime::Daily { hour: 8, minute: 0 },
+    };
+    desk.changed(Proposer::Helper, &[Edit::SetWhen { when }]);
+    assert_eq!(desk.asks(), [reads]);
 }
 
 /// The folders of a copy or a move are left out of the question because a try
@@ -249,7 +176,7 @@ fn a_try_looks_at_no_file_of_a_step_nobody_was_asked_about() {
             inputs.push(("name", "b.pdf"));
         }
         let works_on_a_file = step("file", action, &inputs);
-        desk.helper(&[add(0, ask), add(1, works_on_a_file)]);
+        desk.changed(Proposer::Helper, &[add(0, ask), add(1, works_on_a_file)]);
         let report = check(&desk.working, &catalogue);
         assert_eq!(report.errors().count(), 0, "{action}: {report:?}");
 
@@ -279,13 +206,9 @@ fn a_try_looks_at_no_file_of_a_step_nobody_was_asked_about() {
 }
 
 #[test]
-fn nothing_is_asked_about_what_the_person_made_or_said_yes_to_and_more_is() {
-    let mut own = Desk::new();
-    own.person(&[add(0, lists("one", "/etc"))]);
-    assert_eq!(own.asks(), Vec::<String>::new());
-
+fn what_they_agreed_to_is_not_asked_again_and_what_is_new_since_is() {
     let mut desk = Desk::new();
-    desk.helper(&[add(0, lists("one", "/etc"))]);
+    desk.changed(Proposer::Helper, &[add(0, lists("one", "/etc"))]);
     // Keeping a version, and bringing one back, is no yes.
     desk.record.note_version(
         0,
@@ -294,47 +217,44 @@ fn nothing_is_asked_about_what_the_person_made_or_said_yes_to_and_more_is() {
         Vec::new(),
         KeptWhy::Asked,
     );
-    assert_eq!(desk.asks(), ["/etc"]);
+    assert_eq!(desk.asks(), [names_in("/etc")]);
     desk.record
         .turn_on(desk.working.hash(), 0, PersonAt::ThisComputer, Timestamp(6));
-    let view = view_of(&desk.working, &desk.record, &[kept(&desk.working, 5)]);
-    assert_eq!(view.ask_before_try, Vec::<String>::new());
-    desk.record.turn_off(PersonAt::ThisComputer, Timestamp(7));
-    // The helper changes it on without asking, now that it is not on. Another
-    // folder is one nobody said yes to, whatever they agreed to before.
     let agreed = [kept(&desk.working, 5)];
-    desk.helper(&[add(1, lists("two", "/root"))]);
     let view = view_of(&desk.working, &desk.record, &agreed);
-    assert_eq!(view.ask_before_try, ["/root"]);
+    assert_eq!(view.ask_before_try, [""; 0]);
+    desk.record.turn_off(PersonAt::ThisComputer, Timestamp(7));
+    desk.changed(Proposer::Helper, &[add(1, lists("two", "/root"))]);
+    let view = view_of(&desk.working, &desk.record, &agreed);
+    assert_eq!(view.ask_before_try, [names_in("/root")]);
     // Nobody can say what was agreed to when that version is lost.
-    assert_eq!(desk.asks(), ["/etc", "/root"]);
+    assert_eq!(desk.asks(), [names_in("/etc"), names_in("/root")]);
 }
 
 #[test]
-fn a_yes_is_saved_and_an_older_record_has_none() {
+fn a_yes_to_a_test_run_is_saved_and_is_no_yes_to_a_run() {
     let mut desk = Desk::new();
-    desk.helper(&[add(0, lists("one", "/etc"))]);
+    desk.changed(Proposer::Helper, &[add(0, lists("one", "/etc"))]);
     let before = desk.record.row(&id()).unwrap().record_json;
-    assert!(!before.contains("folders_known"), "{before}");
+    assert!(!before.contains("test_allowed"), "{before}");
+    let asked = view_of(&desk.working, &desk.record, &[]).new_to_agree;
+    assert!(asked.is_some());
     assert!(desk.says_yes());
+    let after = view_of(&desk.working, &desk.record, &[]);
+    assert_eq!(after.new_to_agree, asked);
+    assert!(!after.put_to_use());
+
     let saved = desk.record.row(&id()).unwrap().record_json;
     let read: DeskRecord = serde_json::from_str(&saved).unwrap();
     assert_eq!(read, desk.record);
-    assert_eq!(
-        read.folders_to_ask(&desk.working, None, &builtin_actions()),
-        [""; 0]
-    );
-    let older: DeskRecord = serde_json::from_str(&before).unwrap();
-    assert_eq!(
-        older.folders_to_ask(&desk.working, None, &builtin_actions()),
-        ["/etc"]
-    );
+    desk.record = serde_json::from_str(&before).unwrap();
+    assert_eq!(desk.asks(), [names_in("/etc")]);
 }
 
 #[test]
-fn a_try_waits_for_the_yes_and_says_which_folder() {
+fn a_test_run_waits_for_the_yes_and_says_to_what() {
     let mut desk = Desk::new();
-    desk.helper(&[add(0, lists("one", "/etc"))]);
+    desk.changed(Proposer::Helper, &[add(0, lists("one", "/etc"))]);
     let may = |desk: &Desk| {
         let report = check(&desk.working, &builtin_actions());
         let hash = desk.working.hash();
@@ -344,48 +264,28 @@ fn a_try_waits_for_the_yes_and_says_which_folder() {
     assert_eq!(refused.kind, WhyNot::Confirm);
     assert_eq!(
         refused.reason,
-        "Sovra's helper chose a folder this reads: \"/etc\". Try it on your computer first."
+        "This test run will: List the files in \"/etc\". Say yes to that on your computer first."
     );
     assert_eq!(refused.to_fix, Vec::<String>::new());
     desk.says_yes();
     assert_eq!(may(&desk), Ok(()));
 
-    // More than one, and one that has no room in a sentence.
-    let long = folder(&"a".repeat(MAX_FOLDER_IN_A_SENTENCE));
-    let says = |folders: &[&str]| {
-        let folders: Vec<String> = folders.iter().map(|one| (*one).to_owned()).collect();
-        waits_for_a_yes(&folders)
+    // What has no room there is counted.
+    let says = |lengths: &[usize]| {
+        let ask: Vec<String> = lengths.iter().map(|long| "x".repeat(*long)).collect();
+        waits_for_a_yes(&ask)
     };
     assert_eq!(says(&[]), None);
+    let of_three = says(&[500, 90, 90]).unwrap();
+    let end = "x And 1 more thing. Say yes to that on your computer first.";
+    assert!(of_three.ends_with(end), "{of_three}");
+    let of_four = says(&[500, 200, 20, 20]).unwrap();
+    assert!(of_four.contains(" And 3 more things. "), "{of_four}");
     assert_eq!(
-        says(&["/etc", "/var"]).unwrap(),
-        "Sovra's helper chose 2 folders this reads, \"/etc\" among them. Try it on your \
-         computer first."
+        says(&[700]).unwrap(),
+        "This test run will do more than fits here. Read it and say yes to it on your computer \
+         first."
     );
-    assert_eq!(
-        says(&[&long]).unwrap(),
-        "Sovra's helper chose a folder this reads. Try it on your computer first."
-    );
-    assert_eq!(
-        says(&["/home/sam/\u{202e}gpj", "/var"]).unwrap(),
-        "Sovra's helper chose 2 folders this reads. Try it on your computer first."
-    );
-}
-
-#[test]
-fn only_so_many_folders_are_remembered_and_never_fewer_than_are_asked_about() {
-    let mut desk = Desk::new();
-    desk.record.folders_known = (0..MAX_FOLDERS_KNOWN)
-        .map(|at| folder(&format!("Old {at}")))
-        .collect();
-    desk.helper(&[
-        add(0, lists("kept", &folder("Old 0"))),
-        add(1, lists("one", "/etc")),
-    ]);
-    assert!(desk.says_yes());
-    assert_eq!(desk.record.folders_known.len(), MAX_FOLDERS_KNOWN);
-    assert_eq!(desk.asks(), Vec::<String>::new());
-    assert!(!desk.record.folders_known.contains(&folder("Old 1")));
 }
 
 /// The helper has no way to say the yes: not in what it may ask, and not by

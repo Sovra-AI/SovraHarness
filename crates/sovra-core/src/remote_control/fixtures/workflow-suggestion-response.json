@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "1f8aa525bb253a3c",
+  "view": "97ca213f5a33105c",
   "workflow": {
     "can_do": {
       "asks": [
@@ -146,7 +146,7 @@
       "reasons": [
         {
           "kind": "suggestion_waiting",
-          "text": "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it first."
+          "text": "A suggestion from Sovra's helper is waiting for your answer. Press Keep or Undo on it first."
         }
       ]
     },

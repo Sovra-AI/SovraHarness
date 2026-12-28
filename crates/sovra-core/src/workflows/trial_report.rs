@@ -66,9 +66,9 @@ impl WhyEarly {
     /// What a person can do about it.
     const fn again(self) -> &'static str {
         match self {
-            Self::NobodyAnswered => "Try it again and answer, to see the rest.",
-            Self::SaidNo => "Try it again and answer yes, to see the rest.",
-            Self::Stopped => "Try it again, to see the rest.",
+            Self::NobodyAnswered => "Start it again and answer, to see the rest.",
+            Self::SaidNo => "Start it again and answer yes, to see the rest.",
+            Self::Stopped => "Start it again, to see the rest.",
         }
     }
 }
@@ -77,8 +77,8 @@ impl WhyEarly {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedEarly {
     pub why: WhyEarly,
-    /// That it did, why, and what to do: `The try ended early, because nobody
-    /// answered "Send it?". Try it again and answer, to see the rest.` What
+    /// That it did, why, and what to do: `The test run ended early, because nobody
+    /// answered "Send it?". Start the test run again and answer, to see the rest.` What
     /// keeps the workflow from being turned on is said in the same words.
     pub words: String,
 }
@@ -87,7 +87,10 @@ impl EndedEarly {
     fn new(why: WhyEarly, because: &str) -> Self {
         Self {
             why,
-            words: format!("The try ended early, because {because}. {}", why.again()),
+            words: format!(
+                "The test run ended early, because {because}. {}",
+                why.again()
+            ),
         }
     }
 
@@ -230,13 +233,13 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     let end = outcome.without_trial();
     if end.is_workflow_gone() {
         problems.push(
-            "Sovra was closed before the try got to the end of the workflow, and the copy it was \
-             trying was not kept."
+            "Sovra was closed before the test run got to the end of the workflow, and the copy it \
+             was made from was not kept."
                 .to_owned(),
         );
     } else if is_a_fault(end) {
         problems.push(format!(
-            "The try did not get to the end of the workflow. {}",
+            "The test run did not get to the end of the workflow. {}",
             outcome.words()
         ));
     }
@@ -713,8 +716,8 @@ impl Found {
         }
         if !self.answered.is_empty() {
             let text = format!(
-                "What was answered at {} counted only for this try. A real run asks again, \
-                 and nothing was allowed by it.",
+                "What was answered at {} counted only for this test run. A real run asks \
+                 again, and nothing was allowed by it.",
                 self.answered.inside()
             );
             notes.push(self.answered.note(TrialNoteKind::AnsweredForTheTry, text));
@@ -749,8 +752,8 @@ impl Found {
                 kind: TrialNoteKind::StartedByHand,
                 steps: Vec::new(),
                 text: format!(
-                    "This try was started by hand and did not wait for its time. A real run \
-                     starts {}",
+                    "This test run was started by hand and did not wait for its time. A real \
+                     run starts {}",
                     when_phrase(definition.when)
                 ),
             }),

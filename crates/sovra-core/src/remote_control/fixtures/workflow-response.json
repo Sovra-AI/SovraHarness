@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "968fb4815056de22",
+  "view": "0b6d1370bb5c0e36",
   "workflow": {
     "can_do": {
       "asks": [
@@ -138,7 +138,7 @@
     "tried": null,
     "try": {
       "can": false,
-      "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+      "reason": "This workflow is not ready for a test run. Fix what is listed here first.",
       "to_fix": [
         "Step 2.3 still has a blank: \"What should it say?\" Fill it in first."
       ]

@@ -1,5 +1,6 @@
-//! What of a workflow a person says yes to before it runs: the steps that
-//! reach something outside Sovra, and of those only what is new.
+//! What of a workflow a person says yes to before it runs, or before a test
+//! run: the steps that reach something outside Sovra, and of those only what is
+//! new.
 //!
 //! - Saying something in a chat, showing a notification, saving a note, asking,
 //!   waiting, branching and stopping reach nothing outside Sovra. Nobody is
@@ -7,21 +8,57 @@
 //! - A step for the AI counts when something it is given was read from a file
 //!   or came from an app, in the step before it or in any step before that. Not
 //!   when all it is given is what the person typed.
+//! - A step for the AI counts as well when its answer goes on to such a step, or
+//!   decides in an **If** whether one is done: what it is asked is then part of
+//!   what leaves Sovra.
 //! - Every other step counts.
 //!
-//! What is new is what [`every_widening`] finds, about those steps. This leaves a
-//! sentence out only where nothing outside Sovra is reached: it never decides
-//! that a step may do something.
+//! What is new is what [`every_widening`] finds about those steps, other words
+//! that are handed over among it, and two things beside that:
+//!
+//! - a question to the AI whose answer did not go anywhere before. Nobody was
+//!   asked about its words then;
+//! - what an app or the AI is given of the result of a step that is new. The
+//!   same step then sends something else.
+//!
+//! This leaves a sentence out only where nothing outside Sovra is reached, and
+//! where the person wrote the other words with their own hand
+//! ([`Asks::wrote`]): it never decides that a step may do something.
+//!
+//! A test run carries out only the steps that look ([`AskedFor::TestRun`]), so
+//! only those count before one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::says::{Folders, Says};
-use super::{Widening, WideningKind, every_widening};
+use super::{Widening, WideningKind, every_widening, given_otherwise};
 use crate::workflows::builtin::BuiltinAction;
-use crate::workflows::definition::{Definition, DoStep, Input, Step, StepId, When, references_of};
+use crate::workflows::connected::only_looks;
+use crate::workflows::definition::{
+    Definition, DoStep, Input, Reference, Step, StepId, When, input_references, references_of,
+};
 use crate::workflows::effects::{ActionCatalogue, EffectClass};
 use crate::workflows::shown::on_one_line;
 use crate::workflows::summary::place_words;
+
+/// What the person is about to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedFor {
+    /// Run it, or let it start by itself.
+    Run,
+    /// A test run, which really looks in folders and apps, really gives the AI
+    /// what was read, and does nothing else.
+    TestRun,
+}
+
+/// What is asked about, and what needs no question.
+#[derive(Clone, Copy)]
+pub(crate) struct Asks<'a> {
+    pub about: AskedFor,
+    /// Whether the person wrote with their own hand what the input of this name
+    /// is in this step now.
+    pub wrote: &'a dyn Fn(&DoStep, &str) -> bool,
+}
 
 /// What a person is asked to say yes to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,6 +69,9 @@ pub struct NewInWorkflow {
     /// The places those steps name that a sentence has only the last name of,
     /// each in full and in quotes: `"/home/sam/Paid"`.
     pub places: Vec<String>,
+    /// A text or a list in the sentences was too long and is cut. Each says how
+    /// much of it is missing.
+    pub cut: bool,
 }
 
 impl NewInWorkflow {
@@ -56,48 +96,137 @@ pub fn sends_or_changes_outside(definition: &Definition, catalogue: &ActionCatal
 
 /// Everything in `now` that reaches outside Sovra, for a person who has agreed
 /// to nothing in it yet.
-pub fn all_that_reaches_outside(now: &Definition, catalogue: &ActionCatalogue) -> NewInWorkflow {
-    let reach = Reach::of(now);
-    let mut said = Said::new(Says::new(now, catalogue), catalogue);
-    for row in now.outline() {
-        if let Step::Do(step) = row.step
-            && reach.outside(&step.id)
+#[cfg(test)]
+pub(crate) fn all_that_reaches_outside(
+    now: &Definition,
+    catalogue: &ActionCatalogue,
+) -> NewInWorkflow {
+    new_outside(None, now, catalogue, Asks::before_a_run())
+}
+
+/// What `now` can do outside Sovra that `agreed` could not, whoever wrote it.
+#[cfg(test)]
+pub(crate) fn new_outside_since(
+    agreed: &Definition,
+    now: &Definition,
+    catalogue: &ActionCatalogue,
+) -> NewInWorkflow {
+    new_outside(Some(agreed), now, catalogue, Asks::before_a_run())
+}
+
+#[cfg(test)]
+impl Asks<'static> {
+    /// What is asked before a run, for a workflow nobody knows the writer of.
+    const fn before_a_run() -> Self {
+        Self {
+            about: AskedFor::Run,
+            wrote: &|_, _| false,
+        }
+    }
+}
+
+/// What `now` can do outside Sovra that the person has not agreed to. `agreed`
+/// is what they last said yes to, when there is that and it can be read.
+pub(crate) fn new_outside(
+    agreed: Option<&Definition>,
+    now: &Definition,
+    catalogue: &ActionCatalogue,
+    asks: Asks<'_>,
+) -> NewInWorkflow {
+    let reach_of = |definition| match asks.about {
+        AskedFor::Run => Reach::of(definition),
+        AskedFor::TestRun => Reach::of_a_test_run(definition, catalogue),
+    };
+    let reach = reach_of(now);
+    let says = Says::new(now, catalogue);
+    let Some(agreed) = agreed else {
+        let mut said = Said::new(says, catalogue, asks.about);
+        for step in does(now).filter(|step| reach.outside(&step.id)) {
+            said.step(step);
+        }
+        return said.new;
+    };
+    let was = reach_of(agreed);
+    let found = every_widening(agreed, now, catalogue);
+    let own_words = |one: &Widening| {
+        one.kind == WideningKind::OtherWords
+            && one
+                .steps
+                .iter()
+                .all(|step| only_own_words(agreed, now, step, asks.wrote))
+    };
+    let about_reach: BTreeSet<&StepId> = found
+        .iter()
+        .map(|(one, _)| one)
+        .filter(|one| is_about_reach(one.kind) && !own_words(one))
+        .flat_map(|one| &one.steps)
+        .collect();
+    // Nobody's own words in it have been said to leave Sovra before.
+    let before = Reach::of(agreed);
+    let only_now = |step: &StepId| agreed.find(step).is_some() && !before.outside(step);
+    let mut said = Said::new(says.since(agreed), catalogue, asks.about);
+    let mut told: BTreeSet<&StepId> = BTreeSet::new();
+    for step in does(now).filter(|step| reach.outside(&step.id)) {
+        if about_reach.contains(&step.id)
+            || only_now(&step.id)
+            || reach.is_given_more(&step.id, &was)
+            || reach.sends_on(step, &told, catalogue)
         {
             said.step(step);
+            told.insert(&step.id);
+        }
+    }
+    for (one, cut) in &found {
+        // Nothing starts a test run but the person, once.
+        let about_how_often = matches!(
+            one.kind,
+            WideningKind::WhenChanged | WideningKind::LimitRaised
+        );
+        let is_said = is_about_reach(one.kind);
+        let does_not_apply = about_how_often && asks.about == AskedFor::TestRun;
+        if !is_said && !does_not_apply && reach.matters(one, &was, now.when) {
+            said.words(one.words.clone(), *cut);
         }
     }
     said.new
 }
 
-/// What `now` can do outside Sovra that `agreed` could not.
-pub fn new_outside_since(
+/// Every **Do** step of `definition`, in the order of the step list.
+fn does(definition: &Definition) -> impl Iterator<Item = &DoStep> {
+    let rows = definition.outline().into_iter();
+    rows.filter_map(|row| match row.step {
+        Step::Do(step) => Some(step),
+        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+    })
+}
+
+/// Whether all that `step` is given otherwise than in `agreed` is what the
+/// person wrote themselves. What an earlier step gives is not anybody's own
+/// words: handing over another result than before is asked about.
+fn only_own_words(
     agreed: &Definition,
     now: &Definition,
-    catalogue: &ActionCatalogue,
-) -> NewInWorkflow {
-    let was = Reach::of(agreed);
-    let reach = Reach::of(now);
-    let found = every_widening(agreed, now, catalogue);
-    let about_reach: BTreeSet<&StepId> = found
-        .iter()
-        .filter(|one| is_about_reach(one.kind))
-        .flat_map(|one| &one.steps)
-        .collect();
-    let mut said = Said::new(Says::new(now, catalogue).since(agreed), catalogue);
-    for row in now.outline() {
-        if let Step::Do(step) = row.step
-            && reach.outside(&step.id)
-            && (about_reach.contains(&step.id) || reach.is_given_more(&step.id, &was))
-        {
-            said.step(step);
-        }
+    step: &StepId,
+    wrote: &dyn Fn(&DoStep, &str) -> bool,
+) -> bool {
+    let (Some(Step::Do(old)), Some(Step::Do(step))) = (agreed.find(step), now.find(step)) else {
+        return false;
+    };
+    old.action == step.action
+        && old.connection == step.connection
+        && given_otherwise(old, step).into_iter().all(|name| {
+            let (before, now) = (results_in(old, name), results_in(step, name));
+            wrote(step, name) && now.iter().all(|result| before.contains(result))
+        })
+}
+
+/// What earlier steps give that `step` hands over as `name`.
+fn results_in<'a>(step: &'a DoStep, name: &str) -> Vec<&'a Reference> {
+    let mut found = Vec::new();
+    if let Some(input) = step.inputs.get(name) {
+        input_references(input, &mut found);
     }
-    for one in found {
-        if !is_about_reach(one.kind) && reach.matters(&one, &was, now.when) {
-            said.words(one.words);
-        }
-    }
-    said.new
+    found
 }
 
 /// Whether a widening of this kind is said by the sentence of the step it is
@@ -110,7 +239,8 @@ pub(super) const fn is_about_reach(kind: WideningKind) -> bool {
         | WideningKind::SendsSomewhereNew
         | WideningKind::ReadsSomewhereNew
         | WideningKind::ChangesSomewhereNew
-        | WideningKind::LooserClass => true,
+        | WideningKind::LooserClass
+        | WideningKind::OtherWords => true,
         WideningKind::UndoChanged
         | WideningKind::RunsInOtherCases
         | WideningKind::QuestionRemoved
@@ -132,24 +262,67 @@ pub(super) struct Reach {
     /// Every step's place in the order of the step list.
     order: BTreeMap<StepId, usize>,
     outside: BTreeSet<StepId>,
+    /// The steps whose result goes on to one that reaches outside, or decides
+    /// whether one is done.
+    goes_on: BTreeSet<StepId>,
     /// For each question to the AI: the steps whose reading ends up in it.
     given: BTreeMap<StepId, BTreeSet<StepId>>,
+    /// Every step whose result ends up in what this one is given, however many
+    /// steps it goes through.
+    rests_on: BTreeMap<StepId, BTreeSet<StepId>>,
 }
 
 impl Reach {
     pub(super) fn of(definition: &Definition) -> Self {
+        Self::through(definition, &|_| true)
+    }
+
+    /// The same of a test run, which carries out only the steps that look, and
+    /// of those none that needs what a step gives that was not carried out.
+    fn of_a_test_run(definition: &Definition, catalogue: &ActionCatalogue) -> Self {
+        let mut shown_only: BTreeSet<&StepId> = BTreeSet::new();
+        for step in does(definition) {
+            // By its mildest class: a step is not left out here because one
+            // call of it can turn out to be stricter.
+            let looks = catalogue
+                .get(&step.action)
+                .is_some_and(|spec| only_looks(&step.action, spec.class(), spec.leaves_computer()));
+            let mut given = Vec::new();
+            for input in step.inputs.values() {
+                input_references(input, &mut given);
+            }
+            if !looks || given.iter().any(|from| shown_only.contains(&from.step)) {
+                shown_only.insert(&step.id);
+            }
+        }
+        Self::through(definition, &|step| !shown_only.contains(step))
+    }
+
+    /// `carried_out` says which steps are done and not only shown.
+    fn through(definition: &Definition, carried_out: &dyn Fn(&StepId) -> bool) -> Self {
+        let rows = definition.outline();
         let mut order = BTreeMap::new();
         let mut outside = BTreeSet::new();
         let mut given = BTreeMap::new();
+        let mut rests_on: BTreeMap<StepId, BTreeSet<StepId>> = BTreeMap::new();
         // Where what each step gives back was read, as far back as it goes. A
         // step only uses results of steps before it, so one pass finds all.
         let mut read_by: BTreeMap<&StepId, BTreeSet<StepId>> = BTreeMap::new();
-        for (index, row) in definition.outline().into_iter().enumerate() {
+        for (index, row) in rows.iter().enumerate() {
             order.entry(row.step.id().clone()).or_insert(index);
             // An answer is what a person said, whatever the question shows.
             let Step::Do(step) = row.step else {
                 continue;
             };
+            if !carried_out(&step.id) {
+                continue;
+            }
+            let mut under = BTreeSet::new();
+            for used in references_of(row.step) {
+                under.insert(used.step.clone());
+                under.extend(rests_on.get(&used.step).into_iter().flatten().cloned());
+            }
+            rests_on.insert(step.id.clone(), under);
             let mut from: BTreeSet<StepId> = references_of(row.step)
                 .into_iter()
                 .filter_map(|reference| read_by.get(&reference.step))
@@ -172,15 +345,46 @@ impl Reach {
             }
             read_by.insert(&step.id, from);
         }
+        // The other way round: a step uses only results of steps before it, and
+        // an If decides about the steps in it and after it.
+        let mut goes_on = BTreeSet::new();
+        let mut decides_about_some = false;
+        for row in rows.iter().rev() {
+            let uses = match row.step {
+                Step::Do(step) => {
+                    let outside = outside.contains(&step.id);
+                    decides_about_some |= outside;
+                    let sends_it_on = outside && matches!(kind_of(step), Kind::Outside);
+                    sends_it_on || (carried_out(&step.id) && goes_on.contains(&step.id))
+                }
+                Step::If(_) => decides_about_some,
+                Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_) => false,
+            };
+            if uses {
+                let given = references_of(row.step).into_iter();
+                goes_on.extend(given.map(|from| from.step.clone()));
+            }
+        }
+        let going_on = does(definition).filter(|step| carried_out(&step.id));
+        let going_on = going_on.filter(|step| goes_on.contains(&step.id));
+        outside.extend(going_on.map(|step| step.id.clone()));
         Self {
             order,
             outside,
+            goes_on,
             given,
+            rests_on,
         }
     }
 
     pub(super) fn outside(&self, step: &StepId) -> bool {
         self.outside.contains(step)
+    }
+
+    /// Whether what `step` gives goes on to a step that reaches outside Sovra,
+    /// or decides whether one is done.
+    pub(super) fn goes_on(&self, step: &StepId) -> bool {
+        self.goes_on.contains(step)
     }
 
     /// The steps whose reading ends up in the question to the AI `step`, in
@@ -199,6 +403,20 @@ impl Reach {
                 .get(step)
                 .map_or(!now.is_empty(), |before| !now.is_subset(before))
         })
+    }
+
+    /// Whether `step` hands what one of the `new` steps gives to an app or the AI.
+    pub(super) fn sends_on(
+        &self,
+        step: &DoStep,
+        new: &BTreeSet<&StepId>,
+        catalogue: &ActionCatalogue,
+    ) -> bool {
+        catalogue.facts(&step.action).leaves_computer
+            && self
+                .rests_on
+                .get(&step.id)
+                .is_some_and(|under| under.iter().any(|from| new.contains(from)))
     }
 
     /// Whether anything outside Sovra is reached at or after `step`.
@@ -239,6 +457,7 @@ impl Reach {
             | WideningKind::ReadsSomewhereNew
             | WideningKind::ChangesSomewhereNew
             | WideningKind::LooserClass
+            | WideningKind::OtherWords
             | WideningKind::UndoChanged
             | WideningKind::RunsInOtherCases
             | WideningKind::RunsSooner => one.steps.iter().any(|step| self.outside(step)),
@@ -279,20 +498,27 @@ fn kind_of(step: &DoStep) -> Kind {
 struct Said<'a> {
     says: Says<'a>,
     catalogue: &'a ActionCatalogue,
+    folders: Folders,
     new: NewInWorkflow,
 }
 
 impl<'a> Said<'a> {
-    fn new(says: Says<'a>, catalogue: &'a ActionCatalogue) -> Self {
+    fn new(says: Says<'a>, catalogue: &'a ActionCatalogue, about: AskedFor) -> Self {
         Self {
             says,
             catalogue,
+            folders: match about {
+                AskedFor::Run => Folders::ByLastName,
+                // Its sentences are all that is shown.
+                AskedFor::TestRun => Folders::InFull,
+            },
             new: NewInWorkflow::default(),
         }
     }
 
     fn step(&mut self, does: &DoStep) {
-        let words = self.says.step(does, Folders::ByLastName);
+        let words = self.says.step(does, self.folders);
+        let cut = self.says.has_cut();
         // Where what it gives the AI was read counts as well.
         let reads = self.says.read_for(does);
         let places = std::iter::once(does)
@@ -311,10 +537,11 @@ impl<'a> Said<'a> {
                 self.new.places.push(place);
             }
         }
-        self.words(words);
+        self.words(words, cut);
     }
 
-    fn words(&mut self, words: String) {
+    fn words(&mut self, words: String, cut: bool) {
+        self.new.cut |= cut;
         if !self.new.sentences.contains(&words) {
             self.new.sentences.push(words);
         }

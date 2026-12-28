@@ -145,12 +145,12 @@
         }
       ],
       "problems": [],
-      "words": "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again and answer, to see the rest.",
+      "words": "The test run ended early, because nobody answered \"Is this invoice paid?\". Start it again and answer, to see the rest.",
       "worked": false
     },
     "waiting_its_turn": false,
     "words": "Ended early. Nothing was changed.",
     "workflow": "art-1765350000000-4"
   },
-  "view": "c7251919663fa353"
+  "view": "afe4354852d31083"
 }

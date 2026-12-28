@@ -1950,7 +1950,7 @@ async fn the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote() 
 
 // ---- a trial run -----------------------------------------------------------
 
-const ONLY_TRIED_WORDS: &str = "This was only being tried, so Sovra did not change anything.";
+const ONLY_TRIED_WORDS: &str = "This was only a test run, so Sovra did not change anything.";
 
 /// Everything a call could have changed or reached, as it stands now.
 #[derive(Debug, Clone, PartialEq)]
@@ -2211,7 +2211,7 @@ async fn a_trial_run_that_asks_whether_a_call_happened_is_answered_without_a_loo
         let action = call.action.clone();
         assert_eq!(
             cannot_tell_because(bench.runner.already_happened(&tried(call)).await),
-            "This was only being tried, so Sovra changed nothing and has nothing to look for.",
+            "This was only a test run, so Sovra changed nothing and has nothing to look for.",
             "{action}"
         );
     }

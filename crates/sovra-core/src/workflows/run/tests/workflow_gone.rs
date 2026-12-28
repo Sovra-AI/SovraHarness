@@ -11,11 +11,11 @@ use crate::workflows::testing::Trial;
 use crate::workflows::trial_report::trial_result;
 use crate::workflows::view::run_view;
 
-const TRIAL_WORDS: &str = "Ended before it was finished. Sovra was closed while this was being \
-                           tried, and the copy of the workflow it was trying was not kept. Try \
-                           it again. Nothing was changed.";
-const PROBLEM: &str = "Sovra was closed before the try got to the end of the workflow, and the \
-                       copy it was trying was not kept.";
+const TRIAL_WORDS: &str = "Ended before it was finished. Sovra was closed during this test run, \
+                           and the copy of the workflow it was made from was not kept. Start it \
+                           again. Nothing was changed.";
+const PROBLEM: &str = "Sovra was closed before the test run got to the end of the workflow, and \
+                       the copy it was made from was not kept.";
 
 /// A trial whose copy was gone, as it was written before there was an ending
 /// for it: a step that could not be done, with no step named.

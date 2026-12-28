@@ -870,8 +870,12 @@ impl StopReason {
 /// Why a trial could not go on after Sovra was closed: the copy of the
 /// workflow it was run on is kept in memory and nowhere else. Two sentences,
 /// to stand after what became of the trial.
-pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the copy of \
-                                   the workflow it was trying was not kept. Try it again.";
+pub const TRIAL_COPY_GONE: &str = "Sovra was closed during this test run, and the copy of the \
+                                   workflow it was made from was not kept. Start it again.";
+
+/// The same as an earlier Sovra wrote it into the history of a trial.
+const TRIAL_COPY_GONE_BEFORE: &str = "Sovra was closed while this was being tried, and the copy \
+                                      of the workflow it was trying was not kept. Try it again.";
 
 /// That a person said no, and that the run ended with it.
 fn said_no_words(by: &Who, from: &ActedFrom) -> String {
@@ -985,12 +989,14 @@ impl Outcome {
     ///
     /// Before there was an ending for that, a trial whose copy was not kept
     /// was written down as a step that could not be done, with no step named
-    /// and [`TRIAL_COPY_GONE`] as the reason. A history that holds that says
+    /// and [`TRIAL_COPY_GONE_BEFORE`] as the reason. A history that holds that says
     /// the same thing today.
     pub(super) fn is_workflow_gone(&self) -> bool {
         match self {
             Self::WorkflowGone => true,
-            Self::Failed { step, reason } => step.as_str().is_empty() && reason == TRIAL_COPY_GONE,
+            Self::Failed { step, reason } => {
+                step.as_str().is_empty() && reason == TRIAL_COPY_GONE_BEFORE
+            }
             Self::Trial { end, .. } => end.is_workflow_gone(),
             Self::Done
             | Self::StoppedByStep { .. }
