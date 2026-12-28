@@ -40,7 +40,7 @@ use crate::design::{self, SovraStyled as _, TextRole};
 /// The most things of one app that are listed at once. The rest are found by
 /// typing.
 const MOST_LISTED: usize = 60;
-/// The list as it stands in an open card, for [`StepEditor::into_sight`].
+/// The list as it stands in an open card, for [`StepEditor::brought_into_sight`].
 const IN_A_CARD: &str = "workflow-step-chooser";
 /// How much of what an app says about one thing a list shows.
 const MOST_SAID: usize = 120;
@@ -1235,7 +1235,7 @@ impl StepEditor {
                         .relative()
                         .w_full()
                         .min_w_0()
-                        .children(self.into_sight(&id, Some(&self.chooser.scroll), cx))
+                        .children(self.brought_into_sight(&id, Some(&self.chooser.scroll), cx))
                         .child(what_may_workflows_do(
                             &id,
                             format!("What may workflows do in {app}?"),
@@ -1860,7 +1860,7 @@ impl StepEditor {
                     .relative()
                     .w_full()
                     .min_w_0()
-                    .children(self.into_sight(IN_A_CARD, None, cx))
+                    .children(self.brought_into_sight(IN_A_CARD, None, cx))
                     .child(
                         v_flex()
                             .w_full()

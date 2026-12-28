@@ -502,7 +502,7 @@ fn leaving_a_sign_in_takes_back_only_what_was_begun_here(cx: &mut TestAppContext
         phase: McpPhase::NeedsSignIn,
         ..notion()
     };
-    now_is(&desk, cx, waiting.clone());
+    now_is(&desk, cx, waiting);
     let _ = said(&desk);
     twice(&desk, cx, "workflow-step-joining-stop");
     assert_eq!(
@@ -1163,7 +1163,7 @@ fn a_step_whose_app_is_in_its_way_says_so_and_has_the_way_on(cx: &mut TestAppCon
     fits(&desk, cx, "changed");
     desk.press(cx, "workflow-step-does-allow-again");
     service.workflows = let_in(&desk);
-    assert!(service.to_look_at_again().is_empty());
+    assert_eq!(service.to_look_at_again().len(), 0);
 }
 
 // ---------------------------------------------------------------------------

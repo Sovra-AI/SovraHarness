@@ -533,7 +533,7 @@ impl StepEditor {
                         .relative()
                         .w_full()
                         .min_w_0()
-                        .children(self.into_sight(SOURCES, None, cx))
+                        .children(self.brought_into_sight(SOURCES, None, cx))
                         .child(self.source_list(&gives, window, cx))
                 }))
                 .into_any_element(),

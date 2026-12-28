@@ -941,7 +941,7 @@ impl StepEditor {
     /// what is left of the window under the button. It brings all of it into
     /// sight once, or its start when it is higher than what it scrolls in:
     /// `list`, or the board for `None`.
-    fn into_sight(
+    fn brought_into_sight(
         &self,
         id: &str,
         list: Option<&gpui_kit::ScrollHandle>,
