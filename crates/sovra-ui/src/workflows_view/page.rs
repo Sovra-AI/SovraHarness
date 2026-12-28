@@ -917,8 +917,8 @@ fn unreadable(at: usize, one: &WorkflowRow, problem: &str, cx: &mut Context<Shel
                 .flex_wrap()
                 .gap(t.space.small)
                 .children(one.on.then(|| {
-                    design::calm_button(("workflows-row-off", at), "Turn off", cx)
-                        .accessibility_label(format!("Turn off {called}"))
+                    design::calm_button(("workflows-row-off", at), "Switch it off", cx)
+                        .accessibility_label(format!("Switch off {called}"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             let by = crate::workflow_panel::person_at(shell.workspace(), cx);
                             let id = off.clone();

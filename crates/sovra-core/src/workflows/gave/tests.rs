@@ -283,10 +283,14 @@ fn one_thing_is_its_parts_with_their_names() {
         "balance": 1250, "currency": "eur", "created": 1_798_459_200, "livemode": false,
         "metadata": {}, "address": { "line1": "1 High Street", "city": "Leeds" }, "default_source": null
     });
+    // The name comes first. The rest keeps the order the service sent, which the whole
+    // app reads as it was written and this crate by itself reads by the alphabet.
+    let mut shown = fields(&read_form(&answer));
+    assert_eq!(shown[0], "Name: Acme");
+    shown[1..].sort();
     assert_eq!(
-        fields(&read_form(&answer)),
+        shown[1..],
         [
-            "Name: Acme",
             "Balance: 1250",
             "Created: Mon 28 Dec, 12:00",
             "Currency: eur",
