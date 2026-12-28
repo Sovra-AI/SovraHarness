@@ -63,8 +63,8 @@ not know an app's address, the card says so. Sovra never guesses one.
 
 ### When it cannot start
 
-- **No AI is chosen yet.** Your message waits in the chat with **Choose an AI first**.
-  It is sent by itself as soon as an AI is ready.
+- **No AI is chosen yet.** Your message waits in the chat, and Sovra helps you pick an
+  AI there. The message is sent by itself after that.
 - **The AI cannot use tools.** Sovra says so. Choose another AI in
   [Models](models.md).
 - **The chat has files in it.** Sovra starts a new chat for the workflow and says so.
@@ -196,7 +196,8 @@ message box. What you write is then about that workflow: "Start at ten instead o
 or "What does it do?" Take the mark off with its cross to talk about something else.
 
 New and changed cards are marked, and Sovra says in the chat what the workflow does now.
-If you do not want the change, press **⋯** then **Undo**.
+If you do not want the change, press **Undo** in the line **Sovra changed this.**, or
+later **⋯** then **Undo**.
 
 With an AI on your own computer, say what you want and do not ask for it: "Start at ten",
 not "Can it start at ten?"

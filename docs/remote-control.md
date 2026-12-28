@@ -1925,10 +1925,11 @@ has no other. This is what the desktop reports.
 | A test run that reads a folder the helper chose | `Dialog`, `ListItem`, `Button` | `May the test run read this folder?` or `May the test run read these folders?`, each folder in full, and `Yes, start the test run` |
 | Changes that do not count yet | `Group`, `ListItem`, `Button` | `Your changes are not live yet`, what is new, and `Make it live: it does this from now on when it starts by itself` |
 | A change Sovra's helper suggests | `Group`, `ListItem`, `Button` | `Sovra changed this. Keep it?` while the changed picture is shown, or `Sovra has a change for this. Close the card to see it`; each thing it can do more, with `Keep this change` and `Undo this change` |
+| A change Sovra has made | `Status`, `Button` | `Sovra changed this.` with `Undo`, for a few seconds |
 | The picture | `ListBox`, `ListBoxOption` | `The steps of this workflow`. The first option is what starts it, and each card is its title, what it does, `To fill in: <what>` and, in a run, how it went. Pressing a card opens it where it is |
 | A way of a card | `Label` | `Yes: <the next card>`, `No: <the next card>` |
 | Add a step | `Button`, `Dialog`, `Group` | `Add a step <where>` names the + and what it opens, with `What a step can do` in it |
-| An open card | `Dialog`, `Group`, `Button` | Named as its card, with its fields and `Close`. `More` or `Limits` shows the rest of the fields. `Take this step out of the workflow` removes it |
+| An open card | `ListBoxOption`, `Group`, `Button` | The card's first line stays an option of the list and is `expanded`. Its fields are a `Group`, with `Close`. `More` or `Limits` shows the rest of the fields. `Take this step out of the workflow` removes it |
 | Leaving words that are not saved | `Alert`, `Button` | `Keep editing` and `Leave it. What you typed is not saved` |
 | A folder | `Button`, `Alert`, `TextInput` | `Choose a folder…`. Pressed from a phone it opens no window on the computer: the alert `The folder window opens on the computer itself, where a phone cannot see it. Type where the folder is instead.` appears with a `TextInput` named `Where the folder is` |
 | What a step gave | `List`, `Table`, `Button` | On its card after a run: `What came back`, or `What came back: <n> rows` for a table |

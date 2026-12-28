@@ -708,8 +708,10 @@ what comes of it to the desk as edits.
 - **One function says whether the board can be changed** (`BoardView::may_change`).
   Whatever draws a **+** and whatever takes a press asks it, so a **+** works or is not
   there.
-- **While the helper builds**, `newest` (`workflows/newest.rs`) says which step the
-  last change was about, and the board brings that card into sight.
+- **While the helper builds**, the pane compares the steps with those before the change
+  (`note_progress` in `workflow_panel/pane/building.rs`) and brings the last new card into
+  sight. Someone who has scrolled away or has a card open is left where they are, and a
+  button leads to the newest card.
 
 What a step gave in a run is laid out by `gave.rs`, for the card of that step. An
 answer of a connected app is made for programs. `readable_answer` finds what a person
@@ -930,7 +932,7 @@ or refuses it.
 ```mermaid
 flowchart LR
     C["Chat<br/>the helper proposes edits"] --> E["Edit"]
-    P["Picture<br/>slot_at turns a drag into a Slot"] --> E
+    P["Picture<br/>a + or a carried card names a Slot"] --> E
     E --> A["apply_edits<br/>on a copy, then check"]
     A -- "accepted" --> R["Applied<br/>workflow, way back,<br/>report, what it widens"]
     A -- "refused" --> X["Refusal<br/>reason, fix, steps"]
