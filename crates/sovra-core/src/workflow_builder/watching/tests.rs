@@ -460,7 +460,8 @@ fn said_after(before: &Definition, call: &serde_json::Value) -> (Definition, Str
     let edits = super::super::edits_asked(&asked, &on).expect("read").edits;
     let applied = crate::workflows::apply_edits(before, &edits, &catalogue).expect("applied");
     let view = from_the_helper(&applied.definition);
-    let said = built_words(before, &view, &catalogue, &zone);
+    let called = applied.definition.title.as_str();
+    let said = built_words(before, &view, called, &catalogue, &zone);
     (applied.definition, said)
 }
 
@@ -544,6 +545,93 @@ fn only_one_that_starts_by_itself_is_called_off() {
     assert_eq!(look(&by_hand), "One thing is left for you to choose.");
 }
 
+/// An AI on the person's own computer took half a minute to read the change it had made and
+/// a word at a time to say "Done", after Sovra had already said it.
+#[test]
+fn a_change_that_does_all_that_was_asked_for_leaves_nothing_to_look_at() {
+    let hello = serde_json::json!({ "name": "Hello", "steps": [
+        { "id": "say", "say": "Hello" }
+    ] });
+    let (hello, _) = said_after(&nothing_yet(), &hello);
+    let done = |said: &str, call: serde_json::Value| {
+        let (now, _) = said_after(&hello, &call);
+        let catalogue = crate::workflows::builtin_actions();
+        does_all(said, &hello, &now, &catalogue, &LocalZone::utc())
+    };
+    let asks = "add another block after hello that asks if I'm okay and waits for a respoonse, \
+                then if yes say good, ask why and expand";
+    let okay = serde_json::json!({ "steps": [{ "ask": "Are you okay?", "yes": [
+        { "say": "Good!" },
+        { "ask": "Why?", "id": "why", "answer": "text" },
+        { "do": "ai.answer", "id": "more", "question": "Reply warmly.", "text": "{why.answer}" },
+        { "say": "{more.answer}" },
+    ] }] });
+    assert!(done(asks, okay));
+    // Only a part of it, so the helper is asked to look again.
+    let part = serde_json::json!({ "steps": [{ "ask": "Are you okay?" }] });
+    assert!(!done(asks, part));
+
+    let at_nine = || serde_json::json!({ "when": "every day at 9:00" });
+    assert!(done("make it start every morning at 9", at_nine()));
+    assert!(done("can you make it start at 9?", at_nine()));
+    assert!(done(
+        "call it Morning",
+        serde_json::json!({ "name": "Morning" })
+    ));
+    let hi = serde_json::json!({ "edits": [{ "change": "say", "say": "Hi" }] });
+    assert!(done("say hi instead of hello", hi.clone()));
+    let without = serde_json::json!({ "edits": [{ "remove": "say" }] });
+    assert!(done("take that out", without));
+
+    // A question wants an answer, and two things are not one.
+    assert!(!done("start it at 9. what does it do then?", at_nine()));
+    assert!(!done(
+        "say hi instead, and start it every day at 9",
+        hi.clone()
+    ));
+    assert!(!done("say hi instead, at 9 each day", hi));
+    let named = || serde_json::json!({ "name": "Morning" });
+    assert!(!done("call it Morning and take out the hello", named()));
+    assert!(!done("start it at 9 and call it Morning", at_nine()));
+    // The same again is no change at all.
+    let catalogue = crate::workflows::builtin_actions();
+    assert!(!does_all(
+        "start it",
+        &hello,
+        &hello,
+        &catalogue,
+        &LocalZone::utc()
+    ));
+}
+
+/// Seen in the real window: another workflow had the name, the list called this one "Say
+/// Hello (2)", and the reply called it "Say Hello".
+#[test]
+fn a_name_that_two_workflows_have_is_said_as_the_list_shows_it() {
+    let call = serde_json::json!({ "name": "Say Hello", "steps": [
+        { "do": "chat.say", "id": "say", "text": "Hello" }
+    ] });
+    let (hello, _) = said_after(&nothing_yet(), &call);
+    let said = |before: &Definition, now: &Definition| {
+        let catalogue = crate::workflows::builtin_actions();
+        let view = from_the_helper(now);
+        let zone = LocalZone::utc();
+        built_words(before, &view, "Say Hello (2)", &catalogue, &zone)
+    };
+    assert_eq!(
+        said(&nothing_yet(), &hello),
+        "\"Say Hello (2)\" is ready. When you press Run, it will say \"Hello\" in the chat."
+    );
+    let was = Definition {
+        title: "Greeting".to_owned(),
+        ..hello.clone()
+    };
+    assert_eq!(
+        said(&was, &hello),
+        "Done. It is called \"Say Hello (2)\" now."
+    );
+}
+
 /// On, with something new in it: what starts by itself is the version from before, so the
 /// reply does not sound as if the change were in use.
 #[test]
@@ -559,7 +647,13 @@ fn a_change_that_is_not_live_yet_is_said_to_be_so() {
             ..from_the_helper(&water)
         };
         let catalogue = crate::workflows::builtin_actions();
-        built_words(&nothing_yet(), &view, &catalogue, &LocalZone::utc())
+        built_words(
+            &nothing_yet(),
+            &view,
+            "Water",
+            &catalogue,
+            &LocalZone::utc(),
+        )
     };
     assert!(said(true).ends_with("This is not live yet. Press Make it live to use it."));
     let live = said(false);

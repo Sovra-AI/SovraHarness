@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::workflows::Given;
+use crate::workflows::{Given, Writes};
 
 /// Says one thing after the other, and keeps what it was asked.
 struct Scripted {
@@ -88,7 +88,10 @@ fn answer(tool: &str, response: Value) -> Content {
 }
 
 /// A message about a workflow that is short enough to be written again.
-const CHANGES: Given = Given::ToChangeOne { short: true };
+const CHANGES: Given = Given::ToChangeOne {
+    short: true,
+    writes: Writes::InOneCall,
+};
 
 fn person() -> Vec<Content> {
     vec![Content::new("user").with_text("Count the files and tell me.")]
@@ -147,8 +150,13 @@ const TO_PLAN: Given = Given::OnlyWorkflows {
     ask_again: true,
 };
 
-const TO_FILL: Given = Given::ToFillOne { empty: true };
-const TO_MAKE: Given = Given::ToMakeOne;
+const TO_FILL: Given = Given::ToFillOne {
+    empty: true,
+    writes: Writes::InOneCall,
+};
+const TO_MAKE: Given = Given::ToMakeOne {
+    writes: Writes::InOneCall,
+};
 
 #[test]
 fn a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown() {
@@ -202,7 +210,10 @@ fn what_needs_no_second_ask_is_left_as_it_is() {
         (TO_MAKE, says("What should it do?"), "What should it do?"),
         // It has steps already, and may have all of them.
         (
-            Given::ToFillOne { empty: false },
+            Given::ToFillOne {
+                empty: false,
+                writes: Writes::AfterLookingUp,
+            },
             says("It is finished."),
             "It is finished.",
         ),
@@ -374,7 +385,10 @@ fn a_step_that_comes_alone_is_asked_for_in_its_place() {
     assert!(told(CHANGES, wish, step).contains(in_place));
     // Of a long workflow only the changes are sent, a question may need no change, and
     // half a call is no step.
-    let long = Given::ToChangeOne { short: false };
+    let long = Given::ToChangeOne {
+        short: false,
+        writes: Writes::AfterLookingUp,
+    };
     for (given, said, first) in [
         (long, wish, step),
         (CHANGES, "Does it ask me first?", step),
@@ -429,7 +443,10 @@ fn a_change_an_ai_only_says_it_made_is_asked_for_by_itself() {
             assert_eq!(once.times_asked(), 1);
         }
         // Carry on: every step may be there already.
-        let filled = Given::ToFillOne { empty: false };
+        let filled = Given::ToFillOne {
+            empty: false,
+            writes: Writes::AfterLookingUp,
+        };
         let once = Turn::with(filled, vec![says(claims)], checks);
         assert_eq!(once.next(asks("Build it")), claims);
     }

@@ -532,7 +532,7 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     let half = json!({ "steps": [{ "do": "files.list", "folder": folder("Invoices") }] });
     let BuilderAnswer::Applied {
         compare,
-        filled: false,
+        all_done: false,
         ..
     } = port.ask(change(None, &half)).await
     else {
@@ -554,7 +554,7 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
                 &answer,
                 BuilderAnswer::Applied {
                     compare,
-                    filled: false,
+                    all_done: false,
                     ..
                 } if compare.is_some() == asks
             ),
@@ -581,7 +581,7 @@ async fn sovra_makes_the_workflow_of_a_plan_and_one_call_fills_it() {
     let wrong = WorkflowId::from("art-0-0");
     let BuilderAnswer::Applied {
         view: filled,
-        filled: true,
+        all_done: true,
         ..
     } = port.ask(change(Some(&wrong), &whole)).await
     else {
@@ -714,12 +714,15 @@ async fn the_persons_own_words_make_one_workflow_at_once_and_show_no_plan() {
         port.ask(change(None, &more)),
     );
     let BuilderAnswer::Applied {
-        view, filled, says, ..
+        view,
+        all_done,
+        says,
+        ..
     } = first
     else {
         panic!("the person asked for it: {first:?}");
     };
-    assert!(filled, "everything asked for is in it");
+    assert!(all_done, "everything asked for is in it");
     assert!(says.starts_with("\"Hello\" is ready. When you press Run, it will say"));
     assert!(view.helper_built && !view.on && view.in_use.is_none());
     assert_eq!(view.home_chat.as_deref(), Some(CHAT), "it talks here");
@@ -743,14 +746,15 @@ async fn the_persons_own_words_make_one_workflow_at_once_and_show_no_plan() {
         "{late:?}"
     );
     assert_eq!(all(&port).await.len(), 1);
-    // The next message asks for another one, and gets it.
-    let next = turn(&fixture, "make a workflow that says goodbye");
+    // The next message asks for another one, and gets it. It has the name of the first,
+    // and is told of by the name it has in the list, where the person looks for it.
+    let next = turn(&fixture, HELLO);
     let writing = next.writing().await;
-    let answer = next.port().ask(change(None, &more)).await;
-    assert!(
-        matches!(answer, BuilderAnswer::Applied { .. }),
-        "{answer:?}"
-    );
+    let answer = next.port().ask(change(None, &says_hello())).await;
+    let BuilderAnswer::Applied { says, .. } = answer else {
+        panic!("another one: {answer:?}");
+    };
+    assert!(says.starts_with("\"Hello (2)\" is ready. "), "{says}");
     writing.ended(true);
     assert_eq!(all(&port).await.len(), 2);
     fixture.desk.stop().await;
@@ -808,14 +812,14 @@ async fn what_was_asked_for_can_be_carried_on_after_the_reply_broke_off() {
     let BuilderAnswer::Applied {
         view,
         compare,
-        filled,
+        all_done,
         ..
     } = asks.port().ask(change(None, &says_hello())).await
     else {
         panic!("made");
     };
     // One step of three things: the helper is asked to look again.
-    assert!(!filled);
+    assert!(!all_done);
     assert_eq!(compare.expect("a part of it").steps, 1);
     drop(writing);
     let built = |reply| PlanStanding::Built {

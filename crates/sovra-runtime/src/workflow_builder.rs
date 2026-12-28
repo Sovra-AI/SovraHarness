@@ -47,13 +47,13 @@ use serde_json::Value as Json;
 use sovra_core::mcp::McpService;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
-    ApprovedPlan, AskedFirst, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan,
-    EasyWorkflow, EditsAsked, Gone, LeftOut, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan,
-    PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, Request,
-    TurnFacts, WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan,
-    asks_in_plain_words, asks_to_make, built_words, connected_apps, easy_guide, easy_step_schema,
-    edits_asked, guide, is_only_words, left_out, place_faults, sounds_like_every_time, steps_gone,
-    steps_twice, waiting_words, waits_for_an_app,
+    ApprovedPlan, AppsTold, AskedFirst, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked,
+    ComparePlan, EasyWorkflow, EditsAsked, Gone, LeftOut, MAX_PLANS_KEPT, NamedWorkflow, Needs, On,
+    Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused,
+    Request, TurnFacts, WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan,
+    asks_in_plain_words, asks_to_make, built_words, connected_apps, does_all, easy_guide,
+    easy_step_schema, edits_asked, guide, is_only_words, left_out, place_faults,
+    sounds_like_every_time, steps_gone, steps_twice, waiting_words, waits_for_an_app,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{
@@ -238,6 +238,24 @@ impl Shared {
     /// with.
     fn in_words(&self, answer: HelperAnswer) -> BuilderAnswer {
         BuilderAnswer::from_desk(answer, &self.desk.catalogue())
+    }
+
+    /// What the list of workflows calls this one. When another one has its name too, a
+    /// number tells the two apart there.
+    async fn called(&self, view: &WorkflowView) -> String {
+        let rows = match self.desk.list().await {
+            HelperAnswer::Listed { workflows } => workflows,
+            // Its name alone is right too.
+            HelperAnswer::Opened { .. }
+            | HelperAnswer::Created { .. }
+            | HelperAnswer::Changed { .. }
+            | HelperAnswer::WaitingForPerson { .. }
+            | HelperAnswer::Refused(_)
+            | HelperAnswer::Failed { .. } => Vec::new(),
+        };
+        rows.into_iter()
+            .find(|row| row.id == view.id)
+            .map_or_else(|| view.definition.title.clone(), |row| row.shown_as)
     }
 
     /// One workflow as it is now. No screen is told that it was read.
@@ -1031,7 +1049,11 @@ impl WorkflowTurn {
             }
         }
         let apps = app_guides(&catalogue, &services, &about, None);
-        facts.apps = apps_in_words(&apps, &catalogue);
+        facts.apps = match apps_in_words(&apps, &catalogue) {
+            Some(words) => AppsTold::Told(words),
+            None if connected_apps(&catalogue).is_empty() => AppsTold::NoneThere,
+            None => AppsTold::NoneNamed,
+        };
         // How a step is written is most of what the tools say, and a plan has no steps.
         // Where a workflow is changed after all, `workflow_actions` tells it.
         if (facts.guide.is_some() || facts.only_workflows()) && !facts.ends_with_a_plan() {
@@ -1368,7 +1390,7 @@ impl ChatPort {
             let _ = reply.send(made);
         });
         match answer.await {
-            Ok(Ok((empty, answer))) => self.answered(&empty, answer, asked_first, &on),
+            Ok(Ok((empty, answer))) => self.answered(&empty, answer, asked_first, &on).await,
             Ok(Err(answer)) => answer,
             Err(_) => BuilderAnswer::Failed {
                 message: "Sovra could not make the workflow just now. Try again.".to_owned(),
@@ -1461,11 +1483,11 @@ impl ChatPort {
                 self.worked_on(false).await;
             }
         }
-        self.answered(&view, answer, questions, &on)
+        self.answered(&view, answer, questions, &on).await
     }
 
     /// What the desk answered to a change of `before`, with what Sovra has to add.
-    fn answered(
+    async fn answered(
         &self,
         before: &WorkflowView,
         answer: HelperAnswer,
@@ -1497,15 +1519,18 @@ impl ChatPort {
             compare,
             taken_out,
             asked_first,
-            filled,
+            all_done,
             says,
             ..
         } = &mut told
         {
             *asked_first = questions;
             *compare = self.to_compare(now, on.catalogue).map(Box::new);
-            *filled = compare.is_none() && self.is_filled(before, now);
-            *says = built_words(&before.definition, now, on.catalogue, on.zone);
+            *all_done = compare.is_none()
+                && !now.report.needs_mending()
+                && (self.is_filled(before, now) || self.is_changed(before, now, on));
+            let called = self.shared.called(now).await;
+            *says = built_words(&before.definition, now, &called, on.catalogue, on.zone);
             if on.steps_are_all {
                 *taken_out = sentences(&before.definition, on.catalogue, on.zone)
                     .into_iter()
@@ -1659,8 +1684,8 @@ impl ChatPort {
     }
 
     /// Whether one call has put the whole plan into its empty workflow: a step for every
-    /// line, and nothing to mend. The line that says when it starts wants one too, so that
-    /// a helper whose steps come one call at a time is not taken to be done.
+    /// line. The line that says when it starts wants one too, so that a helper whose steps
+    /// come one call at a time is not taken to be done.
     fn is_filled(&self, before: &WorkflowView, now: &WorkflowView) -> bool {
         let plans = self.shared.plans();
         let lines = plans
@@ -1670,8 +1695,14 @@ impl ChatPort {
             .map(|plan| plan.lines.len());
         self.builds()
             && before.definition.steps.is_empty()
-            && !now.report.needs_mending()
             && lines.is_some_and(|lines| now.definition.outline().len() >= lines)
+    }
+
+    /// Whether one call has made every change that the message asks for about the one
+    /// workflow it is about.
+    fn is_changed(&self, before: &WorkflowView, now: &WorkflowView, on: &On<'_>) -> bool {
+        let (was, is) = (&before.definition, &now.definition);
+        self.turn.message.about_it && does_all(&self.asked_now(), was, is, on.catalogue, on.zone)
     }
 
     /// The plan this turn builds, when the workflow may not do all of it yet and the

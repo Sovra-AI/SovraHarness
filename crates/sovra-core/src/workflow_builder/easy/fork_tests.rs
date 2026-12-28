@@ -306,6 +306,10 @@ fn a_no_that_is_written_several_ways_is_one_no() {
     assert_eq!(shape(&wanted), "ask(Yes/No) if[chat.say][chat.say]");
     assert_eq!(asked("is_one_of", json!(["no", "No", "NO"])), wanted);
     assert_eq!(asked("is_one_of", json!([false])), wanted);
+    // Refused, qwen3-coder:30b sent the same call four times more.
+    assert_eq!(asked("is_one_of", json!(["no", "n"])), wanted);
+    let yes = asked("equals", json!("yes"));
+    assert_eq!(asked("is_one_of", json!(["yes", "y"])), yes);
 }
 
 #[test]
@@ -320,7 +324,7 @@ fn a_question_that_mixes_its_answers_is_told_what_to_write() {
     assert!(told.why.contains("not answered with yes or no"), "{told:?}");
     assert_eq!(
         told.write.unwrap(),
-        json!({ "ask": "Why?", "no": [say("Oh.")] })
+        json!({ "ask": "Why?", "no": [{ "say": "Oh." }] })
     );
     let told = wrong(json!({ "ask": "Why?", "answer": "because" }));
     assert_eq!(
@@ -331,7 +335,7 @@ fn a_question_that_mixes_its_answers_is_told_what_to_write() {
     let told = wrong(json!({ "ask": "Okay?", "within": "soon", "yes": [say("Good!")] }));
     assert_eq!(
         told.write.unwrap(),
-        json!({ "ask": "Okay?", "within": "1 hour", "yes": [say("Good!")] })
+        json!({ "ask": "Okay?", "within": "1 hour", "yes": [{ "say": "Good!" }] })
     );
     // And one in a step under it stands where it is.
     let told = wrong(json!({ "ask": "Okay?", "yes": [say("Good!"), { "do": "nothing.here" }] }));

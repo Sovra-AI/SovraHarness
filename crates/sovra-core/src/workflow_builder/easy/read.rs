@@ -2471,8 +2471,8 @@ fn fixed(shape: &Shape, text: &str) -> Option<Value> {
         Shape::Text => Some(Value::text(text)),
         Shape::Number => Number::parse(text.trim()).map(Value::Number),
         Shape::YesNo => match text.trim().to_lowercase().as_str() {
-            "yes" | "true" => Some(Value::YesNo(true)),
-            "no" | "false" => Some(Value::YesNo(false)),
+            "yes" | "true" | "y" | "yeah" | "yep" => Some(Value::YesNo(true)),
+            "no" | "false" | "n" | "nope" => Some(Value::YesNo(false)),
             _ => None,
         },
         Shape::List(_) | Shape::Record(_) => None,

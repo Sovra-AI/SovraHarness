@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::models::UiLanguage;
 use sovra_core::workflow_builder::{
-    AskedFirst, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
+    AppsTold, AskedFirst, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
     MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan,
     PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder, listing, note_without_a_plan,
     note_without_a_workflow, reading,
@@ -57,6 +57,12 @@ pub(crate) const TOOL_NAMES: [&str; 6] = [LIST, ACTIONS, READ, PLAN, CREATE, EDI
 /// The tools of a turn that fills the workflow Sovra made for a plan. It is
 /// known which one, it is made, and it is planned.
 const FILLING: [&str; 3] = [ACTIONS, READ, EDIT];
+/// The one tool of a turn that writes every step of one workflow and has everything it
+/// needs for that in front of it. The fewer tools there are, the better a small AI calls
+/// the right one, and what is said of each is read before it writes a word.
+const WRITING: [&str; 1] = [EDIT];
+/// The same where the person has connected apps and named none of them.
+const WRITING_WITH_APPS: [&str; 2] = [ACTIONS, EDIT];
 
 /// How the helper works with these tools. Added to its instruction only while
 /// it has them. This is advice: the engine's checks are what hold.
@@ -98,6 +104,56 @@ const NOTHING_ELSE: &str = "\
 In this reply you have the workflow tools and no others: you cannot look into folders, run \
 commands, search the web or send anything. What the person wants done is done by the workflow, \
 when it runs.";
+
+/// The same where the only tool is [`EDIT`]. It is true of making, filling and changing a
+/// workflow, so that the instructions read the same from one message to the next.
+const ONE_CALL: &str = "\
+In this reply you have workflow_edit and no other tool: you cannot look into folders, run commands, \
+search the web or send anything. What the person wants done is done by their workflow, when it runs. \
+Sovra's note says what this reply is for.";
+/// The same with [`WRITING_WITH_APPS`].
+const ONE_CALL_OR_APPS: &str = "\
+In this reply you have workflow_edit, and workflow_actions for a step in an app the person has \
+connected. You have no other tool: you cannot look into folders, run commands, search the web or \
+send anything. What the person wants done is done by their workflow, when it runs. Sovra's note says \
+what this reply is for.";
+
+/// What a turn that writes the steps of one workflow is given for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writes {
+    /// [`FILLING`]: something has to be looked up first, or can be.
+    AfterLookingUp,
+    /// [`WRITING`].
+    InOneCall,
+    /// [`WRITING_WITH_APPS`].
+    InOneCallWithApps,
+}
+
+impl Writes {
+    fn on(facts: &TurnFacts) -> Self {
+        match (facts.writes_it_whole(), &facts.apps) {
+            (false, _) => Self::AfterLookingUp,
+            (true, AppsTold::NoneNamed) => Self::InOneCallWithApps,
+            (true, AppsTold::NoneThere | AppsTold::Told(_)) => Self::InOneCall,
+        }
+    }
+
+    const fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::AfterLookingUp => &FILLING,
+            Self::InOneCall => &WRITING,
+            Self::InOneCallWithApps => &WRITING_WITH_APPS,
+        }
+    }
+
+    const fn told(self) -> &'static str {
+        match self {
+            Self::AfterLookingUp => NOTHING_ELSE,
+            Self::InOneCall => ONE_CALL,
+            Self::InOneCallWithApps => ONE_CALL_OR_APPS,
+        }
+    }
+}
 
 const FAILED_NEXT: &str =
     "Tell the person plainly that this did not work and that nothing was changed.";
@@ -147,35 +203,40 @@ pub(crate) enum Given {
         /// Whether there is no step in it yet, so that a reply that adds none
         /// cannot be right.
         empty: bool,
+        writes: Writes,
     },
     /// The same tools, for a message in which the person asks for a new workflow. The
     /// first call Sovra takes makes it.
-    ToMakeOne,
+    ToMakeOne { writes: Writes },
     /// The same tools, for a message about the one workflow the person has in
     /// front of them.
     ToChangeOne {
         /// Whether it is short enough that a change is every step written again.
         short: bool,
+        writes: Writes,
     },
 }
 
 impl Given {
     fn on(facts: &TurnFacts) -> Self {
+        let writes = Writes::on(facts);
         if facts.fills() {
             Self::ToFillOne {
                 empty: facts
                     .to_fill
                     .as_ref()
                     .is_some_and(|workflow| workflow.steps.is_empty()),
+                writes,
             }
         } else if facts.makes().is_some() {
-            Self::ToMakeOne
+            Self::ToMakeOne { writes }
         } else if let Some(workflow) = facts.changes() {
             Self::ToChangeOne {
                 short: workflow
                     .is
                     .as_ref()
                     .is_some_and(EasyWorkflow::is_written_again),
+                writes,
             }
         } else if facts.only_workflows() {
             Self::OnlyWorkflows {
@@ -192,17 +253,27 @@ impl Given {
             Self::Everything => true,
             Self::OnlyWorkflows { .. }
             | Self::ToFillOne { .. }
-            | Self::ToMakeOne
+            | Self::ToMakeOne { .. }
             | Self::ToChangeOne { .. } => false,
+        }
+    }
+
+    /// How this turn writes the steps of a workflow, when that is all it is there for.
+    const fn writes(self) -> Option<Writes> {
+        match self {
+            Self::ToFillOne { writes, .. }
+            | Self::ToMakeOne { writes }
+            | Self::ToChangeOne { writes, .. } => Some(writes),
+            Self::Everything | Self::OnlyWorkflows { .. } => None,
         }
     }
 
     /// Takes out of `tools` what this turn is not given.
     pub(crate) fn keep(self, tools: &mut Vec<Arc<dyn Tool>>) {
-        let given: &[&str] = match self {
-            Self::Everything => return,
-            Self::OnlyWorkflows { .. } => &TOOL_NAMES,
-            Self::ToFillOne { .. } | Self::ToMakeOne | Self::ToChangeOne { .. } => &FILLING,
+        let given = match (self, self.writes()) {
+            (Self::Everything, _) => return,
+            (_, Some(writes)) => writes.tools(),
+            (_, None) => &TOOL_NAMES,
         };
         tools.retain(|tool| given.contains(&tool.name()));
     }
@@ -228,7 +299,7 @@ impl Given {
                 may_ask: true,
                 instead: "I could not put this into a plan.",
             }),
-            Self::ToFillOne { empty } => Some(Wanted {
+            Self::ToFillOne { empty, .. } => Some(Wanted {
                 tool: EDIT,
                 not_called: empty.then_some("Sovra: the workflow is still empty, because workflow_edit was not \
                              called. Reply with that call and nothing else, like \
@@ -242,7 +313,7 @@ impl Given {
                 may_ask: false,
                 instead: "I could not write the steps of this workflow.",
             }),
-            Self::ToMakeOne => Some(Wanted {
+            Self::ToMakeOne { .. } => Some(Wanted {
                 tool: EDIT,
                 not_called: Some(
                     "Sovra: no workflow is made yet, because workflow_edit was not called. Reply \
@@ -260,7 +331,7 @@ impl Given {
                 instead: "I could not write the steps of this workflow.",
             }),
             // It can be a question about the workflow, which needs no call.
-            Self::ToChangeOne { short } => Some(Wanted {
+            Self::ToChangeOne { short, .. } => Some(Wanted {
                 tool: EDIT,
                 not_called: None,
                 // Seen live with qwen2.5-coder:7b: asked to put a question before the
@@ -289,7 +360,7 @@ impl Given {
     pub(crate) fn owes_something(self) -> bool {
         match self {
             Self::OnlyWorkflows { planning, .. } => planning.is_some(),
-            Self::ToMakeOne => true,
+            Self::ToMakeOne { .. } => true,
             Self::ToFillOne { .. } | Self::ToChangeOne { .. } | Self::Everything => false,
         }
     }
@@ -298,7 +369,7 @@ impl Given {
     pub(crate) fn note(self, reply: &str) -> Option<String> {
         match self {
             Self::OnlyWorkflows { planning, .. } => note_without_a_plan(planning?, reply),
-            Self::ToMakeOne => note_without_a_workflow(reply),
+            Self::ToMakeOne { .. } => note_without_a_workflow(reply),
             Self::ToFillOne { .. } | Self::ToChangeOne { .. } | Self::Everything => None,
         }
     }
@@ -333,6 +404,7 @@ impl crate::AdkHarness {
             .base_instruction
             .contains(&UiLanguage::english().reply_instruction());
         let closes = in_english && facts.only_workflows();
+        let given = Given::on(facts);
         let mut tools = self.base_tools.clone();
         tools.retain(|tool| !TOOL_NAMES.contains(&tool.name()));
         for job in [
@@ -348,6 +420,9 @@ impl crate::AdkHarness {
                 job,
                 step: facts.step_schema.clone(),
                 closes,
+                one_call: given
+                    .writes()
+                    .is_some_and(|writes| writes != Writes::AfterLookingUp),
             }));
         }
         let advice = format!("\n\n{GUIDANCE}");
@@ -356,10 +431,10 @@ impl crate::AdkHarness {
             instruction.push_str(&advice);
         }
         let mut base = self.clone();
-        base.given = Given::on(facts);
-        if !base.given.is_everything() {
+        base.given = given;
+        if !given.is_everything() {
             instruction.push_str("\n\n");
-            instruction.push_str(NOTHING_ELSE);
+            instruction.push_str(given.writes().map_or(NOTHING_ELSE, Writes::told));
         }
         let told = facts.told();
         if let Some(standing) = told.standing {
@@ -499,6 +574,9 @@ struct WorkflowTool {
     /// What a step looks like in a call, on a turn that is likely to write
     /// some.
     step: Option<Value>,
+    /// Whether the turn is told how a step is written and what this call is for, so that
+    /// the tool need not say it again ([`Writes`]).
+    one_call: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -651,7 +729,10 @@ fn applied_next(
     if view.report.needs_mending() {
         return format!(
             "{asks}The change is made. Something in the workflow still has to be put right: see \
-             what is under quoted.findings, and do that with one more call."
+             what is under quoted.findings, and do that with one more call of workflow_edit. In \
+             \"edits\" is only what is to be different: {{\"change\":\"list\",\"ending\":\".pdf\"}} \
+             gives the step \"list\" another ending, and {{\"remove\":\"wait\"}} takes the step \
+             \"wait\" out."
         );
     }
     if closes {
@@ -720,7 +801,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>, closes
             compare,
             taken_out,
             asked_first,
-            filled,
+            all_done,
             says,
         } => {
             let closes = closes && !says.is_empty();
@@ -749,7 +830,7 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>, closes
                 told["quoted"]["taken_out"] = json!(taken_out);
             }
             if closes {
-                told[if filled { CLOSING } else { SOVRA_SAYS }] = json!(says);
+                told[if all_done { CLOSING } else { SOVRA_SAYS }] = json!(says);
             }
             told
         }
@@ -1051,6 +1132,9 @@ impl Tool for WorkflowTool {
                  it could be turned on as it is, and whether a change is waiting for the person. \
                  Use an id from here with the other workflow tools."
             }
+            Job::Actions if self.one_call => {
+                "See what a connected app can do in a workflow, and how a step in it is written."
+            }
             Job::Actions => {
                 "See what a workflow can be built from, before you plan or build one: every \
                  action with its inputs, and how a step is written. Call it at most once in a \
@@ -1073,6 +1157,9 @@ impl Tool for WorkflowTool {
                  until the person has pressed Build it on the card of a plan from workflow_plan, \
                  and one approved plan makes one workflow. What it makes is a draft that is off; \
                  build the approved plan it gives back with one call of workflow_edit."
+            }
+            Job::Edit if self.one_call => {
+                "Write or change the workflow. All of a call is made, or nothing."
             }
             Job::Edit => {
                 "Fill or change one workflow. One call holds everything: the name, what starts \
@@ -1101,6 +1188,10 @@ impl Tool for WorkflowTool {
                 "properties": {
                     "find": text("Only workflows whose name holds this word. Leave out for all.")
                 }
+            }),
+            Job::Actions if self.one_call => json!({
+                "type": "object", "additionalProperties": false,
+                "properties": { "find": text("The app's name. Leave out for all.") }
             }),
             Job::Actions => json!({
                 "type": "object", "additionalProperties": false,
@@ -1138,6 +1229,23 @@ impl Tool for WorkflowTool {
                 "properties": {
                     "name": text("A short, plain name, like \"File my invoices\"."),
                     "description": text("One line on what it does.")
+                }
+            }),
+            // How a step is written stands in the instructions, once.
+            Job::Edit if self.one_call => json!({
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "name": text("A few plain words."),
+                    "when": text("What starts it."),
+                    "steps": {
+                        "type": "array", "items": { "type": "object" },
+                        "description": "The steps, in order."
+                    },
+                    // What has to be mended is told with how that is written.
+                    "edits": {
+                        "type": "array", "items": { "type": "object" },
+                        "description": "Only when Sovra asks for it."
+                    }
                 }
             }),
             Job::Edit => {

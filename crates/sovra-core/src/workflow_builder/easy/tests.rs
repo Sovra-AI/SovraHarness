@@ -607,13 +607,21 @@ fn a_question_whose_answer_is_used_is_shown_with_answers_to_choose_from() {
         refused.write,
         Some(json!({ "id": "ask", "ask": "At home or in the office?", "choices": ["…", "…"] }))
     );
-    let refused = wrong(&json!([
-        { "ask": "Why is that?" },
-        { "do": "note.save", "text": "{ask.answer}", "title": "Why" },
-    ]));
+    // Nobody can answer this one with yes or no, so there is nothing to put right.
+    let why = |more: &Json| {
+        let mut ask = json!({ "ask": "Why is that?" });
+        for (part, value) in more.as_object().unwrap() {
+            ask[part] = value.clone();
+        }
+        let note = json!({ "do": "note.save", "text": "{ask.answer}", "title": "Why" });
+        json!([ask, note])
+    };
+    let in_words = steps(&why(&json!({ "answer": "text" })));
+    assert_eq!(steps(&why(&json!({}))), in_words);
+    let under_a_yes = |inner: Json| json!([{ "ask": "Okay?", "id": "okay", "yes": inner }]);
     assert_eq!(
-        refused.write,
-        Some(json!({ "id": "ask", "ask": "Why is that?", "answer": "text" }))
+        steps(&under_a_yes(why(&json!({ "id": "ask" })))),
+        steps(&under_a_yes(why(&json!({ "id": "ask", "answer": "text" }))))
     );
     let read = steps(&json!([
         { "ask": "At home or in the office?", "details": ["Where you are"] },
@@ -1355,7 +1363,7 @@ fn two_things_in_one_step_are_shown_as_two_steps() {
     ]));
     assert_eq!(
         refused.write,
-        Some(json!([{ "do": "chat.say", "text": "Hello" }, { "wait": "5 minutes" }]))
+        Some(json!([{ "say": "Hello" }, { "wait": "5 minutes" }]))
     );
 }
 
@@ -2161,8 +2169,15 @@ fn every_action_a_person_may_pick_is_in_the_guide_with_its_inputs() {
         .iter()
         .filter(|line| line.write.get("do").is_some())
         .collect();
-    assert_eq!(actions.len(), catalogue.pickable().count());
-    for spec in catalogue.pickable() {
+    // What says something is written the short way.
+    let says = |spec: &&crate::workflows::ActionSpec| spec.name.as_str() == "chat.say";
+    let say = guide
+        .steps
+        .iter()
+        .find(|line| line.write.get("say").is_some());
+    assert_eq!(say.unwrap().write, json!({ "say": "…" }));
+    assert_eq!(actions.len() + 1, catalogue.pickable().count());
+    for spec in catalogue.pickable().filter(|spec| !says(spec)) {
         let line = actions
             .iter()
             .find(|line| line.write["do"] == json!(spec.name))
@@ -2209,8 +2224,8 @@ fn the_guide_is_short_enough_for_a_small_ai() {
     let whole = serde_json::to_string(&guide).unwrap();
     for (words, most) in [
         (whole, 4_200),
-        (guide.words(false), 3_600),
-        (guide.words(true), 4_000),
+        (guide.words(), 3_300),
+        (guide.changes(), 500),
         (guide.can_do(), 700),
     ] {
         assert!(words.len() < most, "{} letters:\n{words}", words.len());
@@ -2542,7 +2557,7 @@ fn a_sum_in_a_text_is_shown_as_its_parts() {
         "{refused:?}"
     );
     assert_eq!(
-        refused.wrong[0].write.as_ref().unwrap()["text"],
+        refused.wrong[0].write.as_ref().unwrap()["say"],
         "In all {list.count} and {paid.count} files."
     );
     // Part of a name is no minus.

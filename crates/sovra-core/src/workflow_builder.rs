@@ -70,7 +70,7 @@ pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_ki
 pub use needs::{AppNeed, NeedState, Needs, apps_said, waits_for_an_app, without_it};
 pub use parse::{parse_edits, place_faults};
 pub use plan::{
-    ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
+    ASK_AGAIN, ApprovedPlan, AppsTold, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
     ChangedAssumption, MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand,
     PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Request, Told,
     TurnFacts, within_bounds,
@@ -84,7 +84,7 @@ pub use talk::{
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
-    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, does_all, first_look, to_choose,
     waiting_words, watching,
 };
 
@@ -207,9 +207,10 @@ pub enum BuilderAnswer {
         taken_out: Vec<String>,
         /// The questions Sovra put before a step, or kept there, by itself.
         asked_first: Vec<AskedFirst>,
-        /// The workflow was empty, and this one call put in a step for every line of its
-        /// plan and nothing to mend: nothing is left for the helper to do.
-        filled: bool,
+        /// Nothing is left for the helper to do, so what Sovra says ends the reply: this one
+        /// call put in a step for every line of the plan, or changed as many things as the
+        /// person's message asks for ([`does_all`]), and there is nothing to mend.
+        all_done: bool,
         /// What Sovra says of the workflow as it is now: [`built_words`]. Empty when that
         /// is left to the helper.
         says: String,
@@ -249,7 +250,7 @@ impl BuilderAnswer {
                 compare: None,
                 taken_out: Vec::new(),
                 asked_first: Vec::new(),
-                filled: false,
+                all_done: false,
                 says: String::new(),
             },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson {
@@ -299,7 +300,14 @@ impl Refused {
     /// With the mistakes it is because of.
     #[must_use]
     fn because_of(mut self, wrong: Vec<Wrong>) -> Self {
-        self.wrong = wrong;
+        self.wrong = wrong
+            .into_iter()
+            .map(|wrong| Wrong {
+                // As the model writes it.
+                write: wrong.write.map(easy::short),
+                ..wrong
+            })
+            .collect();
         self
     }
 

@@ -976,7 +976,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             compare: None,
             taken_out: Vec::new(),
             asked_first: Vec::new(),
-            filled: false,
+            all_done: false,
             says: String::new(),
         }
     );

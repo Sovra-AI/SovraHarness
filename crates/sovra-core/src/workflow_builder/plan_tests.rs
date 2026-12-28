@@ -1337,6 +1337,7 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
         ..TurnFacts::default()
     };
     assert!(facts.only_workflows() && facts.say_it_all());
+    assert!(facts.writes_it_whole());
     assert_eq!(facts.changes().unwrap().id, workflow("w1"));
     assert_eq!(facts.planning(), None);
     let words = facts.words().unwrap();
@@ -1370,6 +1371,19 @@ fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
         open: Some(open(vec![pause.clone(); count])),
         ..facts.clone()
     };
+    assert!(!long(80).writes_it_whole());
+    // A step without easy words is looked up as Sovra saves it, wherever it stands.
+    let saved = serde_json::json!({ "ask_me_first": { "id": "ask" } });
+    for steps in [
+        vec![saved.clone()],
+        vec![serde_json::json!({ "ask": "Okay?", "yes": [saved] })],
+    ] {
+        let looks_it_up = TurnFacts {
+            open: Some(open(steps)),
+            ..facts.clone()
+        };
+        assert!(!looks_it_up.writes_it_whole());
+    }
     let words = long(80).words().unwrap();
     assert!(!words.contains("every step as the workflow is to be"));
     assert!(
@@ -1550,7 +1564,7 @@ fn what_an_app_can_do_is_told_with_what_is_known_of_this_chat() {
             undone: false,
         }),
         needs: Needs::of_plan(&["Notion".into()], &[], &[], &BTreeSet::new()),
-        apps: Some("What it says of itself".into()),
+        apps: AppsTold::Told("What it says of itself".into()),
         guide: Some(easy_guide(
             &crate::workflows::builtin_actions(),
             &crate::workflows::pickable_actions(),
@@ -1677,11 +1691,17 @@ fn a_turn_that_makes_a_workflow_at_once_is_told_the_request_and_how_steps_are_wr
     assert_eq!(facts.planning(), None);
     assert!(!facts.ends_with_a_plan());
     let told = facts.told();
-    let standing = told.standing.unwrap();
-    assert!(standing.contains("one call of workflow_edit"));
-    assert!(standing.contains("\"do\":\"chat.say\""), "{standing}");
+    // What it is there for stands beside the message, so that the instructions are the
+    // same when the next message changes the workflow.
+    let (standing, now) = (told.standing.unwrap(), told.now.unwrap());
+    assert!(now.starts_with("What this reply is for. The person asks for a new workflow"));
+    assert!(now.contains("one call of workflow_edit") && now.contains(REQUEST));
+    assert!(
+        standing.starts_with("How to write the steps."),
+        "{standing}"
+    );
+    assert!(standing.contains("{\"say\":"), "{standing}");
     assert!(!standing.contains("workflow_plan"), "{standing}");
-    assert!(told.now.unwrap().contains(REQUEST));
     // Carry on is about the workflow that was made.
     let carries_on = TurnFacts {
         build_now: true,

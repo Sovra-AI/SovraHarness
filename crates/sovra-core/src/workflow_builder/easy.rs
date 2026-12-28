@@ -46,6 +46,7 @@ mod guide;
 mod left_out;
 mod places;
 mod read;
+mod short;
 mod words;
 mod write;
 
@@ -55,9 +56,11 @@ pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
 pub use left_out::{LeftOut, left_out};
 pub use write::EasyWorkflow;
 
+pub(super) use clock::may_say_when;
 use places::Told;
 pub(super) use places::without_examples;
 use read::{Fork, KINDS, Known, Reader, Ways, is_a_fork, listed, opened};
+pub(super) use short::short;
 use write::easy_steps;
 
 /// The parts that say how a question is answered. It has one of them at most.
@@ -88,23 +91,15 @@ impl ChangeAsked {
     /// Every part, by its name in a call.
     pub const PARTS: [&'static str; 6] = ["name", "when", "steps", "after", "before", "edits"];
 
-    /// Nothing but edits, as a model writes them.
-    pub fn edits(edits: Json) -> Self {
-        Self {
-            edits,
-            ..Self::default()
-        }
-    }
-
     pub fn of(parts: &Map<String, Json>) -> Self {
         let part = |name: &str| parts.get(name).cloned().unwrap_or_default();
         Self {
             name: part("name"),
             when: part("when"),
-            steps: part("steps"),
+            steps: short::long(&part("steps")),
             after: part("after"),
             before: part("before"),
-            edits: part("edits"),
+            edits: short::long(&part("edits")),
         }
     }
 }
@@ -168,7 +163,13 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<EditsAsked, Refus
     } else {
         Ways::AsWritten
     };
-    let read = edits_read(asked, on, ways)?;
+    let read = match edits_read(asked, on, ways) {
+        Ok(read) => read,
+        Err(refused) => {
+            let again = in_own_words(asked, &refused).ok_or_else(|| refused.clone())?;
+            return edits_asked(&again, on).map_err(|_| refused);
+        }
+    };
     // One question is enough before a step that always needs one.
     if !read.asked_first.is_empty()
         && let Ok(once) = edits_read(asked, on, Ways::GoAhead)
@@ -177,6 +178,48 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<EditsAsked, Refus
         return Ok(once);
     }
     Ok(read)
+}
+
+/// `asked` with "answer":"text" in the question that [`Work::tried`] says it is to be in:
+/// one like "What did you eat?", whose answer a later step uses. There is only one way to
+/// mean that, so the helper is not asked to write the whole call again for it.
+fn in_own_words(asked: &ChangeAsked, refused: &Refused) -> Option<ChangeAsked> {
+    fn answered(written: &mut Json, question: &Json, found: &mut usize) {
+        match written {
+            Json::Array(items) => {
+                for item in items {
+                    answered(item, question, found);
+                }
+            }
+            Json::Object(parts) => {
+                for value in parts.values_mut() {
+                    answered(value, question, found);
+                }
+                let leads = ["yes", "no"].iter().chain(&ANSWERED_WITH);
+                if parts.get("ask") == Some(question)
+                    && !leads.into_iter().any(|word| parts.contains_key(*word))
+                {
+                    parts.insert("answer".to_owned(), json!("text"));
+                    *found += 1;
+                }
+            }
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+        }
+    }
+    let [wrong] = refused.wrong.as_slice() else {
+        return None;
+    };
+    let write = wrong.write.as_ref()?;
+    if write.get("answer") != Some(&json!("text")) {
+        return None;
+    }
+    let mut again = asked.clone();
+    let mut found = 0;
+    for steps in [&mut again.steps, &mut again.edits] {
+        answered(steps, write.get("ask")?, &mut found);
+    }
+    // Each time there is one less, so this comes to an end.
+    (found == 1).then_some(again)
 }
 
 fn edits_read(asked: &ChangeAsked, on: &On<'_>, ways: Ways) -> Result<EditsAsked, Refused> {
@@ -1298,8 +1341,10 @@ fn refused(mut wrong: Vec<Wrong>) -> Refused {
 /// it goes.
 pub fn is_one_step(reply: &str) -> bool {
     let inner = reply.trim().trim_start_matches("```json").trim_matches('`');
-    serde_json::from_str::<Map<String, Json>>(inner.trim())
-        .is_ok_and(|said| KINDS.iter().any(|kind| said.contains_key(*kind)))
+    serde_json::from_str::<Map<String, Json>>(inner.trim()).is_ok_and(|said| {
+        let mut kinds = KINDS.iter().chain(&[short::SAY]);
+        kinds.any(|kind| said.contains_key(*kind))
+    })
 }
 
 #[cfg(test)]

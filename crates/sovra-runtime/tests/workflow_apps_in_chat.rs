@@ -18,8 +18,9 @@ use sovra_core::workflows::{AskKind, StartDay, StartTime, Step, When, connected_
 use sovra_core::{Command, Event};
 
 use crate::http::{Reply, Request, Server};
+use crate::workflow_as_typed::reply;
 use crate::workflow_chat_tools::{Chat, Says, change};
-use crate::workflow_plan_card::{Window, last_result, read_by_the_model};
+use crate::workflow_plan_card::{Window, read_by_the_model};
 
 pub(crate) const MONDAY: &str =
     "Every Monday morning check my Notion for tasks due this week and tell me.";
@@ -285,14 +286,16 @@ async fn a_change_by_writing_waits_for_the_app_and_gets_its_question() {
     let steps = json!({ "after": "read", "steps": [
         { "do": "notion.add_text", "text": "{read.text}" }
     ] });
-    let script = vec![change(steps), Says::Words("It asks you first.")];
+    let before = person.chat.requests().len();
+    let script = vec![change(steps)];
     person.window.says(&person.chat, ALSO, script).await;
-    let answered = last_result(&person.chat);
-    assert_eq!(answered["result"], "applied", "{answered}");
-    let next = answered["next"].as_str().unwrap();
+    // It does all that was asked for, so the AI is asked nothing more. The question that
+    // Sovra put before the step is in what Sovra says of it.
+    assert_eq!(person.chat.requests().len(), before + 1);
+    let said = reply(&person.window);
     assert!(
-        next.contains("Sovra has put the question"),
-        "the helper is told: {next}"
+        said.starts_with("Done.") && said.contains("ask \"Shall Sovra change this in Notion?\""),
+        "{said}"
     );
 
     let view = person.chat.open(&id).await;

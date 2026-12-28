@@ -9,13 +9,16 @@
 //!
 //! Pure: the pane keeps the time and the picture.
 
+use super::easy::may_say_when;
+use super::plan::DOES;
+use super::ways::asks_to_know;
 use super::{ApprovedPlan, MAX_LINE_CHARS, PlanFace};
 use crate::agui::{ChatMessage, MessageRole};
 use crate::time_zone::LocalZone;
 use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
     ActionCatalogue, Definition, Finding, FindingKind, Input, Step, StepId, When, in_quotes,
-    in_short, step_in_short, unused_results,
+    in_short, sentences, step_in_short, unused_results,
 };
 
 /// How long nothing new comes before the pane says that this can take a while.
@@ -404,15 +407,19 @@ fn only_the_name_is_new(before: &Definition, now: &Definition) -> bool {
 /// since `before`. All of it is read from what is saved. An AI on the person's own computer
 /// was seen to say that a question leads two ways when it did not.
 ///
+/// `called` is its name as the list of workflows shows it: "Say hello (2)" when another
+/// one has the name too. The person looks for it there.
+///
 /// One that is run by hand is neither on nor off, so nothing is said of that.
 pub fn built_words(
     before: &Definition,
     view: &WorkflowView,
+    called: &str,
     catalogue: &ActionCatalogue,
     zone: &LocalZone,
 ) -> String {
     let now = &view.definition;
-    let name = in_quotes(now.title.trim());
+    let name = in_quotes(called.trim());
     if only_the_name_is_new(before, now) {
         return format!("Done. It is called {name} now.");
     }
@@ -442,6 +449,74 @@ pub fn built_words(
         When::AtATime { .. } | When::ByHand => {}
     }
     said.join(" ")
+}
+
+/// Whether the change from `before` to `now` does as many things as the person asks for in
+/// `said`, so that nothing is left for the helper to look at or to answer. What it did it
+/// does not have to say: Sovra does ([`built_words`]).
+///
+/// This only counts, and a time they name has to be a new start. With one thing too few the
+/// helper is asked to look again, which costs a while and nothing else.
+pub fn does_all(
+    said: &str,
+    before: &Definition,
+    now: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> bool {
+    // "call it Morning" names no time.
+    let name = now.title.trim().to_lowercase();
+    let beside_the_name = if before.title == now.title || name.is_empty() {
+        said.to_owned()
+    } else {
+        said.to_lowercase().replace(&name, " ")
+    };
+    let has_a_time = may_say_when(&beside_the_name);
+    if asks_to_know(said) || (has_a_time && before.when == now.when) {
+        return false;
+    }
+    let steps = |definition: &Definition| -> Vec<(StepId, String)> {
+        sentences(definition, catalogue, zone)
+            .into_iter()
+            .filter_map(|line| Some((line.step?, line.text)))
+            .collect()
+    };
+    let (was, is) = (steps(before), steps(now));
+    let new = is.iter().filter(|step| !was.contains(step)).count();
+    let gone = before
+        .outline()
+        .iter()
+        .filter(|row| now.find(row.step.id()).is_none())
+        .count();
+    let beside = usize::from(before.when != now.when) + usize::from(before.title != now.title);
+    let done = new + gone + beside;
+    done > 0 && done >= changes_asked(said)
+}
+
+/// How many things `said` tells to do: a first one, and one more after each "and", "then" or
+/// comma that such a word follows.
+fn changes_asked(said: &str) -> usize {
+    /// What is done to a workflow, next to what its steps do.
+    const CHANGES: [&str; 14] = [
+        "begin", "call", "change", "delete", "drop", "edit", "have", "replace", "run", "set",
+        "start", "swap", "turn", "use",
+    ];
+    let mut asked = 0;
+    let mut may_begin = true;
+    for word in said.split_whitespace() {
+        let plain = word
+            .trim_matches(|letter: char| !letter.is_alphanumeric())
+            .to_lowercase();
+        let plain = plain.as_str();
+        if ["and", "then", "also"].contains(&plain) {
+            may_begin = true;
+        } else if may_begin && (DOES.contains(&plain) || CHANGES.contains(&plain)) {
+            asked += 1;
+            may_begin = false;
+        }
+        may_begin |= word.ends_with([',', '.', ';', ':', '!', '?']);
+    }
+    asked
 }
 
 /// The end of a reply whose change waits for the person: what the workflow does once they

@@ -100,19 +100,35 @@ impl Drop for Open {
 impl Relay {
     /// It listens until the test's process ends.
     pub(crate) fn start() -> Self {
+        Self::with(None)
+    }
+
+    /// One whose requests begin with words the AI has never read. Ollama goes on from what
+    /// it still has of any earlier prompt, so without them a second round reads next to
+    /// nothing, and the numbers say so of a person's first message too.
+    pub(crate) fn never_read_before() -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        Self::with(Some(format!("({})\n", now.as_nanos())))
+    }
+
+    fn with(begins: Option<String>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let kept: Arc<Mutex<Vec<Exchange>>> = Arc::default();
         let open: Arc<AtomicUsize> = Arc::default();
         let (keeps, opens) = (Arc::clone(&kept), Arc::clone(&open));
+        let begins: Option<Arc<str>> = begins.map(Arc::from);
         std::thread::spawn(move || {
             for socket in listener.incoming().flatten() {
                 let kept = Arc::clone(&keeps);
                 let one = Open::one_more(&opens);
+                let begins = begins.clone();
                 std::thread::spawn(move || {
                     let _one = one;
                     // Sovra stopped listening, or Ollama did: the test sees that itself.
-                    let _ = hand_on(socket, &kept);
+                    let _ = hand_on(socket, &kept, begins.as_deref());
                 });
             }
         });
@@ -140,7 +156,11 @@ impl Relay {
     }
 }
 
-fn hand_on(socket: TcpStream, kept: &Mutex<Vec<Exchange>>) -> std::io::Result<()> {
+fn hand_on(
+    socket: TcpStream,
+    kept: &Mutex<Vec<Exchange>>,
+    begins: Option<&str>,
+) -> std::io::Result<()> {
     let mut asks = BufReader::new(socket.try_clone()?);
     let mut answers = socket;
     let mut head = String::new();
@@ -164,6 +184,11 @@ fn hand_on(socket: TcpStream, kept: &Mutex<Vec<Exchange>>) -> std::io::Result<()
     let mut asked: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if is_chat && asked["stream"] == true {
         asked["stream_options"] = serde_json::json!({ "include_usage": true });
+        if let Some(begins) = begins
+            && let Some(Value::String(words)) = asked.pointer_mut("/messages/0/content")
+        {
+            words.insert_str(0, begins);
+        }
         body = asked.to_string().into_bytes();
     }
     let begun = Instant::now();
@@ -844,6 +869,23 @@ fn answers_in(exchanges: &[Exchange]) -> Vec<Value> {
 )]
 pub(crate) fn set(name: &str) -> Option<String> {
     std::env::var(name).ok()
+}
+
+/// What a request cost, in tokens: how many calls, how many the AI was sent, how many of
+/// them it had to read because it had not read them before, and how many it wrote. None of
+/// it depends on how busy the computer is.
+pub(crate) fn cost(exchanges: &[Exchange]) -> [u64; 4] {
+    exchanges
+        .iter()
+        .fold([0; 4], |[calls, sent, read, wrote], one| {
+            let anew = one.tokens_in.saturating_sub(one.tokens_kept);
+            [
+                calls + 1,
+                sent + one.tokens_in,
+                read + anew,
+                wrote + one.tokens_out,
+            ]
+        })
 }
 
 /// Every exchange as text: the whole of what was asked where the person did

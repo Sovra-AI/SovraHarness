@@ -43,8 +43,10 @@ pub(crate) const TOOLS: [&str; 6] = [
     "workflow_plan",
     "workflow_read",
 ];
-/// What it has once Sovra has made the workflow of an approved plan.
+/// What it has where the steps that are there may have to be looked up first.
 pub(crate) const FILLING: [&str; 3] = ["workflow_actions", "workflow_edit", "workflow_read"];
+/// What it has where it writes a whole workflow, and all it needs for that is in front of it.
+pub(crate) const WRITING: [&str; 1] = ["workflow_edit"];
 
 // ---------------------------------------------------------------------------
 // A model that says what its script says
@@ -720,7 +722,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     // what fills it.
     let these = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     let expected: Vec<BTreeSet<String>> =
-        [vec![these(&TOOLS); 4], vec![these(&FILLING); 3]].concat();
+        [vec![these(&TOOLS); 4], vec![these(&WRITING); 3]].concat();
     assert_eq!(chat.offered(), expected);
     chat.stop().await;
 }
@@ -745,7 +747,7 @@ async fn what_the_person_asks_for_is_built_at_once_and_said_by_sovra() {
             assert!(read.contains(part), "{part}: {read}");
         }
         assert!(!read.contains("workflow_plan"), "{read}");
-        let these: BTreeSet<String> = FILLING.map(str::to_owned).into();
+        let these: BTreeSet<String> = WRITING.map(str::to_owned).into();
         assert_eq!(chat.offered(), [these]);
 
         let rows = chat.workflows().await;

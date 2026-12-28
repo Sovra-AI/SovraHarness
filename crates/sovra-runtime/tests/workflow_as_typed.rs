@@ -8,6 +8,9 @@
 //!   --test integration workflow_as_typed::real --run-ignored only --no-capture
 //! ```
 //!
+//! Beside each stands what it cost in tokens, from a first message to an AI that has read
+//! nothing of it before.
+//!
 //! `SOVRA_LIVE_TASKS` names some of `okay`, `tasks`, `water`, `lunch` and `eaten`. What is counted is
 //! read from the saved definition, never from what the AI says of it.
 
@@ -26,7 +29,7 @@ use sovra_core::workflows::{
 };
 
 use crate::workflow_chat_tools::Chat;
-use crate::workflow_live::{PATIENCE, Relay, line, set, written};
+use crate::workflow_live::{PATIENCE, Relay, cost, line, set, written};
 use crate::workflow_plan_card::Window;
 
 const HELLO: &str = "create a workflow that writes hello in the chat";
@@ -303,7 +306,7 @@ impl How {
 }
 
 /// The last thing the person reads.
-fn reply(window: &Window) -> String {
+pub(crate) fn reply(window: &Window) -> String {
     let last =
         window.state.messages.iter().rfind(|message| {
             message.role == MessageRole::Assistant && !message.text.trim().is_empty()
@@ -457,24 +460,36 @@ async fn real_words_are_given_to_a_real_ai() {
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(1);
     line(&format!("\n{model}, read from what is saved:\n"));
-    line("| Request | Round | How | Right | Seconds | What is wrong | The reply |");
-    line("| --- | --- | --- | --- | --- | --- | --- |");
+    line(
+        "| Request | Round | How | Right | Calls | Sent | Read anew | Written | Seconds | What \
+         is wrong | The reply |",
+    );
+    line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let mut counts: Vec<(&str, usize, usize)> = Vec::new();
     for task in ["okay", "tasks", "water", "lunch", "eaten"] {
         if !which.split(',').any(|name| name.trim() == task) {
             continue;
         }
         for round in 1..=rounds {
-            let relay = Relay::start();
+            let relay = Relay::never_read_before();
             let chat = Chat::start_with_a_real_ai(&model, PATIENCE, relay.url()).await;
             let mut window = Window::new(700 + round);
             let begun = std::time::Instant::now();
             let (rows, before) = once(task, &chat, &mut window, &relay).await;
             let took = begun.elapsed().as_secs();
-            let mut kept = written(&relay.so_far().await, before);
+            let went = relay.so_far().await;
+            let mut kept = written(&went, before);
+            let (first, second) = went.split_at(before);
+            // With one request, everything is after `before`, which is 0.
+            let mut costs = if rows.len() > 1 {
+                vec![cost(second), cost(first)]
+            } else {
+                vec![cost(&went)]
+            };
             for row in rows {
+                let [calls, sent, read, wrote] = costs.pop().unwrap_or_default();
                 line(&format!(
-                    "| {} | {round} | {} | {} | {took} | {} | {} |",
+                    "| {} | {round} | {} | {} | {calls} | {sent} | {read} | {wrote} | {took} | {} | {} |",
                     row.task,
                     row.how.words(),
                     if row.came.is_ok() { "yes" } else { "NO" },

@@ -206,7 +206,7 @@ impl WorkflowBuilder for FakeBuilder {
                         compare: None,
                         taken_out: Vec::new(),
                         asked_first: Vec::new(),
-                        filled: true,
+                        all_done: true,
                         says: MADE.to_owned(),
                     })
             }
@@ -225,6 +225,7 @@ fn tool(builder: &Arc<FakeBuilder>, job: Job) -> WorkflowTool {
         job,
         closes: false,
         step: None,
+        one_call: false,
     }
 }
 
@@ -651,7 +652,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
 
     let read = call(&builder, Job::Read, json!({"workflow": "art-1-0"})).await;
     assert_eq!(read["result"], "read");
-    assert_eq!(read["quoted"]["easy_form"]["steps"][0]["do"], "chat.say");
+    assert!(read["quoted"]["easy_form"]["steps"][0]["say"].is_string());
     let asks = json!({"form": "saved", "step": "hello"});
     let saved = call(&builder, Job::Read, asks).await;
     assert_eq!(
@@ -703,7 +704,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         compare: None,
         taken_out: Vec::new(),
         asked_first: Vec::new(),
-        filled: false,
+        all_done: false,
         says: String::new(),
     });
     let widened = call(
@@ -736,7 +737,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         })),
         taken_out: Vec::new(),
         asked_first: Vec::new(),
-        filled: false,
+        all_done: false,
         says: String::new(),
     });
     let short = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
@@ -766,7 +767,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             before: "notify".into(),
             kept: false,
         }],
-        filled: false,
+        all_done: false,
         says: String::new(),
     });
     let fewer = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
@@ -849,7 +850,11 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
         reason.starts_with("Step 2 ") && reason.contains("count"),
         "{reason}"
     );
-    assert_eq!(refused["write"]["Step 2"]["do"], "chat.say", "{refused}");
+    assert_eq!(
+        refused["write"]["Step 2"],
+        json!({ "say": "{list.count}" }),
+        "{refused}"
+    );
 
     builder.answer_edits_with(BuilderAnswer::Failed {
         message: "That workflow is no longer here.".into(),
@@ -1550,10 +1555,10 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
     }
 }
 
-/// Sovra has made the workflow of the plan the person approved. The helper has
-/// what fills it, is told all it needs, and one call does it.
+/// Sovra has made the workflow of the plan the person approved. The helper has the one
+/// call that fills it, and is told all it needs for that.
 #[tokio::test]
-async fn a_turn_that_fills_a_workflow_has_three_tools_and_all_it_needs_in_front_of_it() {
+async fn a_turn_that_fills_a_workflow_has_one_tool_and_all_it_needs_in_front_of_it() {
     let model: Arc<ScriptedModel> = Arc::default();
     let builder: Arc<FakeBuilder> = Arc::default();
     let plan = json!({ "lines": ["Count the files", "Ask you", "Tell you"] });
@@ -1579,9 +1584,9 @@ async fn a_turn_that_fills_a_workflow_has_three_tools_and_all_it_needs_in_front_
     let turn = with_everything_else(&turn);
     let (events, _heard) = async_channel::unbounded();
     assert!(turn.run_prompt("chat-1", "Build it", &events).await);
-    let three: BTreeSet<String> = FILLING.map(str::to_owned).into();
+    let one: BTreeSet<String> = WRITING.map(str::to_owned).into();
     let offered = model.offered.lock().unwrap().clone();
-    assert_eq!(offered, vec![three; 2]);
+    assert_eq!(offered, vec![one; 2]);
     let read = model.instructions.lock().unwrap()[0].clone();
     for said in [
         "Your whole reply is one call of workflow_edit",
@@ -1679,18 +1684,40 @@ async fn a_plan_and_the_workflow_made_from_it_take_one_request_each() {
             compare: None,
             taken_out: Vec::new(),
             asked_first: Vec::new(),
-            filled: false,
+            all_done: false,
             says: "Done. It says two things.".into(),
         });
         let its_own = "It waves as well. Who should it greet?";
-        model.will([calls(EDIT, json!({ "steps": [step] })), says(its_own)]);
+        model.will([
+            calls(EDIT, json!({ "steps": [step.clone()] })),
+            says(its_own),
+        ]);
         let turn = base.with_workflow_builder(&port, &changing).unwrap();
         let said = replied(turn, "And say goodbye").await;
         let sovras = "Done. It says two things. Who should it greet?";
         assert_eq!(said, if more == 0 { sovras } else { its_own });
-        let requests = model.requests.lock().unwrap();
-        let answered = format!("{:?}", requests.last().unwrap().contents);
+        let (before, answered) = {
+            let requests = model.requests.lock().unwrap();
+            let last = format!("{:?}", requests.last().unwrap().contents);
+            (requests.len(), last)
+        };
         assert_eq!(answered.contains("do not describe the workflow"), more == 0);
+
+        // Where the change does all that was asked for, nothing is left for the AI.
+        builder.answer_edits_with(BuilderAnswer::Applied {
+            view: seen(&[say("hello", "Hello")]),
+            widened: Vec::new(),
+            compare: None,
+            taken_out: Vec::new(),
+            asked_first: Vec::new(),
+            all_done: true,
+            says: "Done. It says two things.".into(),
+        });
+        ends(EDIT, &json!({ "steps": [step] }));
+        let turn = base.with_workflow_builder(&port, &changing).unwrap();
+        let said = replied(turn, "And say goodbye").await;
+        assert_eq!(model.requests.lock().unwrap().len(), before + 1 + more);
+        assert_eq!(said == "Done. It says two things.", more == 0, "{said}");
     }
 }
 
@@ -1755,8 +1782,8 @@ async fn a_turn_that_makes_the_workflow_asked_for_shows_no_plan() {
             })
             .collect();
         assert!(said.ends_with(ends_with), "{said}");
-        let three: BTreeSet<String> = FILLING.map(str::to_owned).into();
-        assert_eq!(*model.offered.lock().unwrap(), vec![three; asked]);
+        let one: BTreeSet<String> = WRITING.map(str::to_owned).into();
+        assert_eq!(*model.offered.lock().unwrap(), vec![one; asked]);
         let read = model.instructions.lock().unwrap()[0].clone();
         assert!(read.contains("one call of workflow_edit"));
         assert!(!read.contains("workflow_plan"), "{read}");
@@ -1909,6 +1936,76 @@ async fn a_change_of_the_workflow_leaves_everything_before_the_message_as_it_was
             "what a workflow holds stays marked: {note}"
         );
     }
+}
+
+/// The next message after a workflow is made is about that workflow, and an AI on the
+/// person's computer reads a few hundred words a second. What it is told and the tool it is
+/// given are the same for both, and as they were in the last chat: only the note beside the
+/// message differs.
+#[tokio::test]
+async fn making_and_changing_a_workflow_begin_with_the_same_words() {
+    let model: Arc<ScriptedModel> = Arc::default();
+    let builder: Arc<FakeBuilder> = Arc::default();
+    let filling = {
+        let plan = json!({ "lines": ["Count the files", "Ask you", "Tell you"] });
+        call(&builder, Job::Plan, plan).await;
+        builder.person_approves(&[]);
+        builder.facts_to_fill()
+    };
+    let guide = Some(easy_guide(&builtin_actions(), &pickable_actions(), None));
+    let view = seen(&[say("hello", "Hello")]);
+    let making = TurnFacts {
+        plans: Some(PlanAsk::New),
+        request: Some("say hello".into()),
+        guide: guide.clone(),
+        ..TurnFacts::default()
+    };
+    let changing = TurnFacts {
+        about_it: true,
+        open: Some(NamedWorkflow {
+            id: view.id.clone(),
+            title: view.definition.title.clone(),
+            on: view.on,
+            undone: false,
+            is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
+        }),
+        guide,
+        ..TurnFacts::default()
+    };
+    let builder = builder as Arc<dyn WorkflowBuilder>;
+    let (events, _received) = async_channel::unbounded();
+    for facts in [&making, &changing, &filling] {
+        assert!(facts.writes_it_whole());
+        model.will([says("What should it say?"), says("What should it say?")]);
+        harness(&model)
+            .with_workflow_builder(&builder, facts)
+            .unwrap()
+            .run_prompt("chat", "Say hello", &events)
+            .await;
+    }
+    let requests = model.requests.lock().unwrap();
+    // The first of each turn: the fill asks once more for its call.
+    let begins: Vec<String> = [0, 1, 2]
+        .map(|turn| {
+            let request = &requests[turn];
+            let front: Vec<&Content> = (request.contents.iter())
+                .take_while(|content| content.role == "system")
+                .collect();
+            let tools: Vec<(String, Value)> = (request.tools.iter())
+                .map(|(name, tool)| (name.clone(), json!(tool)))
+                .collect();
+            assert_eq!(tools.len(), 1);
+            json!([front, tools]).to_string()
+        })
+        .into();
+    assert_eq!(begins[0], begins[1]);
+    assert_eq!(begins[0], begins[2]);
+    let note = |turn: usize| format!("{:?}", requests[turn].contents);
+    assert!(note(0).contains("asks for a new workflow"));
+    assert!(note(1).contains("the one workflow they have open"));
+    assert!(note(2).contains("approved the plan below"));
+    // An id is copied letter by letter, and this call can be about no other workflow.
+    assert!(!note(1).contains(view.id.as_str()));
 }
 
 /// Every service rewrites a schema for itself. The step's fields and the names
