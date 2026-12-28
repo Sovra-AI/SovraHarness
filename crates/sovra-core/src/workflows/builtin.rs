@@ -187,7 +187,7 @@ impl BuiltinAction {
             ),
             Self::ChatSay => (
                 "Say something in the chat",
-                "Writes a line into this workflow's own chat, so you can see what it found or did.",
+                "Writes a line in your chat, so you can see what it found or did.",
             ),
             Self::NoteSave => (
                 "Save a note",

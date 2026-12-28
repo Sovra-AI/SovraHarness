@@ -186,7 +186,7 @@ pub const KINDS: [KindInfo; 12] = [
         kind: ArtifactKind::Workflow,
         label: "Workflow",
         plural: "Workflows",
-        explanation: "A task Sovra does the same way every time. You change it and turn it on from Workflows.",
+        explanation: "A task Sovra does the same way every time. You change it and run it from Workflows.",
         icon: "workflow",
         extension: "json",
         mime: "application/json",

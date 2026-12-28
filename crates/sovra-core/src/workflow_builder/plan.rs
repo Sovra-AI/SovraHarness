@@ -1157,10 +1157,10 @@ impl PlanCard {
 const BUILDING: &str = "You pressed Build it. Sovra's helper is building it.";
 /// Said where the workflow itself is not at hand. It claims nothing of it.
 const MADE: &str = "You pressed Build it, and Sovra's helper made a workflow. Sovra does not \
-                    check whether it matches the plan, so read its steps before you turn it on.";
+                    check whether it matches the plan, so read its steps before you use it.";
 const STOPPED_SHORT: &str = "You pressed Build it, and Sovra's helper stopped before the workflow \
                              was finished. Sovra does not check whether it matches the plan, so \
-                             read its steps before you turn it on.";
+                             read its steps before you use it.";
 /// Sovra knows what the workflow does. Whether that is what the plan said is
 /// for the person to see, so it is always said.
 const NOT_COMPARED: &str = "Sovra does not check whether it matches the plan";
@@ -1210,8 +1210,8 @@ impl PlanFace {
     pub const fn said(&self) -> &'static str {
         match self {
             Self::Waiting => {
-                "Nothing is built until you press Build it. What it makes is a draft, and it \
-                 stays off until you turn it on."
+                "Nothing is built until you press Build it. What is built does nothing until you \
+                 run it or turn it on."
             }
             Self::Building { .. } => BUILDING,
             Self::NotMadeYet => "You pressed Build it, but the workflow has not been made yet.",

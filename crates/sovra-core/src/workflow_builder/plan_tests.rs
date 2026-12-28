@@ -700,11 +700,12 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
         assert_eq!(face.said_of(Some(&row)), said);
     }
     // Before the list of workflows is read, and for a phone, nothing is
-    // claimed that is not known.
+    // claimed that is not known: neither that it is off nor that it can be on.
+    let use_it = READ_IT.replace("turn it on", "use it");
     for face in [&finished, &short] {
         let said = face.said_of(None);
         assert_eq!(said, face.said());
-        assert!(said.ends_with(READ_IT), "{said}");
+        assert!(said.ends_with(&use_it), "{said}");
         assert!(!said.contains("It is off"), "{said}");
     }
     assert_eq!(PlanFace::Waiting.said_of(None), PlanFace::Waiting.said());

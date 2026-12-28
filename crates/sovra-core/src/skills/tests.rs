@@ -175,11 +175,11 @@ fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
     );
     assert_ne!(skill.argument_hint, "");
 
-    // It says how one is made, and that it is tried before it is run.
+    // It says how one is made, and how it is started.
     assert!(
         copy.summary.contains("build a workflow by hand")
-            && copy.summary.contains("once you press Build it")
-            && copy.summary.contains("turn it on and run it"),
+            && copy.summary.contains("Sovra's helper builds it for you")
+            && copy.summary.contains("Press Run to start it"),
         "{}",
         copy.summary
     );
