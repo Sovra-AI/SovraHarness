@@ -114,12 +114,12 @@ const TRY_AGAIN: &str = "Sovra cannot take this just now. Try again in a moment.
 const BUSY: &str = "Too many requests are waiting. Wait a moment and try again.";
 const BAD_PRESS: &str = "Sovra could not tell this press of Run from another. Press Run again.";
 const BAD_TRY_PRESS: &str =
-    "Sovra could not tell this press of Try it from another. Press Try it again.";
+    "Sovra could not tell this press of Test run from another. Press Test run again.";
 const NOT_OPENED: &str = "Sovra could not read this workflow just now. Try again.";
-const TRY_NOT_NOTED: &str = "Sovra could not save how a try went beside its workflow. You can \
-                             still see that try under Runs.";
+const TRY_NOT_NOTED: &str = "Sovra could not save how a test run went beside its workflow. You \
+                             can still see that test run under Past runs.";
 const ONLY_A_TRY: &str = "This is a real run, and a real run gives every question its full \
-                          time. Only a try can be moved on.";
+                          time. Only a test run can be moved on.";
 const WAITS_FOR_YOU: &str = "This one waits for you however long it takes, so there is nothing \
                              to move on. Choose one of its answers.";
 const STOPPED: &str = "Stopped.";

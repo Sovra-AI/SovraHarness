@@ -115,6 +115,7 @@ fn moves_a_file() -> NewToAgree {
         goes_live: false,
         sentences: vec!["Move the file \"a.pdf\" into \"Paid\".".to_owned()],
         places: Vec::new(),
+        shortened: false,
     }
 }
 
@@ -818,7 +819,8 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
     let changed = may_try_now(ready.hash(), other, &report, &[]).unwrap_err();
     assert_eq!(
         changed.reason,
-        "This workflow has changed since you last looked at it. Look at it again, then try it."
+        "This workflow has changed since you last looked at it. Look at it again, then start the \
+         test run."
     );
     assert_eq!(changed.kind, WhyNot::Changed);
     assert_eq!(changed.to_fix, Vec::<String>::new());
@@ -836,7 +838,7 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
     let not_ready = may_try_now(empty.hash(), empty.hash(), &report, &[]).unwrap_err();
     assert_eq!(
         not_ready.reason,
-        "This workflow is not ready to be tried. Fix what is listed here first."
+        "This workflow is not ready for a test run. Fix what is listed here first."
     );
     assert_eq!(not_ready.kind, WhyNot::NotReady);
     assert_eq!(not_ready.to_fix, errors);
@@ -892,12 +894,12 @@ fn only_so_many_tries_go_at_once_and_start_in_a_day() {
     assert_eq!(so_far(MAX_TRIES_AT_ONCE - 1, MAX_TRIES_A_DAY - 1), Ok(()));
     assert_eq!(
         so_far(MAX_TRIES_AT_ONCE, 3).unwrap_err().reason,
-        "3 tries of this workflow are still going. Finish or stop one of them first."
+        "3 test runs of this workflow are still going. Finish or stop one of them first."
     );
     assert_eq!(
         so_far(0, MAX_TRIES_A_DAY).unwrap_err().reason,
-        "This workflow has been tried 100 times today, and that is the most in one day. Try it \
-         again tomorrow."
+        "This workflow had 100 test runs today, and that is the most in one day. Start one again \
+         tomorrow."
     );
     // What the person can do something about now is said first.
     assert!(
@@ -933,11 +935,11 @@ fn the_new_commands_say_what_they_are_about_and_a_try_has_its_sentences() {
     assert_eq!(started.run(), &run("t1"));
     assert_eq!(
         started.words(),
-        "The try has started. Nothing will be changed."
+        "The test run has started. Nothing will be changed."
     );
     assert_eq!(
         TryAnswer::AlreadyStarted { run: run("t1") }.words(),
-        "This try had already started."
+        "This test run had already started."
     );
 
     // The state keeps how the last press of Try it went, and what was
@@ -1200,8 +1202,8 @@ fn a_workflow_that_is_no_longer_kept_is_said_in_plain_words() {
     assert_eq!(
         MadeFrom::of(None, true),
         MadeFrom::NotKept {
-            words: "Sovra no longer has the copy of the workflow this try was run on, so it \
-                    cannot show its steps. Try the workflow again to see them."
+            words: "Sovra no longer has the copy of the workflow this test run was made from, so \
+                    it cannot show its steps. Start a test run again to see them."
                 .into()
         }
     );

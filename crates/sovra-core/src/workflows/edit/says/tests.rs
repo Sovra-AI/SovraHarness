@@ -1,4 +1,4 @@
-use super::super::{all_that_reaches_outside, widenings};
+use super::super::{all_that_reaches_outside, widenings, widenings_and_words};
 use super::*;
 use crate::workflows::builtin_actions;
 use crate::workflows::connected::{connected_name, tests::services, with_connected};
@@ -292,6 +292,86 @@ fn nothing_that_has_to_be_judged_is_cut_without_saying_so() {
     assert!(!said.contains("person 10"), "{said}");
     let said = of("find", &[people(11)]);
     assert!(said.contains("\"person 10\""), "one more fits: {said}");
+}
+
+/// What the picture says of the step "find" when what it looks for was another text.
+fn now_looks_for(before: Input, now: Input) -> (String, bool) {
+    let (before, now) = (
+        workflow(&[search("find", before)]),
+        workflow(&[search("find", now)]),
+    );
+    let (found, cut) = widenings_and_words(&before, &now, &catalogue());
+    let [one] = found.as_slice() else {
+        panic!("one thing is new: {found:?}");
+    };
+    (one.words.clone(), cut)
+}
+
+/// A long text that changed is said from where it is another one on. Only what is new
+/// and is left out counts as cut.
+#[test]
+fn what_is_new_in_a_long_text_is_what_is_said_of_it() {
+    let long = "word ".repeat(200);
+    let at = |from: usize, new: &str| format!("{}{new}{}", &long[..from], &long[from..]);
+
+    let (said, cut) = now_looks_for(text(&long), text(&at(500, "SECRET ")));
+    assert!(
+        said.starts_with("Look for 460 letters as before, \"word word"),
+        "{said}"
+    );
+    assert!(said.contains(" SECRET word"), "{said}");
+    assert!(
+        said.ends_with(" more letters as before in Notion."),
+        "{said}"
+    );
+    assert!(!cut, "{said}");
+
+    // The same letter for letter behind a new end.
+    let (said, cut) = now_looks_for(text(&long), text(&format!("{long}SECRET")));
+    assert!(said.ends_with("word SECRET\" in Notion."), "{said}");
+    assert!(!cut, "{said}");
+
+    // More that is new than fits.
+    let (said, cut) = now_looks_for(text(&long), text(&at(500, &"new ".repeat(150))));
+    assert!(said.contains(" as before, \"word"), "{said}");
+    assert!(said.ends_with(" more letters in Notion."), "{said}");
+    assert!(cut, "{said}");
+
+    // Whatever an earlier step gives has its place in it.
+    let result = |step: &str| Part::From(Reference::new(step, ["text"]));
+    let with = |step: &str| template(&[Part::Text(long.clone()), result(step)]);
+    let (said, cut) = now_looks_for(with("a"), with("b"));
+    assert!(said.starts_with("Look for 960 letters as before"), "{said}");
+    assert!(!cut, "{said}");
+    // A short one is said whole.
+    let (said, cut) = now_looks_for(text("rent"), text("rent in May"));
+    assert_eq!(said, "Look for \"rent in May\" in Notion.");
+    assert!(!cut);
+}
+
+#[test]
+fn the_parts_of_a_group_are_said_one_by_one() {
+    let details = |parts: &[(&str, Value)]| {
+        let parts = parts.iter().cloned();
+        let parts = parts.map(|(name, value)| (name.to_owned(), value));
+        Input::Value(Value::Record(parts.collect()))
+    };
+    let page = |of: Input| {
+        act(
+            "page",
+            connected_name("svc-n", "notion-create-pages"),
+            &[("pages.content", text("Hello")), ("pages.properties", of)],
+        )
+    };
+    let two = details(&[
+        ("Paid", Value::YesNo(true)),
+        ("Title", Value::text("An \"invoice\"")),
+    ]);
+    assert_eq!(
+        of("page", &[page(two)]),
+        "Change things in Notion with \"Create pages\", with the content \"Hello\", with the \
+         properties (\"Paid\": yes, \"Title\": \"An 'invoice'\")."
+    );
 }
 
 /// Nobody has said what it does, so everything it is given is said.

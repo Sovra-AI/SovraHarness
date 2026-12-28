@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "c3b0b5b069862949",
+  "view": "a0478ca63cd8b4d5",
   "workflow": {
     "can_do": {
       "asks": [
@@ -28,7 +28,7 @@
       "at_ms": 1765350000000,
       "hash": "4906c3e084e4c19780de9604c6921f49420199caf5ccccb39dd9b1c255e63c35",
       "lines": null,
-      "not_read": "The version of this workflow that was turned on can no longer be found, so Sovra will not run it. Turn it on again.",
+      "not_read": "The version of this workflow you last used can no longer be found, so Sovra will not run it. Open it and press Run to use it as it is now.",
       "words": "You said yes to it, from \"Sam's phone\"."
     },
     "more_notes": 0,
@@ -142,8 +142,8 @@
       "worked": true
     },
     "try": {
-      "can": true,
-      "reason": null,
+      "can": false,
+      "reason": "This test run will: Read the text of \"a.pdf\" in \"/home/sam/Invoices\". Say yes to that on your computer first.",
       "to_fix": []
     },
     "turn_on": {

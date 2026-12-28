@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "12d4a8715dfbb255",
+  "view": "4552baee4b374720",
   "workflow": {
     "can_do": {
       "asks": [],
@@ -442,7 +442,7 @@
     "tried": null,
     "try": {
       "can": false,
-      "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+      "reason": "This workflow is not ready for a test run. Fix what is listed here first.",
       "to_fix": [
         "Step 1 still has a blank: \"Which paper?\" Fill it in first.",
         "Step 2 still has a blank: \"Which paper?\" Fill it in first.",

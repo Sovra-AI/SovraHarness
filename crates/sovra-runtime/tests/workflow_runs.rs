@@ -425,8 +425,20 @@ impl Screen {
         }
     }
 
-    /// Presses **Try it** and gives back the trial run that started.
+    /// Says yes to what a test run of it does, when anything is asked.
+    fn lets_test(&mut self, view: &WorkflowView) {
+        if !view.ask_before_try.is_empty() {
+            let answer = self.desk(DeskCommand::LetTryRead {
+                id: view.id.clone(),
+                seen: view.hash,
+            });
+            assert!(matches!(answer, DeskEvent::TryAllowed { .. }), "{answer:?}");
+        }
+    }
+
+    /// Presses **Test run** and gives back the trial run that started.
     fn tried(&mut self, view: &WorkflowView, press: &str) -> RunId {
+        self.lets_test(view);
         self.send(WorkflowCommand::TryNow {
             workflow: view.id.clone(),
             seen: view.hash,
@@ -448,6 +460,7 @@ impl Screen {
     /// progress. What the try told is then behind the test, which reads on
     /// from here.
     fn try_it(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        self.lets_test(view);
         let press = format!("try-first-{}", self.told.len());
         let watching = self
             .runs
@@ -2404,7 +2417,7 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     assert_eq!(refused.asked, RunAsked::Try);
     assert_eq!(
         refused.reason,
-        "Sovra could not tell this press of Try it from another. Press Try it again."
+        "Sovra could not tell this press of Test run from another. Press Test run again."
     );
 
     // The person is looking at something the workflow no longer is.
@@ -2424,7 +2437,8 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     let refused = screen.refusal();
     assert_eq!(
         refused.reason,
-        "This workflow has changed since you last looked at it. Look at it again, then try it."
+        "This workflow has changed since you last looked at it. Look at it again, then start the \
+         test run."
     );
     assert_eq!(refused.press.as_deref(), Some("try-old"));
     assert_eq!(refused.workflow, Some(made.id.clone()));
@@ -2448,7 +2462,7 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     let refused = screen.refusal();
     assert_eq!(
         refused.reason,
-        "This workflow is not ready to be tried. Fix what is listed here first."
+        "This workflow is not ready for a test run. Fix what is listed here first."
     );
     let errors: Vec<String> = empty
         .report
@@ -2602,8 +2616,8 @@ fn a_trys_question_is_moved_on_now_and_a_real_runs_never_is() {
     assert_eq!(refused.run, Some(real.clone()));
     assert_eq!(
         refused.reason,
-        "This is a real run, and a real run gives every question its full time. Only a try can \
-         be moved on."
+        "This is a real run, and a real run gives every question its full time. Only a test run \
+         can be moved on."
     );
     assert_eq!(kinds(&computer.disk, &real).last(), Some(&"asked"));
 
@@ -2636,7 +2650,7 @@ fn a_trys_question_is_moved_on_now_and_a_real_runs_never_is() {
     assert!(
         early
             .words
-            .starts_with("The try ended early, because nobody answered \""),
+            .starts_with("The test run ended early, because nobody answered \""),
         "{}",
         early.words
     );
@@ -3077,7 +3091,7 @@ fn a_try_that_a_restart_cut_short_never_counts_as_one_that_worked() {
     assert!(
         watched
             .status
-            .contains("Sovra was closed while this was being tried"),
+            .contains("Sovra was closed during this test run"),
         "{}",
         watched.status
     );
@@ -3215,8 +3229,8 @@ fn a_try_the_desk_cannot_write_down_is_said_to_be_under_runs() {
     });
     assert_eq!(
         told,
-        "Sovra could not save how a try went beside its workflow. You can still see that try \
-         under Runs."
+        "Sovra could not save how a test run went beside its workflow. You can still see that test \
+         run under Past runs."
     );
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None, "what was not saved is not shown");
@@ -3277,7 +3291,7 @@ fn only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one
     for refused in answers.iter().filter_map(|answer| answer.as_ref().err()) {
         assert_eq!(
             refused,
-            "3 tries of this workflow are still going. Finish or stop one of them first."
+            "3 test runs of this workflow are still going. Finish or stop one of them first."
         );
     }
 
@@ -3328,8 +3342,8 @@ fn only_so_many_tries_of_a_workflow_start_in_one_day() {
     }
     assert_eq!(
         not_tried(&mut screen, &made, "one-too-many"),
-        "This workflow has been tried 100 times today, and that is the most in one day. Try it \
-         again tomorrow."
+        "This workflow had 100 test runs today, and that is the most in one day. Start one again \
+         tomorrow."
     );
     assert_eq!(computer.disk.runs().len(), MAX_TRIES_A_DAY);
     // It is run as ever: tries use up none of its runs.

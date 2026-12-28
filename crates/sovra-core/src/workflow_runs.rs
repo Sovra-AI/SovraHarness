@@ -466,14 +466,14 @@ pub struct NotTried {
     pub to_fix: Vec<String>,
 }
 
-/// Whether the person may try the workflow as it is now.
+/// Whether a test run of the workflow as it is now may start.
 ///
 /// It is tried whether it is on or off. It is refused when what the person
 /// is looking at (`seen`) is not the workflow as it is now (`working`), and
 /// when the checker's `report` on it has errors: a workflow that is not
 /// ready cannot be tried, and the refusal lists what to fix. It is refused as
-/// well while `ask_first` names a folder ([`WorkflowView::ask_before_try`]):
-/// the person has not said yes to what this try would read.
+/// well while `ask_first` holds anything ([`WorkflowView::ask_before_try`]): the
+/// person has not said yes to that part of what the test run would do.
 ///
 /// [`WorkflowView::ask_before_try`]: crate::workflow_desk::WorkflowView::ask_before_try
 pub fn may_try_now(
@@ -486,7 +486,7 @@ pub fn may_try_now(
         return Err(NotTried {
             kind: WhyNot::Changed,
             reason: "This workflow has changed since you last looked at it. Look at it again, \
-                     then try it."
+                     then start the test run."
                 .to_owned(),
             to_fix: Vec::new(),
         });
@@ -504,7 +504,8 @@ pub fn may_try_now(
     }
     Err(NotTried {
         kind: WhyNot::NotReady,
-        reason: "This workflow is not ready to be tried. Fix what is listed here first.".to_owned(),
+        reason: "This workflow is not ready for a test run. Fix what is listed here first."
+            .to_owned(),
         to_fix,
     })
 }
@@ -528,8 +529,8 @@ pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), Refused> {
         return Err(Refused::new(
             WhyNot::Limit,
             format!(
-                "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one \
-                 of them first."
+                "{MAX_TRIES_AT_ONCE} test runs of this workflow are still going. Finish or stop \
+                 one of them first."
             ),
         ));
     }
@@ -537,8 +538,8 @@ pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), Refused> {
         return Err(Refused::new(
             WhyNot::Limit,
             format!(
-                "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the \
-                 most in one day. Try it again tomorrow."
+                "This workflow had {MAX_TRIES_A_DAY} test runs today, and that is the most in \
+                 one day. Start one again tomorrow."
             ),
         ));
     }
@@ -623,8 +624,8 @@ impl TryAnswer {
     /// What happened, as the sentence a screen shows.
     pub fn words(&self) -> String {
         match self {
-            Self::Started { .. } => "The try has started. Nothing will be changed.".to_owned(),
-            Self::AlreadyStarted { .. } => "This try had already started.".to_owned(),
+            Self::Started { .. } => "The test run has started. Nothing will be changed.".to_owned(),
+            Self::AlreadyStarted { .. } => "This test run had already started.".to_owned(),
         }
     }
 }
@@ -907,8 +908,8 @@ impl MadeFrom {
         definition.map_or_else(
             || Self::NotKept {
                 words: if trial {
-                    "Sovra no longer has the copy of the workflow this try was run on, so it \
-                     cannot show its steps. Try the workflow again to see them."
+                    "Sovra no longer has the copy of the workflow this test run was made \
+                     from, so it cannot show its steps. Start a test run again to see them."
                 } else {
                     "Sovra no longer has the version of the workflow this run was made from, so \
                      it cannot show its steps."

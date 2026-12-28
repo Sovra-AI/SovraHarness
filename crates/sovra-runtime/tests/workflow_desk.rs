@@ -935,8 +935,8 @@ fn a_helpers_change_to_what_starts_by_itself_waits_until_it_is_kept_and_is_live_
     assert_eq!(
         refused.reasons,
         [
-            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
-          first."
+            "A suggestion from Sovra's helper is waiting for your answer. Press Keep or Undo on it \
+             first."
         ]
     );
 
@@ -1232,7 +1232,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
     assert!(refused.words().contains("already waiting"), "{refused:?}");
     assert_eq!(
         refused.fix.as_deref(),
-        Some("Accept or decline one of the waiting suggestions first.")
+        Some("Press Keep or Undo on one of the waiting suggestions first.")
     );
 
     // The person adds a step with the name the first suggestion wanted. That
@@ -2826,11 +2826,16 @@ fn a_workflow_is_put_to_use_as_it_was_seen_and_remembers_the_chat() {
     };
     assert!(!view.on && view.put_to_use() && view.turned_off.is_none());
     assert_eq!(view.home_chat.as_deref(), Some("chat-7"));
-    // Once more, from nowhere in particular: nothing moves.
-    let before = record_on_disk(dir.path(), &made.id);
+    // Once more, from nowhere in particular: nothing moves. Its shortcut may be
+    // written down only after the first answer, so that is not compared.
+    let kept = || {
+        let record = record_on_disk(dir.path(), &made.id);
+        (record.in_use, record.home_chat, record.notes)
+    };
+    let before = kept();
     send(&client, put_to_use(&newer, false, None));
     assert!(matches!(next_desk(&events), DeskEvent::PutToUse { .. }));
-    assert_eq!(record_on_disk(dir.path(), &made.id), before);
+    assert_eq!(kept(), before);
     stop(&client, &events);
 }
 

@@ -235,23 +235,23 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(Who::Me, here.clone(), true),
-        "The try ended early, because you said no to \"Go ahead?\". Try it again and answer yes, to \
-         see the rest."
+        "The test run ended early, because you said no to \"Go ahead?\". Start it again and answer \
+         yes, to see the rest."
     );
     assert_eq!(
         ends(Who::Me, sams_phone(), true),
-        "The try ended early, because you said no to \"Go ahead?\", from \"Sam's phone\". Try it \
-         again and answer yes, to see the rest."
+        "The test run ended early, because you said no to \"Go ahead?\", from \"Sam's phone\". \
+         Start it again and answer yes, to see the rest."
     );
     assert_eq!(
         ends(sam(), here, true),
-        "The try ended early, because \"Sam\" said no to \"Go ahead?\". Try it again and answer yes, \
-         to see the rest."
+        "The test run ended early, because \"Sam\" said no to \"Go ahead?\". Start it again and \
+         answer yes, to see the rest."
     );
     assert_eq!(
         ends(sam(), sams_phone(), true),
-        "The try ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's phone\". Try it \
-         again and answer yes, to see the rest."
+        "The test run ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's phone\". \
+         Start it again and answer yes, to see the rest."
     );
 }
 

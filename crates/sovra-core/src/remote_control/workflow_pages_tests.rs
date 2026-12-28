@@ -169,6 +169,8 @@ fn seen(definition: &Definition, record: &DeskRecord) -> WorkflowView {
 
 fn tried(definition: &Definition) -> DeskRecord {
     let mut record = DeskRecord::default();
+    // They said yes to it before it started.
+    record.let_try_read(definition, None, &builtin_actions());
     record.note_try(Tried::new(definition.hash(), AT, true, None));
     record
 }
@@ -667,9 +669,16 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     let definition = finished();
     let fresh = shown(&seen(&definition, &DeskRecord::default()));
     let fresh = &fresh["workflow"];
+    // A test run really reads the file. The person says yes to that on the
+    // computer, and until then no phone can start one.
     assert_eq!(
         fresh["try"],
-        json!({"can": true, "reason": null, "to_fix": []})
+        json!({
+            "can": false,
+            "reason": "This test run will: Read the text of \"a.pdf\" in \
+                       \"/home/sam/Invoices\". Say yes to that on your computer first.",
+            "to_fix": [],
+        })
     );
     assert_eq!(fresh["run"]["can"], true, "no try is needed first");
     assert_eq!(
@@ -725,8 +734,8 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         waiting["turn_on"]["reasons"],
         json!([{
             "kind": "suggestion_waiting",
-            "text": "A suggestion from Sovra's helper is waiting for your answer. Accept or \
-                     decline it first.",
+            "text": "A suggestion from Sovra's helper is waiting for your answer. Press Keep \
+                     or Undo on it first.",
         }])
     );
     is_the_example("workflow-suggestion-response.json", &with_view(page, None));
@@ -736,19 +745,6 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         crate::workflow_desk::Proposer::Helper,
         &PersonAt::ThisComputer,
     );
-    // It chose the folder that a try would read. The person says yes to that
-    // on the computer, and until then no phone can try it.
-    let page = shown(&seen(&definition, &record));
-    assert_eq!(
-        page["workflow"]["try"],
-        json!({
-            "can": false,
-            "reason": "Sovra's helper chose a folder this reads: \"/home/sam/Invoices\". Try it \
-                       on your computer first.",
-            "to_fix": [],
-        })
-    );
-    assert!(record.let_try_read(&definition, None, &builtin_actions()));
     let page = shown(&seen(&definition, &record));
     let ready = &page["workflow"];
     assert_eq!(ready["try"]["can"], true);
@@ -1980,8 +1976,8 @@ fn a_try_that_ended_early_is_no_failure_and_says_why_once() {
         (
             nobody,
             "nobody_answered",
-            "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again \
-             and answer, to see the rest.",
+            "The test run ended early, because nobody answered \"Is this invoice paid?\". Start it \
+             again and answer, to see the rest.",
             "Ended early. Nothing was changed.",
             "nobody_answered",
             "workflow-try-nobody-answered-response.json",
@@ -1989,8 +1985,8 @@ fn a_try_that_ended_early_is_no_failure_and_says_why_once() {
         (
             said_no,
             "said_no",
-            "The try ended early, because you said no to \"Is this invoice paid?\", from \"Sam's \
-             phone\". Try it again and answer yes, to see the rest.",
+            "The test run ended early, because you said no to \"Is this invoice paid?\", from \
+             \"Sam's phone\". Start it again and answer yes, to see the rest.",
             "Ended early. Nothing was changed.",
             "said_no",
             "workflow-try-said-no-response.json",
@@ -1998,8 +1994,8 @@ fn a_try_that_ended_early_is_no_failure_and_says_why_once() {
         (
             stopped,
             "stopped",
-            "The try ended early, because you stopped it, from \"Sam's phone\". Try it again, to see \
-             the rest.",
+            "The test run ended early, because you stopped it, from \"Sam's phone\". Start it \
+             again, to see the rest.",
             "Stopped. Nothing was changed.",
             "not_reached",
             "workflow-try-stopped-response.json",
@@ -2033,7 +2029,12 @@ fn a_real_run_that_ended_by_a_no_never_tells_a_phone_to_answer_yes() {
     assert_eq!(page["run"]["try_result"], Json::Null);
     assert_eq!(page["run"]["steps"][2]["state"], "said_no");
     let page = page.to_string();
-    for told in ["answer yes", "The try", "Try it again", "ended early"] {
+    for told in [
+        "answer yes",
+        "The test run",
+        "Start it again",
+        "ended early",
+    ] {
         assert!(!page.contains(told), "{told}: {page}");
     }
 }
@@ -2314,7 +2315,7 @@ fn an_act_is_answered_with_what_came_of_it() {
     let refused = act_refused(
         press,
         WhyNot::NotReady,
-        "This workflow is not ready to be tried. Fix what is listed here first.",
+        "This workflow is not ready for a test run. Fix what is listed here first.",
         &["Step 2.3 still has a blank: \"What should it say?\" Fill it in first.".to_owned()],
     );
     assert_eq!(refused["kind"], "not_ready");

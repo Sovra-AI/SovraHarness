@@ -1195,7 +1195,7 @@ pub(super) fn takes_from(input: &Input, step: &StepId) -> bool {
     found.iter().any(|reference| reference.step == *step)
 }
 
-fn input_references<'a>(input: &'a Input, found: &mut Vec<&'a Reference>) {
+pub(super) fn input_references<'a>(input: &'a Input, found: &mut Vec<&'a Reference>) {
     match input {
         Input::Value(_) | Input::Blank { .. } => {}
         Input::From(reference) => found.push(reference),
