@@ -4,6 +4,7 @@
 use super::*;
 use crate::workflows::{Comparison, FieldKind, FormField, IfStep, StopStep};
 
+mod decides;
 mod needless;
 
 fn question(name: &str, asks: &str, answer: AskKind) -> AskStep {

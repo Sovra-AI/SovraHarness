@@ -5,6 +5,8 @@
 //! goes on to a step is looked up by the names of the question and of the box, which
 //! nobody is shown. So the same step can be handed the answer to another question
 //! than the one that was agreed to, and a choice hands over words the workflow wrote.
+//! In the same way an **If** can go by the answer in another box, and a later question
+//! can show it, under a question that looks as it did.
 //!
 //! This says where a question is another one than before, to whoever reads it: the name
 //! of a box, the order of the choices and the name of an earlier step it shows are no
@@ -16,8 +18,8 @@ use std::collections::BTreeMap;
 use super::reach::Reach;
 use super::same_call;
 use crate::workflows::definition::{
-    ANSWERED, AskKind, AskStep, Definition, DoStep, FieldKind, FormField, Input, Part, Reference,
-    Step, StepId, Template, input_references,
+    ANSWERED, AskKind, AskStep, Comparison, Definition, DoStep, FieldKind, FormField, IfStep,
+    Input, Part, Reference, Step, StepId, Template, input_references,
 };
 
 /// Whether the person wrote with their own hand what now stands in the step of this
@@ -28,6 +30,16 @@ pub(crate) type Wrote<'a> = &'a dyn Fn(&StepId, &str) -> bool;
 pub(crate) const ITS_WORDS: &str = "question";
 /// What it takes for an answer: yes or no, its choices, or its boxes.
 pub(crate) const ITS_ANSWERS: &str = "answer";
+
+/// What is new in what an **If** goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Decides {
+    AsBefore,
+    /// It looks at another result, whatever the test.
+    ByAnotherResult,
+    /// It holds the same result against something else.
+    ByAnotherTest,
+}
 
 /// The questions of a workflow, beside the same ones as they were.
 pub(super) struct Questions<'a> {
@@ -77,16 +89,74 @@ impl<'a> Questions<'a> {
     /// Whether an input that was `was` and is `now` hands over the same: where only the
     /// name of a box is another one, it does.
     pub(super) fn hands_the_same(&self, was: &Input, now: &Input) -> bool {
-        match (was, now) {
-            (Input::From(was), Input::From(now)) => self.is_the_same_answer(was, now),
-            (Input::Template(was), Input::Template(now)) => {
-                are_the_same_words(was, now, |was, now| self.is_the_same_answer(was, now))
+        hold_the_same(was, now, &|was, now| self.is_the_same_answer(was, now))
+    }
+
+    /// What the **If** `id` goes by, beside the same one as it was. One that follows a
+    /// box to its new name goes by the same.
+    pub(super) fn decides(&self, id: &StepId) -> Decides {
+        let (Some(Step::If(old)), Some(Step::If(now))) =
+            (self.before.find(id), self.after.find(id))
+        else {
+            return Decides::AsBefore;
+        };
+        let alike = |was: &Reference, now: &Reference| {
+            self.is_the_same_to_them(was, now) && !self.is_one_of_several_that_changed(&now.step)
+        };
+        let held_against = |one: &IfStep| {
+            let mut used = Vec::new();
+            if let Comparison::Equals { value }
+            | Comparison::Contains { value }
+            | Comparison::IsMoreThan { value } = &one.test
+            {
+                input_references(value, &mut used);
             }
-            (
-                Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
-                Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
-            ) => was == now,
+            !used.is_empty()
+        };
+        if !alike(&old.left, &now.left) {
+            Decides::ByAnotherResult
+        } else if is_the_same_test(&old.test, &now.test, &alike) {
+            Decides::AsBefore
+        } else if held_against(old) || held_against(now) {
+            Decides::ByAnotherResult
+        } else {
+            Decides::ByAnotherTest
         }
+    }
+
+    /// Whether `was` and `now` are one result to whoever gives the answers: of a form what
+    /// is written in the same box, by the words beside it. That a question asks or takes
+    /// something else is said of the question itself, and is no difference here.
+    ///
+    /// This looks at no question another one shows, so it ends for a workflow that is not
+    /// ready as well, where two can show each other.
+    fn is_the_same_to_them(&self, was: &Reference, now: &Reference) -> bool {
+        match (self.was.get(&was.step), self.now.get(&now.step)) {
+            (None, None) => was == now,
+            (Some(old), Some(new)) => {
+                was.step == now.step
+                    && ((was == now && (self.wrote)(&now.step, ITS_ANSWERS))
+                        || is_written_in_the_same_box((old, &was.field), (new, &now.field)))
+            }
+            // An answer in the place of what a step gave, or the other way round.
+            (Some(_), None) | (None, Some(_)) => false,
+        }
+    }
+
+    /// Whether the question `id` asks something else, and another one does or is new. Two
+    /// can have traded names: each says that it asks something else, and still nobody can
+    /// tell from that which of them is looked at now.
+    fn is_one_of_several_that_changed(&self, id: &StepId) -> bool {
+        let is_another = |one: &AskStep| {
+            let old = self.was.get(&one.id);
+            old.is_none_or(|old| old.question != one.question)
+        };
+        self.now.get(id).is_some_and(|now| is_another(now))
+            && !(self.wrote)(id, ITS_WORDS)
+            && self
+                .now
+                .values()
+                .any(|one| one.id != *id && is_another(one))
     }
 
     fn is_the_same_answer(&self, was: &Reference, now: &Reference) -> bool {
@@ -132,16 +202,9 @@ impl<'a> Questions<'a> {
         match (&old.answer, &now.answer) {
             // That a box takes something else now is said with the question.
             (AskKind::Form { fields: old }, AskKind::Form { fields: now }) => {
-                let beside = |fields, name| seen_box(fields, name).map(|(beside, _)| beside);
                 match reference.field.first() {
-                    Some(name) => beside(old, name) != beside(now, name),
-                    // All of the boxes go on, each under its name.
-                    None => {
-                        old.len() != now.len()
-                            || now
-                                .iter()
-                                .any(|one| beside(old, &one.name) != beside(now, &one.name))
-                    }
+                    Some(name) => words_beside(old, name) != words_beside(now, name),
+                    None => !name_the_same_boxes(old, now),
                 }
             }
             (
@@ -207,7 +270,12 @@ impl<'a> Questions<'a> {
     }
 
     fn asks_otherwise(&self, old: &AskStep, now: &AskStep) -> bool {
-        !self.are_the_same_words(old, now) && !(self.wrote)(&now.id, ITS_WORDS)
+        // Words of theirs can show an answer, and which one that is they did not write.
+        let shows_another = || {
+            let mut shown = shown_in(&now.question).into_iter();
+            shown.any(|one| self.was.contains_key(&one.step) && !self.is_the_same_to_them(one, one))
+        };
+        !self.are_the_same_words(old, now) && (!(self.wrote)(&now.id, ITS_WORDS) || shows_another())
     }
 
     fn takes_otherwise(&self, old: &AskStep, now: &AskStep) -> bool {
@@ -230,7 +298,7 @@ impl<'a> Questions<'a> {
     /// Whether what a question shows comes from the same step, or from one that is it under
     /// another name.
     fn is_the_same_result(&self, was: &Reference, now: &Reference) -> bool {
-        was == now
+        self.is_the_same_to_them(was, now)
             || (was.field == now.field
                 && match (self.before.find(&was.step), self.after.find(&now.step)) {
                     (Some(Step::Do(old)), Some(Step::Do(step))) => same_call(old, step),
@@ -247,6 +315,98 @@ impl<'a> Questions<'a> {
                     ) => false,
                 })
     }
+}
+
+/// Whether both inputs hold the same, where the results in them are `alike`.
+fn hold_the_same(was: &Input, now: &Input, alike: &dyn Fn(&Reference, &Reference) -> bool) -> bool {
+    match (was, now) {
+        (Input::From(was), Input::From(now)) => alike(was, now),
+        (Input::Template(was), Input::Template(now)) => are_the_same_words(was, now, alike),
+        (
+            Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
+            Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
+        ) => was == now,
+    }
+}
+
+fn is_the_same_test(
+    was: &Comparison,
+    now: &Comparison,
+    alike: &dyn Fn(&Reference, &Reference) -> bool,
+) -> bool {
+    match (was, now) {
+        (Comparison::Equals { value: was }, Comparison::Equals { value: now })
+        | (Comparison::Contains { value: was }, Comparison::Contains { value: now })
+        | (Comparison::IsMoreThan { value: was }, Comparison::IsMoreThan { value: now }) => {
+            hold_the_same(was, now, alike)
+        }
+        (
+            Comparison::Equals { .. }
+            | Comparison::Contains { .. }
+            | Comparison::IsMoreThan { .. }
+            | Comparison::IsEmpty
+            | Comparison::IsOneOf { .. },
+            Comparison::Equals { .. }
+            | Comparison::Contains { .. }
+            | Comparison::IsMoreThan { .. }
+            | Comparison::IsEmpty
+            | Comparison::IsOneOf { .. },
+        ) => was == now,
+    }
+}
+
+/// Whether a person writes both answers in the same place: the box with the same words
+/// beside it, or the only place there is. Each is a question and the name in its result.
+fn is_written_in_the_same_box(
+    (old, was): (&AskStep, &[String]),
+    (new, now): (&AskStep, &[String]),
+) -> bool {
+    let ([old_name], [name]) = (was, now) else {
+        // All of it, under the names it has.
+        return was == now
+            && match (&old.answer, &new.answer) {
+                (AskKind::Form { fields: old }, AskKind::Form { fields: new }) => {
+                    name_the_same_boxes(old, new)
+                }
+                (
+                    AskKind::Approval | AskKind::Choice { .. } | AskKind::Form { .. },
+                    AskKind::Approval | AskKind::Choice { .. } | AskKind::Form { .. },
+                ) => true,
+            };
+    };
+    if old_name == ANSWERED || name == ANSWERED {
+        return old_name == name;
+    }
+    let is_the_only_one = |ask: &AskStep, name: &String| match &ask.answer {
+        AskKind::Approval | AskKind::Choice { .. } => true,
+        AskKind::Form { fields } => matches!(fields.as_slice(), [only] if only.name == *name),
+    };
+    if is_the_only_one(old, old_name) && is_the_only_one(new, name) {
+        return true;
+    }
+    match (&old.answer, &new.answer) {
+        (AskKind::Form { fields: old }, AskKind::Form { fields: new }) => {
+            let beside = words_beside(old, old_name);
+            beside.is_some() && beside == words_beside(new, name)
+        }
+        (
+            AskKind::Approval | AskKind::Choice { .. } | AskKind::Form { .. },
+            AskKind::Approval | AskKind::Choice { .. } | AskKind::Form { .. },
+        ) => false,
+    }
+}
+
+/// Whether every name is that of the box with the same words beside it.
+fn name_the_same_boxes(old: &[FormField], now: &[FormField]) -> bool {
+    old.len() == now.len()
+        && now
+            .iter()
+            .all(|one| words_beside(old, &one.name) == words_beside(now, &one.name))
+}
+
+/// The words beside the box called `name`, and which one it is of those with the same.
+fn words_beside<'a>(fields: &'a [FormField], name: &str) -> Option<(&'a str, usize)> {
+    seen_box(fields, name).map(|(beside, _)| beside)
 }
 
 fn shown_in(words: &Template) -> Vec<&Reference> {
