@@ -391,6 +391,17 @@ yourself need no question, if you had said yes to that step before. A place is a
 about. Words that stay in Sovra, such as a line in a chat or a note, can change without a
 question. The cards show them.
 
+**So is another question, when your answer leaves Sovra.** You press a choice, but its words are
+the workflow's. So you are asked before the next run when Sovra's helper, or an older version you
+bring back, changes what a question asks, its choices or its boxes, and the answer goes on to
+something outside Sovra or decides whether that is done. It makes no difference how many steps
+lie between. After a yes-or-no question it is enough that something outside Sovra comes later. A
+question you wrote on its card yourself needs none, if you had said yes to that step before.
+
+A question can also show words from a file, an app or the AI. Those are different in each run,
+and Sovra does not ask about that. A line the workflow writes in the chat just before a question
+can say anything too.
+
 The question says how much of a very long text it leaves out, and the card has all of it. A
 paired phone cannot say yes when part of what is new does not fit there. Read it on your
 computer then.
@@ -549,10 +560,12 @@ again. A place in that question is never cut.
 **What a yes lets through is on the card that asks.** The question stands in a block of
 its own, because those words are the workflow's or come from a file. Under it, in Sovra's
 words, is exactly what the step will do, with every folder in full, what cannot be undone,
-and by when you have to answer. When all of that does not fit on screen, **Yes** stays off
-until you have scrolled to its end. **No** never waits. An answer that comes too late, or
-that someone gave already, does nothing. An answer counts as soon as Sovra has saved it. If Sovra
-closes right after that, the line about it in the chat can be missing. **Past runs** has it.
+and by when you have to answer. When your choice or your words are given to an app, the card
+says which one. It does not say when only the AI or a file gets them. When all of that does not
+fit on screen, **Yes** stays off until you have scrolled to its end. **No** never waits. An
+answer that comes too late, or that someone gave already, does nothing. An answer counts as soon
+as Sovra has saved it. If Sovra closes right after that, the line about it in the chat can be
+missing. **Past runs** has it.
 
 **Stop** stops a run: a step that has begun may finish, and nothing after it starts.
 **Stop everything** on the Workflows page stops every run, and none starts until you

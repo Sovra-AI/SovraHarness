@@ -1240,6 +1240,36 @@ and those in an app were written and tested on 27 December 2026.
   `a_workflow_that_starts_by_itself_never_puts_other_words_to_use_by_itself`,
   `other_words_never_go_live_by_themselves`,
   `a_suggestion_says_other_words_that_would_leave_sovra`.
+- **Another question is new when its answer leaves Sovra.** An answer is the person's, but a
+  choice hands over words the workflow wrote, and a step looks an answer up by the name of the
+  question and of the box, which nobody is shown. So the same look-up could be handed the answer
+  to something else than was agreed to. Compared with the version last agreed to are what a
+  question asks, its choices, and the words, name and kind of each box
+  ([`questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). For a choice or a
+  form, a change is new when the answer goes on to something outside Sovra, through however many
+  steps, or decides in an **If** whether that is done. For a yes-or-no question it is enough that
+  something outside Sovra comes after it. What another question shows counts as well when the
+  answer to that one goes on. This holds wherever other words are asked about: before a run by
+  the button or by its name, for the switch, **Make it live**, a suggestion, a test run and a
+  phone. Only a question the person wrote on its card themselves needs none, and its words are
+  judged apart from its choices or boxes. Tests:
+  `a_choice_the_helper_wrote_is_asked_about_before_it_can_be_pressed`,
+  `a_choice_is_asked_about_however_far_it_goes`,
+  `a_box_that_becomes_a_choice_is_asked_about`,
+  `two_boxes_that_trade_names_are_asked_about`,
+  `a_question_whose_answer_goes_out_is_asked_about_when_it_asks_something_else`,
+  `choices_that_decide_what_is_done_are_asked_about`,
+  `a_yes_to_something_else_is_asked_about`,
+  `what_a_question_shows_is_asked_about_when_the_ai_is_told_to_show_something_else`,
+  `a_question_the_person_wrote_themselves_is_not_asked_about`,
+  `a_workflow_that_starts_by_itself_waits_with_another_question`.
+- **A question says which app gets the answer.** The sentence is Sovra's and is worked out from
+  the version the run keeps to, also when the answer reaches the app in what the AI or a file
+  step made of it. Of several boxes it says which one goes. An app that Sovra has not checked is
+  named with its address ([`answered.rs`](../crates/sovra-core/src/workflows/answered.rs)).
+  Tests: `a_question_says_which_app_gets_the_answer`,
+  `of_more_boxes_it_says_which_one_goes`,
+  `a_choice_that_goes_to_an_app_says_so_and_another_one_is_asked_about_first`.
 - **Nobody is asked for a yes to words they were not shown.** Of a long text that changed, the
   question has the part that is new. When something new is still left out, it says how many
   letters or things are missing, and the card has all of it. A paired phone is then given no
@@ -1580,7 +1610,16 @@ online or shared folder is treated as an ordinary folder.
 - **What stays in Sovra may say anything.** The words of a line in the chat, a notice or a note
   can be changed without a question. A line in the chat reaches the AI of that chat later, in
   the quote described above. The cards of the picture show the words (test:
-  `what_stays_in_sovra_may_say_anything`).
+  `what_stays_in_sovra_may_say_anything`). The same holds for a question whose answer stays in
+  Sovra (test: `questions_that_only_lead_to_the_chat_never_ask_anything_new`), for the name of
+  the workflow, and for a line written in the chat just before a question.
+- **What a question shows from a file, an app or the AI is different in each run.** Nobody is
+  asked about that. When the answer leaves Sovra, only another place it is taken from, or another
+  task for the AI that writes it, is new.
+- **The sentence about where an answer goes names apps only.** It says nothing when only the AI
+  or a file step is given the answer, when an **If** looks at it, or of a yes or a no. A phone
+  gets it at the end of `who_may_answer`. The computer cannot see whether a phone app shows it,
+  and one that shows that field only to someone who may not answer does not.
 - **A long text in the question before a run can be cut on the computer.** It then says how much
   is missing, and the person can say yes without opening the card. Sovra cannot see whether a
   phone app showed the question it was sent.
