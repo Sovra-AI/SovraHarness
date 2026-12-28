@@ -127,6 +127,14 @@ impl ServicesScreen {
     }
 }
 
+/// How many of something wait for the person: "1 needs you", "2 need you".
+pub(crate) fn needs_you_words(count: usize) -> String {
+    format!(
+        "{count} {}",
+        if count == 1 { "needs you" } else { "need you" }
+    )
+}
+
 fn send(cx: &mut gpui_kit::App, command: McpCommand) {
     let _ = cx.global::<RuntimeClient>().0.send(Command::Mcp(command));
 }
@@ -169,7 +177,7 @@ impl ModelsView {
             status_bits.push(format!("{} working", summary.working));
         }
         if summary.needs_you > 0 {
-            status_bits.push(format!("{} need you", summary.needs_you));
+            status_bits.push(needs_you_words(summary.needs_you));
         }
         if summary.paused > 0 {
             status_bits.push(format!("{} paused", summary.paused));

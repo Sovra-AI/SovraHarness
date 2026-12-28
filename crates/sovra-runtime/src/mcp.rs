@@ -2718,6 +2718,16 @@ impl Actor {
         self.renewing.remove(&id);
         self.go_on(&id).await;
         self.forget_grant(&live.issuer, &live.service.address).await;
+        // How this service knows Sovra goes too, so that connecting it again starts afresh.
+        if !live.issuer.is_empty()
+            && self
+                .services
+                .iter()
+                .all(|other| other.issuer != live.issuer)
+        {
+            let known_as = secret_storage_id(&live.issuer, "", SecretKind::Client);
+            self.vault.delete(&known_as).await;
+        }
         let static_secret = secret_storage_id("", &live.service.address, SecretKind::Static);
         let settings = secret_storage_id("", &id, SecretKind::Settings);
         self.vault.delete(&static_secret).await;

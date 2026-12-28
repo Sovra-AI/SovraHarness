@@ -16,3 +16,5 @@
 - **Lost the sign-in page? Press Sign in again.** Before, the second page was refused by
   apps that only accept the exact address they were given. The card now also says that
   the page is waiting in your browser.
+- **Removing an app and connecting it again starts afresh**, also when the app no longer
+  knows Sovra from before.

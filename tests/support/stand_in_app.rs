@@ -100,6 +100,8 @@ struct State {
     answers_from_sovra: Vec<Value>,
     wrong: Vec<String>,
     secrets: Vec<String>,
+    /// Where the button of the newest sign-in page leads.
+    lets_in: Option<String>,
 }
 
 struct Shared {
@@ -187,6 +189,7 @@ impl StandIn {
                 answers_from_sovra: Vec::new(),
                 wrong: Vec::new(),
                 secrets: Vec::new(),
+                lets_in: None,
             }),
             changed: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -239,6 +242,11 @@ impl StandIn {
     }
 
     /// Ends every sign-in, as when a person takes Sovra off the app's own list.
+    /// Whoever introduced themselves is not known any more, as after a clean-up.
+    pub(crate) fn forget_who_is_who(&self) {
+        self.state().clients.clear();
+    }
+
     pub(crate) fn end_sign_ins(&self) {
         let mut state = self.state();
         state.access.clear();
@@ -518,6 +526,7 @@ impl Shared {
             encoded(&asked("state")),
             encoded(&self.origin())
         );
+        state.lets_in = Some(back.clone());
         if state.asks_before_letting_in {
             return http(
                 200,
@@ -783,6 +792,12 @@ impl Shared {
             "change-tool-back" => {
                 state.tools = tools();
                 "The tools are as they were."
+            }
+            "let-in" => {
+                let Some(back) = state.lets_in.take() else {
+                    return http(404, "", "text/plain", "Nobody is at the sign-in page.");
+                };
+                return http(302, &format!("Location: {back}\r\n"), "text/plain", "");
             }
             "end-access" => {
                 state.access.clear();

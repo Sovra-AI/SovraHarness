@@ -288,6 +288,23 @@ fn a_way_back_that_is_taken_is_told_to_the_service_anew() {
     person.close();
 }
 
+/// A service may forget who introduced themselves to it. Removing the app and connecting it
+/// again is what a person tries then, and it helps.
+#[test]
+fn a_removed_app_is_connected_again_from_the_start() {
+    let app = StandIn::start(Speaks::Newest);
+    let kept = Kept::new();
+    let mut person = kept.start();
+    let service = person.connects(&app);
+    app.end_sign_ins();
+    app.forget_who_is_who();
+    person.send(McpCommand::Remove { id: service.id });
+    person.until(|event| matches!(event, McpEvent::Removed { .. }).then_some(()));
+    person.connects(&app);
+    assert_eq!(app.wrong(), [] as [String; 0]);
+    person.close();
+}
+
 #[test]
 fn access_that_is_refused_is_renewed_once_for_everybody_who_waits() {
     let app = StandIn::start(Speaks::WithSession);

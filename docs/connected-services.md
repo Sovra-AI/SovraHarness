@@ -241,7 +241,8 @@ that comes back ends the whole sign-in. Sovra handles all of them the same way.
 back to, and uses the same one at every sign-in, because many services accept no other.
 Pressing **Sign in** again ends the wait for the page that was opened before. When another
 program took the address in the meantime, Sovra introduces itself again with a new one.
-While a page waits in the browser, the card says so.
+While a page waits in the browser, the card says so. **Remove** also deletes how the
+service knows Sovra, unless another connected service signs in at the same place.
 
 Before Sovra opens a sign-in page it checks what the service says about itself: the
 `resource` must be the address the person typed, the `issuer` the one that was asked for,

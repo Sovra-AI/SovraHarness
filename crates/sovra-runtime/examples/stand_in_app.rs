@@ -45,6 +45,7 @@ fn main() -> std::io::Result<()> {
     writeln!(out, "What it was asked:     {origin}/switch/seen")?;
     writeln!(out, "Its switches, each a page to open:")?;
     for (switch, what) in [
+        ("let-in", "presses Allow on the newest sign-in page"),
         ("change-tool", "the tool that looks describes itself anew"),
         ("change-tool-back", "and as before"),
         ("orders", "it answers with orders for Sovra"),

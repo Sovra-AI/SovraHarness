@@ -31,6 +31,7 @@ use sovra_core::models::ProviderKind;
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, ShowLocalAi, caption, pill};
+use crate::service_connect_view::{AddMode, needs_you_words};
 use crate::settings_view::settings_section;
 
 pub(crate) struct WhatsAppForm {
@@ -899,10 +900,8 @@ impl ModelsView {
     ) {
         self.manual_form = None;
         self.discard_confirm = false;
-        if kind == CatalogueKind::WebAddress
-            && self.services_screen.mode == crate::service_connect_view::AddMode::RaspberryPi
-        {
-            self.services_screen.mode = crate::service_connect_view::AddMode::Paste;
+        if kind == CatalogueKind::WebAddress && self.services_screen.mode == AddMode::RaspberryPi {
+            self.services_screen.mode = AddMode::Paste;
         }
         // An account that only needs signing in again goes straight to it. A
         // saved setup that was never connected keeps its Connect, Edit setup and
@@ -1080,7 +1079,7 @@ impl ModelsView {
             summary = summary.child(chip(
                 "connections-summary-needs-you",
                 IconName::CircleAlert,
-                format!("{needs_you} need you"),
+                needs_you_words(needs_you),
                 cx.theme().danger,
                 cx,
             ));
@@ -1162,6 +1161,7 @@ impl ModelsView {
                         .as_ref()
                         .map(|name| format!("Matches your link “{name}”"))
                         .or_else(|| hit.app.map(|app| format!("You can connect {app} here"))),
+                    hit.app.is_some(),
                     cx,
                 ));
             }
@@ -1253,6 +1253,7 @@ impl ModelsView {
     fn render_catalogue_card(
         card: &CatalogueCard,
         found_for: Option<String>,
+        lists_apps: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -1378,6 +1379,10 @@ impl ModelsView {
                         .flex_shrink_0()
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.open_catalogue_kind(kind, window, cx);
+                            // Looked for by name: the list it is in is open already.
+                            if lists_apps && view.services_screen.mode == AddMode::Closed {
+                                view.services_screen.mode = AddMode::Paste;
+                            }
                         })),
                 ),
         )

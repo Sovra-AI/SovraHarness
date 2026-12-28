@@ -490,6 +490,9 @@ fn connections_search_finds_a_link_by_everyday_words(cx: &mut TestAppContext) {
                 Some("You can connect Notion here")
             );
             assert!(window.try_find("connection-card-google").is_none());
+            window.click("connection-action-web-address", cx);
+            window.render_frame(cx);
+            assert!(window.find("mcp-known-apps-list").visible());
 
             shell.update(cx, |shell, cx| {
                 shell.fill_composer_draft("/connections zebra", window, cx);
