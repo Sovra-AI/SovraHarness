@@ -17,8 +17,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div,
+    MouseButton, MouseDownEvent, ParentElement as _, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::mcp::{
     ConnectFailure, KNOWN_APPS, KnownApp, McpCommand, McpPhase, McpService, ToolKind, ToolStanding,
@@ -756,6 +756,17 @@ impl StepEditor {
             .flex_shrink_1()
             .p(t.space.small)
             .gap(t.space.small)
+            // The second press of a double click falls into the list that the
+            // first one opened. The keyboard stays in the field over it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count > 1 {
+                        this.wants_focus = true;
+                        cx.notify();
+                    }
+                }),
+            )
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 cx.stop_propagation();
                 this.move_on(false, cx);
