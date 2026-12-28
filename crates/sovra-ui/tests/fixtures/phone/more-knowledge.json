@@ -38,9 +38,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 7.5,
-        "width": 1001.0,
+        "width": 1069.0,
         "height": 18.0
       }
     },
@@ -366,13 +366,13 @@
       }
     },
     {
-      "target": "e3bed6824bb2c5b1",
+      "target": "39627b4160fae64f",
       "visible": true,
       "bounds": {
         "x": 384.0,
         "y": 234.5,
         "width": 768.0,
-        "height": 199.5
+        "height": 73.5
       }
     },
     {
@@ -386,6 +386,18 @@
         "y": 242.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "477f0456e887c4bf",
+      "label": "Files. No folders connected.",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 243.5,
+        "width": 768.0,
+        "height": 56.5
       }
     },
     {
@@ -419,17 +431,6 @@
         "y": 272.0,
         "width": 239.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "e7e71464b0a58ee9",
-      "label": "These are suggestions, not saved facts and not new skills.",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 273.0,
-        "width": 768.0,
-        "height": 36.0
       }
     },
     {
@@ -476,6 +477,16 @@
       }
     },
     {
+      "target": "63813dab9a2ac194",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 308.0,
+        "width": 768.0,
+        "height": 73.5
+      }
+    },
+    {
       "target": "9dcbf998fda71911",
       "visible": true,
       "bounds": {
@@ -486,15 +497,15 @@
       }
     },
     {
-      "target": "f69f383a1cc421ec",
-      "label": "Look at what happened",
+      "target": "069113c73f67d888",
+      "label": "More in Knowledge. What has happened, relationships, saved details, people and guide",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 384.0,
         "y": 317.0,
         "width": 768.0,
-        "height": 36.0
+        "height": 56.5
       }
     },
     {
@@ -542,30 +553,6 @@
       }
     },
     {
-      "target": "06a98eb2d6df77f3",
-      "label": "Which helper should I try?",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 361.0,
-        "width": 253.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "9a2f7a4ff58df803",
-      "label": "What is ready to teach?",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 645.0,
-        "y": 361.0,
-        "width": 228.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "698bba22721f8373",
       "label": "Groups",
       "role": "Button",
@@ -609,17 +596,6 @@
       }
     },
     {
-      "target": "76facf2b40f1019f",
-      "label": "Nothing has been found yet.",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 405.0,
-        "width": 768.0,
-        "height": 21.0
-      }
-    },
-    {
       "target": "b4b873077bd1a597",
       "label": "Models",
       "role": "Button",
@@ -650,28 +626,6 @@
         "y": 427.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "39627b4160fae64f",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 434.0,
-        "width": 768.0,
-        "height": 73.5
-      }
-    },
-    {
-      "target": "477f0456e887c4bf",
-      "label": "Files. No folders connected.",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 443.0,
-        "width": 768.0,
-        "height": 56.5
       }
     },
     {
@@ -741,16 +695,6 @@
       }
     },
     {
-      "target": "2e0b34e5887eef7b",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 507.5,
-        "width": 768.0,
-        "height": 73.5
-      }
-    },
-    {
       "target": "b0674e547a9543c8",
       "label": "Connections",
       "role": "Button",
@@ -771,18 +715,6 @@
         "y": 515.0,
         "width": 201.0,
         "height": 17.5
-      }
-    },
-    {
-      "target": "4f434995c094ab63",
-      "label": "Relationships & categories. How things in your files connect, and what kind each file is",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 516.5,
-        "width": 768.0,
-        "height": 56.5
       }
     },
     {
@@ -861,28 +793,6 @@
       }
     },
     {
-      "target": "7046a1eb0074aa17",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 581.0,
-        "width": 768.0,
-        "height": 73.5
-      }
-    },
-    {
-      "target": "286011dc30106d55",
-      "label": "About you. Conversation memory · Remembering is unavailable in this session.",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 590.0,
-        "width": 768.0,
-        "height": 56.5
-      }
-    },
-    {
       "target": "183affb8add964c3",
       "label": "Filter conversations",
       "role": "RadioGroup",
@@ -936,50 +846,6 @@
         "y": 639.0,
         "width": 239.0,
         "height": 130.0
-      }
-    },
-    {
-      "target": "b98c579b9baad7b0",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 654.5,
-        "width": 768.0,
-        "height": 73.5
-      }
-    },
-    {
-      "target": "5ec04953ef84eaf5",
-      "label": "People. 0 people",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 663.5,
-        "width": 768.0,
-        "height": 56.5
-      }
-    },
-    {
-      "target": "bf22a5852bf2f1c3",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 728.0,
-        "width": 768.0,
-        "height": 73.5
-      }
-    },
-    {
-      "target": "eee8c4632cfeeb2d",
-      "label": "Guide. How details are saved, sourced and corrected",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 737.0,
-        "width": 768.0,
-        "height": 56.5
       }
     },
     {
@@ -1039,7 +905,7 @@
       }
     }
   ],
-  "total": 94,
+  "total": 82,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1121,6 +987,6 @@
     }
   ],
   "code_session": null,
-  "revision": "f4a37b6085398225",
-  "view": "1f27f3cba03fdeac"
+  "revision": "337d7ff051b39b3e",
+  "view": "8112fb12927dc45a"
 }

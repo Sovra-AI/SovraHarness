@@ -41,16 +41,35 @@ pub(crate) enum KnowledgeSection {
 }
 
 impl KnowledgeSection {
-    // These are direct children of the page's one scroll container. Deep links
-    // can land on a section even when an earlier section has grown or closed.
-    const ORDER: [Self; 6] = [
-        Self::Explore,
-        Self::Files,
+    // Primary items stay visible on the page; secondary ones sit behind
+    // "More in Knowledge" until opened.
+    const PRIMARY: [Self; 2] = [Self::Explore, Self::Files];
+    const SECONDARY: [Self; 4] = [
         Self::Relationships,
         Self::Memories,
         Self::People,
         Self::Help,
     ];
+
+    fn is_secondary(self) -> bool {
+        matches!(
+            self,
+            Self::Relationships | Self::Memories | Self::People | Self::Help
+        )
+    }
+
+    fn page_index(self) -> usize {
+        // Indices match the direct children of `sovra-knowledge-view`:
+        // 0 Explore, 1 Files, 2 More toggle, 3 What has happened, 4..=7 secondary sections.
+        match self {
+            Self::Explore => 0,
+            Self::Files => 1,
+            Self::Relationships => 4,
+            Self::Memories => 5,
+            Self::People => 6,
+            Self::Help => 7,
+        }
+    }
 
     fn title(self) -> &'static str {
         match self {
@@ -146,7 +165,7 @@ impl KnowledgeSection {
 impl Shell {
     pub(crate) fn scroll_to_knowledge(&self, section: KnowledgeSection) {
         self.knowledge_scroll
-            .scroll_to_top_of_item(section as usize);
+            .scroll_to_top_of_item(section.page_index());
     }
 
     pub(crate) fn select_knowledge_section(
@@ -155,6 +174,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.knowledge_map.close();
+        if section.is_secondary() {
+            self.knowledge_more_open = true;
+        }
         self.knowledge_open.insert(section);
         if section == KnowledgeSection::Memories {
             self.memory_view
@@ -227,136 +249,75 @@ pub(crate) fn render_knowledge_view(
         .px(t.space.medium)
         .pb(t.space.medium);
 
-    for section in KnowledgeSection::ORDER {
-        let open = shell.knowledge_open.contains(&section);
-        let width = if section == KnowledgeSection::Memories && open {
-            t.layout.page_width
-        } else {
-            t.layout.reading_width
-        };
-        let block = v_flex()
+    for section in KnowledgeSection::PRIMARY {
+        page = page.child(render_knowledge_section(shell, section, cx));
+    }
+
+    let more_open = shell.knowledge_more_open;
+    let more_summary = "What has happened, relationships, saved details, people and guide";
+    let more_chevron = if more_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    let more_header = design::button("knowledge-more-toggle", "", cx)
+        .ghost()
+        .accessibility_label(format!("More in Knowledge. {more_summary}"))
+        .selected(more_open)
+        .w_full()
+        .h_auto()
+        .py(t.space.small)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.medium)
+                .child(Icon::new(IconName::BookOpen).text_color(t.text_secondary))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .items_start()
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child("More in Knowledge"),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_full()
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(more_summary),
+                        ),
+                )
+                .child(Icon::new(more_chevron).small().text_color(t.text_secondary)),
+        )
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.knowledge_more_open = !shell.knowledge_more_open;
+            cx.notify();
+        }));
+    page = page.child(
+        v_flex()
+            .id("knowledge-more-section")
+            .test_support()
             .w_full()
-            .max_w(width)
+            .max_w(t.layout.reading_width)
             .min_w_0()
             .flex_shrink_0()
-            .gap(t.space.small)
-            .py(t.space.small);
-        if section == KnowledgeSection::Explore {
-            page = page.child(
-                block
-                    .id("knowledge-column")
-                    .test_support()
-                    .child(crate::knowledge_explorer::render(shell, cx)),
-            );
-            page = page.child(patterns::render(shell, cx));
-            continue;
-        }
-        let summary = section.summary(shell);
-        let icon = if open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
-        let header = design::button(section.id(), "", cx)
-            .ghost()
-            .accessibility_label(format!("{}. {summary}", section.title()))
-            .selected(open)
-            .w_full()
-            .h_auto()
             .py(t.space.small)
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.medium)
-                    .child(Icon::new(section.icon()).text_color(t.text_secondary))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .items_start()
-                            .child(
-                                div()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .child(section.title()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .max_w_full()
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(summary),
-                            ),
-                    )
-                    .child(Icon::new(icon).small().text_color(t.text_secondary)),
-            )
-            .on_click(
-                cx.listener(move |shell, _, _, cx| shell.toggle_knowledge_section(section, cx)),
-            );
-        let mut block = block
-            .id(("knowledge-collection", section as usize))
-            .test_support()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(header);
-        if open {
-            block = match section {
-                KnowledgeSection::Files => block.child(crate::file_index_view::render(shell, cx)),
-                // Numbers first, then anything waiting for you, then the
-                // relationships themselves; the rest stays folded until asked for.
-                KnowledgeSection::Relationships => block
-                    .gap(t.space.large)
-                    .child(
-                        design::button("open-knowledge-map", "Open knowledge map", cx)
-                            .icon(IconName::Workflow)
-                            .self_start()
-                            .on_click(cx.listener(|shell, _, _, cx| shell.open_knowledge_map(cx))),
-                    )
-                    .children(discoveries::overview(shell, cx))
-                    .children(discoveries::details(shell, cx))
-                    .child(crate::knowledge_review::render(&shell.file_index.state, cx))
-                    .child(crate::file_index_view::knowledge::render(shell, cx))
-                    .children(discoveries::findings(shell, cx))
-                    .child(vocabulary::render(shell, cx)),
-                KnowledgeSection::Memories => {
-                    if shell.explorer.reading_personal_source {
-                        block = block.child(
-                            design::button("explore-back-results", "Back to search results", cx)
-                                .self_start()
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.explorer.reading_personal_source = false;
-                                    shell
-                                        .memory_view
-                                        .update(cx, crate::memory_view::MemoryView::load);
-                                    shell.select_knowledge_section(KnowledgeSection::Explore, cx);
-                                })),
-                        );
-                    }
-                    if !shell.memory_view.read(cx).reading_source() {
-                        block = block.child(render_memory_status(shell, cx));
-                    }
-                    block.child(shell.memory_view.clone())
-                }
-                KnowledgeSection::People => block.child(render_people(shell, cx)),
-                KnowledgeSection::Help => {
-                    let story = memory_explanation();
-                    block = block
-                        .child(render_intro(&story, cx))
-                        .child(render_story(&story, cx))
-                        .child(render_about(&story, cx))
-                        .child(render_search(&story, cx))
-                        .child(render_times_toggle(shell.knowledge_times_open, cx));
-                    if shell.knowledge_times_open {
-                        block = block.child(render_times(&story, cx));
-                    }
-                    block
-                }
-                KnowledgeSection::Explore => unreachable!("Search is always on the page"),
-            };
+            .child(more_header),
+    );
+
+    if more_open {
+        page = page.child(patterns::render(shell, cx));
+        for section in KnowledgeSection::SECONDARY {
+            page = page.child(render_knowledge_section(shell, section, cx));
         }
-        page = page.child(block);
     }
     v_flex()
         .id("knowledge-page")
@@ -385,6 +346,7 @@ pub(crate) fn render_knowledge_view(
                                 .small()
                                 .on_click(cx.listener(|shell, _, _, cx| {
                                     shell.knowledge_open.clear();
+                                    shell.knowledge_more_open = false;
                                     shell.explorer.fold_results();
                                     shell.scroll_to_knowledge(KnowledgeSection::Explore);
                                     cx.notify();
@@ -394,6 +356,138 @@ pub(crate) fn render_knowledge_view(
         )
         .child(page)
         .into_any_element()
+}
+
+fn render_knowledge_section(
+    shell: &Shell,
+    section: KnowledgeSection,
+    cx: &mut Context<Shell>,
+) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
+    let open = shell.knowledge_open.contains(&section);
+    let width = if section == KnowledgeSection::Memories && open {
+        t.layout.page_width
+    } else {
+        t.layout.reading_width
+    };
+    let block = v_flex()
+        .w_full()
+        .max_w(width)
+        .min_w_0()
+        .flex_shrink_0()
+        .gap(t.space.small)
+        .py(t.space.small);
+    if section == KnowledgeSection::Explore {
+        return block
+            .id("knowledge-column")
+            .test_support()
+            .child(crate::knowledge_explorer::render(shell, cx))
+            .into_any_element();
+    }
+    let summary = section.summary(shell);
+    let icon = if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    let header = design::button(section.id(), "", cx)
+        .ghost()
+        .accessibility_label(format!("{}. {summary}", section.title()))
+        .selected(open)
+        .w_full()
+        .h_auto()
+        .py(t.space.small)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.medium)
+                .child(Icon::new(section.icon()).text_color(t.text_secondary))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .items_start()
+                        .child(
+                            div()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(section.title()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_full()
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(summary),
+                        ),
+                )
+                .child(Icon::new(icon).small().text_color(t.text_secondary)),
+        )
+        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_knowledge_section(section, cx)));
+    let mut block = block
+        .id(("knowledge-collection", section as usize))
+        .test_support()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(header);
+    if open {
+        block = match section {
+            KnowledgeSection::Files => block.child(crate::file_index_view::render(shell, cx)),
+            // Numbers first, then anything waiting for you, then the
+            // relationships themselves; the rest stays folded until asked for.
+            KnowledgeSection::Relationships => block
+                .gap(t.space.large)
+                .child(
+                    design::button("open-knowledge-map", "Open knowledge map", cx)
+                        .icon(IconName::Workflow)
+                        .self_start()
+                        .on_click(cx.listener(|shell, _, _, cx| shell.open_knowledge_map(cx))),
+                )
+                .children(discoveries::overview(shell, cx))
+                .children(discoveries::details(shell, cx))
+                .child(crate::knowledge_review::render(&shell.file_index.state, cx))
+                .child(crate::file_index_view::knowledge::render(shell, cx))
+                .children(discoveries::findings(shell, cx))
+                .child(vocabulary::render(shell, cx)),
+            KnowledgeSection::Memories => {
+                if shell.explorer.reading_personal_source {
+                    block = block.child(
+                        design::button("explore-back-results", "Back to search results", cx)
+                            .self_start()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.explorer.reading_personal_source = false;
+                                shell
+                                    .memory_view
+                                    .update(cx, crate::memory_view::MemoryView::load);
+                                shell.select_knowledge_section(KnowledgeSection::Explore, cx);
+                            })),
+                    );
+                }
+                if !shell.memory_view.read(cx).reading_source() {
+                    block = block.child(render_memory_status(shell, cx));
+                }
+                block.child(shell.memory_view.clone())
+            }
+            KnowledgeSection::People => block.child(render_people(shell, cx)),
+            KnowledgeSection::Help => {
+                let story = memory_explanation();
+                block = block
+                    .child(render_intro(&story, cx))
+                    .child(render_story(&story, cx))
+                    .child(render_about(&story, cx))
+                    .child(render_search(&story, cx))
+                    .child(render_times_toggle(shell.knowledge_times_open, cx));
+                if shell.knowledge_times_open {
+                    block = block.child(render_times(&story, cx));
+                }
+                block
+            }
+            KnowledgeSection::Explore => unreachable!("Search is always on the page"),
+        };
+    }
+    block.into_any_element()
 }
 
 const PEOPLE_INTRO: &str = "Everyone you can message, in one place. The same person can be on a phone number, WhatsApp, Telegram, and email. WhatsApp groups you are in are listed separately and are never answered automatically.";
