@@ -40,7 +40,7 @@ use sovra_core::Timestamp;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
-    WORKFLOW_WRITER, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
+    WORKFLOW_WRITER, lines_stay_apart, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
 };
 use sovra_core::workflow_files::{
     CallWatch, StoppedWhen, WorkflowFiles, inputs_refused, is_held_to_its_file,
@@ -393,7 +393,8 @@ impl BuiltinActionRunner {
         // Which chat, how it starts and how its lines are marked are the
         // core's rules, so the screen that opens a workflow's chat finds the
         // one this writes into.
-        let line = workflow_chat_line(&call.workflow, line_id(&call.key), text(call, "text"), now);
+        let words = lines_stay_apart(text(call, "text"));
+        let line = workflow_chat_line(&call.workflow, line_id(&call.key), words, now);
         let title = (self.titles)(&call.workflow).unwrap_or_default();
         let first = workflow_chat_thread(&call.workflow, &title, now);
         let Some(heard) = self.chats.say(first, line, now) else {

@@ -8,7 +8,11 @@
   you go through it with the Tab key. See [Workflows](docs/workflows.md).
 - **A workflow can ask the AI about a text.** Two new steps: one answers a question in
   words, the other with yes or no, so that an **If** can go on from it. The AI reads what
-  an app or a file gave and can do nothing else, whatever the text says.
+  an app or a file gave and can do nothing else, whatever the text says. Sovra works out
+  the dates for it, so "which tasks are due this week?" also finds the one on Saturday
+  when that is in the next month.
+- **What a workflow says in its chat keeps its lines.** A list of three tasks no longer
+  runs together into one sentence.
 - **Undo stays when you change what workflows may do in an app.** Before, allowing one more
   thing while you were building took your way back away.
 - **The wheel works over the list of what a step can do**, and every app you can connect is

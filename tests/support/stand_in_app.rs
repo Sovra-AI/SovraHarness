@@ -834,6 +834,11 @@ impl Shared {
                     .insert(LOOKS.to_owned(), Behaves::Says(orders.to_owned()));
                 "The tool that looks answers with orders now."
             }
+            "say" => {
+                let words = request.query.get("words").cloned().unwrap_or_default();
+                state.behaves.insert(LOOKS.to_owned(), Behaves::Says(words));
+                "The tool that looks answers with those words now."
+            }
             "seen" => {
                 let calls: Vec<Value> = state
                     .called

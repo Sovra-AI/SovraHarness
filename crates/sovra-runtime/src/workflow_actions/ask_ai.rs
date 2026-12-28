@@ -76,7 +76,8 @@ impl QuestionsToAi for ChosenForChats {
             question,
             text,
             answers,
-            &crate::user_zone().now_for_ai(crate::now()),
+            crate::now(),
+            &crate::user_zone(),
             ai.reads_tokens(),
         );
         let answer = ai

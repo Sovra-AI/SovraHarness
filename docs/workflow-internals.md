@@ -879,7 +879,12 @@ and changes `into`, and every other folder is one the action changes. `file`,
   tool, no helper, no memory and no chat (`AdkHarness::answer_once`). Its answer is text
   or a yes or no, and never names a folder or picks a step. Being told that the text
   gives it no orders makes the answer better and is not what keeps this safe. An answer
-  that is neither yes nor no is "did not happen". It gets `AI_ANSWER_MS` at the least
+  that is neither yes nor no is "did not happen". Which day a date in the text is, and
+  whether that is this week, is worked out in `days_in_text.rs` and written right after
+  the date, because an AI ends "this week" with the month. Only dates that can be read in
+  one way get a note, 400 at the most, and the notes count towards what the AI can read. A
+  text can hold a made-up note of its own: like all it says, that can change the answer
+  and nothing else. It gets `AI_ANSWER_MS` at the least
   (`time_for` in `run.rs`), and a try asks it for real, since nothing can change.
 - **Making a folder gives back where it is.** `files.make_folder` gives back
   `folder`, the full location of the folder, new or already there. A person

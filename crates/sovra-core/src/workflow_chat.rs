@@ -122,6 +122,32 @@ pub fn workflow_chat_line(
     line
 }
 
+/// What a step says, for a chat: every line of it stays a line of its own.
+///
+/// A chat is shown as Markdown, on the phones too, and that joins lines which follow each
+/// other into one. So each such line ends with Markdown's own mark for "a new line begins
+/// here", two spaces. Code keeps every letter.
+pub fn lines_stay_apart(text: &str) -> String {
+    let mut apart = String::with_capacity(text.len() + 16);
+    let mut in_code = false;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let fence = ["```", "~~~"]
+            .iter()
+            .any(|fence| line.trim_start().starts_with(fence));
+        in_code ^= fence;
+        apart.push_str(line);
+        if let Some(next) = lines.peek() {
+            let joined = !in_code && !fence && !line.trim().is_empty() && !next.trim().is_empty();
+            if joined && !line.ends_with("  ") {
+                apart.push_str("  ");
+            }
+            apart.push('\n');
+        }
+    }
+    apart
+}
+
 /// Whether `line` was written by a workflow, and not by the person or by a
 /// helper.
 ///
@@ -357,6 +383,25 @@ mod tests {
         // It survives being saved and read back.
         let saved = serde_json::to_string(&thread).unwrap();
         assert_eq!(serde_json::from_str::<ChatThread>(&saved).unwrap(), thread);
+    }
+
+    /// Regression, seen live: three tasks, each on a line of its own, stood in the chat as
+    /// one sentence.
+    #[test]
+    fn each_line_a_workflow_says_stays_a_line_of_its_own() {
+        assert_eq!(
+            lines_stay_apart("Send the invoice\nBook the plumber\nWater the plants"),
+            "Send the invoice  \nBook the plumber  \nWater the plants"
+        );
+        for as_it_is in [
+            "",
+            "One line",
+            "One part\n\nAnother part",
+            "Marked already  \nand so left alone",
+            "```\nlet a = 1;\nlet b = 2;\n```\n\nThat was code",
+        ] {
+            assert_eq!(lines_stay_apart(as_it_is), as_it_is);
+        }
     }
 
     #[test]

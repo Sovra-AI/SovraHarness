@@ -49,6 +49,7 @@ fn main() -> std::io::Result<()> {
         ("change-tool", "the tool that looks describes itself anew"),
         ("change-tool-back", "and as before"),
         ("orders", "it answers with orders for Sovra"),
+        ("say?words=…", "it answers with those words"),
         ("slow", "it does not answer"),
         ("go-on", "it answers, as before"),
         ("end-access", "access ends, and Sovra renews it"),

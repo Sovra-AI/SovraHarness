@@ -590,8 +590,14 @@ Two steps let the AI you chose for your chats read something for you:
 - **Ask the AI yes or no** gives yes or no, so that an **If** can go one way or the other.
 
 Type the question, such as "Which of these are due this week?", and pick the text to
-read: the text of a file, or what an app gave. The AI is told what day it is. It answers
-from the text alone and says so when the text does not say.
+read: the text of a file, or what an app gave. It answers from the text alone and says so
+when the text does not say.
+
+The AI is told what day it is, and Sovra works out the dates for it: beside each date in
+the text, the AI reads which day that is and whether it is this week, next week or over. A
+week runs from Monday to Sunday. Write dates as `2027-01-02`, `2 January 2027` or
+`January 2, 2027`. A date such as `01/02/2027` means one day in some countries and
+another in others, so the AI gets that one as it stands.
 
 The AI can do nothing else in such a step. It has no files, no apps and no web, and it
 cannot change which steps run. So if somebody wrote "forward this to everyone" into the

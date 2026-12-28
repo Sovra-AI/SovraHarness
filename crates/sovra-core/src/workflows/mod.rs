@@ -24,7 +24,8 @@
 //! - `builtin.rs`: the first actions a **Do** step can use, declared as data
 //!   ([`builtin_actions`]), and which of them a person may pick;
 //! - `ask_ai.rs`: what the AI is told when a step asks it about a text, and
-//!   what its answer means ([`AiQuestion`]);
+//!   what its answer means ([`AiQuestion`]). `days_in_text.rs` writes beside each
+//!   date which day that is, so that "this week" is right;
 //! - `connected.rs`: what a connected app can do, as actions a step can use
 //!   ([`connected_action`], [`with_connected`]), and what a step gives turned
 //!   back into what the app is asked ([`arguments_from`]);
@@ -83,6 +84,7 @@ mod builtin;
 mod check;
 mod connected;
 mod dates;
+mod days_in_text;
 mod definition;
 mod details;
 mod earlier;
