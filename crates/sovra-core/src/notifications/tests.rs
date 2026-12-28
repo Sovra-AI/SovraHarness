@@ -814,6 +814,7 @@ fn workflow_question(run: &str, title: &str, words: &str) -> QuestionRow {
         asked_next: Vec::new(),
         content: crate::group::ContentHash([7; 32]),
         trial: false,
+        chat: None,
     }
 }
 

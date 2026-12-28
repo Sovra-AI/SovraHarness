@@ -549,6 +549,7 @@ impl Sovra {
                 title: "Morning note".to_owned(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await;
         let built = self
@@ -573,6 +574,7 @@ impl Sovra {
             id: built.id.clone(),
             seen: built.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         })
         .await
     }
@@ -609,6 +611,8 @@ fn press(view: &WorkflowView, press: &str) -> WorkflowCommand {
         press: press.to_owned(),
         by: on_the_phone(),
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     }
 }
 
@@ -668,7 +672,8 @@ async fn whoever_asks_gets_the_answer_the_screens_get_and_moves_nothing_they_wat
             opened.run.started_by,
             Some(StartedBy::ByHand {
                 by: Who::Me,
-                from: phone.clone()
+                from: phone.clone(),
+                chat: None,
             })
         );
         assert_eq!(

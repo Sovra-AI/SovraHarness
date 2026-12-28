@@ -578,6 +578,7 @@ impl Sovra {
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         });
         let DeskEvent::TurnedOn { view } = turned_on else {
             panic!("the workflow is turned on: {turned_on:?}");
@@ -593,6 +594,7 @@ impl Sovra {
             title: title.into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         }) else {
             panic!("a workflow is made");
         };
@@ -703,6 +705,8 @@ impl Sovra {
             press: press.into(),
             by: PersonAt::ThisComputer,
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         });
     }
 

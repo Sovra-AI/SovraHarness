@@ -1864,6 +1864,10 @@ impl WorkspaceState {
                 self.tell_chats_of_workflows(event);
                 None
             }
+            Event::WorkflowLine(written) => {
+                self.write_workflow_line(written);
+                None
+            }
             Event::Decisions(event) => {
                 std::sync::Arc::make_mut(&mut self.decisions).apply(event);
                 None

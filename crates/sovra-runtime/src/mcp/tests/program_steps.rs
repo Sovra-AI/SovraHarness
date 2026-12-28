@@ -45,6 +45,7 @@ fn step(service: &str, tool: &str, class: EffectClass, number: u8) -> ActionCall
         leaves_computer: true,
         trial: false,
         asked_about: None,
+        chat: None,
     }
 }
 

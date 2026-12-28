@@ -1178,6 +1178,7 @@ mod tests {
                 StartedBy::ByHand {
                     by: Who::Me,
                     from: ActedFrom::ThisComputer,
+                    chat: None,
                 },
             )
             .expect("the checker lets this workflow start");
@@ -1318,7 +1319,8 @@ mod tests {
                         BTreeMap::new(),
                         StartedBy::ByHand {
                             by: Who::Me,
-                            from: ActedFrom::ThisComputer
+                            from: ActedFrom::ThisComputer,
+                            chat: None,
                         },
                     ),
                     Err(WorkflowError::NotReady(_))
@@ -2818,6 +2820,7 @@ mod tests {
             started_by: StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
             run_time_ms: definition.limits.run_time_ms,
             actions: definition

@@ -597,6 +597,8 @@ impl Shared {
                     press: written,
                     by,
                     scheduled_too: confirmed,
+                    agreed: false,
+                    chat: None,
                 })
                 .await
             }
@@ -776,7 +778,12 @@ impl Shared {
         }
         match self
             .person
-            .carry_out(DeskCommand::TurnOn { id, seen, by })
+            .carry_out(DeskCommand::TurnOn {
+                id,
+                seen,
+                by,
+                agreed: true,
+            })
             .await
         {
             DeskEvent::TurnedOn { .. } => Went::done("It is on."),
@@ -861,6 +868,7 @@ fn desk_failed(event: DeskEvent) -> Went {
         | DeskEvent::ProposalSettled { .. }
         | DeskEvent::TurnedOn { .. }
         | DeskEvent::TurnedOff { .. }
+        | DeskEvent::PutToUse { .. }
         | DeskEvent::Tried { .. }
         | DeskEvent::CheckedAgain { .. }
         | DeskEvent::TryAllowed { .. }

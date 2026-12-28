@@ -133,6 +133,7 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
             title: "Good morning".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await;
     let DeskEvent::Created { view, .. } = made else {
@@ -166,6 +167,7 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
             id: view.id.clone(),
             seen: view.hash,
             by: by.clone(),
+            agreed: true,
         })
         .await;
     assert!(matches!(on, DeskEvent::TurnedOn { .. }), "{on:?}");

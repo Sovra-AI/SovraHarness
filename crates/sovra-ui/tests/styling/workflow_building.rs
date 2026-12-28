@@ -1112,6 +1112,7 @@ fn an_empty_workflow_is_named_in_place_made_and_opened(cx: &mut TestAppContext) 
                 title,
                 description,
                 by: Proposer::Person,
+                chat: None,
             },
         ] = sent.as_slice()
         else {
@@ -1541,6 +1542,7 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
             id: id.clone(),
             seen,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
     desk.tell(cx, model.turned_on());
@@ -1629,6 +1631,7 @@ fn turning_on_is_blocked_with_its_reasons_then_allowed(cx: &mut TestAppContext) 
             id: model.id(),
             seen,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
 
@@ -1709,6 +1712,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
             id: model.id(),
             seen,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
     desk.tell(cx, model.turned_on());
@@ -1768,6 +1772,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
             id: model.id(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
     desk.with(cx, |window, _| {
@@ -1791,6 +1796,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
             id: model.id(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
 }
@@ -1859,6 +1865,7 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
                 id: model.id(),
                 seen,
                 by: PersonAt::ThisComputer,
+                agreed: true,
             }],
             "{where_}"
         );
@@ -1878,6 +1885,7 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
                 id: model.id(),
                 seen,
                 by: PersonAt::ThisComputer,
+                agreed: true,
             }],
             "{where_}"
         );
@@ -2253,6 +2261,7 @@ fn a_version_in_use_that_cannot_be_read_is_said_and_everything_is_shown_before_a
             id: model.id(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
 }
@@ -2320,6 +2329,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
             id: model.id(),
             seen: model.view().hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
     desk.tell(cx, model.turned_on());
@@ -2342,6 +2352,7 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
             id: model.id(),
             seen: model.view().hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }]
     );
     desk.tell(cx, model.turned_on());

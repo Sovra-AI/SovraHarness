@@ -217,6 +217,7 @@ impl Computer {
                 title: title.into(),
                 description: String::new(),
                 by: Proposer::Person,
+                chat: None,
             })
             .await;
         let DeskEvent::Created { view, .. } = made else {

@@ -271,6 +271,7 @@ fn what_a_trial_shows_is_one_line_for_each_thing_it_says() {
         started_by: StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
         run_time_ms: definition.limits.run_time_ms,
         actions: definition
@@ -1090,6 +1091,7 @@ fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() 
         let started = StartedBy::ByHand {
             by: by.clone(),
             from: from.clone(),
+            chat: None,
         };
         let everything = crate::workflow_runs::EverythingStopped {
             stop: RunId::from("stop-1"),

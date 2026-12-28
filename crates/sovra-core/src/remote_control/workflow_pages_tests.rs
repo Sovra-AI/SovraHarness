@@ -191,6 +191,7 @@ fn by_a_phone() -> StartedBy {
     StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::phone("Sam's phone"),
+        chat: None,
     }
 }
 
@@ -239,6 +240,7 @@ fn a_question(workflow: &str, run: &str) -> QuestionRow {
         trial: false,
         who: vec![Who::Me],
         asked_next: Vec::new(),
+        chat: None,
     }
 }
 
@@ -337,6 +339,11 @@ fn row(name: &str, title: &str) -> WorkflowRow {
         created_at: AT,
         updated_at: AT,
         problem: None,
+        hash: None,
+        when: None,
+        put_to_use: false,
+        glance: Vec::new(),
+        waits_to_go_live: false,
     }
 }
 

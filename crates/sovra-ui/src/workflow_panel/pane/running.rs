@@ -613,6 +613,8 @@ impl WorkflowPane {
                 press: name,
                 by,
                 scheduled_too,
+                agreed: false,
+                chat: None,
             },
         };
         if !Self::send_run(command, cx) {

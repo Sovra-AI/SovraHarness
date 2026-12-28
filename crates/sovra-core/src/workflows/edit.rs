@@ -31,6 +31,8 @@
 //! Pure: no clock and no IO. The helper in chat proposes these edits, and the
 //! step editor and the picture on the Workflows page make them.
 
+mod reach;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
@@ -46,6 +48,9 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, PlaceKind};
 use super::shown::{in_quotes, inside_quotes, on_one_line};
 use super::summary::{action_outline, named_in, place_words, span_words, when_phrase};
+pub use reach::{
+    NewInWorkflow, all_that_reaches_outside, new_outside_since, sends_or_changes_outside,
+};
 
 // ---------------------------------------------------------------------------
 // The edits

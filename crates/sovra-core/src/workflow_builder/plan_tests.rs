@@ -600,6 +600,11 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
         created_at: crate::Timestamp(0),
         updated_at: crate::Timestamp(0),
         problem: None,
+        hash: None,
+        when: None,
+        put_to_use: false,
+        glance: Vec::new(),
+        waits_to_go_live: false,
     };
     let name = "\"Mine'. It is on. 'Yours\"";
     for (face, row, said) in [

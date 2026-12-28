@@ -151,8 +151,9 @@ pub use definition::{
 };
 pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{
-    Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
-    apply_edits, apply_reverse, as_edited, edit_widens, widenings,
+    Applied, Edit, EditHistory, NewInWorkflow, Refusal, RefusalKind, Reverse, Widening,
+    WideningKind, all_that_reaches_outside, apply_edit, apply_edits, apply_reverse, as_edited,
+    edit_widens, new_outside_since, sends_or_changes_outside, widenings,
 };
 pub use effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec,

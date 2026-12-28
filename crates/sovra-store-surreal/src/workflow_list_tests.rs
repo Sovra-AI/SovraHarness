@@ -85,6 +85,7 @@ impl Journal {
                 StartedBy::ByHand {
                     by: Who::Me,
                     from: ActedFrom::ThisComputer,
+                    chat: None,
                 },
             )
         }

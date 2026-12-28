@@ -43,6 +43,8 @@ fn standing(on: bool, in_use: Option<&Definition>) -> WorkflowStanding {
             },
             definition: definition.clone(),
         }),
+        on_since: None,
+        home_chat: None,
     }
 }
 
@@ -64,6 +66,7 @@ fn a_run_says_on_the_persons_clock_what_started_it() {
     let by_hand = StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,
+        chat: None,
     };
     assert_eq!(by_hand.words_at(Timestamp(0), &zone), by_hand.words());
     let by_itself = StartedBy::AtATime {
@@ -170,6 +173,7 @@ fn nothing_the_helper_may_ask_starts_stops_or_answers_a_run() {
             request_id: 1,
             title: "New".into(),
             description: String::new(),
+            chat: None,
         },
         HelperRequest::ApplyEdits {
             id: workflow(),
@@ -193,6 +197,8 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
         press: "press-1".into(),
         by: PersonAt::ThisComputer,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     };
     assert_eq!(
         pressed.refused(WhyNot::NotNow, STARTING_UP),
@@ -204,6 +210,7 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
             press: Some("press-1".into()),
             reason: "Sovra is still starting up. Try again in a moment.".into(),
             to_fix: Vec::new(),
+            new_to_agree: None,
         }
     );
     let stop = WorkflowCommand::StopRun {
@@ -512,6 +519,7 @@ fn by_me() -> StartedBy {
     StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,
+        chat: None,
     }
 }
 

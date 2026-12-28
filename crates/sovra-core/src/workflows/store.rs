@@ -892,6 +892,7 @@ mod tests {
             StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         )
         .unwrap();
@@ -1322,6 +1323,7 @@ mod tests {
                 StartedBy::ByHand {
                     by: Who::Me,
                     from: ActedFrom::ThisComputer,
+                    chat: None,
                 },
             )
         }

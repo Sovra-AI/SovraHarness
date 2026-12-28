@@ -188,6 +188,9 @@ pub enum Event {
     WorkflowPlan(crate::workflow_builder::PlanEvent),
     /// What happened to a run, a question or a stop.
     Workflow(crate::workflow_runs::WorkflowEvent),
+    /// A workflow wrote a line into a chat. Boxed: a line is large next to the
+    /// other events, and every event is queued by value.
+    WorkflowLine(Box<crate::workflow_chat::WorkflowLine>),
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
@@ -311,6 +314,8 @@ impl Event {
             | Self::Schedule(_)
             | Self::WorkflowDesk(_)
             | Self::Workflow(_)
+            // It names the chat it stands in and is no part of a reply there.
+            | Self::WorkflowLine(_)
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }

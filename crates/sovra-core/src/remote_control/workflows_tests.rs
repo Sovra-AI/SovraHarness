@@ -468,6 +468,7 @@ fn question(kind: QuestionKind) -> QuestionRow {
         trial: false,
         who: vec![Who::Me],
         asked_next: Vec::new(),
+        chat: None,
     }
 }
 

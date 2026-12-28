@@ -760,6 +760,7 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
             title: "Say hello".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await
     else {
@@ -1491,6 +1492,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
             title: "Say hello".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await
     else {
@@ -1513,6 +1515,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         })
         .await
     else {

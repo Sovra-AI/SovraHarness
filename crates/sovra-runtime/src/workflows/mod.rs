@@ -317,6 +317,8 @@ pub enum StartTrigger {
         by: Who,
         /// Where they pressed it.
         from: ActedFrom,
+        /// The chat they pressed it from, which is where the run talks.
+        chat: Option<String>,
     },
     /// The moment a scheduled run was due.
     AtATime { due_at: Timestamp },
