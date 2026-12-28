@@ -249,21 +249,23 @@ impl StepEditor {
             .child(line)
             .children(ways.enumerate().map(|(at, (fix, words))| {
                 Self::fix_button(format!("{id}-go-{at}"), IconName::ArrowRight, words, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| match &fix {
-                        Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
-                        Fix::LookAgain { step, .. } => {
-                            cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
-                        }
-                        Fix::MoreTime { step, .. } => this.give_time(step, cx),
-                        Fix::AddQuestion { step } => this.ask_before(step, cx),
-                        Fix::Allow { .. } | Fix::UseAgain { .. } => {
-                            if let Some(command) = asks_the_app(&fix, &this.apps) {
-                                this.ask_app(command, cx);
+                    .on_click(pressed_once(cx.listener(
+                        move |this, _, _, cx| match &fix {
+                            Fix::Open(subject) => cx.emit(StepEditorEvent::GoTo(subject.clone())),
+                            Fix::LookAgain { step, .. } => {
+                                cx.emit(StepEditorEvent::GoTo(EditorSubject::Step(step.clone())));
                             }
-                        }
-                        Fix::Connect { app, .. } => this.connect(app, cx),
-                        Fix::Rename => {}
-                    }))
+                            Fix::MoreTime { step, .. } => this.give_time(step, cx),
+                            Fix::AddQuestion { step } => this.ask_before(step, cx),
+                            Fix::Allow { .. } | Fix::UseAgain { .. } => {
+                                if let Some(command) = asks_the_app(&fix, &this.apps) {
+                                    this.ask_app(command, cx);
+                                }
+                            }
+                            Fix::Connect { app, .. } => this.connect(app, cx),
+                            Fix::Rename => {}
+                        },
+                    )))
                     .map(design::in_sight)
             }))
             .into_any_element()
@@ -375,7 +377,9 @@ impl StepEditor {
                             .accessibility_label(
                                 "Add the question before this step, and make the change",
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.add_the_question(cx)))
+                            .on_click(pressed_once(
+                                cx.listener(|this, _, _, cx| this.add_the_question(cx)),
+                            ))
                             .map(design::in_sight)
                     })),
             )
@@ -568,10 +572,10 @@ impl StepEditor {
                     cx,
                 )
                 .toggled(more)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.more = !more;
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight),
             )
             .into_any_element()

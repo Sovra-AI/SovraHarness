@@ -142,6 +142,9 @@ pub struct BoardTokens {
     pub option_height: Rems,
     pub picker_width: Rems,
     pub picker_height: Rems,
+    /// The least room the step list can be used in: the field over it, and
+    /// some of the choices.
+    pub picker_least: Rems,
     pub picker_radius: Rems,
     pub menu_width: Rems,
     pub menu_radius: Rems,
@@ -452,6 +455,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         option_height: rem(41.),
         picker_width: rem(372.),
         picker_height: rem(560.),
+        picker_least: rem(240.),
         picker_radius: rem(18.),
         menu_width: rem(262.),
         menu_radius: rem(15.),

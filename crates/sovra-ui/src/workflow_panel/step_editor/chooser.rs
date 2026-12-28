@@ -17,8 +17,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div,
+    MouseButton, MouseDownEvent, ParentElement as _, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::mcp::{
     ConnectFailure, KNOWN_APPS, KnownApp, McpCommand, McpPhase, McpService, ToolKind, ToolStanding,
@@ -40,6 +40,8 @@ use crate::design::{self, SovraStyled as _, TextRole};
 /// The most things of one app that are listed at once. The rest are found by
 /// typing.
 const MOST_LISTED: usize = 60;
+/// The list as it stands in an open card, for [`StepEditor::brought_into_sight`].
+const IN_A_CARD: &str = "workflow-step-chooser";
 /// How much of what an app says about one thing a list shows.
 const MOST_SAID: usize = 120;
 
@@ -756,6 +758,17 @@ impl StepEditor {
             .flex_shrink_1()
             .p(t.space.small)
             .gap(t.space.small)
+            // The second press of a double click falls into the list that the
+            // first one opened. The keyboard stays in the field over it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count > 1 {
+                        this.wants_focus = true;
+                        cx.notify();
+                    }
+                }),
+            )
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 cx.stop_propagation();
                 this.move_on(false, cx);
@@ -776,6 +789,15 @@ impl StepEditor {
                     .min_w_0()
                     .min_h_0()
                     .flex_shrink_1()
+                    // What the first press of a double click opened comes under
+                    // the pointer, and can hold an answer. The second one was
+                    // not meant for it.
+                    .capture_any_mouse_down(|event, window, cx| {
+                        if event.click_count > 1 {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
                     .overflow_y_scroll()
                     .children(body)
                     .map(|area| design::follows_keyboard(&self.chooser.scroll, area)),
@@ -1156,6 +1178,13 @@ impl StepEditor {
         lines
     }
 
+    /// Opens the question what workflows may do in the app `id`, at the end of
+    /// its list.
+    fn ask_what_they_may_do(&mut self, id: &str) {
+        self.chooser.access = Some(id.to_owned());
+        self.opened = Some(format!("workflow-step-app-{id}-access").into());
+    }
+
     /// The question what workflows may do in an app, behind one quiet line.
     fn what_may_they_do(
         &self,
@@ -1190,19 +1219,31 @@ impl StepEditor {
                 )
                 .toggled(asked)
                 .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
-                    this.chooser.access = (!asked).then(|| toggles.clone());
+                    if asked {
+                        this.chooser.access = None;
+                    } else {
+                        this.ask_what_they_may_do(&toggles);
+                    }
                     cx.notify();
                 })))
                 .map(design::in_sight),
             )
             .when(asked, |block| {
-                block.child(what_may_workflows_do(
-                    &format!("{dom}-access"),
-                    format!("What may workflows do in {app}?"),
-                    service,
-                    Self::ask_app,
-                    cx,
-                ))
+                let id = format!("{dom}-access");
+                block.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .children(self.brought_into_sight(&id, Some(&self.chooser.scroll), cx))
+                        .child(what_may_workflows_do(
+                            &id,
+                            format!("What may workflows do in {app}?"),
+                            service,
+                            Self::ask_app,
+                            cx,
+                        )),
+                )
             })
             .into_any_element()
     }
@@ -1418,7 +1459,7 @@ impl StepEditor {
                     cx,
                 )
                 .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
-                    this.chooser.access = Some(toggles.clone());
+                    this.ask_what_they_may_do(&toggles);
                     cx.notify();
                 })))
                 .map(design::in_sight)
@@ -1815,16 +1856,23 @@ impl StepEditor {
             // The keyboard goes to the field over the list while it is open.
             self.first_box = self.first_box.take().or(before);
             parts.push(
-                v_flex()
+                div()
+                    .relative()
                     .w_full()
                     .min_w_0()
-                    .max_h(b.picker_height)
-                    .overflow_hidden()
-                    .rounded(b.card_radius)
-                    .border_1()
-                    .border_color(b.line)
-                    .bg(b.raise)
-                    .child(list)
+                    .children(self.brought_into_sight(IN_A_CARD, None, cx))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .max_h(b.picker_height)
+                            .overflow_hidden()
+                            .rounded(b.card_radius)
+                            .border_1()
+                            .border_color(b.line)
+                            .bg(b.raise)
+                            .child(list),
+                    )
                     .into_any_element(),
             );
         } else {
@@ -1839,6 +1887,7 @@ impl StepEditor {
         let own = self.own_app().map(str::to_owned);
         self.close_the_list();
         self.choosing_action = true;
+        self.opened = Some(IN_A_CARD.into());
         self.wants_focus = true;
         if let Some(own) = own.filter(|own| !other_app && self.apps.service(own).is_some()) {
             self.chooser.go_to(Page::App(own));
