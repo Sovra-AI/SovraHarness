@@ -147,6 +147,7 @@ impl Desk {
     fn on_a_phone(&self) -> serde_json::Value {
         let page = workflow(
             &self.view(),
+            &self.working.title,
             RunsNow::Ready(&RunsBeside::default()),
             &catalogue(),
             &LocalZone::utc(),

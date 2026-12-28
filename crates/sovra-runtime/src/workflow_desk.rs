@@ -20,7 +20,7 @@
 mod shortcuts;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -266,36 +266,52 @@ impl DeskCatalogue {
     }
 }
 
-/// What each workflow is called, kept where it can be read without waiting.
+/// What each workflow is called in the list, kept where it can be read without
+/// waiting.
 ///
 /// Asking the desk means waiting in its queue, and what names a workflow's
-/// own chat is asked from a place that cannot wait. The desk writes a title
-/// here whenever it reads a workflow, so this is as new as the desk's last
-/// look at it.
+/// own chat is asked from a place that cannot wait. The desk writes the names
+/// here whenever one of them became another one, so this is as new as the
+/// desk's last look at them.
+///
+/// The second workflow of a name has a number in the list ([`order_rows`]).
+/// The bell, a phone and a chat say the same one, or a person would answer for
+/// the wrong workflow.
 #[derive(Clone, Default)]
-pub(crate) struct WorkflowTitles(Arc<Mutex<BTreeMap<WorkflowId, String>>>);
+pub(crate) struct WorkflowTitles(Arc<Mutex<BTreeMap<WorkflowId, Named>>>);
+
+struct Named {
+    title: String,
+    listed: String,
+}
 
 impl WorkflowTitles {
     pub(crate) fn of(&self, id: &WorkflowId) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .cloned()
+        self.now().get(id).map(|named| named.listed.clone())
     }
 
-    fn keep(&self, id: &WorkflowId, title: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), title.to_owned());
+    /// What to call a workflow whose title was `title` when a run of it was
+    /// started: as the list does, unless it was renamed since.
+    fn called(&self, id: &WorkflowId, title: &str) -> String {
+        let names = self.now();
+        let named = names.get(id).filter(|named| named.title == title);
+        named.map_or_else(|| title.to_owned(), |named| named.listed.clone())
     }
 
-    fn forget(&self, id: &WorkflowId) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+    /// Takes the names of all of them: the number one has depends on the others.
+    fn take(&self, rows: Vec<WorkflowRow>) {
+        let named = rows.into_iter().map(|row| {
+            let named = Named {
+                title: row.title,
+                listed: row.shown_as,
+            };
+            (row.id, named)
+        });
+        *self.now() = named.collect();
+    }
+
+    fn now(&self) -> MutexGuard<'_, BTreeMap<WorkflowId, Named>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -416,6 +432,7 @@ impl WorkflowDesk {
         DeskReader {
             messages: self.messages.clone(),
             catalogue: self.catalogue.clone(),
+            titles: self.titles.clone(),
             deleted: Arc::clone(&self.deleted),
             turned: Arc::clone(&self.turned),
         }
@@ -460,11 +477,18 @@ impl WorkflowDesk {
 pub(crate) struct DeskReader {
     messages: Sender<Message>,
     catalogue: DeskCatalogue,
+    titles: WorkflowTitles,
     deleted: Arc<Notify>,
     turned: Arc<TurnedOnOrOff>,
 }
 
 impl DeskReader {
+    /// What to call the workflow `id`, whose title is or was `title`: as the list does,
+    /// where the second of a name has a number.
+    pub(crate) fn called(&self, id: &WorkflowId, title: &str) -> String {
+        self.titles.called(id, title)
+    }
+
     async fn asked<T>(
         &self,
         message: impl FnOnce(oneshot::Sender<T>) -> Message,
@@ -1099,6 +1123,7 @@ impl Worker {
             entry.row.title.clone(),
             entry.record.clone(),
         );
+        let title = self.titles.called(id, &title);
         let artifact = self.saved(id).await.map_err(Stop::words)?;
         let in_use = match version_in_use(id, &record, &artifact.versions) {
             Ok(in_use) => in_use,
@@ -1381,9 +1406,6 @@ impl Worker {
                     continue;
                 }
             };
-            // The saved title serves until the workflow itself is read.
-            self.titles
-                .keep(&WorkflowId::new(artifact.id.clone()), &artifact.title);
             entries.insert(
                 WorkflowId::new(artifact.id.clone()),
                 Entry {
@@ -1398,6 +1420,8 @@ impl Worker {
         }
         tracing::info!(workflows = entries.len(), not_ours, "saved workflows read");
         self.entries = Some(entries);
+        // The saved titles serve until the workflows themselves are read.
+        self.name_all();
         for artifact in kept {
             let id = WorkflowId::new(artifact.id.clone());
             self.is_not_on_by_hand(&id, &artifact).await;
@@ -1432,6 +1456,12 @@ impl Worker {
             .collect();
         order_rows(&mut rows);
         rows
+    }
+
+    /// Names every workflow as the list does. For after one was made, renamed or
+    /// deleted: that can give another one its number.
+    fn name_all(&self) {
+        self.titles.take(self.rows());
     }
 
     /// The saved artifact of a workflow and its working copy, read now.
@@ -1472,6 +1502,7 @@ impl Worker {
         );
         // Its name runs it as it is now.
         self.names_in_doubt |= entry.record.in_use.is_some() && entry.row.hash != Some(seen.hash);
+        let renamed = entry.row.title != seen.definition.title;
         entry.row = WorkflowRow::of(&seen);
         if seen.goes_live_by_itself() {
             self.settling
@@ -1481,7 +1512,9 @@ impl Worker {
             self.settling.remove(&seen.id);
         }
         entry.uses_an_app |= uses_an_app(working);
-        self.titles.keep(&seen.id, &seen.definition.title);
+        if renamed {
+            self.name_all();
+        }
         Ok(Box::new(seen))
     }
 
@@ -1800,7 +1833,6 @@ impl Worker {
                 tracing::warn!(workflow = %id, %error, "a new workflow could not be saved");
                 Stop::failed(NOT_SAVED)
             })?;
-        self.titles.keep(&id, &artifact.title);
         if let Some(entries) = &mut self.entries {
             entries.insert(
                 id.clone(),
@@ -1813,6 +1845,7 @@ impl Worker {
                 },
             );
         }
+        self.name_all();
         tracing::info!(workflow = %id, "workflow made");
         let seen = self.view(&artifact, &definition)?;
         self.emit(DeskEvent::Created {
@@ -2487,7 +2520,7 @@ impl Worker {
         }
         self.settling.remove(id);
         self.names_in_doubt = true;
-        self.titles.forget(id);
+        self.name_all();
         self.deleted.notify_one();
         self.turned.note(id);
         tracing::info!(workflow = %id, "workflow deleted");

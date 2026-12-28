@@ -528,9 +528,11 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
     (tried, run, turn_on)
 }
 
-/// One workflow as it is now.
+/// One workflow as it is now. `called` is what the list calls it: the second of a name
+/// has a number there.
 pub fn workflow(
     view: &WorkflowView,
+    called: &str,
     runs: RunsNow<'_>,
     catalogue: &ActionCatalogue,
     zone: &LocalZone,
@@ -577,7 +579,7 @@ pub fn workflow(
     let mut page = json!({
         "workflow": {
             "id": view.id,
-            "name": name(&view.definition.title),
+            "name": name(called),
             "description": (!description.is_empty()).then(|| quoted(description, MAX_LINE_CHARS)),
             "hash": view.hash,
             "changed_at_ms": view.updated_at.0,

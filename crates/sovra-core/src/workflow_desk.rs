@@ -2091,7 +2091,8 @@ pub struct InUseVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowStanding {
     pub id: WorkflowId,
-    /// The working copy's title, for a sentence about this workflow.
+    /// What the list calls it, for a sentence about this workflow: the working copy's
+    /// title, and a number when it is not the first of that name ([`order_rows`]).
     pub title: String,
     pub on: bool,
     /// Since when it starts by itself, while it is on.

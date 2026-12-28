@@ -502,6 +502,7 @@ fn an_answer_has_one_name_however_its_keys_are_ordered() {
 fn shown(view: &WorkflowView) -> Json {
     workflow(
         view,
+        &view.definition.title,
         RunsNow::Ready(&overview()),
         &builtin_actions(),
         &LocalZone::utc(),
@@ -631,6 +632,7 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next() {
         };
         workflow(
             &seen(&definition, record),
+            &definition.title,
             RunsNow::Ready(&beside),
             &builtin_actions(),
             &LocalZone::utc(),
@@ -795,6 +797,7 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     // While Sovra starts, neither can be begun, and both say so.
     let starting = workflow(
         &seen(&definition, &on(&definition)),
+        &definition.title,
         RunsNow::Starting,
         &builtin_actions(),
         &LocalZone::utc(),
@@ -815,6 +818,7 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     });
     let page = workflow(
         &seen(&definition, &tried(&definition)),
+        &definition.title,
         RunsNow::Ready(&stopped),
         &builtin_actions(),
         &LocalZone::utc(),
