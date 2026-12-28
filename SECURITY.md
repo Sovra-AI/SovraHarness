@@ -391,11 +391,13 @@ yourself need no question, if you had said yes to that step before. A place is a
 about. Words that stay in Sovra, such as a line in a chat or a note, can change without a
 question. The cards show them.
 
-**So is another question, when something outside Sovra comes after it.** Your answer lets the
-workflow go on, and the words of a choice are the workflow's. So you are asked before the next
-run when Sovra's helper, or an older version you bring back, changes what a question asks,
-its choices or its boxes, and a later step uses a file or an app, or gives the AI what was read.
-A question you wrote on its card yourself needs none, if you had said yes to that step before.
+**So is another question, when something outside Sovra can still come after it.** Your answer
+lets the workflow go on, and the words of a choice are the workflow's. So you are asked before
+the next run when Sovra's helper, or an older version you bring back, changes what a question
+asks, its choices or its boxes, and a step that uses a file or an app, or gives the AI what was
+read, can still be reached from there. You are asked too when your answer to one box would go
+where the answer to another went, or decide what it decided. A question you wrote on its card
+yourself needs none, if you had said yes to that step before.
 
 A question can also show words from a file, an app or the AI. Those are different in each run.
 Sovra asks only when they are taken from somewhere else, or the AI is told to write something
@@ -448,9 +450,34 @@ refused.
 to that AI: a program on this computer, or the online service you picked in **Models**. You are
 asked about it once, before the first run that gives the AI something it read from a file or an
 app. After that it happens without a question, also at a set time and when you have chosen
-another AI since, so choose an AI you trust with that text. The AI can only answer. It has no
-tools there, and a text with orders in it can at worst lead to a wrong answer. Only such a step
-and one in an app you connected send anything off this computer.
+another AI since, so choose an AI you trust with that text. Only such a step and one in an app
+you connected send anything off this computer.
+
+**What was read never tells that AI what to do.** The step gives the AI a question and a text
+to read. The question holds only the workflow's own words and what a person answered. Nothing
+from a file, a folder or an app can stand in it, not even a file's name, and no answer the AI
+gave about one. Sovra goes by where the words come from: when the workflow is built, when it is
+checked, and once more right before the AI is asked. So this does not depend on the AI noticing
+an order in a letter, or on it obeying Sovra. An older workflow that breaks the rule opens and
+says what to put right. Until then it does not run.
+
+**And the AI can only answer there.** It has no tools. Its answer is text, or a yes or a no. It
+cannot add a step, pick a folder or stand for your yes.
+
+What this does not promise:
+
+- **The answer can still be wrong.** The AI reads the text, and a text can be written to mislead
+  it. When the workflow goes by such an answer, the text can decide which of the ways you see on
+  the cards is taken. On such a way a step can copy or move a file in the folders you agreed
+  to without asking again. Where that matters, put a question to yourself before the step.
+- **The words of the question can be the helper's**, and the helper may have read something in
+  your chat while it built. Read them on the card.
+- **What a person answers counts as theirs**, also when they copied it from a letter. Whoever may
+  answer a question of the workflow can tell the AI what to do, if the workflow hands their
+  answer on as the question.
+- **An app can have an AI of its own.** This rule is for the AI Sovra asks. What a step read goes
+  to an app only after you have seen it and said yes, but Sovra cannot tell what the app does
+  with it.
 
 **A step can use an app you connected, and only as far as you allowed.** For each app under
 **Connections** you say whether workflows may look things up there, change things there,
