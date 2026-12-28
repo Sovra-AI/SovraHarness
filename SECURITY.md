@@ -395,9 +395,15 @@ question. The cards show them.
 lets the workflow go on, and the words of a choice are the workflow's. So you are asked before
 the next run when Sovra's helper, or an older version you bring back, changes what a question
 asks, its choices or its boxes, and a step that uses a file or an app, or gives the AI what was
-read, can still be reached from there. You are asked too when your answer to one box would go
-where the answer to another went, or decide what it decided. A question you wrote on its card
+read, can still be reached from there. A question you wrote on its card
 yourself needs none, if you had said yes to that step before.
+
+**Sovra also asks when another answer than before decides, or when a step is done in more cases
+than before.** The first is so when the answer to one box would go where the answer to another
+went, or would decide what that one decided, even if the question looks as it did. The second
+counts for a step that changes something or sends something off this computer: a look-up that
+waited for your yes, for example, and would now always be done. It makes no difference whether
+the step was moved or taken out and written again.
 
 A question can also show words from a file, an app or the AI. Those are different in each run.
 Sovra asks only when they are taken from somewhere else, or the AI is told to write something

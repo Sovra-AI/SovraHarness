@@ -1234,7 +1234,8 @@ and those in an app were written and tested on 27 December 2026.
   cannot be read everything counts as new. Counted as new are: an action, an app or a folder;
   a person or place something goes to; a step that now changes things or cannot be undone; a
   step that runs in other cases or sooner; a question that is gone, moved, weaker or longer
-  open; a **Stop** that is gone; another test in an **If**; a raised limit; a set time;
+  open; a **Stop** that is gone; another test in an **If**, or another answer that decides in it;
+  a raised limit; a set time;
   something a step read that the AI is now given; and other words or values that a step hands to
   an app, a file step or the AI. That sentence does not say whether the AI is
   on this computer, because the choice of AI can change after the yes. What only talks inside
@@ -1270,8 +1271,9 @@ and those in an app were written and tested on 27 December 2026.
   answer to something else than was agreed to. Compared with the version last agreed to are what
   a question asks, its choices, and the words and kind of each box
   ([`questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). What a step is
-  handed, and what an **If** goes by, is compared by the box the person sees and never by its
-  saved name. One rule holds for
+  handed, what an **If** goes by or compares with, and what a later question shows are compared by
+  the box the person sees and never by its saved name. The same holds when a question takes the
+  place of an AI step whose yes or no decided. One rule holds for
   every kind of question. A step on the other way of an **If** cannot be reached from a
   question, and neither can one behind a **Stop**
   ([`reach.rs`](../crates/sovra-core/src/workflows/edit/reach.rs)). For a question or a **Stop**
@@ -1281,7 +1283,8 @@ and those in an app were written and tested on 27 December 2026.
   it. This holds wherever other words are asked about: before a run by the button or by its
   name, for the switch, **Make it live**, a suggestion, a test run and a phone. Only a question
   the person wrote on its card themselves needs none, and its words are judged apart from its
-  choices or boxes. Tests:
+  choices or boxes. When those words show an answer, another answer there is asked about all the
+  same. Tests:
   `every_kind_of_question_is_asked_about_when_something_outside_comes_after_it`,
   `the_order_behind_any_question_is_asked_about_when_something_outside_comes_after`,
   `another_box_beside_the_one_a_step_is_handed_is_said_too`,
@@ -1298,7 +1301,29 @@ and those in an app were written and tested on 27 December 2026.
   `a_yes_to_something_else_is_asked_about`,
   `what_a_question_shows_is_asked_about_when_the_ai_is_told_to_show_something_else`,
   `a_question_the_person_wrote_themselves_is_not_asked_about`,
-  `a_workflow_that_starts_by_itself_waits_with_another_question`.
+  `a_workflow_that_starts_by_itself_waits_with_another_question`; and for the answer that decides
+  ([`decides.rs`](../crates/sovra-core/src/workflow_desk/attack_tests/questions/decides.rs)):
+  `two_boxes_that_trade_names_under_an_if_are_asked_about`,
+  `a_workflow_that_is_on_waits_when_another_box_decides`,
+  `a_box_that_decides_by_way_of_the_ai_is_asked_about`,
+  `an_answer_an_if_compares_with_is_asked_about`,
+  `a_question_that_shows_the_answer_in_another_box_says_so`,
+  `a_text_with_the_answer_in_another_box_is_asked_about`,
+  `a_question_in_the_place_of_the_ai_that_decided_is_asked_about`,
+  `a_box_in_the_place_of_a_choice_says_which_one_decides`,
+  `two_questions_that_trade_names_say_which_one_decides`,
+  `two_boxes_that_look_alike_say_which_one_decides`,
+  `boxes_that_differ_far_into_their_words_are_told_apart_or_cut`,
+  `an_answer_shown_in_words_of_the_person_is_asked_about_when_it_is_another_one`,
+  `questions_that_show_each_other_are_compared_as_well`.
+- **A step that is done in more cases than before is new.** What a person agreed to for one answer
+  they did not agree to for every answer. For each step that changes something or leaves this
+  computer, the ways of the **If** steps around it are compared with those it was in. A step that is
+  new under its name is compared with the ones that made the very same call
+  ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)), so taking a step out and writing it
+  again beside its **If** is asked about. A step that only reads on this computer is not compared
+  this way, and neither is the same call once more on the way it was on. Test:
+  `the_same_step_under_a_new_name_is_asked_about_when_other_answers_lead_to_it`.
 - **A question says which app gets the answer.** The sentence is Sovra's and is worked out from
   the version the run keeps to, also when the answer reaches the app in what the AI or a file
   step made of it. Of several boxes it says which one goes. An app that Sovra has not checked is
