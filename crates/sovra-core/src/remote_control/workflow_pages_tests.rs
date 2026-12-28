@@ -2106,8 +2106,9 @@ fn long_question() -> QuestionRow {
     long
 }
 
-#[test]
-fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
+/// One of every kind: about a step that went wrong, a yes or no, a choice, a form, one for
+/// somebody else, and one that is too long for a list.
+fn every_kind_of_question() -> [QuestionRow; 6] {
     let mut choice = a_question("b", "run-2");
     choice.kind = QuestionKind::Choice {
         options: vec!["Paid".into(), HOSTILE.into()],
@@ -2148,8 +2149,13 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
         chat: Some("chat-1".into()),
         ..a_question("b", "run-1")
     };
-    let key = in_a_chat.key();
-    let rows = [trouble, in_a_chat, choice, form, for_sam, long_question()];
+    [trouble, in_a_chat, choice, form, for_sam, long_question()]
+}
+
+#[test]
+fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
+    let rows = every_kind_of_question();
+    let key = rows[1].key();
     let page = workflow_questions(&rows, 3);
     // Which chat a question stands in is said beside the questions: a phone
     // that finds a field it does not know in a question leaves it alone.
@@ -2191,15 +2197,6 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert_eq!(of(2)["content"], "41".repeat(32));
     assert_eq!(of(2)["you_may_answer"], true);
     assert_eq!(of(2)["who_may_answer"], "You can answer.");
-    // A phone leaves a question with a field it does not know to the computer, so
-    // where the answer goes is said in a sentence it shows.
-    let mut goes_out = rows[2].clone();
-    goes_out.answer_goes_to = Some("Your answer goes to Notion.".into());
-    let shown = workflow_question(std::slice::from_ref(&goes_out), &goes_out.key());
-    assert_eq!(
-        shown["question"]["who_may_answer"],
-        "You can answer. Your answer goes to Notion."
-    );
     assert_eq!(of(3)["you_may_answer"], false);
     assert_eq!(of(5)["asks"], Json::Null);
     assert!(
@@ -2211,6 +2208,32 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert_eq!(of(5)["answer"]["choices"][0]["choice"], "try_again");
     assert_eq!(page["more"], 3);
     is_the_example("workflow-questions-response.json", &with_view(page, None));
+}
+
+/// Both apps show `then` above the answers whoever may answer, and `who_may_answer` only
+/// to somebody who may not. So where the answer goes stands in `then`.
+#[test]
+fn who_may_answer_on_a_phone_is_told_there_where_the_answer_goes() {
+    let goes_to = "Your answer goes to Notion.";
+    let mut told = 0;
+    for mut row in every_kind_of_question() {
+        row.answer_goes_to = Some(goes_to.into());
+        let shown = workflow_question(std::slice::from_ref(&row), &row.key());
+        let shown = &shown["question"];
+        // A step that went wrong is no question whose answer goes anywhere.
+        if shown["then"].is_null() {
+            assert!(matches!(row.kind, QuestionKind::Decision { .. }));
+            continue;
+        }
+        let nobody = row.if_nobody_words().unwrap();
+        assert_eq!(shown["then"]["words"], format!("{goes_to} {nobody}"));
+        assert_eq!(shown["who_may_answer"], row.who_words());
+        // The list has it too, also of a question that is only there to be read.
+        let listed = workflow_questions(std::slice::from_ref(&row), 0);
+        assert_eq!(listed["questions"][0]["then"], shown["then"]);
+        told += usize::from(shown["you_may_answer"] == true);
+    }
+    assert!(told > 2);
 }
 
 /// Nobody knows whether the step was done. The person can look, and is told
