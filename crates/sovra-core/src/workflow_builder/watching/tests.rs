@@ -2,8 +2,7 @@
 
 use super::super::tests::{act, add, blank, built, list_in, seen, text};
 use super::*;
-use crate::workflow_desk::TurnOnReason;
-use crate::workflows::{Definition, Edit, Value, WorkflowId};
+use crate::workflows::{Definition, Edit, StartTime, Value, WorkflowId};
 
 fn made() -> WorkflowId {
     WorkflowId::from("art-1-0")
@@ -181,32 +180,22 @@ fn what_is_wrong_is_never_called_something_to_choose() {
 }
 
 #[test]
-fn a_finished_draft_is_tried_and_after_that_turned_on() {
-    let mut view = from_the_helper(&built(&[add(0, tell("say"))]));
-    let look = first_look(&view, None, None, false).unwrap();
-    assert_eq!(look.next, FirstThing::Try);
-    assert!(
-        look.says.ends_with("A try changes nothing."),
-        "{}",
-        look.says
-    );
+fn a_finished_draft_is_run_and_one_with_a_time_is_turned_on() {
+    // Run is there for it, and nothing has to come first.
+    let by_hand = from_the_helper(&built(&[add(0, tell("say"))]));
+    assert_eq!(first_look(&by_hand, None, None, false), None);
 
-    // A try that went wrong is said in the words of the workflow itself.
-    view.turn_on_blockers = vec![TurnOnReason {
-        kind: StaysOff::TryFailed,
-        text: "The last try stopped at step 1.".to_owned(),
-    }];
-    assert!(
-        first_look(&view, None, None, false)
-            .unwrap()
-            .says
-            .ends_with("The last try stopped at step 1.")
-    );
-
-    view.turn_on_blockers.clear();
-    view.next = Some(NextStep::TurnOn);
+    let mut view = from_the_helper(&built(&[
+        add(0, tell("say")),
+        Edit::SetWhen {
+            when: When::AtATime {
+                cadence: StartTime::Daily { hour: 8, minute: 0 },
+            },
+        },
+    ]));
     let look = first_look(&view, None, None, false).unwrap();
     assert_eq!(look.next, FirstThing::TurnOn);
+    assert!(look.says.ends_with("then turn it on."), "{}", look.says);
 
     // On, or built by the person alone: the workflow speaks for itself.
     view.on = true;
@@ -413,7 +402,7 @@ fn a_plan_is_compared_when_something_may_be_missing() {
     assert!(compared(2, &alone).is_some());
     let mut daily = alone;
     daily.when = When::AtATime {
-        cadence: crate::workflows::StartTime::Daily { hour: 9, minute: 0 },
+        cadence: StartTime::Daily { hour: 9, minute: 0 },
     };
     assert_eq!(compared(2, &daily), None);
     // A workflow with nothing in it is told of by itself.

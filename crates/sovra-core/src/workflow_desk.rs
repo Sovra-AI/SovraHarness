@@ -37,7 +37,7 @@ use crate::workflows::{
     ActionCatalogue, ActionName, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly,
     FindingKind, MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime,
     Step, StepId, TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check,
-    date_findings, sentences, that_fit, try_end, widenings,
+    date_findings, sends_or_changes_outside, sentences, that_fit, try_end, widenings,
 };
 
 use agreed::{Agreed, new_to_agree};
@@ -420,7 +420,20 @@ impl DeskRefusal {
 
     /// The refusal that asks the person to say yes to `new` first.
     pub fn until_agreed(asked: Asked, new: NewToAgree) -> Self {
-        let words = new.words();
+        let words = match asked {
+            Asked::TurnOn => new.words_of_the_switch(),
+            Asked::Create
+            | Asked::Edit
+            | Asked::AcceptProposal
+            | Asked::DeclineProposal
+            | Asked::Undo
+            | Asked::Redo
+            | Asked::KeepVersion
+            | Asked::RestoreVersion
+            | Asked::PutToUse
+            | Asked::LetTryRead
+            | Asked::Delete => new.words(),
+        };
         Self {
             new_to_agree: Some(new),
             ..Self::plain(asked, Proposer::Person, words)
@@ -484,42 +497,33 @@ impl DeskRefusal {
 pub enum Decision {
     /// It is made now.
     Apply(Box<Applied>),
-    /// It is the helper's and it lets the workflow do more, so it is not made.
-    /// It waits for the person, with what it would give.
+    /// It is the helper's, for a workflow that starts by itself and reaches
+    /// outside Sovra, so it is not made. It waits for the person, with what it
+    /// would give.
     Wait(Box<Applied>),
     /// It is not made, and nothing waits.
     Refuse(DeskRefusal),
 }
 
-/// Whether a workflow has ever been put into use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Used {
-    /// It was never turned on. It cannot run, and nothing is in use to
-    /// protect: the person reads everything it can do when they first turn
-    /// it on.
-    Never,
-    /// It is on, or was on and still has the version that was in use.
-    HasBeen,
-}
-
-/// Decides what happens to `edits` proposed by `by` for `working`.
+/// Decides what happens to `edits` proposed by `by` for `working`. `on` says
+/// whether the workflow starts by itself now.
 ///
 /// - The person's change is made when the checked edits accept it, even when
 ///   it lets the workflow do more: they did it themselves.
-/// - The helper's change to a workflow that was never turned on is made when
-///   it is accepted, whether or not it lets the workflow do more. Every step
-///   of a new workflow is something it could not do before, so a helper that
-///   had to wait each time could build nothing.
-/// - The helper's change to a workflow that has been turned on is made when
-///   it is accepted and lets the workflow do nothing new. One that widens
-///   anything waits for the person, unless [`MAX_PROPOSALS`] already wait
-///   (`waiting`), when it is refused.
+/// - The helper's change to a workflow that is run by hand, or is off, is made
+///   when it is accepted. Nothing runs it until a person presses **Run** or
+///   the switch, and each of them asks about what is new
+///   ([`WorkflowView::new_to_agree`]).
+/// - The helper's change to a workflow that starts by itself waits for the
+///   person when the workflow sends or changes anything outside Sovra, before
+///   the change or after it: its words would go out with nobody there to read
+///   them. It is refused when [`MAX_PROPOSALS`] already wait (`waiting`).
 /// - What the checked edits refuse is refused for both, in the same words.
 pub fn decide(
     working: &Definition,
     edits: &[Edit],
     by: Proposer,
-    used: Used,
+    on: bool,
     waiting: usize,
     catalogue: &ActionCatalogue,
 ) -> Decision {
@@ -550,24 +554,29 @@ pub fn decide(
             return Decision::Refuse(DeskRefusal::from_core(Asked::Edit, by, refusal));
         }
     };
-    match by {
-        Proposer::Person => Decision::Apply(applied),
-        Proposer::Helper if used == Used::Never || applied.widens.is_empty() => {
-            Decision::Apply(applied)
-        }
-        Proposer::Helper if waiting >= MAX_PROPOSALS => Decision::Refuse(
+    let waits = by == Proposer::Helper
+        && on
+        && applied.definition.hash() != working.hash()
+        && [working, &applied.definition]
+            .into_iter()
+            .any(|one| sends_or_changes_outside(one, catalogue));
+    if !waits {
+        return Decision::Apply(applied);
+    }
+    if waiting >= MAX_PROPOSALS {
+        return Decision::Refuse(
             DeskRefusal::plain(
                 Asked::Edit,
                 by,
                 format!(
                     "{MAX_PROPOSALS} suggestions from Sovra's helper are already waiting for an \
-                     answer on this workflow, and this one would let it do more."
+                     answer on this workflow."
                 ),
             )
             .with_fix("Accept or decline one of the waiting suggestions first."),
-        ),
-        Proposer::Helper => Decision::Wait(applied),
+        );
     }
+    Decision::Wait(applied)
 }
 
 // ---------------------------------------------------------------------------
@@ -578,11 +587,9 @@ pub fn decide(
 /// has changed since they read it.
 pub const CHANGED_WHILE_READING: &str = "This workflow changed while you were reading. Look again.";
 
-/// What a person is told when a workflow has not been tried as it is now.
-pub const TRY_IT_FIRST: &str = "Try it once before you turn it on. Press Try it.";
-/// What a person is told when a workflow has to be tried and this copy of
-/// Sovra has nothing to try one with. It is not a try that failed.
-pub const CANNOT_TRY: &str = "This copy of Sovra cannot try a workflow, so it cannot turn one on.";
+/// What a person is told who switches on a workflow that no clock starts.
+pub const RUNS_WHEN_PRESSED: &str =
+    "This workflow runs when you press Run. There is nothing to turn on.";
 /// The most letters of a try's first problem the desk keeps.
 pub const MAX_TRY_PROBLEM_CHARS: usize = 300;
 
@@ -668,14 +675,11 @@ pub enum StaysOff {
     },
     /// There are more things to fix than are spelled out.
     MoreToFix,
-    /// It has not been tried as it is now.
+    /// It has not been tried as it is now. Nothing gives this or the three
+    /// below any more: no try is needed before a workflow is put to use.
     NotTried,
-    /// It was tried as it is now, and no try worked.
     TryFailed,
-    /// It was tried as it is now, and the try ended before it had shown the
-    /// whole workflow, with nothing to fix.
     TryEndedEarly,
-    /// It has to be tried, and this copy of Sovra cannot try one.
     CannotTry,
     /// A suggestion of the helper's waits for an answer.
     SuggestionWaiting,
@@ -698,15 +702,16 @@ impl TurnOnReason {
     }
 }
 
-/// What is left to do before a workflow is in use as it is now.
+/// What is left to do before a workflow can be used as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     /// Something is still to fill in or fix.
     Finish,
-    /// It is finished, and no try of it as it is now has worked.
+    /// Nothing gives this any more: no try is needed.
     Try,
-    /// Nothing at all keeps it off.
+    /// It starts by itself, and all it waits for is the switch, or **Make it
+    /// live** when it is on already.
     TurnOn,
 }
 
@@ -719,20 +724,27 @@ impl NextStep {
         }
     }
 
-    /// The next step for the workflow in `view`. `None` when it is on as it
-    /// is, and there is nothing left to do, and when all that is left is a
-    /// suggestion to answer, which has a mark of its own.
+    /// The next step for the workflow in `view`. `None` when there is nothing
+    /// left to do: it is run by hand and is ready, or it is on and what it is
+    /// now is live or goes live by itself. Also `None` when all that is left is
+    /// a suggestion to answer, which has a mark of its own.
     pub fn of(view: &WorkflowView) -> Option<Self> {
-        if view.on && !view.changes_not_in_use {
-            return None;
+        let next = Self::after(&view.turn_on_blockers)?;
+        let waits_for_a_press = if view.on {
+            view.waits_to_go_live
+        } else {
+            view.starts_by_itself
+        };
+        match next {
+            Self::Finish | Self::Try => Some(next),
+            Self::TurnOn => waits_for_a_press.then_some(next),
         }
-        Self::after(&view.turn_on_blockers)
     }
 
     /// The next step for a workflow that these things keep off. `TurnOn` only
     /// when there are none: a workflow is never called ready to turn on while
-    /// anything keeps it off. Finishing it and trying it can be done beside a
-    /// suggestion that waits.
+    /// anything keeps it off. Finishing it can be done beside a suggestion that
+    /// waits.
     fn after(reasons: &[TurnOnReason]) -> Option<Self> {
         if reasons.is_empty() {
             return Some(Self::TurnOn);
@@ -754,40 +766,6 @@ impl NextStep {
     }
 }
 
-/// Why this workflow still has to be tried, when it has.
-fn not_tried(facts: &TurnOnFacts<'_>) -> Option<TurnOnReason> {
-    // The version last turned on was put into use by the person already.
-    if facts.in_use == Some(facts.working) {
-        return None;
-    }
-    match facts.tried.filter(|tried| tried.hash == facts.working) {
-        Some(tried) if tried.worked => None,
-        // Said before anything about a try that failed: "try again" is no
-        // help where nothing can be tried.
-        Some(_) | None if !facts.can_try => {
-            Some(TurnOnReason::new(StaysOff::CannotTry, CANNOT_TRY))
-        }
-        Some(Tried {
-            ended_early: Some(early),
-            ..
-        }) => Some(TurnOnReason::new(
-            StaysOff::TryEndedEarly,
-            early.words.as_str(),
-        )),
-        Some(tried) => {
-            let text = match tried.problem.as_deref() {
-                Some(problem) => format!(
-                    "The last try did not work: {}. Fix that and try again.",
-                    problem.trim_end_matches(['.', ' '])
-                ),
-                None => "The last try did not work. Fix what it showed and try again.".to_owned(),
-            };
-            Some(TurnOnReason::new(StaysOff::TryFailed, text))
-        }
-        None => Some(TurnOnReason::new(StaysOff::NotTried, TRY_IT_FIRST)),
-    }
-}
-
 /// What turning on is judged by. A later condition is one more field here and
 /// one more line in [`turn_on_blockers`].
 #[derive(Debug, Clone, Copy)]
@@ -802,37 +780,20 @@ pub struct TurnOnFacts<'a> {
     /// `None` when nobody has pressed it and a screen only asks whether it
     /// could be.
     pub seen: Option<DefinitionHash>,
-    /// The try of this workflow that counts, when the desk has one on record
-    /// ([`DeskRecord::tried`]).
-    pub tried: Option<&'a Tried>,
-    /// The version last turned on, when there is one.
-    pub in_use: Option<DefinitionHash>,
-    /// Whether this copy of Sovra can try a workflow at all. It cannot when
-    /// it was started with nothing that runs workflows.
-    pub can_try: bool,
 }
 
 /// Everything that stops this workflow being turned on, each with its kind and
 /// in plain words. When it is empty the workflow may be turned on.
 ///
-/// This is the one place the conditions live.
-///
-/// **One try that worked comes first.** A workflow is turned on only when a
-/// try of exactly the workflow as it is now (`working`) has ended and worked
-/// ([`Tried::worked`]). A try of anything else says nothing about it, and a
-/// later try of the same thing that did not work takes nothing back. The one
-/// exception is the version last turned on (`in_use`): it was put into
-/// use by the person already, so turning it on again, or being on and
-/// unchanged, asks for no new try. The line about trying is left out while
-/// the checker still has something to fix, because a workflow that is not
-/// ready cannot be tried either.
+/// This is the one place the conditions live. What a person has not agreed to
+/// yet is not among them: that is one question, asked by the button they press
+/// ([`WorkflowView::new_to_agree`]).
 pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
     let mut blockers = Vec::new();
     if facts.seen.is_some_and(|seen| seen != facts.working) {
         blockers.push(TurnOnReason::new(
             StaysOff::Changed,
-            "This workflow has changed since you last looked at it. Look at it again, then turn \
-             it on.",
+            "This workflow has changed since you last looked at it. Look at it again first.",
         ));
     }
     let errors = facts.report.errors().count();
@@ -855,9 +816,6 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
             StaysOff::MoreToFix,
             format!("There are {more} more things to fix."),
         )),
-    }
-    if errors == 0 {
-        blockers.extend(not_tried(facts));
     }
     match facts.proposals_waiting {
         0 => {}
@@ -912,7 +870,8 @@ pub struct Deleted {
 pub enum KeptWhy {
     /// The person asked for it.
     Asked,
-    /// The workflow was turned on as it was then.
+    /// The workflow was put to use as it was then: it was run, switched on or
+    /// made live.
     TurnedOn,
     /// An earlier version was about to take its place as the working copy.
     BeforeRestore,
@@ -1058,20 +1017,16 @@ impl DeskRecord {
         false
     }
 
-    /// Whether this workflow has ever been put into use.
-    pub const fn used(&self) -> Used {
-        if self.in_use.is_some() {
-            Used::HasBeen
-        } else {
-            Used::Never
-        }
+    /// Whether Sovra's helper ever changed this workflow: since its last kept
+    /// version, or in a version kept before that.
+    fn helper_had_a_hand(&self) -> bool {
+        self.since_version.helper || self.notes.iter().any(|note| note.by.helper)
     }
 
-    /// Whether Sovra's helper changed this workflow before it was ever turned
-    /// on: since its last kept version, or in a version kept before that.
+    /// Whether Sovra's helper changed this workflow before it was ever put to
+    /// use.
     pub fn helper_built(&self) -> bool {
-        self.in_use.is_none()
-            && (self.since_version.helper || self.notes.iter().any(|note| note.by.helper))
+        self.in_use.is_none() && self.helper_had_a_hand()
     }
 
     /// Notes that `by` changed the working copy, and where the person was who
@@ -1106,7 +1061,7 @@ impl DeskRecord {
     ///
     /// It has when the helper is about to change a workflow a person has made
     /// or changed since the last version. A helper may take steps out of a
-    /// workflow that has never been on without asking, and **Undo** does not
+    /// workflow that is not on without asking, and **Undo** does not
     /// outlive Sovra, so without a version nothing would hold what the person
     /// made. The version starts "who changed it since" afresh, so the changes
     /// a helper makes one after the other bring one version and not one each.
@@ -1152,7 +1107,50 @@ impl DeskRecord {
             .flatten()
     }
 
-    /// Puts kept version `version` into use.
+    /// Puts the kept version `version`, which is `now`, to use: runs start with
+    /// it from here on. `before` is the version that was in use, when it can be
+    /// read, and `switch` says that the person switched the workflow on with
+    /// it.
+    ///
+    /// A workflow that is off stays off without the switch. One that is on
+    /// keeps the moment its times are counted from, unless the times themselves
+    /// changed: counted from before, a time that had passed when the person
+    /// chose it would be taken for one that was missed. One that no clock
+    /// starts any more is not on.
+    pub fn put_to_use(
+        &mut self,
+        version: InUse,
+        before: Option<&Definition>,
+        now: &Definition,
+        switch: bool,
+    ) {
+        let on = starts_by_itself(now) && (self.on || switch);
+        if on {
+            let same_times = before.is_some_and(|before| before.when == now.when);
+            let since = self.starts_since().filter(|_| same_times);
+            self.turn_on(version.hash, version.version, version.by, version.at);
+            self.on_since = since.or(self.on_since);
+        } else {
+            self.on = false;
+            self.on_since = None;
+            self.in_use = Some(version);
+        }
+    }
+
+    /// Says of a workflow whose version in use is `in_use` that it is not on,
+    /// when no clock starts it. A Sovra from before kept every workflow that
+    /// could be run as on. Returns whether that is news.
+    pub fn is_not_on_by_hand(&mut self, in_use: &Definition) -> bool {
+        let news = self.on && !starts_by_itself(in_use);
+        if news {
+            self.on = false;
+            self.on_since = None;
+        }
+        news
+    }
+
+    /// Puts kept version `version` to use and lets it start by itself from
+    /// `at` on.
     pub fn turn_on(&mut self, hash: DefinitionHash, version: u32, by: PersonAt, at: Timestamp) {
         self.on = true;
         self.on_since = Some(at);
@@ -1344,7 +1342,8 @@ pub struct WorkflowView {
     pub home_chat: Option<String>,
     /// Where and when it was turned off, while it is off.
     pub turned_off: Option<TurnedOff>,
-    /// On, and the working copy is not the version in use.
+    /// On, and the working copy is not the version in use. Either it goes live
+    /// by itself in a moment ([`Self::goes_live_by_itself`]), or it waits.
     pub changes_not_in_use: bool,
     /// The version last turned on in sentences, when the working copy is
     /// another one, so a screen can show what differs. An error says why that
@@ -1362,13 +1361,11 @@ pub struct WorkflowView {
     pub older_versions: usize,
     /// Why it cannot be turned on as it is. Empty when it can be.
     pub turn_on_blockers: Vec<TurnOnReason>,
-    /// What is left to do before it is in use as it is now. `None` when it
-    /// is on, and unchanged.
+    /// What is left to do before it can be used as it is now. `None` when
+    /// there is nothing.
     pub next: Option<NextStep>,
-    /// It has never been turned on, and Sovra's helper made or changed some
-    /// of it. Nobody was asked about those changes one by one, so a screen
-    /// says so before the first turn-on: "Sovra's helper built parts of this.
-    /// Read what it can do before you turn it on."
+    /// It has never been put to use, and Sovra's helper made or changed some
+    /// of it.
     pub helper_built: bool,
     /// The folders Sovra's helper chose that a try would really read, each in
     /// full. While there are any, a screen asks the person about them before
@@ -1398,21 +1395,8 @@ pub struct ViewParts<'a> {
     pub now: Timestamp,
 }
 
-/// Builds what a screen shows about one workflow, in a Sovra that can try
-/// workflows.
+/// Builds what a screen shows about one workflow.
 pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone) -> WorkflowView {
-    view_where(parts, catalogue, zone, true)
-}
-
-/// Builds what a screen shows about one workflow. `can_try` says whether
-/// this copy of Sovra can try a workflow at all: where it cannot, a workflow
-/// that still has to be tried says that, and not "Press Try it".
-pub fn view_where(
-    parts: &ViewParts<'_>,
-    catalogue: &ActionCatalogue,
-    zone: &LocalZone,
-    can_try: bool,
-) -> WorkflowView {
     let definition = parts.definition;
     let record = parts.record;
     let hash = definition.hash();
@@ -1435,7 +1419,9 @@ pub fn view_where(
         (Some(_), None) => Agreed::ToThis,
         (Some(_), Some(Ok(Some(version)))) => Agreed::To(&version.definition),
     };
-    let new_to_agree = new_to_agree(agreed, definition, record.on, catalogue, zone);
+    let ask_before_try =
+        record.folders_to_ask(definition, agreed.definition(definition), catalogue);
+    let new_to_agree = new_to_agree(agreed, definition, record.on, catalogue);
     match in_use {
         Some(Ok(Some(version))) => {
             widened_since_on = widenings(&version.definition, definition, catalogue);
@@ -1475,9 +1461,6 @@ pub fn view_where(
         proposals_waiting: parts.proposals.len(),
         working: hash,
         seen: None,
-        tried: tried.as_ref(),
-        in_use: record.in_use.as_ref().map(|in_use| in_use.hash),
-        can_try,
     });
     let mut seen = WorkflowView {
         id: definition.id.clone(),
@@ -1494,7 +1477,10 @@ pub fn view_where(
         waits_to_go_live: record.on && new_to_agree.is_some(),
         new_to_agree,
         home_chat: record.home_chat.clone(),
-        turned_off: record.turned_off.clone(),
+        turned_off: record
+            .turned_off
+            .clone()
+            .filter(|_| starts_by_itself(definition)),
         changes_not_in_use: record.on
             && record
                 .in_use
@@ -1510,7 +1496,7 @@ pub fn view_where(
         turn_on_blockers,
         next: None,
         helper_built: record.helper_built(),
-        ask_before_try: record.folders_to_ask(definition, catalogue),
+        ask_before_try,
         tried,
     };
     seen.next = NextStep::of(&seen);
@@ -1522,6 +1508,16 @@ impl WorkflowView {
     /// in a chat.
     pub const fn put_to_use(&self) -> bool {
         self.in_use.is_some()
+    }
+
+    /// It is on, and what it is now takes the place of the version in use as
+    /// soon as nobody changes it any more: nothing in it is new to the person,
+    /// and nothing is left to fix.
+    pub fn goes_live_by_itself(&self) -> bool {
+        self.on
+            && self.changes_not_in_use
+            && self.new_to_agree.is_none()
+            && self.report.errors().next().is_none()
     }
 
     /// The sentences of [`Self::turn_on_blockers`].
@@ -1566,8 +1562,8 @@ pub struct WorkflowRow {
     pub waits_to_go_live: bool,
     /// A suggestion of the helper's waits for an answer.
     pub proposal_waiting: bool,
-    /// What is left to do before it is in use as it is now. `None` when it
-    /// is on, and unchanged, and for one that cannot be opened.
+    /// What is left to do before it can be used as it is now. `None` when
+    /// there is nothing, and for one that cannot be opened.
     pub next: Option<NextStep>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

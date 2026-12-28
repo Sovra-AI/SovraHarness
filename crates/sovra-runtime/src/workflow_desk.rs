@@ -31,13 +31,14 @@ use sovra_core::artifacts::{
 };
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
-    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, KeptWhy,
-    MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, PersonAt, Proposal, ProposalId, Proposer, Settled,
-    Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
-    WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
-    version_in_use, version_with_hash, view_where, widened_words,
+    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, InUse,
+    KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, PersonAt, Proposal, ProposalId, Proposer,
+    RUNS_WHEN_PRESSED, Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow,
+    WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
+    starts_by_itself, turn_on_blockers, version_in_use, version_with_hash, view, widened_words,
 };
 use sovra_core::workflow_files::WorkflowFiles;
+use sovra_core::workflow_runs::{CHANGED_BEFORE_THE_RUN, NotYet, RunFacts, WhyNot, may_run_now};
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
     WorkflowError, WorkflowId, apply_edits, apply_reverse, check, connected_tool, widenings,
@@ -76,6 +77,12 @@ const FOLDER_TOO_LONG: &str = "That folder's location is too long for Sovra to k
 /// How long the first look at the saved workflows waits for the connected apps
 /// to be read. It is one small file, unless the computer keeps Sovra from it.
 const APPS_WAIT: Duration = Duration::from_secs(10);
+/// How long nobody may have changed a workflow that is on before a change with
+/// nothing new to the person in it goes live. A field is saved as it is typed
+/// in, and half a sentence is not to be sent.
+const SETTLES_AFTER: Duration = Duration::from_secs(5);
+/// When it is tried again for a change that could not be saved as live.
+const SETTLES_AGAIN_AFTER: Duration = Duration::from_secs(60);
 /// How many versions of workflows the definition source keeps at hand.
 const VERSIONS_AT_HAND: usize = 64;
 
@@ -102,10 +109,15 @@ enum Message {
         hash: DefinitionHash,
         reply: oneshot::Sender<Result<Option<Definition>, String>>,
     },
-    /// Which of these workflows are off.
+    /// Which of these workflows a person turned off.
     OffAmong {
         ids: BTreeSet<WorkflowId>,
-        reply: oneshot::Sender<Result<BTreeMap<WorkflowId, PersonAt>, String>>,
+        reply: oneshot::Sender<Result<BTreeMap<WorkflowId, TurnedOff>, String>>,
+    },
+    /// A person pressed **Run**.
+    Pressed {
+        press: PressedRun,
+        reply: oneshot::Sender<Result<WorkflowStanding, NotYet>>,
     },
     /// Which of these workflows a person deleted.
     DeletedAmong {
@@ -287,23 +299,19 @@ pub(crate) struct DeskTells {
     /// The window.
     pub(crate) events: Sender<Event>,
     /// Whoever ends the runs of one that was turned off.
-    pub(crate) turned_off: Sender<(WorkflowId, PersonAt)>,
-    /// Skills, which gives each one that is on a shortcut.
+    pub(crate) turned_off: Sender<(WorkflowId, TurnedOff)>,
+    /// Skills, which gives each one that was put to use a shortcut.
     pub(crate) shortcuts: ShortcutLink,
 }
 
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
-    /// `can_try` says whether this Sovra was started with something that runs
-    /// workflows: where it was not, nothing can be tried, and a workflow that
-    /// has to be tried before it is turned on says so. `live` is what a
-    /// workflow may use, as it is at any moment.
+    /// `live` is what a workflow may use, as it is at any moment.
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
-        can_try: bool,
         live: LiveActions,
         tells: DeskTells,
         handle: &tokio::runtime::Handle,
@@ -340,7 +348,7 @@ impl WorkflowDesk {
             asked: Mutex::new(None),
             quiet: false,
             folders: folders.clone(),
-            can_try,
+            settling: BTreeMap::new(),
             shortcuts,
             read: BTreeMap::new(),
             names_in_doubt: true,
@@ -413,6 +421,14 @@ impl WorkflowDesk {
     /// acts for Sovra's helper is ever given one.
     pub(crate) fn person(&self) -> PersonDesk {
         PersonDesk {
+            reader: self.reader(),
+        }
+    }
+
+    /// The way **Run** puts the workflow a person pressed it on to use. Only
+    /// what runs workflows for a person is given one.
+    pub(crate) fn run_door(&self) -> RunDoor {
+        RunDoor {
             reader: self.reader(),
         }
     }
@@ -546,15 +562,16 @@ impl DeskReader {
         .await?
     }
 
-    /// Which of these workflows are off, and where each was turned off. It
-    /// needs only the desk's records, so it answers for a workflow whose saved
-    /// file cannot be read too. A workflow the desk does not have is not among
-    /// them. An error says the desk could not read what it keeps, and so knows
-    /// nothing of any.
+    /// Which of these workflows a person turned off, where and when. One that
+    /// is not on for any other reason, as one that is run by hand never is, is
+    /// not among them, and neither is one the desk does not have. It needs only
+    /// the desk's records, so it answers for a workflow whose saved file cannot
+    /// be read too. An error says the desk could not read what it keeps, and so
+    /// knows nothing of any.
     pub(crate) async fn off_among(
         &self,
         ids: BTreeSet<WorkflowId>,
-    ) -> Result<BTreeMap<WorkflowId, PersonAt>, String> {
+    ) -> Result<BTreeMap<WorkflowId, TurnedOff>, String> {
         self.asked(|reply| Message::OffAmong { ids, reply }).await?
     }
 
@@ -630,6 +647,44 @@ impl PersonDesk {
             kind: DeskFailure::NotDone,
             message,
         })
+    }
+}
+
+/// One press of **Run**, as the desk is told of it.
+#[derive(Debug, Clone)]
+pub(crate) struct PressedRun {
+    pub(crate) workflow: WorkflowId,
+    /// The workflow the person was looking at.
+    pub(crate) seen: DefinitionHash,
+    /// They were shown what is new in it, and said yes.
+    pub(crate) agreed: bool,
+    /// They chose to run now a workflow that starts by itself at a time.
+    pub(crate) scheduled_too: bool,
+    /// The chat they pressed it in.
+    pub(crate) chat: Option<String>,
+    pub(crate) by: PersonAt,
+}
+
+/// Puts the workflow a person pressed **Run** on to use, so that the run
+/// starts with exactly what they saw.
+///
+/// It is a door of its own and a narrow one: it takes a press of **Run** and
+/// nothing else, so what runs workflows cannot turn one on, accept a change or
+/// delete. [`DeskReader`], which the helper's tools hold, neither holds one nor
+/// gives one away, and only [`WorkflowDesk::run_door`] makes one.
+#[derive(Clone)]
+pub(crate) struct RunDoor {
+    reader: DeskReader,
+}
+
+impl RunDoor {
+    /// How the workflow stands once it is in use as the person saw it, or why
+    /// nothing is run yet. The screens are told when this changed it.
+    pub(crate) async fn pressed(&self, press: PressedRun) -> Result<WorkflowStanding, NotYet> {
+        self.reader
+            .asked(|reply| Message::Pressed { press, reply })
+            .await
+            .unwrap_or_else(|message| Err(NotYet::plain(WhyNot::NotNow, message)))
     }
 }
 
@@ -872,10 +927,10 @@ struct Worker {
     /// Who inside Sovra is waiting to hear how the command being handled
     /// went. They are handed the first event it sends.
     asked: Mutex<Option<oneshot::Sender<DeskEvent>>>,
-    /// Told each workflow that is turned off and where it was done, so
+    /// Told each workflow that is turned off, where and when it was done, so
     /// whatever runs workflows stops its runs. The desk knows nothing of what
     /// listens.
-    turned_off: Sender<(WorkflowId, PersonAt)>,
+    turned_off: Sender<(WorkflowId, TurnedOff)>,
     /// Told that a workflow was deleted, so whatever keeps the history of its
     /// runs lets go of it.
     deleted: Arc<Notify>,
@@ -890,8 +945,9 @@ struct Worker {
     /// screens are not told.
     quiet: bool,
     folders: Folders,
-    /// Whether this Sovra can try a workflow at all.
-    can_try: bool,
+    /// The workflows that are on and were changed with nothing new to the
+    /// person in it, and when each goes live if nobody changes it any more.
+    settling: BTreeMap<WorkflowId, tokio::time::Instant>,
     shortcuts: ShortcutLink,
     /// What each version in use says of itself, for its shortcut.
     read: BTreeMap<WorkflowId, shortcuts::Read>,
@@ -903,6 +959,7 @@ struct Worker {
 impl Worker {
     async fn run(mut self, inbox: Receiver<Message>) {
         loop {
+            let settles = self.settling.values().min().copied();
             let message = tokio::select! {
                 message = inbox.recv() => match message {
                     Ok(message) => message,
@@ -916,6 +973,12 @@ impl Worker {
                 }
                 () = self.live.changed() => {
                     self.follow_the_list().await;
+                    self.name_shortcuts().await;
+                    continue;
+                }
+                () = at(settles) => {
+                    self.follow_the_list().await;
+                    self.let_go_live().await;
                     self.name_shortcuts().await;
                     continue;
                 }
@@ -950,6 +1013,9 @@ impl Worker {
                 }
                 Message::Version { id, hash, reply } => {
                     let _ = reply.send(self.version(&id, hash).await);
+                }
+                Message::Pressed { press, reply } => {
+                    let _ = reply.send(self.pressed(press).await);
                 }
                 Message::OffAmong { ids, reply } => {
                     let _ = reply.send(self.off_among(ids).await);
@@ -1018,8 +1084,8 @@ impl Worker {
                 tracing::warn!(workflow = %id, "the version in use cannot be trusted");
                 return Err(problem);
             }
-            // Off, so nothing runs it. That its last version is in doubt is
-            // said when someone tries to turn it on or run it.
+            // Nothing starts it by itself. That its last version is in doubt
+            // is said when someone tries to turn it on or run it.
             Err(_) => None,
         };
         Ok(WorkflowStanding {
@@ -1051,15 +1117,17 @@ impl Worker {
     async fn off_among(
         &mut self,
         ids: BTreeSet<WorkflowId>,
-    ) -> Result<BTreeMap<WorkflowId, PersonAt>, String> {
+    ) -> Result<BTreeMap<WorkflowId, TurnedOff>, String> {
         self.load().await.map_err(Stop::words)?;
         let mut off = BTreeMap::new();
         for id in ids {
             let Ok(entry) = self.entry(&id) else {
                 continue;
             };
-            if !entry.record.on {
-                off.insert(id, turned_off_at(entry.record.turned_off.as_ref()));
+            if let Some(turned_off) = entry.record.turned_off.clone()
+                && !entry.record.on
+            {
+                off.insert(id, turned_off);
             }
         }
         Ok(off)
@@ -1219,14 +1287,19 @@ impl Worker {
             DeskCommand::Redo { id } => self.redo(&id).await,
             DeskCommand::KeepVersion { id } => self.keep_version(&id).await,
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
-            DeskCommand::TurnOn { id, seen, by, .. } => self.turn_on(&id, seen, by).await,
-            // Nothing sends this yet: the types stand first, and what they do
-            // comes with the next change.
-            DeskCommand::PutToUse { .. } => Err(Stop::no(DeskRefusal::plain(
-                Asked::PutToUse,
-                Proposer::Person,
-                "Sovra cannot do this yet.",
-            ))),
+            DeskCommand::TurnOn {
+                id,
+                seen,
+                agreed,
+                by,
+            } => self.turn_on(&id, seen, agreed, by).await,
+            DeskCommand::PutToUse {
+                id,
+                seen,
+                agreed,
+                chat,
+                by,
+            } => self.put_to_use(&id, seen, agreed, chat, by).await,
             DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
             DeskCommand::LetTryRead { id, seen } => self.let_try_read(&id, seen).await,
             DeskCommand::Delete { id, by } => self.delete(&id, Some(by)).await,
@@ -1305,6 +1378,7 @@ impl Worker {
         self.entries = Some(entries);
         for artifact in kept {
             let id = WorkflowId::new(artifact.id.clone());
+            self.is_not_on_by_hand(&id, &artifact).await;
             match read_working(&id, &artifact) {
                 Ok(working) => {
                     self.sync_proposals(&id, &working).await;
@@ -1359,7 +1433,7 @@ impl Worker {
             .as_mut()
             .and_then(|entries| entries.get_mut(&working.id))
             .ok_or(Stop::Gone)?;
-        let seen = view_where(
+        let seen = view(
             &ViewParts {
                 definition: working,
                 record: &entry.record,
@@ -1373,9 +1447,17 @@ impl Worker {
             },
             &self.catalogue,
             &zone,
-            self.can_try,
         );
+        // Its name runs it as it is now.
+        self.names_in_doubt |= entry.record.in_use.is_some() && entry.row.hash != Some(seen.hash);
         entry.row = WorkflowRow::of(&seen);
+        if seen.goes_live_by_itself() {
+            self.settling
+                .entry(seen.id.clone())
+                .or_insert_with(|| tokio::time::Instant::now() + SETTLES_AFTER);
+        } else {
+            self.settling.remove(&seen.id);
+        }
         entry.uses_an_app |= uses_an_app(working);
         self.titles.keep(&seen.id, &seen.definition.title);
         Ok(Box::new(seen))
@@ -1465,6 +1547,8 @@ impl Worker {
                 put_working(artifact, text, &definition.title, at);
             })
             .await?;
+        // It is still being changed, so it does not go live yet.
+        self.settling.remove(id);
         if let Some(edits) = remember {
             self.entry(id)?.history.record(edits, reverse);
         }
@@ -1727,8 +1811,8 @@ impl Worker {
     ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let entry = self.entry(id)?;
-        let (used, waiting) = (entry.record.used(), entry.proposals.len());
-        match decide(&working, &edits, by, used, waiting, &self.catalogue) {
+        let (on, waiting) = (entry.record.on, entry.proposals.len());
+        match decide(&working, &edits, by, on, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::no(refusal)),
             Decision::Apply(applied) => {
                 // Only here: an undo, a version brought back and a suggestion
@@ -1796,6 +1880,11 @@ impl Worker {
                 refusal,
             ))
         })?;
+        // Live as it is, or about to be, with nothing new to the person in it.
+        let was_live = {
+            let now = self.view(&artifact, &working)?;
+            now.on && (!now.changes_not_in_use || now.goes_live_by_itself())
+        };
         // The helper proposed it and the person said yes, so the version it
         // ends up in names the helper.
         let artifact = self
@@ -1811,7 +1900,21 @@ impl Worker {
                 Some(proposal),
             )
             .await?;
-        let seen = self.view(&done.artifact, &done.definition)?;
+        // What a suggestion would let the workflow do stands beside **Keep**,
+        // against the workflow as it was. When that was what starts by itself,
+        // the yes is a yes to all that is new, and there is nothing more to
+        // ask. When it was not, what is new to the person is more than they
+        // were shown here, and it waits for **Make it live**.
+        let ready = check(&done.definition, &self.catalogue)
+            .errors()
+            .next()
+            .is_none();
+        let seen = if was_live && ready {
+            self.go_live(id, done.artifact, &done.definition, Live::here(by.clone()))
+                .await?
+        } else {
+            self.view(&done.artifact, &done.definition)?
+        };
         self.emit(DeskEvent::ProposalSettled {
             view: seen.clone(),
             proposal,
@@ -1968,6 +2071,7 @@ impl Worker {
                 put_working(artifact, text, &restored.title, at);
             })
             .await?;
+        self.settling.remove(id);
         // The ways back were made for the workflow as it was.
         self.entry(id)?.history.clear();
         let mut record = self.entry(id)?.record.clone();
@@ -1998,39 +2102,82 @@ impl Worker {
         noted
     }
 
+    /// The switch.
     async fn turn_on(
         &mut self,
         id: &WorkflowId,
         seen: DefinitionHash,
+        agreed: bool,
         by: PersonAt,
     ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
-        let hash = working.hash();
-        let report = check(&working, &self.catalogue);
-        let entry = self.entry(id)?;
-        let (tried, in_use, proposals_waiting) = (
-            entry.record.tried.clone(),
-            entry.record.in_use.as_ref().map(|in_use| in_use.hash),
-            entry.proposals.len(),
-        );
+        if !starts_by_itself(&working) {
+            return Err(Stop::refused(Asked::TurnOn, RUNS_WHEN_PRESSED));
+        }
+        let waiting = self.entry(id)?.proposals.len();
+        self.may_go_live(Asked::TurnOn, &artifact, &working, seen, agreed, waiting)?;
+        let live = Live {
+            by,
+            switch: true,
+            chat: None,
+        };
+        let seen = self.go_live(id, artifact, &working, live).await?;
+        self.emit(DeskEvent::TurnedOn { view: seen }).await;
+        Ok(())
+    }
+
+    /// **Make it live**, and what a press of **Run** does before it runs.
+    async fn put_to_use(
+        &mut self,
+        id: &WorkflowId,
+        seen: DefinitionHash,
+        agreed: bool,
+        chat: Option<String>,
+        by: PersonAt,
+    ) -> Result<(), Stop> {
+        let (artifact, working) = self.working(id).await?;
+        // A suggestion that waits is about another workflow than this one, and
+        // is no reason not to use this one.
+        self.may_go_live(Asked::PutToUse, &artifact, &working, seen, agreed, 0)?;
+        let live = Live {
+            by,
+            switch: false,
+            chat,
+        };
+        let seen = self.go_live(id, artifact, &working, live).await?;
+        self.emit(DeskEvent::PutToUse { view: seen }).await;
+        Ok(())
+    }
+
+    /// Whether `working` may be put to use for a person who was looking at
+    /// `seen`. Refused with everything that stands in the way, and else with
+    /// what is new to them unless they `agreed` to it.
+    fn may_go_live(
+        &mut self,
+        asked: Asked,
+        artifact: &Artifact,
+        working: &Definition,
+        seen: DefinitionHash,
+        agreed: bool,
+        proposals_waiting: usize,
+    ) -> Result<(), Stop> {
+        let now = self.view(artifact, working)?;
         let blockers = turn_on_blockers(&TurnOnFacts {
-            report: &report,
+            report: &now.report,
             proposals_waiting,
-            working: hash,
+            working: working.hash(),
             seen: Some(seen),
-            tried: tried.as_ref(),
-            in_use,
-            can_try: self.can_try,
         });
         if !blockers.is_empty() {
             let mut steps: Vec<StepId> = Vec::new();
-            for step in report.errors().filter_map(|finding| finding.step.as_ref()) {
+            let found = now.report.errors();
+            for step in found.filter_map(|finding| finding.step.as_ref()) {
                 if !steps.contains(step) {
                     steps.push(step.clone());
                 }
             }
             return Err(Stop::no(DeskRefusal {
-                asked: Asked::TurnOn,
+                asked,
                 by: Proposer::Person,
                 reasons: blockers.into_iter().map(|reason| reason.text).collect(),
                 fix: None,
@@ -2040,26 +2187,189 @@ impl Worker {
                 new_to_agree: None,
             }));
         }
+        match now.new_to_agree {
+            Some(new) if !agreed => Err(Stop::no(DeskRefusal::until_agreed(asked, new))),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// Puts the workflow as it is now to use: it is kept as a version, and
+    /// runs start with that version from here on. Everything that had to be
+    /// asked was asked.
+    async fn go_live(
+        &mut self,
+        id: &WorkflowId,
+        artifact: Artifact,
+        working: &Definition,
+        live: Live,
+    ) -> Result<Box<WorkflowView>, Stop> {
         let mut record = self.entry(id)?.record.clone();
+        let before = version_in_use(id, &record, &artifact.versions)
+            .ok()
+            .flatten()
+            .map(|version| version.definition);
         // The version goes into the artifact before the record says it is in
         // use, so what is in use can always be found.
         let (artifact, version) = self
-            .keep(id, artifact, &working, &mut record, KeptWhy::TurnedOn)
+            .keep(id, artifact, working, &mut record, KeptWhy::TurnedOn)
             .await?;
-        // Already on as exactly this: who turned it on, and when, stay as they are.
-        let already = record.on
+        let hash = working.hash();
+        // In use as exactly this already: who put it to use, and when, stay
+        // as they are.
+        let already = (record.on || !live.switch)
             && record
                 .in_use
                 .as_ref()
                 .is_some_and(|in_use| in_use.hash == hash && in_use.version == version);
         if !already {
-            record.turn_on(hash, version, by, crate::now());
-            self.write_record(id, record).await?;
-            tracing::info!(workflow = %id, version, "workflow turned on");
+            let in_use = InUse {
+                hash,
+                version,
+                by: live.by,
+                at: crate::now(),
+            };
+            record.put_to_use(in_use, before.as_ref(), working, live.switch);
         }
-        let seen = self.view(&artifact, &working)?;
-        self.emit(DeskEvent::TurnedOn { view: seen }).await;
-        Ok(())
+        if live.chat.is_some() {
+            record.home_chat = live.chat;
+        }
+        if record != self.entry(id)?.record {
+            let on = record.on;
+            self.write_record(id, record).await?;
+            tracing::info!(workflow = %id, version, on, "workflow put to use");
+        }
+        self.view(&artifact, working)
+    }
+
+    /// Puts each change to use that nobody has touched for a while and that
+    /// holds nothing new to the person ([`WorkflowView::goes_live_by_itself`]).
+    async fn let_go_live(&mut self) {
+        let now = tokio::time::Instant::now();
+        let due: Vec<WorkflowId> = self
+            .settling
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            self.settling.remove(&id);
+            match self.settled(&id).await {
+                Ok(Some(seen)) => self.emit(DeskEvent::PutToUse { view: seen }).await,
+                Ok(None) => {}
+                Err(stop) => {
+                    let why = stop.words();
+                    tracing::warn!(workflow = %id, why, "a change could not go live; trying again");
+                    self.settling.insert(id, now + SETTLES_AGAIN_AFTER);
+                }
+            }
+        }
+    }
+
+    async fn settled(&mut self, id: &WorkflowId) -> Result<Option<Box<WorkflowView>>, Stop> {
+        let (artifact, working) = match self.working(id).await {
+            Err(Stop::Gone) => return Ok(None),
+            read => read?,
+        };
+        // Judged again as things are now.
+        if !self.view(&artifact, &working)?.goes_live_by_itself() {
+            return Ok(None);
+        }
+        // Nobody presses anything here. The yes it goes live by is the one the
+        // person gave to the version before it, and that was given there.
+        let by = self
+            .entry(id)?
+            .record
+            .in_use
+            .as_ref()
+            .map_or(PersonAt::ThisComputer, |in_use| in_use.by.clone());
+        self.go_live(id, artifact, &working, Live::here(by))
+            .await
+            .map(Some)
+    }
+
+    /// One press of **Run**: puts what the person was looking at to use, when
+    /// it is not already, and says how the workflow then stands.
+    async fn pressed(&mut self, press: PressedRun) -> Result<WorkflowStanding, NotYet> {
+        let not_yet = |stop: Stop| {
+            let kind = match &stop {
+                Stop::Gone => WhyNot::Gone,
+                Stop::Refused(_) | Stop::Failed(_) => WhyNot::NotNow,
+            };
+            NotYet::plain(kind, stop.words())
+        };
+        self.load().await.map_err(not_yet)?;
+        let id = press.workflow.clone();
+        let record = self.entry(&id).map_err(not_yet)?.record.clone();
+        let artifact = self.saved(&id).await.map_err(not_yet)?;
+        let working = read_working(&id, &artifact)
+            .map_err(Stop::Failed)
+            .map_err(not_yet)?;
+        if working.hash() != press.seen {
+            return Err(NotYet::plain(WhyNot::Changed, CHANGED_BEFORE_THE_RUN));
+        }
+        let in_use = version_in_use(&id, &record, &artifact.versions)
+            .ok()
+            .flatten()
+            .filter(|version| version.in_use.hash == press.seen);
+        let mut facts = RunFacts {
+            definition: &working,
+            report: None,
+            new_to_agree: None,
+            agreed: press.agreed,
+            scheduled_too: press.scheduled_too,
+        };
+        let told = if in_use.is_some() {
+            // Nothing was changed since it was last put to use.
+            may_run_now(&facts)?;
+            if press.chat.is_none() || press.chat == record.home_chat {
+                None
+            } else {
+                let mut record = record;
+                record.home_chat = press.chat;
+                self.write_record(&id, record).await.map_err(not_yet)?;
+                self.view(&artifact, &working).ok()
+            }
+            .map(|view| DeskEvent::CheckedAgain { view })
+        } else {
+            let seen = self.view(&artifact, &working).map_err(not_yet)?;
+            facts.report = Some(&seen.report);
+            facts.new_to_agree = seen.new_to_agree.as_ref();
+            may_run_now(&facts)?;
+            let live = Live {
+                by: press.by,
+                switch: false,
+                chat: press.chat,
+            };
+            let view = self.go_live(&id, artifact, &working, live).await;
+            Some(DeskEvent::PutToUse {
+                view: view.map_err(not_yet)?,
+            })
+        };
+        if let Some(event) = told {
+            self.emit(event).await;
+        }
+        self.standing(&id)
+            .await
+            .map_err(|why| NotYet::plain(WhyNot::NotNow, why))
+    }
+
+    /// Takes "on" away from a workflow that is run by hand: a Sovra from
+    /// before kept every workflow that could be run as on. When that cannot be
+    /// saved it is done again at the next start, and nothing starts it
+    /// meanwhile: it has no time to start at.
+    async fn is_not_on_by_hand(&mut self, id: &WorkflowId, artifact: &Artifact) {
+        let Ok(entry) = self.entry(id) else {
+            return;
+        };
+        let mut record = entry.record.clone();
+        if !record.on {
+            return;
+        }
+        if let Ok(Some(version)) = version_in_use(id, &record, &artifact.versions)
+            && record.is_not_on_by_hand(&version.definition)
+        {
+            let _ = self.write_record(id, record).await;
+        }
     }
 
     /// The person says that a try may read the folders Sovra's helper chose,
@@ -2070,7 +2380,11 @@ impl Worker {
             return Err(Stop::refused(Asked::LetTryRead, CHANGED_WHILE_READING));
         }
         let mut record = self.entry(id)?.record.clone();
-        if record.let_try_read(&working, &self.catalogue) {
+        let agreed = version_in_use(id, &record, &artifact.versions)
+            .ok()
+            .flatten()
+            .map(|version| version.definition);
+        if record.let_try_read(&working, agreed.as_ref(), &self.catalogue) {
             self.write_record(id, record).await?;
             tracing::info!(workflow = %id, "a try may read what the helper chose");
         }
@@ -2083,14 +2397,15 @@ impl Worker {
     /// saved file cannot be read.
     async fn turn_off(&mut self, id: &WorkflowId, by: PersonAt) -> Result<(), Stop> {
         let mut record = self.entry(id)?.record.clone();
+        let at = crate::now();
         if record.on {
-            record.turn_off(by.clone(), crate::now());
+            record.turn_off(by.clone(), at);
             self.write_record(id, record).await?;
             tracing::info!(workflow = %id, "workflow turned off");
         }
         // Said every time, also for one that was off already: a run that
         // slipped in must not outlive the person's "off".
-        let _ = self.turned_off.try_send((id.clone(), by));
+        let _ = self.turned_off.try_send((id.clone(), TurnedOff { by, at }));
         if let Ok((artifact, working)) = self.working(id).await {
             let seen = self.view(&artifact, &working)?;
             self.emit(DeskEvent::TurnedOff { view: seen }).await;
@@ -2098,6 +2413,7 @@ impl Worker {
             let entry = self.entry(id)?;
             entry.row.on = false;
             entry.row.changes_not_in_use = false;
+            entry.row.waits_to_go_live = false;
             let workflows = self.rows();
             self.emit(DeskEvent::Listed { workflows }).await;
         }
@@ -2142,6 +2458,7 @@ impl Worker {
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
+        self.settling.remove(id);
         self.names_in_doubt = true;
         self.titles.forget(id);
         self.deleted.notify_one();
@@ -2188,6 +2505,34 @@ impl Worker {
 /// when nobody wrote it down.
 pub(crate) fn turned_off_at(turned_off: Option<&TurnedOff>) -> PersonAt {
     turned_off.map_or(PersonAt::ThisComputer, |turned_off| turned_off.by.clone())
+}
+
+/// Returns at this moment, and never when there is none.
+async fn at(moment: Option<tokio::time::Instant>) {
+    match moment {
+        Some(moment) => tokio::time::sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// How a version is put to use.
+struct Live {
+    by: PersonAt,
+    /// The person switched it on with it.
+    switch: bool,
+    /// The chat they did it in, which is where it talks from now on.
+    chat: Option<String>,
+}
+
+impl Live {
+    /// Nothing else changes with it.
+    const fn here(by: PersonAt) -> Self {
+        Self {
+            by,
+            switch: false,
+            chat: None,
+        }
+    }
 }
 
 /// The working copy a saved artifact holds, or why it cannot be opened.
@@ -2271,7 +2616,6 @@ mod tests {
                 None,
                 artifacts.clone(),
                 None,
-                true,
                 LiveActions::fixed(builtin_actions()),
                 DeskTells {
                     events: sender,
@@ -2312,25 +2656,8 @@ mod tests {
             self.desk.person()
         }
 
-        /// A try of the workflow as it is ended and worked, as whatever runs
-        /// workflows would tell the desk.
-        async fn tried(&self, view: &WorkflowView) -> Box<WorkflowView> {
-            self.desk
-                .reader()
-                .tried(&view.id, Tried::new(view.hash, Timestamp(7), true, None))
-                .await
-                .expect("the desk takes the news of a try");
-            match self.told().await {
-                DeskEvent::Tried { view } => view,
-                other => panic!("the try is noted: {other:?}"),
-            }
-        }
-
-        /// Tries the workflow first when it still has to be, then turns it on.
+        /// Turns it on, saying yes to whatever is new in it.
         async fn turn_on(&self, view: &WorkflowView) -> Box<WorkflowView> {
-            if view.next == Some(sovra_core::workflow_desk::NextStep::Try) {
-                self.tried(view).await;
-            }
             match self
                 .person(DeskCommand::TurnOn {
                     id: view.id.clone(),
@@ -2358,21 +2685,31 @@ mod tests {
         }
     }
 
-    /// A step with an action the workflows here do not use otherwise, so
-    /// adding it lets a workflow do something it could not do before.
-    fn notify(name: &str) -> Edit {
+    /// A step that does something outside Sovra, which a person is asked about.
+    fn moves(name: &str) -> Edit {
+        let text = |of: &str, is: &str| (of.to_owned(), Input::Value(Value::text(is)));
         Edit::AddStep {
             at: Slot::new(SequenceRef::Top, 0),
             step: Step::Do(DoStep {
                 id: StepId::from(name),
-                action: ActionName::from("notify.show"),
+                action: ActionName::from("files.move"),
                 connection: None,
                 inputs: [
-                    ("title".to_owned(), Input::Value(Value::text("Done"))),
-                    ("text".to_owned(), Input::Value(Value::text("It is done"))),
+                    text("file", "a.pdf"),
+                    text("from", "/home/sam/Invoices"),
+                    text("into", "/home/sam/Paid"),
                 ]
                 .into(),
             }),
+        }
+    }
+
+    /// Every day at eight, so that the workflow has a switch.
+    fn every_day() -> Edit {
+        Edit::SetWhen {
+            when: When::AtATime {
+                cadence: StartTime::Daily { hour: 8, minute: 0 },
+            },
         }
     }
 
@@ -2423,14 +2760,24 @@ mod tests {
         // nobody asked.
         let DeskEvent::Refused { refusal, .. } = fixture.phone().carry_out(turn_on(&made)).await
         else {
-            panic!("a workflow nobody tried is not turned on");
+            panic!("a workflow that runs when Run is pressed has no switch");
         };
-        assert_eq!(refusal.reasons, [sovra_core::workflow_desk::TRY_IT_FIRST]);
+        assert_eq!(refusal.reasons, [RUNS_WHEN_PRESSED]);
+        let DeskEvent::Changed { view: timed, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: made.id.clone(),
+                edits: vec![every_day()],
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await
+        else {
+            panic!("it is given a time");
+        };
 
         // Done: the one who asked and the screens hear the same thing, and it
         // is written down as done on the phone.
-        let tried = fixture.tried(&made).await;
-        let answer = fixture.phone().carry_out(turn_on(&tried)).await;
+        let answer = fixture.phone().carry_out(turn_on(&timed)).await;
         let DeskEvent::TurnedOn { view } = &answer else {
             panic!("turned on: {answer:?}");
         };
@@ -2450,6 +2797,71 @@ mod tests {
         assert_eq!(fixture.told().await, answer);
     }
 
+    /// What a workflow that is on starts with follows the person's own changes
+    /// once they have stopped making them, and is kept once and not with every
+    /// key they press. What is new to them waits until they say so.
+    #[tokio::test(start_paused = true)]
+    async fn a_change_with_nothing_new_goes_live_by_itself_when_editing_has_settled() {
+        let fixture = Fixture::new();
+        let DeskEvent::Created { view, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Morning".into(),
+                description: String::new(),
+                by: Proposer::Person,
+                chat: None,
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+        let id = view.id.clone();
+        let edit = async |edits: Vec<Edit>| {
+            let answer = fixture
+                .person(DeskCommand::ApplyEdits {
+                    id: id.clone(),
+                    edits,
+                    by: Proposer::Person,
+                    from: PersonAt::ThisComputer,
+                })
+                .await;
+            let DeskEvent::Changed { view, .. } = answer else {
+                panic!("the change is made: {answer:?}");
+            };
+            view
+        };
+        let made = edit(vec![say("hello"), every_day()]).await;
+        let on = fixture.turn_on(&made).await;
+        assert_eq!(on.versions.len(), 1);
+        let standing = async || fixture.desk.reader().standing(&id).await.unwrap();
+        let on_since = standing().await.on_since;
+
+        // Three changes, each a moment after the one before it.
+        for number in 1..=3 {
+            let seen = edit(vec![rename(&format!("Morning {number}"))]).await;
+            assert!(seen.changes_not_in_use && !seen.waits_to_go_live);
+            assert_eq!(seen.versions.len(), 1, "nothing is kept with every change");
+            tokio::time::sleep(SETTLES_AFTER / 2).await;
+            assert!(fixture.events.is_empty(), "it goes live only when it rests");
+        }
+        let DeskEvent::PutToUse { view: live } = fixture.told().await else {
+            panic!("the last of them goes live");
+        };
+        assert_eq!(live.definition.title, "Morning 3");
+        assert!(live.on && !live.changes_not_in_use);
+        assert_eq!(live.versions.len(), 2, "the three are kept as one version");
+        let now = standing().await;
+        assert_eq!(now.in_use.unwrap().in_use.hash, live.hash);
+        assert_eq!(now.on_since, on_since, "its times are not counted anew");
+
+        // One that does something new waits for the person, however long.
+        let waits = edit(vec![moves("move")]).await;
+        assert!(waits.waits_to_go_live);
+        tokio::time::sleep(SETTLES_AGAIN_AFTER * 2).await;
+        assert!(fixture.events.is_empty());
+        assert_eq!(standing().await.in_use.unwrap().in_use.hash, live.hash);
+    }
+
     /// The helper's tools are given a [`DeskReader`]. Nothing a reader has
     /// takes a person's command or hands out the door that does, and neither
     /// the tools nor the crate they are in can name that door.
@@ -2467,15 +2879,30 @@ mod tests {
                 "a reader takes a person's command: {line}"
             );
         }
-        assert!(!reader.contains("PersonDesk"));
+        for door in [
+            "PersonDesk",
+            "RunDoor",
+            "run_door",
+            "Message::Pressed",
+            "PutToUse",
+        ] {
+            assert!(!reader.contains(door), "a reader reaches {door}");
+        }
         for (name, code) in [
             ("workflow_builder.rs", include_str!("workflow_builder.rs")),
             ("workflow_runs.rs", include_str!("workflow_runs.rs")),
+            ("mod.rs", include_str!("workflow_actions/mod.rs")),
         ] {
             assert!(
                 !code.contains("PersonDesk") && !code.contains(".person()"),
                 "{name} holds the person's door"
             );
+            // **Run** puts a workflow to use through a door of its own, which
+            // only what runs workflows for a person has.
+            let runs_them = name == "workflow_runs.rs";
+            for door in ["RunDoor", "run_door"] {
+                assert_eq!(code.contains(door), runs_them, "{name}: {door}");
+            }
         }
         // And what a reader does carry is only ever what a helper may ask.
         for line in reader.lines().filter(|line| line.contains("into_command")) {
@@ -2719,7 +3146,20 @@ mod tests {
         assert!(view.helper_built);
         assert!(matches!(fixture.told().await, DeskEvent::Changed { .. }));
 
-        // Once the person has turned it on, such a change waits for them.
+        // Once it starts by itself, one that has it do something outside Sovra
+        // waits for them.
+        let HelperAnswer::Changed { .. } = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![every_day()],
+            })
+            .await
+        else {
+            panic!("it is off, so a time is given at once");
+        };
+        let DeskEvent::Changed { view, .. } = fixture.told().await else {
+            panic!("the screens are told");
+        };
         let view = fixture.turn_on(&view).await;
         let HelperAnswer::WaitingForPerson {
             view: waiting,
@@ -2727,7 +3167,7 @@ mod tests {
         } = desk
             .ask(HelperRequest::ApplyEdits {
                 id: id.clone(),
-                edits: vec![notify("tell")],
+                edits: vec![moves("tell")],
             })
             .await
         else {
@@ -2830,7 +3270,7 @@ mod tests {
         let DeskEvent::Changed { view: first, .. } = fixture
             .person(DeskCommand::ApplyEdits {
                 id: id.clone(),
-                edits: vec![say("hello")],
+                edits: vec![say("hello"), every_day()],
                 by: Proposer::Person,
                 from: PersonAt::ThisComputer,
             })
@@ -2927,7 +3367,7 @@ mod tests {
         let DeskEvent::Changed { view, .. } = fixture
             .person(DeskCommand::ApplyEdits {
                 id: id.clone(),
-                edits: vec![say("hello")],
+                edits: vec![say("hello"), every_day()],
                 by: Proposer::Person,
                 from: PersonAt::ThisComputer,
             })
@@ -3035,7 +3475,7 @@ mod tests {
                 handle: idle.handle().clone(),
                 at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
             },
-            can_try: true,
+            settling: BTreeMap::new(),
             shortcuts: ShortcutLink::pair().1,
             read: BTreeMap::new(),
             names_in_doubt: true,
@@ -3120,7 +3560,7 @@ mod tests {
                 handle: tokio::runtime::Handle::current(),
                 at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
             },
-            can_try: true,
+            settling: BTreeMap::new(),
             shortcuts: link,
             read: BTreeMap::new(),
             names_in_doubt: true,
@@ -3169,26 +3609,23 @@ mod tests {
         }
         assert_eq!(shown(&skills), [""; 0]);
 
-        // Turned on, it gets its name, and settles again.
+        // Put to use, it gets its name, and settles again.
         let (_, working) = worker
             .working(&id)
             .await
             .unwrap_or_else(|_| panic!("there"));
         let hash = working.hash();
-        worker
-            .tried(&id, Tried::new(hash, Timestamp(7), true, None))
-            .await
-            .unwrap_or_else(|_| panic!("the try is noted"));
         assert!(!worker.names_in_doubt);
         worker
-            .act(DeskCommand::TurnOn {
+            .act(DeskCommand::PutToUse {
                 id: id.clone(),
                 seen: hash,
                 by: PersonAt::ThisComputer,
                 agreed: true,
+                chat: None,
             })
             .await
-            .unwrap_or_else(|_| panic!("turned on"));
+            .unwrap_or_else(|_| panic!("put to use"));
         assert!(worker.names_in_doubt);
         worker.name_shortcuts().await;
         assert_eq!(shown(&skills), ["say-hello"]);
@@ -3203,22 +3640,34 @@ mod tests {
         assert_eq!(shown(&skills), ["say-hello-2"]);
         worker.name_shortcuts().await;
 
-        for changes in [
-            DeskCommand::TurnOff {
-                id: id.clone(),
-                by: PersonAt::ThisComputer,
-            },
-            DeskCommand::Delete {
-                id: id.clone(),
-                by: PersonAt::ThisComputer,
-            },
+        // Its name runs it as it is now, so a change is one of its name too.
+        // Whether it starts by itself is not.
+        let by = PersonAt::ThisComputer;
+        for (changes, looked_at) in [
+            (
+                DeskCommand::TurnOff {
+                    id: id.clone(),
+                    by: by.clone(),
+                },
+                false,
+            ),
+            (
+                DeskCommand::ApplyEdits {
+                    id: id.clone(),
+                    edits: vec![say("again")],
+                    by: Proposer::Person,
+                    from: by.clone(),
+                },
+                true,
+            ),
+            (DeskCommand::Delete { id, by }, true),
         ] {
             assert!(!worker.names_in_doubt);
             worker
                 .act(changes)
                 .await
                 .unwrap_or_else(|_| panic!("it is done"));
-            assert!(worker.names_in_doubt);
+            assert_eq!(worker.names_in_doubt, looked_at);
             worker.name_shortcuts().await;
         }
     }

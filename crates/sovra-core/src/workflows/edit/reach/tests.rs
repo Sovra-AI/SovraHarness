@@ -1,8 +1,7 @@
 use super::*;
-use crate::time_zone::LocalZone;
 use crate::workflows::builtin_actions;
 use crate::workflows::definition::{
-    AskKind, AskStep, Input, OnExpiry, Part, Reference, Template, Value, Who, WorkflowId,
+    AskKind, AskStep, OnExpiry, Part, Reference, Template, Value, Who, WorkflowId,
 };
 use crate::workflows::effects::ActionName;
 use crate::workflows::start_time::StartTime;
@@ -79,11 +78,11 @@ fn workflow(steps: Vec<Step>) -> Definition {
 }
 
 fn at_first(now: &Definition) -> NewInWorkflow {
-    all_that_reaches_outside(now, &builtin_actions(), &LocalZone::utc())
+    all_that_reaches_outside(now, &builtin_actions())
 }
 
 fn since(agreed: &Definition, now: &Definition) -> Vec<String> {
-    new_outside_since(agreed, now, &builtin_actions(), &LocalZone::utc()).sentences
+    new_outside_since(agreed, now, &builtin_actions()).sentences
 }
 
 #[test]
@@ -155,7 +154,15 @@ fn the_ai_counts_when_what_it_reads_came_from_a_file_however_far_back() {
     ]));
     let mut far = direct.clone();
     far.steps.push(ask_ai("shorter", through));
-    assert_eq!(at_first(&far).sentences.len(), 3);
+    // It is the same text and the same AI, so it is still said once.
+    assert_eq!(at_first(&far), at_first(&direct));
+    assert_eq!(
+        at_first(&far).sentences,
+        [
+            "Read the text of \"today.txt\" in \"Letters\".",
+            "Give the text of \"today.txt\" in \"Letters\" to the AI you chose for your chats.",
+        ]
+    );
     assert!(
         sends_or_changes_outside(&direct, &builtin_actions()),
         "what a file says goes to the AI"
@@ -192,7 +199,7 @@ fn only_what_changed_is_said_and_small_steps_do_not_add_up() {
     assert_eq!(since(&agreed, &said_more), [""; 0]);
 
     let elsewhere = workflow(vec![move_to("move", "/home/sam/Public"), say("done")]);
-    let new = new_outside_since(&agreed, &elsewhere, &builtin_actions(), &LocalZone::utc());
+    let new = new_outside_since(&agreed, &elsewhere, &builtin_actions());
     assert_eq!(new.sentences.len(), 1);
     assert!(new.sentences[0].contains("\"Public\""), "{new:?}");
     assert!(new.places.contains(&"\"/home/sam/Public\"".to_owned()));
@@ -230,4 +237,24 @@ fn an_action_nobody_described_always_counts() {
     let odd = workflow(vec![act("odd", "robot.wave", &[])]);
     assert_eq!(at_first(&odd).sentences.len(), 1);
     assert!(sends_or_changes_outside(&odd, &builtin_actions()));
+}
+
+/// A folder nobody has chosen yet has no name to say in full.
+#[test]
+fn a_place_still_to_be_chosen_is_not_named_in_full() {
+    let into = Input::Blank {
+        ask: "Where does it go?".to_owned(),
+    };
+    let half = workflow(vec![act(
+        "move",
+        "files.move",
+        &[
+            ("file", text("a.pdf")),
+            ("from", text("/home/sam/Invoices")),
+            ("into", into),
+        ],
+    )]);
+    let new = at_first(&half);
+    assert_eq!(new.sentences.len(), 1);
+    assert_eq!(new.places, ["\"/home/sam/Invoices\""]);
 }

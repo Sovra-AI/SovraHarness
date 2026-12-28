@@ -1080,7 +1080,7 @@ pub(super) struct Said {
 impl Said {
     /// Something the call is given, in words that stand by themselves: in
     /// quotes, in brackets, or a number.
-    fn given(words: String, yes: Option<bool>) -> Self {
+    pub(super) fn given(words: String, yes: Option<bool>) -> Self {
         Self {
             words,
             yes,
@@ -1168,6 +1168,7 @@ fn join(text: &mut String, piece: &str) {
 /// An action as a phrase with "…" where each input it always takes goes:
 /// `send … to …`. What it says only for an input that may be left out is left
 /// out here too.
+#[cfg(test)]
 pub(super) fn action_outline(sentence: &[Phrase]) -> String {
     action_words(sentence, |_| None)
 }

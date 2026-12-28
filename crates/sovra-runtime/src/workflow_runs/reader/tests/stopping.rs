@@ -303,15 +303,7 @@ async fn a_workflow_turned_off_and_on_again_after_the_start_does_not_run() {
         id: view.id.clone(),
         by: COMPUTER,
     });
-    window
-        .sovra
-        .person(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: COMPUTER,
-            agreed: true,
-        })
-        .await;
+    window.sovra.person(in_use(view, COMPUTER)).await;
     tokio::time::sleep(GATHER).await;
     window.store.starts.open();
     let told = window.is_told().await;
@@ -333,15 +325,7 @@ async fn a_stop_takes_nothing_away_from_what_is_started_after_it() {
         id: view.id.clone(),
         by: COMPUTER,
     });
-    window
-        .sovra
-        .person(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: COMPUTER,
-            agreed: true,
-        })
-        .await;
+    window.sovra.person(in_use(view, COMPUTER)).await;
     window.presses_run(view, "press-1");
     window.starts("press-1").await;
     let told = window.is_told().await;

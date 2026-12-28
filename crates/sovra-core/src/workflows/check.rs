@@ -1415,14 +1415,10 @@ impl<'a> Checker<'a> {
                     FindingKind::Blank,
                     Some(id),
                     if ask.is_empty() {
-                        format!(
-                            "Step {number} still has a blank. Fill it in before this workflow \
-                             is turned on."
-                        )
+                        format!("Step {number} still has a blank. Fill it in first.")
                     } else {
                         format!(
-                            "Step {number} still has a blank: {} Fill it in before this \
-                             workflow is turned on.",
+                            "Step {number} still has a blank: {} Fill it in first.",
                             in_quotes(ask)
                         )
                     },
@@ -3034,8 +3030,7 @@ mod tests {
             "a blank nobody has filled in",
             definition,
             FindingKind::Blank,
-            "Step 1 still has a blank: \"Which folder?\" Fill it in before this workflow is \
-             turned on.",
+            "Step 1 still has a blank: \"Which folder?\" Fill it in first.",
         );
 
         let mut definition = one_step("weather.today");

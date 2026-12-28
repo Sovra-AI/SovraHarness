@@ -8,11 +8,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use sovra_core::skills::{Naming, Shortcuts, Standing, WorkflowSkill, name_workflows};
-use sovra_core::workflow_desk::{InUse, version_in_use};
-use sovra_core::workflows::{When, WorkflowId, sentences};
+use sovra_core::workflow_desk::{InUse, starts_by_itself, version_in_use};
+use sovra_core::workflows::{DefinitionHash, WorkflowId, sentences};
 use tokio::sync::watch;
 
-use super::Worker;
+use super::{Worker, read_working};
 
 /// How many deleted workflows are remembered while Sovra is open, so that their name says
 /// that they are gone.
@@ -47,9 +47,14 @@ impl ShortcutLink {
     }
 }
 
-/// What a version in use says of itself. It never changes, so it is read once.
+/// What a workflow that was put to use says of itself. It is read again only when it
+/// became another one.
 pub(super) struct Read {
     of: InUse,
+    /// The workflow as it is now, which is what its name runs.
+    now: Option<DefinitionHash>,
+    /// The title it was last put to use with. A name does not follow a title while it is
+    /// being typed.
     title: String,
     by_itself: bool,
     does: Vec<String>,
@@ -59,7 +64,7 @@ pub(super) struct Read {
 }
 
 impl Worker {
-    /// Gives every workflow that was ever turned on its name, and tells the skills when
+    /// Gives every workflow that was ever put to use its name, and tells the skills when
     /// anything they show has changed. It looks at all of them, so it does so only when
     /// something may have changed.
     pub(super) async fn name_shortcuts(&mut self) {
@@ -75,7 +80,7 @@ impl Worker {
         if self.load().await.is_err() {
             return;
         }
-        let all_read = self.read_versions_in_use().await;
+        let all_read = self.read_what_is_named().await;
         let changed = self.changed_names(&taken);
         let settled = changed.is_empty();
         for (id, shortcuts) in changed {
@@ -105,19 +110,23 @@ impl Worker {
         });
     }
 
-    /// Reads the versions in use that were not read yet. `false` when one of them could
-    /// not be.
-    async fn read_versions_in_use(&mut self) -> bool {
-        let unread: Vec<(WorkflowId, InUse)> = self
+    /// Reads the workflows that became others since they were last read. `false` when one
+    /// of them could not be.
+    async fn read_what_is_named(&mut self) -> bool {
+        let unread: Vec<(WorkflowId, InUse, Option<DefinitionHash>)> = self
             .entries
             .iter()
             .flatten()
-            .filter_map(|(id, entry)| Some((id, entry.record.in_use.as_ref()?)))
-            .filter(|(id, in_use)| self.read.get(*id).is_none_or(|read| read.of != **in_use))
-            .map(|(id, in_use)| (id.clone(), in_use.clone()))
+            .filter_map(|(id, entry)| Some((id, entry.record.in_use.as_ref()?, entry.row.hash)))
+            .filter(|(id, in_use, now)| {
+                self.read
+                    .get(*id)
+                    .is_none_or(|read| read.of != **in_use || read.now != *now)
+            })
+            .map(|(id, in_use, now)| (id.clone(), in_use.clone(), now))
             .collect();
         let mut all_read = true;
-        for (id, of) in unread {
+        for (id, of, now) in unread {
             let Ok(artifact) = self.saved(&id).await else {
                 all_read = false;
                 continue;
@@ -126,35 +135,27 @@ impl Worker {
                 all_read = false;
                 continue;
             };
-            let read = match version_in_use(&id, &entry.record, &artifact.versions) {
-                Ok(None) => {
-                    all_read = false;
-                    continue;
-                }
-                Ok(Some(version)) => {
-                    let all = sentences(&version.definition, &self.catalogue, &crate::user_zone());
-                    let (does, more) = WorkflowSkill::sentences(&all);
-                    Read {
-                        of,
-                        title: version.definition.title,
-                        by_itself: match version.definition.when {
-                            When::AtATime { .. } => true,
-                            When::ByHand => false,
-                        },
-                        does,
-                        more,
-                        broken: None,
-                    }
-                }
-                Err(why) => Read {
-                    of,
-                    title: entry.row.title.clone(),
-                    by_itself: false,
-                    does: Vec::new(),
-                    more: 0,
-                    broken: Some(why),
-                },
+            let title = match version_in_use(&id, &entry.record, &artifact.versions) {
+                Ok(Some(version)) => version.definition.title,
+                Ok(None) | Err(_) => entry.row.title.clone(),
             };
+            let mut read = Read {
+                of,
+                now,
+                title,
+                by_itself: false,
+                does: Vec::new(),
+                more: 0,
+                broken: None,
+            };
+            match read_working(&id, &artifact) {
+                Ok(working) => {
+                    let all = sentences(&working, &self.catalogue, &crate::user_zone());
+                    (read.does, read.more) = WorkflowSkill::sentences(&all);
+                    read.by_itself = starts_by_itself(&working);
+                }
+                Err(why) => read.broken = Some(why),
+            }
             self.read.insert(id, read);
         }
         all_read
@@ -209,11 +210,10 @@ impl Worker {
                         .map(|before| before.name.clone())
                         .collect(),
                     title: read.title.clone(),
-                    version: read.of.hash,
-                    standing: match (&read.broken, entry.record.on) {
-                        (_, false) => Standing::Off,
-                        (Some(why), true) => Standing::CannotRun(why.clone()),
-                        (None, true) => Standing::On,
+                    version: read.now.unwrap_or(read.of.hash),
+                    standing: match &read.broken {
+                        Some(why) => Standing::CannotRun(why.clone()),
+                        None => Standing::On,
                     },
                     by_itself: read.by_itself,
                     does: read.does.clone(),

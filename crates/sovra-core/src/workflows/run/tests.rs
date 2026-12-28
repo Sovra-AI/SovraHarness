@@ -3863,9 +3863,7 @@ fn a_workflow_with_a_blank_never_starts_and_a_blank_is_never_handed_to_an_action
     assert_eq!(
         refused,
         Err(WorkflowError::NotReady(
-            "Step 1 still has a blank: \"Which folder?\" Fill it in before this workflow is \
-             turned on."
-                .to_owned()
+            "Step 1 still has a blank: \"Which folder?\" Fill it in first.".to_owned()
         ))
     );
     // Even a journal that was started some other way plans nothing for it.

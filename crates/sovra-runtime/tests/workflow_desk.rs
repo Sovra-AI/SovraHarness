@@ -12,12 +12,11 @@ use sovra_core::artifacts::{
 use sovra_core::records::RecordRow;
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskFailure, DeskRecord, DeskRefusal,
-    HelperRequest, KeptWhy, MAX_PROPOSALS, NextStep, PersonAt, ProposalId, Proposer, Settled,
-    WorkflowView,
+    HelperRequest, KeptWhy, MAX_PROPOSALS, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
-    Step, StepId, TryEnd, Value, WideningKind, WorkflowId,
+    StartTime, Step, StepId, Value, When, WideningKind, WorkflowId,
 };
 use sovra_core::{
     Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim, MemoryError,
@@ -466,12 +465,26 @@ pub(crate) fn say(name: &str, text: &str) -> Step {
     act(name, "chat.say", &[("text", text)])
 }
 
-fn notify(name: &str) -> Step {
+/// A step that does something outside Sovra: what a person is asked about.
+fn moves(name: &str) -> Step {
     act(
         name,
-        "notify.show",
-        &[("title", "Done"), ("text", "It is done")],
+        "files.move",
+        &[
+            ("file", "a.pdf"),
+            ("from", "/home/sam/Invoices"),
+            ("into", "/home/sam/Paid"),
+        ],
     )
+}
+
+/// Every day at nine, so that the workflow has a switch.
+pub(crate) fn every_day() -> Edit {
+    Edit::SetWhen {
+        when: When::AtATime {
+            cadence: StartTime::Daily { hour: 9, minute: 0 },
+        },
+    }
 }
 
 pub(crate) fn add(index: usize, step: Step) -> Edit {
@@ -644,15 +657,8 @@ fn try_and_answer(
     }
 }
 
-/// Turns the workflow on as a person does: a workflow that has not been
-/// tried as it is now is tried first.
+/// Turns the workflow on as a person does who says yes to what is asked.
 pub(crate) fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
-    let needs_a_try = view
-        .turn_on_words()
-        .contains(&sovra_core::workflow_desk::TRY_IT_FIRST);
-    if needs_a_try {
-        try_it(client, events, view);
-    }
     send(
         client,
         DeskCommand::TurnOn {
@@ -665,19 +671,19 @@ pub(crate) fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> 
     next_desk(events)
 }
 
-/// A workflow with one step that says hello. It is ready to turn on.
+/// A workflow that says hello every day. It is ready to turn on.
 fn hello(client: &Client, events: &Events) -> Box<WorkflowView> {
     let made = create(client, events, "Say hello");
     change(
         client,
         events,
         &made.id,
-        vec![add(0, say("hello", "Hello"))],
+        vec![add(0, say("hello", "Hello")), every_day()],
     )
 }
 
 /// The same workflow, turned on by the person. From here on a change of the
-/// helper's that lets it do more waits for them.
+/// helper's that has it do something outside Sovra waits for them.
 fn hello_on(client: &Client, events: &Events) -> Box<WorkflowView> {
     let ready = hello(client, events);
     match turn_on(client, events, &ready) {
@@ -732,11 +738,8 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     assert_eq!(step_names(&view), ["hello"]);
     assert!(widened.iter().any(|w| w.kind == WideningKind::NewAction));
     assert!(view.can_undo && !view.can_redo);
-    // Nothing is left to fix, and it has not been tried yet.
-    assert_eq!(
-        view.turn_on_words(),
-        [sovra_core::workflow_desk::TRY_IT_FIRST]
-    );
+    // Nothing is left to fix, and no try is asked for.
+    assert_eq!(view.turn_on_words(), [""; 0]);
     assert_eq!(view.sentences.len(), 2);
 
     send(
@@ -792,8 +795,8 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     };
     assert_eq!(workflows.len(), 1);
     assert_eq!(workflows[0].id, made.id);
-    // Finished, and not ready to turn on until it has been tried.
-    assert_eq!(workflows[0].next, Some(NextStep::Try));
+    // Finished. It runs when Run is pressed, so nothing is left to do.
+    assert_eq!(workflows[0].next, None);
     assert!(!workflows[0].on);
     stop(&client, &events);
 }
@@ -839,7 +842,7 @@ fn a_workflow_that_is_not_there_is_said_plainly() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
+fn a_helpers_change_to_what_starts_by_itself_waits_until_it_is_kept_and_is_live_then() {
     let dir = tempfile::tempdir().unwrap();
     let store = DiskStore::at(dir.path());
     let (client, events) = started_on(&store);
@@ -872,7 +875,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     ) else {
         panic!("the helper's widening change waits");
     };
@@ -927,6 +930,9 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
     assert_eq!(settled, proposal);
     assert_eq!(step_names(&accepted), ["hello", "tell"]);
     assert_eq!(accepted.proposals, Vec::new());
+    // The person said yes to what stands beside **Keep**. The workflow was in
+    // use as it was, or about to be, so that is all that is new in it.
+    assert!(accepted.on && !accepted.changes_not_in_use && !accepted.waits_to_go_live);
     assert_eq!(
         Definition::from_json(&on_disk(dir.path(), &id)).unwrap(),
         accepted.definition
@@ -1034,7 +1040,7 @@ fn what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restar
         &events,
         &id,
         Proposer::Helper,
-        vec![add(2, notify("tell"))],
+        vec![add(2, moves("tell"))],
     ) else {
         panic!("the helper adds a step");
     };
@@ -1079,7 +1085,7 @@ fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     )
     else {
         panic!("waits");
@@ -1138,7 +1144,7 @@ fn a_declined_suggestion_is_gone_and_nothing_changed() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     ) else {
         panic!("waits");
     };
@@ -1178,7 +1184,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
             &events,
             &id,
             Proposer::Helper,
-            vec![add(1, notify(&name))],
+            vec![add(1, moves(&name))],
         ) else {
             panic!("waits");
         };
@@ -1190,7 +1196,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("one-more"))],
+        vec![add(1, moves("one-more"))],
     ));
     assert_eq!(refused.by, Proposer::Helper);
     assert!(refused.words().contains("already waiting"), "{refused:?}");
@@ -1238,7 +1244,7 @@ fn helper_asks(id: &WorkflowId, round: &str) -> Vec<HelperRequest> {
     let mut limits = Limits::starter();
     limits.runs_per_day += if round == "first" { 10 } else { 20 };
     let new_step = if round == "first" {
-        notify("tell-first")
+        moves("tell-first")
     } else {
         act(
             "save-second",
@@ -1251,7 +1257,7 @@ fn helper_asks(id: &WorkflowId, round: &str) -> Vec<HelperRequest> {
         HelperRequest::Open { id: id.clone() },
         HelperRequest::ApplyEdits {
             id: id.clone(),
-            edits: vec![rename("The helper's name for it")],
+            edits: vec![rename(&format!("The helper's {round} name for it"))],
         },
         HelperRequest::ApplyEdits {
             id: id.clone(),
@@ -1342,11 +1348,14 @@ fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
         ));
         waiting += usize::from(matches!(event, DeskEvent::ProposalWaiting { .. }));
     }
-    assert_eq!(waiting, 2, "the new step and the raised limit both wait");
+    assert_eq!(
+        waiting, 3,
+        "the name, the new step and the raised limit: it moves a file, so its words are read first"
+    );
     let seen = open(&client, &events, &id);
     assert!(seen.on);
     assert_eq!(seen.in_use.as_ref(), Some(&in_use));
-    assert_eq!(seen.proposals.len(), 2);
+    assert_eq!(seen.proposals.len(), 3);
     assert_eq!(step_names(&seen), ["hello", "tell-first"]);
     assert_eq!(record_on_disk(dir.path(), &id).in_use, Some(in_use.clone()));
     // What is in use is still the text that was turned on.
@@ -1360,7 +1369,7 @@ fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
 }
 
 #[test]
-fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once_it_has_been() {
+fn the_helpers_changes_wait_only_while_a_workflow_is_on() {
     let (client, events) = started();
     send(
         &client,
@@ -1381,7 +1390,7 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
     // Every step of a new workflow lets it do something it could not do
     // before. None of them waits.
     let mut last = made;
-    for (index, step) in [say("hello", "Good morning"), notify("tell")]
+    for (index, step) in [say("hello", "Good morning"), moves("tell")]
         .into_iter()
         .enumerate()
     {
@@ -1406,10 +1415,8 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
     }
     assert_eq!(step_names(&last), ["hello", "tell"]);
     assert!(last.helper_built);
-    assert_eq!(
-        last.turn_on_words(),
-        [sovra_core::workflow_desk::TRY_IT_FIRST]
-    );
+    assert_eq!(last.turn_on_words(), [""; 0]);
+    let last = change(&client, &events, &id, vec![every_day()]);
 
     // What the checked edits refuse is refused for the helper here too.
     let refused = refusal(edit_as(
@@ -1421,11 +1428,25 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
     ));
     assert_eq!(refused.kind, Some(RefusalKind::NameTaken));
 
-    // Turned on, then off again: it has been in use, so the helper waits.
+    // On, it runs with nobody there, so the helper's changes wait.
     let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &last) else {
         panic!("turned on");
     };
     assert!(!on.helper_built);
+    let saves = |name: &str| {
+        let step = act(
+            name,
+            "note.save",
+            &[("title", "Morning"), ("text", "Hello")],
+        );
+        vec![add(2, step)]
+    };
+    let DeskEvent::ProposalWaiting { view, .. } =
+        edit_as(&client, &events, &id, Proposer::Helper, saves("save"))
+    else {
+        panic!("it is on and moves a file: the change waits");
+    };
+    assert_eq!(view.definition, on.definition, "nothing was changed");
     send(
         &client,
         DeskCommand::TurnOff {
@@ -1437,34 +1458,36 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
         panic!("turned off");
     };
     assert!(!off.on && off.in_use.is_some() && !off.helper_built);
-    let DeskEvent::ProposalWaiting { view, .. } = edit_as(
-        &client,
-        &events,
-        &id,
-        Proposer::Helper,
-        vec![add(
-            2,
-            act(
-                "save",
-                "note.save",
-                &[("title", "Morning"), ("text", "Hello")],
-            ),
-        )],
-    ) else {
-        panic!("off, with a version that was in use: a widening change waits");
+    // Off, nothing runs before the person presses Run or turns it on, and both
+    // ask them about whatever is new to them then.
+    let DeskEvent::Changed { view, .. } =
+        edit_as(&client, &events, &id, Proposer::Helper, saves("other"))
+    else {
+        panic!("off: the change is made at once");
     };
-    assert_eq!(view.definition, off.definition, "nothing was changed");
-    // A change that widens nothing is still made at once.
-    assert!(matches!(
-        edit_as(
-            &client,
-            &events,
-            &id,
-            Proposer::Helper,
-            vec![rename("Morning")]
-        ),
-        DeskEvent::Changed { .. }
-    ));
+    assert_eq!(view.new_to_agree, None, "a note stays in Sovra");
+    // The same move once more is nothing new to them. Another folder is.
+    let same = vec![add(3, moves("again"))];
+    let DeskEvent::Changed { view, .. } = edit_as(&client, &events, &id, Proposer::Helper, same)
+    else {
+        panic!("made at once");
+    };
+    assert_eq!(view.new_to_agree, None);
+    let further = act(
+        "further",
+        "files.move",
+        &[
+            ("file", "a.pdf"),
+            ("from", "/home/sam/Invoices"),
+            ("into", "/home/sam/Shared"),
+        ],
+    );
+    let further = vec![add(4, further)];
+    let DeskEvent::Changed { view, .. } = edit_as(&client, &events, &id, Proposer::Helper, further)
+    else {
+        panic!("this one too");
+    };
+    assert_eq!(view.new_to_agree.map(|new| new.sentences.len()), Some(1));
     stop(&client, &events);
 }
 
@@ -1492,7 +1515,7 @@ fn every_change_is_on_disk_before_its_event_and_reads_back_with_the_same_hash() 
             step: StepId::from("hello"),
             place: Place { x: 3, y: -1 },
         }],
-        vec![add(1, notify("tell")), rename("Say hello and tell me")],
+        vec![add(1, moves("tell")), rename("Say hello and tell me")],
     ];
     let mut last = made;
     for (round, edits) in edits.into_iter().enumerate() {
@@ -1535,7 +1558,7 @@ fn what_waits_and_what_is_on_are_there_after_a_restart() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     ) else {
         panic!("waits");
     };
@@ -1796,12 +1819,14 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     let id = made.id.clone();
 
     // Not ready: it has no steps.
+    let made = change(&client, &events, &made.id, vec![every_day()]);
     let refused = refusal(turn_on(&client, &events, &made));
     assert_eq!(refused.asked, Asked::TurnOn);
     assert_eq!(refused.reasons, made.turn_on_words());
     assert!(!record_on_disk(dir.path(), &id).on);
 
-    let with_step = change(&client, &events, &id, vec![add(0, say("hello", "Hello"))]);
+    let first = vec![add(0, say("hello", "Hello")), every_day()];
+    let with_step = change(&client, &events, &id, first);
     let DeskEvent::Changed { view: ready, .. } = edit_as(
         &client,
         &events,
@@ -1812,16 +1837,11 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
         panic!("renamed by the helper");
     };
 
-    // The person pressed Turn on while looking at an older workflow. What
-    // they are looking at cannot be tried either, so both are said.
+    // The person turned it on while looking at an older workflow.
     let refused = refusal(turn_on(&client, &events, &with_step));
     assert_eq!(
         refused.reasons,
-        [
-            "This workflow has changed since you last looked at it. Look at it again, then turn \
-          it on.",
-            sovra_core::workflow_desk::TRY_IT_FIRST
-        ]
+        ["This workflow has changed since you last looked at it. Look at it again first."]
     );
 
     let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &ready) else {
@@ -1861,7 +1881,7 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     assert_eq!(again.versions.len(), 2);
 
     // A later change is not in use until the person turns it on.
-    let wider = change(&client, &events, &id, vec![add(1, notify("tell"))]);
+    let wider = change(&client, &events, &id, vec![add(1, moves("tell"))]);
     assert!(wider.on && wider.changes_not_in_use);
     assert_eq!(
         wider.in_use.as_ref(),
@@ -1941,7 +1961,7 @@ fn a_kept_version_is_brought_back_as_the_working_copy_and_what_is_in_use_stays()
     };
     assert_eq!(view.versions.len(), 1);
 
-    let second = change(&client, &events, &id, vec![add(1, notify("tell"))]);
+    let second = change(&client, &events, &id, vec![add(1, moves("tell"))]);
     send(&client, DeskCommand::KeepVersion { id: id.clone() });
     let DeskEvent::Changed {
         view,
@@ -2072,7 +2092,7 @@ fn what_is_done_on_a_phone_is_written_down_as_done_there() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     ) else {
         panic!("it waits");
     };
@@ -2085,16 +2105,23 @@ fn what_is_done_on_a_phone_is_written_down_as_done_there() {
             by: phone.clone(),
         },
     );
-    assert!(matches!(
-        next_desk(&events),
-        DeskEvent::ProposalSettled {
-            outcome: Settled::Accepted,
-            ..
-        }
-    ));
+    let DeskEvent::ProposalSettled {
+        outcome: Settled::Accepted,
+        view,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("the yes is taken");
+    };
+    // A yes to what waited is a yes to it starting by itself, so it is kept.
+    assert!(view.on && !view.changes_not_in_use);
+    assert_eq!(
+        view.versions[0].proposed_by.unwrap().words(),
+        "Sovra's helper"
+    );
+    assert_eq!(view.versions[0].phones, ["Kitchen phone"]);
+    assert_eq!(view.in_use.unwrap().by, phone);
     let record = record_on_disk(dir.path(), &id);
-    assert_eq!(record.since_version.words(), "Sovra's helper");
-    assert_eq!(record.phones_since_version, ["Kitchen phone"]);
     assert_eq!(record.deleted, None);
 
     // Deleted there: the record stays behind and says so.
@@ -2380,7 +2407,7 @@ fn a_proposal_id_is_not_reused_after_a_restart() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     )
     else {
         panic!("waits");
@@ -2406,7 +2433,7 @@ fn a_proposal_id_is_not_reused_after_a_restart() {
         &events,
         &id,
         Proposer::Helper,
-        vec![add(1, notify("tell"))],
+        vec![add(1, moves("tell"))],
     )
     else {
         panic!("waits");
@@ -2622,197 +2649,172 @@ fn a_copy_of_sovra_with_nothing_to_look_at_folders_with_says_so() {
 }
 
 // ---------------------------------------------------------------------------
-// One try that worked before a workflow is turned on
+// Putting a workflow to use
 // ---------------------------------------------------------------------------
 
-/// Presses **Turn on** on exactly this view, with no try first.
-fn turn_on_as_it_is(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+fn put_to_use(view: &WorkflowView, agreed: bool, chat: Option<&str>) -> DeskCommand {
+    DeskCommand::PutToUse {
+        id: view.id.clone(),
+        seen: view.hash,
+        agreed,
+        chat: chat.map(str::to_owned),
+        by: PersonAt::ThisComputer,
+    }
+}
+
+/// Turns on exactly this view, with no yes to anything.
+fn turn_on_unasked(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
     send(
         client,
         DeskCommand::TurnOn {
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
-            agreed: true,
+            agreed: false,
         },
     );
     next_desk(events)
 }
 
 #[test]
-fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
-    use sovra_core::workflow_desk::TRY_IT_FIRST;
+fn a_try_is_noted_and_nothing_waits_for_one() {
     let dir = tempfile::tempdir().unwrap();
     let store = DiskStore::at(dir.path());
     let (client, events) = started_on(&store);
     let ready = hello(&client, &events);
     let id = ready.id.clone();
+    assert_eq!(ready.turn_on_words(), [""; 0]);
 
-    // Never tried: not turned on, and told what to do.
-    assert_eq!(ready.tried, None);
-    assert_eq!(ready.turn_on_words(), [TRY_IT_FIRST]);
-    let refused = refusal(turn_on_as_it_is(&client, &events, &ready));
-    assert_eq!(refused.asked, Asked::TurnOn);
-    assert_eq!(refused.reasons, [TRY_IT_FIRST]);
-    assert!(!record_on_disk(dir.path(), &id).on);
-
-    // Tried, and the try worked: the desk notes it, and it is turned on.
     let tried = try_it(&client, &events, &ready).expect("the try is noted");
-    assert_eq!(tried.hash, ready.hash);
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     let noted = tried.tried.clone().expect("the try is in the view");
     assert!(noted.worked && noted.hash == ready.hash && noted.problem.is_none());
     assert_eq!(record_on_disk(dir.path(), &id).tried, Some(noted));
-    let DeskEvent::TurnedOn { view: on } = turn_on_as_it_is(&client, &events, &tried) else {
-        panic!("a workflow that was tried is turned on");
-    };
-    assert!(on.on);
-
-    // Already on and unchanged, and turned off and on again unchanged: the
-    // version in use was put into use by the person, and asks for no try.
-    assert!(matches!(
-        turn_on_as_it_is(&client, &events, &on),
-        DeskEvent::TurnedOn { .. }
-    ));
-    send(
-        &client,
-        DeskCommand::TurnOff {
-            id: id.clone(),
-            by: PersonAt::ThisComputer,
-        },
-    );
-    let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
-        panic!("turned off");
-    };
-    assert_eq!(off.turn_on_words(), Vec::<String>::new());
-    assert!(matches!(
-        turn_on_as_it_is(&client, &events, &off),
-        DeskEvent::TurnedOn { .. }
-    ));
-
-    // Changed since the try: the try says nothing about what it is now.
+    // Changed since: the try says nothing about what it is now, also when the
+    // change is taken back.
     let changed = change(&client, &events, &id, vec![rename("Greet")]);
     assert_eq!(changed.tried, None);
-    assert_eq!(changed.turn_on_words(), [TRY_IT_FIRST]);
-    assert_eq!(record_on_disk(dir.path(), &id).tried, None);
-    assert_eq!(
-        refusal(turn_on_as_it_is(&client, &events, &changed)).reasons,
-        [TRY_IT_FIRST]
-    );
-    // It stays on as the version that was tried: only the new one waits.
-    let record = record_on_disk(dir.path(), &id);
-    assert!(record.on);
-    assert_eq!(record.in_use.map(|in_use| in_use.hash), Some(ready.hash));
-    // Tried as it is now, it is turned on as it is now.
-    let tried = try_it(&client, &events, &changed).expect("the try is noted");
-    let DeskEvent::TurnedOn { view: on } = turn_on_as_it_is(&client, &events, &tried) else {
-        panic!("the new version is turned on once it was tried");
-    };
-    assert_eq!(on.in_use.map(|in_use| in_use.hash), Some(changed.hash));
-    stop(&client, &events);
-}
-
-#[test]
-fn going_back_to_what_was_tried_does_not_bring_the_try_back() {
-    use sovra_core::workflow_desk::TRY_IT_FIRST;
-    let (client, events) = started();
-    let ready = hello(&client, &events);
-    let tried = try_it(&client, &events, &ready).expect("the try is noted");
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
-
-    let changed = change(&client, &events, &ready.id, vec![rename("Greet")]);
-    assert_eq!(changed.turn_on_words(), [TRY_IT_FIRST]);
-    send(
-        &client,
-        DeskCommand::Undo {
-            id: ready.id.clone(),
-        },
-    );
+    send(&client, DeskCommand::Undo { id });
     let DeskEvent::Changed { view: back, .. } = next_desk(&events) else {
         panic!("undone");
     };
-    assert_eq!(back.hash, ready.hash, "it is what was tried again");
-    assert_eq!(back.tried, None);
-    assert_eq!(back.turn_on_words(), [TRY_IT_FIRST]);
-    stop(&client, &events);
-}
-
-#[test]
-fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
-    use sovra_core::workflows::{Answer, AskKind, AskStep, OnExpiry, Template, Who};
-    let (client, events) = started();
-    let made = create(&client, &events, "Ask first");
-    let asking = change(
-        &client,
-        &events,
-        &made.id,
-        vec![
-            add(
-                0,
-                Step::AskMeFirst(AskStep {
-                    id: StepId::from("ask"),
-                    question: Template::plain("Go ahead?"),
-                    answer: AskKind::Approval,
-                    who: vec![Who::Me],
-                    expires_after_ms: 10 * 60_000,
-                    on_expiry: OnExpiry::Refuse,
-                }),
-            ),
-            add(1, say("hello", "Hello")),
-        ],
-    );
-
-    // The person says no to the try's question, so the try does not show the
-    // rest of the workflow. Nothing is wrong, so nothing is there to fix.
-    let tried = try_and_answer(&client, &events, &asking, &Answer::No).expect("the try is noted");
-    let noted = tried.tried.clone().expect("the try is in the view");
-    assert!(!noted.worked);
-    let words = tried.turn_on_words();
-    let [blocker] = words.as_slice() else {
-        panic!("one thing stops it: {words:?}");
-    };
-    assert!(
-        blocker.starts_with("The try ended early, because you said no to \"")
-            && blocker.ends_with("\". Try it again and answer yes, to see the rest."),
-        "{blocker}"
-    );
-    assert_eq!(noted.end(), TryEnd::SaidNo);
-    assert_eq!(noted.problem, None);
-    assert_eq!(
-        refusal(turn_on_as_it_is(&client, &events, &tried)).reasons,
-        tried.turn_on_words()
-    );
-
-    // Tried again with a yes, it works, and is turned on.
-    let tried = try_it(&client, &events, &tried).expect("the try is noted");
-    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
+    assert_eq!((back.hash, back.tried.clone()), (ready.hash, None));
     assert!(matches!(
-        turn_on_as_it_is(&client, &events, &tried),
+        turn_on_unasked(&client, &events, &back),
         DeskEvent::TurnedOn { .. }
     ));
     stop(&client, &events);
 }
 
+/// The switch asks once about what is new, in the same words as **Run**, and a
+/// workflow that is run by hand has no switch.
 #[test]
-fn a_copy_of_sovra_that_cannot_try_a_workflow_says_so_and_turns_none_on() {
-    use sovra_core::workflow_desk::CANNOT_TRY;
-    // Started with nothing that runs workflows.
+fn a_workflow_is_turned_on_once_the_person_said_yes_to_what_it_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let made = create(&client, &events, "Move them");
+    let by_hand = change(&client, &events, &made.id, vec![add(0, moves("move"))]);
+    let refused = refusal(turn_on(&client, &events, &by_hand));
+    assert_eq!(
+        refused.reasons,
+        [sovra_core::workflow_desk::RUNS_WHEN_PRESSED]
+    );
+
+    let timed = change(&client, &events, &made.id, vec![every_day()]);
+    let refused = refusal(turn_on_unasked(&client, &events, &timed));
+    assert_eq!(
+        (refused.asked, refused.by),
+        (Asked::TurnOn, Proposer::Person)
+    );
+    let new = refused.new_to_agree.expect("it says what is new");
+    assert_eq!(Some(&new), timed.new_to_agree.as_ref());
+    assert!(new.first);
+    let record = record_on_disk(dir.path(), &made.id);
+    assert!(!record.on && record.in_use.is_none(), "nothing was done");
+
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &timed) else {
+        panic!("the person said yes");
+    };
+    assert!(on.on && on.new_to_agree.is_none());
+    stop(&client, &events);
+}
+
+/// **Make it live**: a change with something new in it waits for one press, and
+/// what runs until then is what was agreed to.
+#[test]
+fn a_change_with_something_new_in_it_waits_to_be_made_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let on = hello_on(&client, &events);
+    let since = record_on_disk(dir.path(), &on.id).starts_since();
+    let wider = change(&client, &events, &on.id, vec![add(1, moves("move"))]);
+    assert!(wider.waits_to_go_live);
+
+    send(&client, put_to_use(&wider, false, None));
+    let refused = refusal(next_desk(&events));
+    assert_eq!(refused.asked, Asked::PutToUse);
+    let new = refused.new_to_agree.expect("it says what is new");
+    assert!(!new.first && new.goes_live);
+    let record = record_on_disk(dir.path(), &on.id);
+    assert_eq!(record.in_use, on.in_use, "nothing was done");
+
+    send(&client, put_to_use(&wider, true, None));
+    let DeskEvent::PutToUse { view: live } = next_desk(&events) else {
+        panic!("the person said yes");
+    };
+    assert!(live.on && !live.waits_to_go_live && !live.changes_not_in_use);
+    assert_eq!(live.in_use.as_ref().map(|now| now.hash), Some(wider.hash));
+    let record = record_on_disk(dir.path(), &on.id);
+    assert_eq!(record.starts_since(), since, "its times did not move");
+    // The version is kept once, with that yes.
+    assert_eq!(live.versions.len(), 2);
+    stop(&client, &events);
+}
+
+/// It is put to use as the person sees it or not at all, and where they did it
+/// is where it talks from then on.
+#[test]
+fn a_workflow_is_put_to_use_as_it_was_seen_and_remembers_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let made = create(&client, &events, "Say hello");
+    send(&client, put_to_use(&made, true, Some("chat-7")));
+    let refused = refusal(next_desk(&events));
+    assert_eq!(refused.reasons, made.turn_on_words(), "it has no steps");
+
+    let ready = change(&client, &events, &made.id, vec![add(0, say("hello", "Hi"))]);
+    let newer = change(&client, &events, &made.id, vec![rename("Greet")]);
+    send(&client, put_to_use(&ready, true, Some("chat-7")));
+    let refused = refusal(next_desk(&events));
+    assert_eq!(refused.reasons.len(), 1);
+    assert!(refused.reasons[0].contains("has changed since you last looked"));
+    let record = record_on_disk(dir.path(), &made.id);
+    assert_eq!((record.in_use, record.home_chat), (None, None));
+
+    send(&client, put_to_use(&newer, false, Some("chat-7")));
+    let DeskEvent::PutToUse { view } = next_desk(&events) else {
+        panic!("nothing in it is new to the person");
+    };
+    assert!(!view.on && view.put_to_use() && view.turned_off.is_none());
+    assert_eq!(view.home_chat.as_deref(), Some("chat-7"));
+    // Once more, from nowhere in particular: nothing moves.
+    let before = record_on_disk(dir.path(), &made.id);
+    send(&client, put_to_use(&newer, false, None));
+    assert!(matches!(next_desk(&events), DeskEvent::PutToUse { .. }));
+    assert_eq!(record_on_disk(dir.path(), &made.id), before);
+    stop(&client, &events);
+}
+
+#[test]
+fn a_copy_of_sovra_with_nothing_that_runs_workflows_still_keeps_them() {
     let client = sovra_runtime::start("9.9.9").expect("runtime starts");
     let events = client.events();
     wait_ready(&events);
     let ready = hello(&client, &events);
-    // It is not a try that failed, and no button would help.
-    assert_eq!(
-        CANNOT_TRY,
-        "This copy of Sovra cannot try a workflow, so it cannot turn one on."
-    );
-    assert_eq!(ready.tried, None);
-    assert_eq!(ready.turn_on_words(), [CANNOT_TRY]);
-    assert_eq!(
-        refusal(turn_on_as_it_is(&client, &events, &ready)).reasons,
-        [CANNOT_TRY]
-    );
-    // Pressing Try it is answered in the same vein.
+    assert_eq!(ready.turn_on_words(), [""; 0]);
     assert_eq!(try_it(&client, &events, &ready), None);
+    assert!(matches!(
+        turn_on(&client, &events, &ready),
+        DeskEvent::TurnedOn { .. }
+    ));
     stop(&client, &events);
 }

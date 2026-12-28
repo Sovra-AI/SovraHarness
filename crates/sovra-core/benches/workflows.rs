@@ -22,7 +22,7 @@ use sovra_core::artifacts::{
 use sovra_core::mcp::{McpService, parse_tool_list};
 use sovra_core::remote_control::workflow_pages::{self as pages, RunsBeside, RunsNow};
 use sovra_core::workflow_desk::{
-    Decision, DeskRecord, Proposer, Used, ViewParts, WorkflowView, decide, saved_text, view,
+    Decision, DeskRecord, Proposer, ViewParts, WorkflowView, decide, saved_text, view,
 };
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, Comparison, Definition, DoStep, Edit, IfStep, Input, Part,
@@ -263,7 +263,7 @@ fn workflows(c: &mut Criterion<CpuTime>) {
                     black_box(&definition),
                     &set_a_field(),
                     Proposer::Person,
-                    Used::Never,
+                    false,
                     0,
                     &catalogue,
                 );

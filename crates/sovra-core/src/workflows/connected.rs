@@ -45,6 +45,8 @@ const OWN_FORM: &str = "In the app's own form (JSON).";
 const USE: &str = "use ";
 /// What the second phrase of a connected action's sentence begins with, before the app.
 const IN: &str = "in ";
+/// What leads to the words an app is asked to look for.
+pub(super) const LOOKING_FOR: &str = ", looking for";
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_HELP_CHARS: usize = 240;
 const MAX_CHOICES: usize = 40;
@@ -664,7 +666,7 @@ pub(super) fn input_words(name: &str, shape: &Shape, looks: bool, names: &[&str]
             Shape::Text,
             "query" | "q" | "search" | "search query" | "search term" | "search text" | "keyword"
             | "keywords",
-        ) if looks => return words("What to look for", ", looking for"),
+        ) if looks => return words("What to look for", LOOKING_FOR),
         (
             Shape::Number,
             "limit" | "page size" | "per page" | "max results" | "maximum results" | "result limit"
@@ -755,4 +757,4 @@ fn capitalised(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

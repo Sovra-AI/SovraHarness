@@ -332,8 +332,7 @@ fn only_a_workflow_that_can_run_is_called_and_it_takes_no_words() {
     for (standing, said, stands) in [
         (
             Standing::Off,
-            "This workflow is off. Turn it on before you run it. Open Workflows and choose \
-             \"Morning 'summary'\".",
+            "Nothing was started. Open Workflows, choose \"Morning 'summary'\" and press Run.",
             true,
         ),
         (Standing::Deleted, "That workflow is no longer here.", false),

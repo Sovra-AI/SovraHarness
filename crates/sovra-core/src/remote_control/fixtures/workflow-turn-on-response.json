@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "03a50b19e253d1ef",
+  "view": "819ea56ee17b1f69",
   "workflow": {
     "can_do": {
       "asks": [
@@ -22,7 +22,7 @@
     "description": {
       "quoted": "Files each invoice once it is paid"
     },
-    "hash": "72e6c6ec4aa233a4d15f6363ae5cc4cf97b6b93be05ffc467e154ae434a4f92c",
+    "hash": "f25108cfe0a62b802e2716527bfdb8d2874527a5c881969d4dda492ea07689d6",
     "helper_built": true,
     "id": "art-1765350000000-4",
     "in_use": null,
@@ -34,9 +34,9 @@
     "on": false,
     "questions": [],
     "run": {
-      "ask": null,
-      "can": false,
-      "reason": "This workflow is off. Turn it on before you run it.",
+      "ask": "The first time it runs, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".",
+      "can": true,
+      "reason": null,
       "to_fix": []
     },
     "steps": [
@@ -142,14 +142,14 @@
       "to_fix": []
     },
     "turn_on": {
-      "ask": "Sovra's helper built parts of this. Read what it can do before you turn it on.",
+      "ask": "When it starts by itself, this will: Read the text of \"a.pdf\" in \"Invoices\". Move \"a.pdf\" from \"Invoices\" into \"Paid\". In full: \"/home/sam/Invoices\", \"/home/sam/Paid\".",
       "can": true,
       "reasons": []
     },
     "when": {
-      "at_a_time": false,
+      "at_a_time": true,
       "cut": false,
-      "text": "When: I press Run."
+      "text": "When: every day at 8:00."
     }
   }
 }

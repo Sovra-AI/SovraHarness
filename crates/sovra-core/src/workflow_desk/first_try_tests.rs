@@ -81,13 +81,14 @@ impl Desk {
         let catalogue = builtin_actions();
         assert_eq!(
             view.ask_before_try,
-            self.record.folders_to_ask(&self.working, &catalogue)
+            self.record.folders_to_ask(&self.working, None, &catalogue)
         );
         view.ask_before_try
     }
 
     fn says_yes(&mut self) -> bool {
-        self.record.let_try_read(&self.working, &builtin_actions())
+        self.record
+            .let_try_read(&self.working, None, &builtin_actions())
     }
 }
 
@@ -278,7 +279,7 @@ fn a_try_looks_at_no_file_of_a_step_nobody_was_asked_about() {
 }
 
 #[test]
-fn nothing_is_asked_of_a_workflow_that_has_been_on_or_that_the_person_made() {
+fn nothing_is_asked_about_what_the_person_made_or_said_yes_to_and_more_is() {
     let mut own = Desk::new();
     own.person(&[add(0, lists("one", "/etc"))]);
     assert_eq!(own.asks(), Vec::<String>::new());
@@ -299,11 +300,14 @@ fn nothing_is_asked_of_a_workflow_that_has_been_on_or_that_the_person_made() {
     let view = view_of(&desk.working, &desk.record, &[kept(&desk.working, 5)]);
     assert_eq!(view.ask_before_try, Vec::<String>::new());
     desk.record.turn_off(PersonAt::ThisComputer, Timestamp(7));
-    assert_eq!(
-        desk.record
-            .folders_to_ask(&desk.working, &builtin_actions()),
-        Vec::<String>::new()
-    );
+    // The helper changes it on without asking, now that it is not on. Another
+    // folder is one nobody said yes to, whatever they agreed to before.
+    let agreed = [kept(&desk.working, 5)];
+    desk.helper(&[add(1, lists("two", "/root"))]);
+    let view = view_of(&desk.working, &desk.record, &agreed);
+    assert_eq!(view.ask_before_try, ["/root"]);
+    // Nobody can say what was agreed to when that version is lost.
+    assert_eq!(desk.asks(), ["/etc", "/root"]);
 }
 
 #[test]
@@ -317,12 +321,12 @@ fn a_yes_is_saved_and_an_older_record_has_none() {
     let read: DeskRecord = serde_json::from_str(&saved).unwrap();
     assert_eq!(read, desk.record);
     assert_eq!(
-        read.folders_to_ask(&desk.working, &builtin_actions()),
+        read.folders_to_ask(&desk.working, None, &builtin_actions()),
         [""; 0]
     );
     let older: DeskRecord = serde_json::from_str(&before).unwrap();
     assert_eq!(
-        older.folders_to_ask(&desk.working, &builtin_actions()),
+        older.folders_to_ask(&desk.working, None, &builtin_actions()),
         ["/etc"]
     );
 }
