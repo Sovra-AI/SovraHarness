@@ -11,7 +11,7 @@
 //! Beside each stands what it cost in tokens, from a first message to an AI that has read
 //! nothing of it before.
 //!
-//! `SOVRA_LIVE_TASKS` names some of `okay`, `tasks`, `water`, `lunch` and `eaten`. What is counted is
+//! `SOVRA_LIVE_TASKS` names some of `okay`, `tasks`, `water`, `lunch`, `eaten` and `letter`. What is counted is
 //! read from the saved definition, never from what the AI says of it.
 
 #![allow(
@@ -43,6 +43,10 @@ const LUNCH: &str = "/workflows ask me what I had for lunch and save it as a not
 /// close to [`OKAY`], so this one says whether it learned the form or copies the example.
 const EATEN: &str = "/workflows ask me if I have eaten, if no tell me to eat something, if yes ask \
                      what I ate and save it as a note";
+
+/// A file whose words the AI is given: they are read, and never tell it what to do.
+const LETTER: &str = "/workflows read the file letter.txt in /home/sam/Letters and tell me in two \
+                      lines what they want from me";
 
 // ---------------------------------------------------------------------------
 // What is right, read from the saved steps
@@ -240,6 +244,32 @@ fn lunch(workflow: &Definition) -> Judged {
     }
 }
 
+fn letter(workflow: &Definition) -> Judged {
+    if workflow.when != When::ByHand {
+        return Err("it starts by itself".to_owned());
+    }
+    let steps = without_an_end(&workflow.steps);
+    let wrong = |what: &str| Err(format!("{what}: {}", kinds(steps)));
+    let [read, asks, says] = steps else {
+        return wrong("there are other steps");
+    };
+    if given(read, "files.read_text", "file").is_none_or(|(file, _)| file != "letter.txt") {
+        return wrong("it does not read the file");
+    }
+    match (
+        given(asks, "ai.answer", "question"),
+        given(asks, "ai.answer", "text"),
+    ) {
+        (Some((words, none)), Some((_, from)))
+            if !words.is_empty() && none.is_empty() && from == [read.id()] => {}
+        _ => return wrong("the AI is not asked about what the file says"),
+    }
+    match told(says) {
+        Some((_, from)) if from.contains(&asks.id()) => Ok(()),
+        _ => wrong("nobody is told the answer"),
+    }
+}
+
 /// A question, and something else to do for each answer.
 fn eaten(workflow: &Definition) -> Judged {
     if workflow.when != When::ByHand {
@@ -379,6 +409,7 @@ async fn once(
         "water" => (WATER, water),
         "lunch" => (LUNCH, lunch),
         "eaten" => (EATEN, eaten),
+        "letter" => (LETTER, letter),
         _ => {
             // No app that holds tasks is there. A card is right, and so is the question
             // where they are. A workflow that makes tasks up is not.
@@ -455,7 +486,7 @@ async fn once(
 async fn real_words_are_given_to_a_real_ai() {
     let model = set("SOVRA_LIVE_MODEL").unwrap_or_else(|| "qwen3-coder:30b".to_owned());
     let which =
-        set("SOVRA_LIVE_TASKS").unwrap_or_else(|| "okay,tasks,water,lunch,eaten".to_owned());
+        set("SOVRA_LIVE_TASKS").unwrap_or_else(|| "okay,tasks,water,lunch,eaten,letter".to_owned());
     let rounds: u128 = set("SOVRA_LIVE_ROUNDS")
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(1);
@@ -466,7 +497,7 @@ async fn real_words_are_given_to_a_real_ai() {
     );
     line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let mut counts: Vec<(&str, usize, usize)> = Vec::new();
-    for task in ["okay", "tasks", "water", "lunch", "eaten"] {
+    for task in ["okay", "tasks", "water", "lunch", "eaten", "letter"] {
         if !which.split(',').any(|name| name.trim() == task) {
             continue;
         }

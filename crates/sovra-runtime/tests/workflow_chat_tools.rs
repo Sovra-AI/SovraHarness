@@ -234,6 +234,23 @@ impl Chat {
 
     /// A chat with a real AI on this computer, which answers at `url`.
     pub(crate) async fn start_with_a_real_ai(model: &str, wait: Duration, url: String) -> Self {
+        let workflows = crate::workflow_desk::something_to_try_with();
+        Self::with_a_real_ai(model, wait, url, workflows).await
+    }
+
+    /// [`Self::start_with_a_real_ai`], where a workflow's steps are carried out as they
+    /// are in Sovra. Only the files are not there.
+    pub(crate) async fn where_workflows_run(model: &str, wait: Duration, url: String) -> Self {
+        let workflows = crate::workflow_desk::with_the_built_in_actions();
+        Self::with_a_real_ai(model, wait, url, workflows).await
+    }
+
+    async fn with_a_real_ai(
+        model: &str,
+        wait: Duration,
+        url: String,
+        workflows: sovra_runtime::WorkflowServices,
+    ) -> Self {
         // Nobody asks this one anything.
         let server = Server::new(|_| Reply::disconnect());
         let mut connection = ModelConnection::new("scripted", ProviderKind::Ollama);
@@ -245,7 +262,6 @@ impl Chat {
             model: model.into(),
             wait,
         };
-        let workflows = crate::workflow_desk::something_to_try_with();
         Self::start_at(ai, Arc::default(), None, workflows, None).await
     }
 
