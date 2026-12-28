@@ -90,9 +90,14 @@ fn given<'a>(step: &'a Step, action: &str, input: &str) -> Option<(String, Vec<&
     }
 }
 
-/// Text the person sees: in the chat or as a notification.
+/// Text the person sees: in the chat, or as a notification with its title.
 fn told(step: &Step) -> Option<(String, Vec<&StepId>)> {
-    given(step, "chat.say", "text").or_else(|| given(step, "notify.show", "text"))
+    given(step, "chat.say", "text").or_else(|| {
+        let (title, mut from) = given(step, "notify.show", "title")?;
+        let (text, more) = given(step, "notify.show", "text")?;
+        from.extend(more);
+        Some((format!("{title} {text}"), from))
+    })
 }
 
 /// A question that takes the answer in the person's own words.
@@ -109,8 +114,7 @@ fn asked_in_words(step: &Step) -> Option<&AskStep> {
 /// A **Stop** at the very end is as good as none.
 fn without_an_end(steps: &[Step]) -> &[Step] {
     match steps {
-        [all @ .., Step::Stop(_)] => all,
-        all => all,
+        [all @ .., Step::Stop(_)] | all => all,
     }
 }
 
