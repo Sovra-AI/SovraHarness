@@ -381,12 +381,19 @@ the AI you chose for your chats. Your yes covers that from then on. When somethi
 later, you are asked about that. The sentence about the AI is there wherever that AI runs,
 because you can choose another one later. You are not asked about what stays in Sovra, such as
 a line in a chat or a notice, nor about an AI that is given only words you can read in the
-workflow and answers to its questions.
+workflow and answers to its questions, as long as its own answer stays in Sovra too.
 
-**Other words are not asked about again.** These include the words of a question or a message,
-what an AI is asked, which file is used in the same folder, and what a step looks for in an
-app. While a workflow is off or run by hand, Sovra's helper can change these at once, and the
-next **Run** does not mention them. The cards show them, so look at the cards after a change.
+**Other words that leave Sovra are new as well.** These are the words and values written in a
+step that uses an app, a file or the AI: what it looks for, the text it sends, which file it
+takes, what the AI is asked about something it is given. When Sovra's helper changes one, or
+you bring back an older version, you are asked before the next run. Words you typed into a card
+yourself need no question, if you had said yes to that step before. A place is always asked
+about. Words that stay in Sovra, such as a line in a chat or a note, can change without a
+question. The cards show them.
+
+The question says how much of a very long text it leaves out, and the card has all of it. A
+paired phone cannot say yes when part of what is new does not fit there. Read it on your
+computer then.
 
 **A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
 open and whether or not you are there. What starts is the version you last said yes to, at
@@ -397,8 +404,7 @@ It does not start while everything is stopped, nor after you switched it off.
 **A test run changes nothing.** You never have to do one. It shows what each step would do and
 asks its questions, and an answer to one lets nothing through in a real run. It does really
 look: it reads the files the steps name, looks things up in the apps where you allow that, and
-gives your AI what the workflow gives it. Sovra does not list that for you before a test run,
-so read the cards first when you did not write the steps yourself. That a test run worked
+gives your AI what the workflow gives it. Sovra asks you about that first. That a test run worked
 means no fault was found. It does not show that a step will do what you want.
 
 **What a step can do.** It can show a notice on this computer, write a line in a chat and
@@ -449,8 +455,9 @@ again, by rules in its own code and not by asking an AI:
   one does or stand for your yes.
 - When the app asks something back while it works, Sovra says no for you.
 
-A look-up whose words are written in the workflow needs no yes each time, also in a test run
-and also when it starts by itself. The app then learns what is looked up, and when. **An app
+A look-up whose words are written in the workflow needs your yes once, and again when those
+words change. After that it happens without a question, also when the workflow starts by itself.
+The app then learns what is looked up, and when. **An app
 says itself which of its tools only look.** Sovra takes any other tool as one that changes
 things, and cannot notice an app that says so falsely. Allow only apps you trust. A connected
 program on this computer runs with your own rights, whatever its tools say.
@@ -520,11 +527,11 @@ it cannot take away the question a workflow asks you before it changes something
 Sovra never connects an app by itself, and uses only the official address from its own
 list or one that you typed.
 
-**A test run asks before it reads a folder the helper chose.** Sovra names each such folder, in
-full, and reads none of them until you say yes. You are asked again only when the helper enters
-another folder. A folder you picked or typed in a step yourself is not asked about, and neither
-is one that the version you last said yes to already used. The phone apps cannot give this yes
-by message. What a test run reads is not written in a chat and not told to Sovra's helper. Your
+**A test run asks first about everything it really does.** Sovra lists each folder and file it
+will read, each look-up in an app and what your AI will be given, and does none of it until you
+say yes. What you said yes to before a run is not asked about again. Your yes counts for the
+workflow exactly as you read it: after any change you are asked again. It allows no run. A
+phone cannot give this yes. What a test run reads is not written in a chat and not told to Sovra's helper. Your
 AI gets it only from a step that asks the AI.
 
 **Only a person starts one by its name.** A workflow you have run or switched on before runs
@@ -537,7 +544,7 @@ never gets the shortcut of a skill, and wherever it stands among skills it is ma
 
 A yes counts for the version you were shown. If the workflow changes while you are reading
 what is new or what the helper suggests, your yes is not used, and Sovra asks you to look
-again. A very long text in that question is cut, with how much is left out. A place never is.
+again. A place in that question is never cut.
 
 **What a yes lets through is on the card that asks.** The question stands in a block of
 its own, because those words are the workflow's or come from a file. Under it, in Sovra's
