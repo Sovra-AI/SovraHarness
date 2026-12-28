@@ -397,6 +397,7 @@ mod tests {
                 covers: None,
                 expires_at: Some(Timestamp(START + 600_000)),
                 when_expired: None,
+                answer_goes_to: None,
                 who: vec![Who::Me],
                 asked_next: Vec::new(),
                 content: ContentHash([7; 32]),

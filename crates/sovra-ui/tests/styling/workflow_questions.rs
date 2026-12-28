@@ -61,6 +61,7 @@ fn question(model: &Model, run: &str, of: &str, kind: QuestionKind) -> QuestionR
         covers: None,
         expires_at: Some(Timestamp(1_800_000_000_000)),
         when_expired: Some(WhenExpired::Refuse),
+        answer_goes_to: None,
         who: vec![Who::Me],
         asked_next: Vec::new(),
         content: ContentHash([u8::try_from(run.len() + of.len()).unwrap(); 32]),

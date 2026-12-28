@@ -913,7 +913,11 @@ fn question(row: &QuestionRow) -> Value {
         })),
         "answer": answer_kind(&row.kind),
         "you_may_answer": row.who.contains(&Who::Me),
-        "who_may_answer": row.who_words(),
+        // For the same reason as above, where the answer goes ends this sentence.
+        "who_may_answer": match &row.answer_goes_to {
+            Some(goes_to) => format!("{} {}", row.who_words(), visible(goes_to)),
+            None => row.who_words(),
+        },
         "expires_at_ms": ms(row.expires_at),
         "then": row.when_expired.zip(row.if_nobody_words()).map(|(then, words)| json!({
             "kind": match then {

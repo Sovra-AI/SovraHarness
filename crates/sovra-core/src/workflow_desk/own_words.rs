@@ -5,14 +5,15 @@
 //! theirs already, so those need no question. That holds only where nobody else can
 //! have written any of them:
 //!
-//! - only [`DeskCommand::Edit`] of the person's counts, and of its edits only one
-//!   that gives a step an input or takes it away. An undo, a version brought back
-//!   and a suggestion that is kept type nothing;
+//! - only [`DeskCommand::ApplyEdits`] of the person's counts, and of its edits only one
+//!   that gives a step an input or takes it away, or that writes a question anew. An
+//!   undo, a version brought back and a suggestion that is kept type nothing;
 //! - what the words took the place of was nothing, was agreed to, or was typed by
 //!   them too. Whoever changes one word in a text the helper wrote has not written
 //!   that text;
 //! - it holds for that very value in that very input. Any other one is asked about,
-//!   and a place always is.
+//!   and a place always is. A question has two values: the words it asks, and what it
+//!   takes for an answer, which is all of its choices or boxes together.
 //!
 //! It is kept in the [`DeskRecord`] until the workflow is put to use, which is a yes
 //! to all of it.
@@ -23,9 +24,11 @@ use super::DeskRecord;
 #[cfg(doc)]
 use super::{DeskCommand, WorkflowView};
 use crate::group::ContentHash;
-use crate::workflows::{Definition, DoStep, Edit, Input, Step, StepId, Value};
+use crate::workflows::{
+    AskKind, Definition, Edit, ITS_ANSWERS, ITS_WORDS, Input, Step, StepId, Template, Value,
+};
 
-/// By step and by input: what the person put there.
+/// By step and by input or part of a question: what the person put there.
 pub(super) type WordsTyped = BTreeMap<StepId, BTreeMap<String, ContentHash>>;
 
 impl DeskRecord {
@@ -44,37 +47,66 @@ impl DeskRecord {
         };
         let was = self.words_typed.clone();
         for edit in edits {
-            let (Edit::SetInput { step, input, .. } | Edit::ClearInput { step, input }) = edit
-            else {
+            let (step, names) = match edit {
+                Edit::SetInput { step, input, .. } | Edit::ClearInput { step, input } => {
+                    (step, vec![input.as_str()])
+                }
+                Edit::ReplaceStep {
+                    step,
+                    with: Step::AskMeFirst(_),
+                } => (step, vec![ITS_WORDS, ITS_ANSWERS]),
+                Edit::AddStep { .. }
+                | Edit::RemoveStep { .. }
+                | Edit::MoveStep { .. }
+                | Edit::ReplaceStep { .. }
+                | Edit::SetWhen { .. }
+                | Edit::SetLimits { .. }
+                | Edit::Rename { .. }
+                | Edit::PlaceBox { .. }
+                | Edit::ClearPlace { .. }
+                | Edit::Tidy
+                | Edit::SetLabel { .. }
+                | Edit::ClearLabel { .. }
+                | Edit::SetNote { .. }
+                | Edit::ClearNote { .. }
+                | Edit::SetEditor { .. } => continue,
+            };
+            let (Some(now), Some(yes)) = (after.find(step), agreed.find(step)) else {
                 continue;
             };
-            let Some(now) = does(after, step) else {
+            if !are_alike(yes, now) {
                 continue;
-            };
-            let old = does(before, step).and_then(|old| old.inputs.get(input));
-            let yes = does(agreed, step).filter(|agreed| agreed.action == now.action);
-            let (Some(yes), true) = (yes, old != now.inputs.get(input)) else {
-                continue;
-            };
-            let theirs = old.is_none_or(holds_nothing)
-                || old == yes.inputs.get(input)
-                || self.typed(step, input) == Some(hash_of(old))
-                || now.inputs.get(input).is_none_or(holds_nothing);
-            let typed = self.words_typed.entry(step.clone()).or_default();
-            if theirs {
-                typed.insert(input.clone(), hash_of(now.inputs.get(input)));
-            } else {
-                typed.remove(input);
+            }
+            for name in names {
+                let new = held(now, name);
+                let old = before
+                    .find(step)
+                    .map_or(Held::Nothing, |old| held(old, name));
+                if old == new {
+                    continue;
+                }
+                let theirs = old.says_nothing()
+                    || old == held(yes, name)
+                    || self.typed(step, name) == Some(old.hash())
+                    || new.says_nothing();
+                let typed = self.words_typed.entry(step.clone()).or_default();
+                if theirs {
+                    typed.insert(name.to_owned(), new.hash());
+                } else {
+                    typed.remove(name);
+                }
             }
         }
         self.words_typed
-            .retain(|step, typed| !typed.is_empty() && does(after, step).is_some());
+            .retain(|step, typed| !typed.is_empty() && after.find(step).is_some());
         self.words_typed != was
     }
 
-    /// Whether what `step` is given as `input` now is what the person typed there.
-    pub(super) fn wrote(&self, step: &DoStep, input: &str) -> bool {
-        self.typed(&step.id, input) == Some(hash_of(step.inputs.get(input)))
+    /// Whether what stands in the step `step` of `now` under `name` is what the person
+    /// typed there.
+    pub(super) fn wrote(&self, now: &Definition, step: &StepId, name: &str) -> bool {
+        let typed = self.typed(step, name);
+        typed.is_some() && typed == now.find(step).map(|step| held(step, name).hash())
     }
 
     fn typed(&self, step: &StepId, input: &str) -> Option<ContentHash> {
@@ -82,26 +114,66 @@ impl DeskRecord {
     }
 }
 
-fn does<'a>(definition: &'a Definition, step: &StepId) -> Option<&'a DoStep> {
-    match definition.find(step)? {
-        Step::Do(step) => Some(step),
-        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+/// Whether what a person types into the step `now` takes the place of what they agreed
+/// to in `yes`.
+fn are_alike(yes: &Step, now: &Step) -> bool {
+    match (yes, now) {
+        (Step::Do(yes), Step::Do(now)) => yes.action == now.action,
+        (Step::AskMeFirst(_), Step::AskMeFirst(_)) => true,
+        (
+            Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
+            Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
+        ) => false,
     }
 }
 
-/// Whether nobody's words are in `input`.
-fn holds_nothing(input: &Input) -> bool {
-    match input {
-        Input::Blank { .. } => true,
-        Input::Value(Value::Text(text)) => text.trim().is_empty(),
-        Input::Value(Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_))
-        | Input::From(_)
-        | Input::Template(_) => false,
+/// What stands in a step under one name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Held<'a> {
+    Nothing,
+    Input(&'a Input),
+    Words(&'a Template),
+    Answers(&'a AskKind),
+}
+
+fn held<'a>(step: &'a Step, name: &str) -> Held<'a> {
+    match (step, name) {
+        (Step::Do(step), name) => step.inputs.get(name).map_or(Held::Nothing, Held::Input),
+        (Step::AskMeFirst(ask), ITS_WORDS) => Held::Words(&ask.question),
+        (Step::AskMeFirst(ask), ITS_ANSWERS) => Held::Answers(&ask.answer),
+        (Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_), _) => Held::Nothing,
     }
 }
 
-/// An input that is not there has one too.
-fn hash_of(input: Option<&Input>) -> ContentHash {
-    let written = serde_json::to_string(&input).unwrap_or_default();
-    ContentHash::of(written.as_bytes())
+impl Held<'_> {
+    /// Whether nobody's words are in it.
+    fn says_nothing(self) -> bool {
+        match self {
+            // A yes or a no has no words of its own.
+            Self::Nothing | Self::Answers(AskKind::Approval) | Self::Input(Input::Blank { .. }) => {
+                true
+            }
+            Self::Input(Input::Value(Value::Text(text))) => text.trim().is_empty(),
+            Self::Words(words) => words.says_nothing(),
+            Self::Input(
+                Input::Value(
+                    Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
+                )
+                | Input::From(_)
+                | Input::Template(_),
+            )
+            | Self::Answers(AskKind::Choice { .. } | AskKind::Form { .. }) => false,
+        }
+    }
+
+    /// An input that is not there has one too.
+    fn hash(self) -> ContentHash {
+        let written = match self {
+            Self::Nothing => serde_json::to_string(&None::<&Input>),
+            Self::Input(input) => serde_json::to_string(input),
+            Self::Words(words) => serde_json::to_string(words),
+            Self::Answers(answers) => serde_json::to_string(answers),
+        };
+        ContentHash::of(written.unwrap_or_default().as_bytes())
+    }
 }
