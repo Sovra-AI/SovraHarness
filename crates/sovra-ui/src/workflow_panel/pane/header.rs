@@ -6,13 +6,14 @@
 //! (`menu.rs`).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflow_builder::{BUILDING_TITLE, Building};
 use sovra_core::workflow_desk::WorkflowView;
@@ -46,13 +47,24 @@ impl WorkflowPane {
             .gap(t.space.small)
             .pl(t.space.large)
             .pr(t.space.medium)
-            .pt(t.space.medium)
-            .pb(t.space.small)
+            .map(|header| {
+                if self.reading.low {
+                    header.pt(t.space.small).pb(t.space.compact)
+                } else {
+                    header.pt(t.space.medium).pb(t.space.small)
+                }
+            })
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .flex_basis(b.name_least)
+                    // Where the buttons are signs alone, the name gives way and not
+                    // the row.
+                    .flex_basis(if self.reading.narrow {
+                        b.action
+                    } else {
+                        b.name_least
+                    })
                     .child(self.name(view, cx))
                     .children(status.map(|status| Self::status_line(status, cx))),
             )
@@ -372,10 +384,39 @@ impl WorkflowPane {
         )
     }
 
+    /// A button with words beside the name, or its sign alone where the pane has no room
+    /// for both. The one that matters is `loud`. Who hears it hears its name either way.
+    pub(super) fn beside_the_name(
+        &self,
+        id: &'static str,
+        sign: IconName,
+        words: impl Into<SharedString>,
+        loud: bool,
+        cx: &Context<Self>,
+    ) -> Button {
+        let b = design::tokens(cx).board;
+        let words = words.into();
+        let shown = if self.reading.narrow {
+            SharedString::default()
+        } else {
+            words.clone()
+        };
+        let button = if loud {
+            design::action_button(id, shown, cx)
+        } else {
+            design::calm_button(id, shown, cx)
+        };
+        button
+            .flex_shrink_0()
+            .icon(Icon::new(sign).size(b.icon_small))
+            .when(self.reading.narrow, |button| {
+                button.size(b.action).px_0().tooltip(words)
+            })
+    }
+
     /// The one button: **Run**, and **Stop** while something of this workflow
     /// goes. Over an older run it leads back to the workflow as it is now.
     fn main_button(&self, view: Option<&WorkflowView>, cx: &Context<Self>) -> Option<AnyElement> {
-        let t = design::tokens(cx);
         if let Some(build) = self.build_shown(cx) {
             return match build.stands {
                 Building::Going => self.stop_building(cx),
@@ -385,11 +426,17 @@ impl WorkflowPane {
         let view = view?;
         if self.looking_at_the_past() {
             return Some(
-                design::action_button("workflow-back-to-now", "Back to now", cx)
-                    .accessibility_label("Back to now: the workflow as it is, to work on")
-                    .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
-                    .map(design::in_sight)
-                    .into_any_element(),
+                self.beside_the_name(
+                    "workflow-back-to-now",
+                    IconName::ArrowLeft,
+                    "Back to now",
+                    true,
+                    cx,
+                )
+                .accessibility_label("Back to now: the workflow as it is, to work on")
+                .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
+                .map(design::in_sight)
+                .into_any_element(),
             );
         }
         let runs = self.runs(cx);
@@ -407,8 +454,7 @@ impl WorkflowPane {
                 "Stop".to_owned()
             };
             return Some(
-                design::calm_button("workflow-stop", label, cx)
-                    .icon(Icon::new(IconName::Square).size(t.board.icon_small))
+                self.beside_the_name("workflow-stop", IconName::Square, label, false, cx)
                     .accessibility_label(name)
                     .on_click(cx.listener(move |pane, _, _, cx| pane.stop(what.clone(), cx)))
                     .map(design::in_sight)
@@ -426,8 +472,9 @@ impl WorkflowPane {
                 .flex_shrink_0()
                 .child(self.run_at.probe())
                 .child(
-                    design::action_button(
+                    self.beside_the_name(
                         "workflow-run",
+                        IconName::Play,
                         if pressed {
                             "Starting\u{2026}"
                         } else if again {
@@ -435,9 +482,9 @@ impl WorkflowPane {
                         } else {
                             "Run"
                         },
+                        true,
                         cx,
                     )
-                    .icon(Icon::new(IconName::Play).size(t.board.icon_small))
                     .disabled(pressed)
                     .accessibility_label("Run this workflow now")
                     .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
@@ -532,10 +579,17 @@ impl WorkflowPane {
                 .into_any_element()
         } else if self.is_asked_in_chat(cx) {
             // The helper waits for an answer in the chat under this pane.
-            design::action_button("workflow-close", "Back to chat", cx)
-                .on_click(leave)
-                .map(design::in_sight)
-                .into_any_element()
+            self.beside_the_name(
+                "workflow-close",
+                IconName::MessageSquare,
+                "Back to chat",
+                true,
+                cx,
+            )
+            .accessibility_label("Back to chat")
+            .on_click(leave)
+            .map(design::in_sight)
+            .into_any_element()
         } else {
             design::quiet_icon_button("workflow-close", IconName::X, "Back to chat", cx)
                 .on_click(leave)

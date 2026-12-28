@@ -368,7 +368,12 @@ beside.
   hardly room for one step it may take the room of the board.
 - **One main button.** **Run** is **Stop** while a run goes. A workflow that starts by itself has a
   switch beside it, and no other workflow does. Everything else is under ⋯: Undo, Redo, a test run,
-  past runs, earlier versions, what it is allowed to do, a copy and Delete.
+  past runs, earlier versions, what it is allowed to do, a copy and Delete. In a pane under 22rem the
+  buttons beside the name are signs alone (`beside_the_name`), so the header stays one row.
+- **A question is the last line of the chat its run talks in** (`Row::Questions`), right under what was
+  said last. In the pane it stands only where the pane covers that chat. What the person answered is
+  drawn as their own bubble at the right. It stays a line of the workflow, which
+  `sovra_core::workflow_chat::own_answer_in` reads the answer out of, and no AI is sent it as a message.
 - **One line says how it stands** (`pane/status.rs`): what needs the person, then a run that goes, then
   what is left to fill in, then how the last run ended and when, then the next start, then "Ready". Where
   the line is about something to do, it is a button that leads there.
@@ -389,8 +394,8 @@ beside.
   written by a model or come in a shared file. `sovra_core::shown_words::visible` writes a line break as ↵ and a character
   that does not show as "[hidden character]". The helpers that draw a line (`parts::words`, `said`,
   `signed`, `tag`) go through it. Anything drawn another way calls `parts::shown`. The box of a question
-  is the one place with real lines (`visible_lines`): it has an edge beside every line, and it tells who
-  only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
+  and an answer of several lines on a card are the only places with real lines (`visible_lines`): they
+  have an edge beside every line, and tell who only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
   splitting text.
 - **Reading widths are capped.** Sheets, questions and bars keep to `layout.reading_width` in a pane made
   full size on a large monitor.

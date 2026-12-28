@@ -1579,6 +1579,9 @@ impl Render for WorkflowPane {
             .child(design::width_probe(cx, |pane: &mut Self| {
                 &mut pane.width_class
             }))
+            .child(design::narrow_pane_probe(cx, |pane: &mut Self| {
+                &mut pane.reading.narrow
+            }))
             .child(design::low_pane_probe(cx, |pane: &mut Self| {
                 &mut pane.reading.low
             }))

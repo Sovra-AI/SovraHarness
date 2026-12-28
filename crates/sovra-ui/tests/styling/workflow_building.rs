@@ -1305,6 +1305,22 @@ fn the_header_fits_and_every_control_is_reached_by_keyboard(cx: &mut TestAppCont
                     "workflow-close",
                 ];
                 assert_eq!(tab_reaches(window, &wanted, cx), wanted, "{where_}");
+                // It is one row everywhere. It took two thirds of the smallest pane
+                // when the buttons had a second one.
+                let header = window.find("workflow-header").bounds();
+                let name = window.find("workflow-name").bounds();
+                let run = window.find("workflow-run");
+                assert!(
+                    name.top() < run.bounds().bottom() && run.bounds().top() < name.bottom(),
+                    "{where_}: {name:?} beside {:?}",
+                    run.bounds()
+                );
+                assert_eq!(run.label(), Some("Run this workflow now"), "{where_}");
+                let pane = window.find("workflow-pane").bounds();
+                assert!(
+                    header.size.height < pane.size.height * 0.35,
+                    "{where_}: {header:?} of {pane:?}"
+                );
                 window.remove_window();
             });
             cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));

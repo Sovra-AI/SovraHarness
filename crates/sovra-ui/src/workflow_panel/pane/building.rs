@@ -38,6 +38,8 @@ use crate::workflow_plan_card as plan_card;
 pub(super) struct Reading {
     /// The pane is low: it says the least that is enough.
     pub(super) low: bool,
+    /// There is room for a sign and not for words on the buttons beside the name.
+    pub(super) narrow: bool,
 }
 
 /// The build the pane shows, for the chat it sits beside.
@@ -339,11 +341,9 @@ impl WorkflowPane {
     /// begun there.
     pub(super) fn stop_building(&self, cx: &Context<Self>) -> Option<AnyElement> {
         self.watch.as_ref()?;
-        let t = design::tokens(cx);
         let shell = self.shell.clone();
         Some(
-            design::calm_button("workflow-build-stop", "Stop", cx)
-                .icon(Icon::new(IconName::Square).size(t.board.icon_small))
+            self.beside_the_name("workflow-build-stop", IconName::Square, "Stop", false, cx)
                 .accessibility_label("Stop building. What was made is kept")
                 .on_click(parts::pressed_once(move |_, window, cx| {
                     shell
@@ -361,7 +361,7 @@ impl WorkflowPane {
         let pane = cx.entity().downgrade();
         div()
             .child(
-                design::action_button("workflow-carry-on", "Carry on", cx)
+                self.beside_the_name("workflow-carry-on", IconName::Play, "Carry on", true, cx)
                     .accessibility_label("Carry on building this workflow")
                     .on_click(parts::pressed_once(move |_, window, cx| {
                         // The button goes; the keyboard stays with the pane.

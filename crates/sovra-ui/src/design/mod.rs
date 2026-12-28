@@ -33,8 +33,8 @@ pub use responsive::{
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
 pub(crate) use responsive::{
-    drawn_probe, has_room_beside_a_whole_chat, height_probe, low_pane_probe, room_probe,
-    sidebar_height_probe,
+    drawn_probe, has_room_beside_a_whole_chat, height_probe, low_pane_probe, narrow_pane_probe,
+    room_probe, sidebar_height_probe,
 };
 pub use sight::{
     Covered, Sight, follows_keyboard, group_in_sight, in_sight, label_in_sight, list_beside_others,
