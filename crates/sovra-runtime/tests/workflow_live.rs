@@ -52,11 +52,11 @@ use crate::workflow_plan_card::Window;
 
 const OLLAMA: &str = "127.0.0.1:11434";
 /// A model that does not fit on the graphics card answers in minutes.
-const PATIENCE: Duration = Duration::from_mins(40);
+pub(crate) const PATIENCE: Duration = Duration::from_mins(40);
 
 /// One thing the model was asked, and what it cost.
 #[derive(Debug, Clone, Default)]
-struct Exchange {
+pub(crate) struct Exchange {
     asked: Value,
     answered: String,
     tokens_in: u64,
@@ -74,7 +74,7 @@ struct Exchange {
 
 /// Stands between Sovra and Ollama, hands every byte on as it comes, and keeps what was
 /// asked and what it cost.
-struct Relay {
+pub(crate) struct Relay {
     address: std::net::SocketAddr,
     kept: Arc<Mutex<Vec<Exchange>>>,
     /// Requests whose answer has not been read to its end.
@@ -99,7 +99,7 @@ impl Drop for Open {
 
 impl Relay {
     /// It listens until the test's process ends.
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let kept: Arc<Mutex<Vec<Exchange>>> = Arc::default();
@@ -123,13 +123,13 @@ impl Relay {
         }
     }
 
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!("http://{}", self.address)
     }
 
     /// What went to and fro. Sovra has its reply a moment before Ollama has said what it
     /// cost, so this waits for that.
-    async fn so_far(&self) -> Vec<Exchange> {
+    pub(crate) async fn so_far(&self) -> Vec<Exchange> {
         for _ in 0..100 {
             if self.open.load(Ordering::SeqCst) == 0 {
                 break;
@@ -842,13 +842,13 @@ fn answers_in(exchanges: &[Exchange]) -> Vec<Value> {
     clippy::disallowed_methods,
     reason = "run by hand, and told what to do as its description says"
 )]
-fn set(name: &str) -> Option<String> {
+pub(crate) fn set(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
 /// Every exchange as text: the whole of what was asked where the person did
 /// something, and otherwise the last answer of a tool.
-fn written(exchanges: &[Exchange], before: usize) -> String {
+pub(crate) fn written(exchanges: &[Exchange], before: usize) -> String {
     let mut text = String::new();
     for (at, exchange) in exchanges.iter().enumerate() {
         let messages = exchange.asked["messages"].as_array().unwrap();
@@ -957,7 +957,7 @@ async fn does(task: &Task, model: &str, round: u128) -> Row {
     }
 }
 
-fn line(text: &str) {
+pub(crate) fn line(text: &str) {
     let mut out = std::io::stdout().lock();
     writeln!(out, "{text}").unwrap();
     out.flush().unwrap();
