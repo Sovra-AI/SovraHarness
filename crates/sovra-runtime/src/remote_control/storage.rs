@@ -1,5 +1,7 @@
 //! Acquire one owner for the phone allowlist and restore only validated records.
-use crate::private_storage::{io_error, private_directory, private_file, read_private};
+use crate::private_storage::{
+    io_error, private_directory, private_file, read_private, read_private_vault,
+};
 use sovra_core::remote_control::RemoteAccess;
 use std::{fs::File, path::Path};
 
@@ -28,7 +30,10 @@ pub(super) async fn computer_name(directory: &Path) -> Result<Option<String>, St
 /// Holds a JSON `true` while access should start with the app.
 pub(super) const KEEP_ON_FILE: &str = "keep-on.json";
 
-pub(super) async fn open(directory: &Path) -> Result<(File, RemoteAccess), String> {
+pub(super) async fn open(
+    directory: &Path,
+    vault: &sovra_core::SharedVaultCipher,
+) -> Result<(File, RemoteAccess), String> {
     let root = directory.to_owned();
     let lock = tokio::task::spawn_blocking(move || {
         private_directory(&root)?;
@@ -54,7 +59,14 @@ pub(super) async fn open(directory: &Path) -> Result<(File, RemoteAccess), Strin
     .map_err(|_| "Phone storage worker stopped.".to_owned())??;
     let policy = match tokio::fs::symlink_metadata(directory.join("phones.json")).await {
         Ok(_) => {
-            let bytes = read_private(directory, "phones.json").await?;
+            let bytes = read_private_vault(
+                directory,
+                "phones.json",
+                crate::vault::DOMAIN_REMOTE_CONTROL,
+                vault,
+                4096,
+            )
+            .await?;
             let phones = serde_json::from_slice(&bytes)
                 .map_err(|_| "Saved phone list is damaged; remote control remains off.")?;
             RemoteAccess::restore(phones, keep_on(directory).await?)

@@ -1,0 +1,1 @@
+- **Project notes open when the folder path is a shortcut.** Reading a saved project note now compares the project folder with its real path. A note stored under a shortcut, including macOS `/var`, opens instead of saying the file could not be read safely.

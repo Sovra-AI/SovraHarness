@@ -758,6 +758,7 @@ pub(crate) fn skill_icon(skill: &Skill) -> IconName {
         "image-search" | "image-generation" => IconName::Image,
         "artifacts" | "save-artifact" => IconName::LibraryBig,
         "settings" => IconName::Settings,
+        "lock" | "encryption" => IconName::Lock,
         "models" => IconName::Box,
         "storage" => IconName::Cloud,
         _ => GROUPS

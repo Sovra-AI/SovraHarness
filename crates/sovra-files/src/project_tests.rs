@@ -581,3 +581,119 @@ fn pictures_come_back_as_media_and_pdfs_as_their_text() {
 
     assert!(p.files.read_media(&p.root, "../outside.png").is_err());
 }
+
+struct XorSnapshotCipher(u8);
+
+impl sovra_core::VaultCipher for XorSnapshotCipher {
+    fn encrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let mut out = sovra_core::vault::SVE1_MAGIC.to_vec();
+        let tag = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        out.push(tag);
+        out.extend(plaintext.iter().map(|b| b ^ tag ^ self.0));
+        Ok(out)
+    }
+
+    fn decrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let rest = ciphertext
+            .strip_prefix(sovra_core::vault::SVE1_MAGIC)
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let (&tag, body) = rest
+            .split_first()
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let expected = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        if tag != expected {
+            return Err(sovra_core::VaultError::InvalidCiphertext);
+        }
+        Ok(body.iter().map(|b| b ^ tag ^ self.0).collect())
+    }
+}
+
+#[test]
+fn rewind_snapshots_encrypt_fail_closed_when_locked_and_migrate() {
+    let p = project();
+    let root = std::path::Path::new(&p.root);
+    let secret = "const API_SECRET: &str = \"vault-snapshot-secret\";\n";
+    fs::write(root.join("lib.rs"), secret).expect("write source");
+
+    let vault =
+        sovra_core::SharedVaultCipher::unlocked(std::sync::Arc::new(XorSnapshotCipher(0x4B)));
+    let encrypted_files =
+        LocalProjectFiles::new(p.files.snapshots.clone()).with_vault(vault.clone());
+
+    let before = encrypted_files
+        .snapshot(&p.root, "lib.rs")
+        .expect("snapshot succeeds");
+    let Before::Content { ref hash } = before else {
+        panic!("expected content snapshot");
+    };
+    let snap_path = p.files.snapshots.join(hash);
+    let raw = fs::read(&snap_path).expect("snapshot file written");
+    assert!(sovra_core::vault::is_encrypted_blob(&raw));
+    assert!(
+        !raw.windows("vault-snapshot-secret".len())
+            .any(|w| w == b"vault-snapshot-secret")
+    );
+
+    // Overwrite project file and restore from encrypted snapshot.
+    fs::write(root.join("lib.rs"), "modified\n").expect("overwrite");
+    encrypted_files
+        .restore(&p.root, "lib.rs", &before)
+        .expect("restore from encrypted snapshot");
+    assert_eq!(fs::read_to_string(root.join("lib.rs")).unwrap(), secret);
+
+    // Locked vault fails closed on both snapshot and restore.
+    vault.lock();
+    assert!(encrypted_files.snapshot(&p.root, "lib.rs").is_err());
+    assert!(encrypted_files.restore(&p.root, "lib.rs", &before).is_err());
+    assert!(encrypted_files.migrate_snapshots_vault(false).is_err());
+
+    // Plaintext store refuses SVE1 snapshot.
+    assert!(p.files.restore(&p.root, "lib.rs", &before).is_err());
+
+    // Unlock and migrate snapshot to plaintext.
+    vault.unlock(std::sync::Arc::new(XorSnapshotCipher(0x4B)));
+    encrypted_files
+        .migrate_snapshots_vault(false)
+        .expect("decrypt migration succeeds");
+    let raw_plain = fs::read(&snap_path).expect("read migrated plain");
+    assert!(!sovra_core::vault::is_encrypted_blob(&raw_plain));
+    assert_eq!(raw_plain, secret.as_bytes());
+
+    fs::write(root.join("lib.rs"), "changed again\n").expect("overwrite");
+    p.files
+        .restore(&p.root, "lib.rs", &before)
+        .expect("plaintext restore works after decrypt migration");
+    assert_eq!(fs::read_to_string(root.join("lib.rs")).unwrap(), secret);
+
+    // Migrate back to encrypted (idempotent).
+    encrypted_files
+        .migrate_snapshots_vault(true)
+        .expect("encrypt migration succeeds");
+    encrypted_files
+        .migrate_snapshots_vault(true)
+        .expect("idempotent encrypt migration");
+    assert!(sovra_core::vault::is_encrypted_blob(
+        &fs::read(&snap_path).unwrap()
+    ));
+    fs::write(root.join("lib.rs"), "third edit\n").expect("overwrite");
+    encrypted_files
+        .restore(&p.root, "lib.rs", &before)
+        .expect("restore works after re-encrypt migration");
+    assert_eq!(fs::read_to_string(root.join("lib.rs")).unwrap(), secret);
+}

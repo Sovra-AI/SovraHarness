@@ -59,6 +59,7 @@ struct PersonLookup {
 #[derive(Debug)]
 pub struct JsonScheduleStore {
     path: PathBuf,
+    vault: sovra_core::SharedVaultCipher,
     state: std::sync::Mutex<FileState>,
 }
 
@@ -78,8 +79,23 @@ impl JsonScheduleStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
+            vault: sovra_core::SharedVaultCipher::plaintext(),
             state: std::sync::Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: sovra_core::SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    fn aad(&self) -> &[u8] {
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("schedules.json")
+            .as_bytes()
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, FileState> {
@@ -127,31 +143,48 @@ impl ScheduleStore for JsonScheduleStore {
         let mut state = self.state();
         self.hold_lock(&mut state)?;
         match std::fs::read(&self.path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(book) => {
-                    state.opened = true;
-                    Ok(book)
-                }
-                Err(error) => {
-                    // Move the damaged file aside, so the person's tasks can
-                    // still be recovered by hand and the next start is clean.
-                    // If it cannot be moved, nothing may be saved over it.
-                    let copy = unreadable_copy_path(&self.path);
-                    match std::fs::rename(&self.path, &copy) {
-                        Ok(()) => {
-                            state.opened = true;
-                            Err(ScheduleError(format!(
-                                "Saved schedules could not be read ({error}). A copy was kept at {}.",
-                                copy.display()
-                            )))
+            Ok(raw) => {
+                let bytes =
+                    match self
+                        .vault
+                        .decrypt_for(crate::vault::DOMAIN_SCHEDULES, self.aad(), &raw)
+                    {
+                        Ok(bytes) => bytes,
+                        Err(sovra_core::VaultError::Locked) => {
+                            return Err(ScheduleError(sovra_core::VaultError::Locked.to_string()));
                         }
-                        Err(copy_error) => Err(ScheduleError(format!(
-                            "Saved schedules could not be read ({error}), and no copy could be \
-                             kept ({copy_error}). Nothing will be changed."
-                        ))),
+                        Err(error) => {
+                            return Err(ScheduleError(format!(
+                                "Could not decrypt saved schedules: {error}"
+                            )));
+                        }
+                    };
+                match serde_json::from_slice(&bytes) {
+                    Ok(book) => {
+                        state.opened = true;
+                        Ok(book)
+                    }
+                    Err(error) => {
+                        // Move the damaged file aside, so the person's tasks can
+                        // still be recovered by hand and the next start is clean.
+                        // If it cannot be moved, nothing may be saved over it.
+                        let copy = unreadable_copy_path(&self.path);
+                        match std::fs::rename(&self.path, &copy) {
+                            Ok(()) => {
+                                state.opened = true;
+                                Err(ScheduleError(format!(
+                                    "Saved schedules could not be read ({error}). A copy was kept at {}.",
+                                    copy.display()
+                                )))
+                            }
+                            Err(copy_error) => Err(ScheduleError(format!(
+                                "Saved schedules could not be read ({error}), and no copy could be \
+                                 kept ({copy_error}). Nothing will be changed."
+                            ))),
+                        }
                     }
                 }
-            },
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 state.opened = true;
                 Ok(ScheduleBook::default())
@@ -177,12 +210,18 @@ impl ScheduleStore for JsonScheduleStore {
         }
         let bytes = serde_json::to_vec_pretty(book)
             .map_err(|error| ScheduleError(format!("Could not save schedules: {error}")))?;
+        let encoded = self
+            .vault
+            .encrypt_for(crate::vault::DOMAIN_SCHEDULES, self.aad(), &bytes)
+            .map_err(|error| ScheduleError(format!("Could not encrypt schedules: {error}")))?;
         let tmp = tmp_path(&self.path);
-        write_synced(&tmp, &bytes)
+        write_synced(&tmp, &encoded)
             .map_err(|error| ScheduleError(format!("Could not write schedules: {error}")))?;
         std::fs::rename(&tmp, &self.path).map_err(|error| {
             ScheduleError(format!("Could not replace saved schedules: {error}"))
         })?;
+        #[cfg(windows)]
+        let _ = sovra_providers::apply_owner_only_dacl(&self.path);
         sync_folder(&self.path);
         Ok(())
     }
@@ -197,7 +236,14 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// A power cut between write and rename must not leave an empty schedules file.
 fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
-    let mut file = std::fs::File::create(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
 }

@@ -15,7 +15,7 @@ mod text;
 mod vector;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Cursor, Read as _, Seek as _, Write as _};
+use std::io::{Cursor, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use sovra_core::file_index::DocumentBudget;
@@ -26,8 +26,12 @@ use sovra_core::files::{
     Attachment, FileContent, FileError, FileStore, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES,
     MAX_PAGE_PICTURES, MediaPart, ModelPurpose, file_sections,
 };
+use sovra_core::vault::is_encrypted_blob;
+use sovra_core::{SharedVaultCipher, VaultError};
 
 const MAX_MEDIA_PARTS: usize = 12;
+const ATTACHMENTS_VAULT_DOMAIN: &str = "files/attachments";
+const VAULT_ENVELOPE_OVERHEAD: u64 = 1024;
 pub use clustering::RaptorClusterer;
 pub use index::LocalFileIndex;
 pub use project::LocalProjectFiles;
@@ -36,6 +40,7 @@ const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct LocalFileStore {
     directory: PathBuf,
+    vault: SharedVaultCipher,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,7 +56,125 @@ struct Manifest {
 
 impl LocalFileStore {
     pub fn new(directory: PathBuf) -> Self {
-        Self { directory }
+        Self {
+            directory,
+            vault: SharedVaultCipher::plaintext(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    fn write_attachment_file(
+        &self,
+        staging: &Path,
+        id: &str,
+        name: &str,
+        plaintext: &[u8],
+    ) -> Result<(), FileError> {
+        let aad = format!("{id}/{name}");
+        let stored = self
+            .vault
+            .encrypt_for(ATTACHMENTS_VAULT_DOMAIN, aad.as_bytes(), plaintext)
+            .map_err(|error| vault_file_error(&error))?;
+        private_write(&staging.join(name), &stored)
+    }
+
+    fn read_attachment_file(
+        &self,
+        dir: &Path,
+        id: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, FileError> {
+        self.vault
+            .cipher()
+            .map_err(|error| vault_file_error(&error))?;
+        let raw = bounded_read(
+            File::open(dir.join(name)).map_err(missing_file)?,
+            limit.saturating_add(VAULT_ENVELOPE_OVERHEAD),
+        )?;
+        let aad = format!("{id}/{name}");
+        let plaintext = self
+            .vault
+            .decrypt_for(ATTACHMENTS_VAULT_DOMAIN, aad.as_bytes(), &raw)
+            .map_err(|error| vault_file_error(&error))?;
+        if plaintext.len() as u64 > limit {
+            return Err(FileError(
+                "This file is too large. Please choose a file under 20 MB or split it into smaller parts."
+                    .into(),
+            ));
+        }
+        Ok(plaintext)
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`) all
+    /// existing attachment files on disk under the configured vault cipher.
+    pub fn migrate_attachments_vault(&self, encrypt: bool) -> Result<(), FileError> {
+        self.vault
+            .cipher()
+            .map_err(|error| vault_file_error(&error))?;
+        if encrypt && !self.vault.is_unlocked() {
+            return Err(FileError(
+                "Local encryption must be unlocked before encrypting attachments.".into(),
+            ));
+        }
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(storage_error(error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(storage_error)?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if id.starts_with('.') {
+                continue;
+            }
+            if !entry.file_type().map_err(storage_error)?.is_dir() {
+                continue;
+            }
+            if self.location(&id).is_err() {
+                continue;
+            }
+            let att_dir = entry.path();
+            for file_entry in fs::read_dir(&att_dir).map_err(storage_error)? {
+                let file_entry = file_entry.map_err(storage_error)?;
+                if !file_entry.file_type().map_err(storage_error)?.is_file() {
+                    continue;
+                }
+                let file_name = file_entry.file_name().to_string_lossy().into_owned();
+                if !is_attachment_file(&file_name) {
+                    continue;
+                }
+                let file_path = file_entry.path();
+                let raw = bounded_read(
+                    File::open(&file_path).map_err(storage_error)?,
+                    MAX_FILE_BYTES.saturating_add(VAULT_ENVELOPE_OVERHEAD),
+                )?;
+                let aad = format!("{id}/{file_name}");
+                let transformed = if encrypt {
+                    if is_encrypted_blob(&raw) {
+                        continue;
+                    }
+                    self.vault
+                        .encrypt_for(ATTACHMENTS_VAULT_DOMAIN, aad.as_bytes(), &raw)
+                        .map_err(|error| vault_file_error(&error))?
+                } else {
+                    if !is_encrypted_blob(&raw) {
+                        continue;
+                    }
+                    self.vault
+                        .decrypt_for(ATTACHMENTS_VAULT_DOMAIN, aad.as_bytes(), &raw)
+                        .map_err(|error| vault_file_error(&error))?
+                };
+                atomic_replace(&file_path, &transformed)?;
+            }
+            sync_directory(&att_dir);
+        }
+        Ok(())
     }
 
     fn location(&self, id: &str) -> Result<PathBuf, FileError> {
@@ -72,6 +195,9 @@ impl LocalFileStore {
         original_pdf: Option<&[u8]>,
         original: &[u8],
     ) -> Result<(), FileError> {
+        self.vault
+            .cipher()
+            .map_err(|error| vault_file_error(&error))?;
         private_directory(&self.directory)?;
         let destination = self.location(&content.attachment.id)?;
         let staging = self
@@ -79,6 +205,7 @@ impl LocalFileStore {
             .join(format!(".{}-preparing", content.attachment.id));
         clear_stale_staging(&self.directory);
         fs::create_dir(&staging).map_err(storage_error)?;
+        let id = &content.attachment.id;
         let result = (|| {
             set_directory_permissions(&staging)?;
             let manifest = Manifest {
@@ -93,19 +220,19 @@ impl LocalFileStore {
             };
             let metadata = serde_json::to_vec(&manifest)
                 .map_err(|_| FileError("Could not save the file details.".into()))?;
-            private_write(&staging.join("manifest.json"), &metadata)?;
-            private_write(&staging.join("text.txt"), content.text.as_bytes())?;
+            self.write_attachment_file(&staging, id, "manifest.json", &metadata)?;
+            self.write_attachment_file(&staging, id, "text.txt", content.text.as_bytes())?;
             if let Some(raw) = &content.raw {
-                private_write(&staging.join("source.bin"), raw)?;
+                self.write_attachment_file(&staging, id, "source.bin", raw)?;
             }
             if content.raw.is_none() && original_pdf.is_none() {
-                private_write(&staging.join("original.bin"), original)?;
+                self.write_attachment_file(&staging, id, "original.bin", original)?;
             }
             if let Some(pdf) = original_pdf {
-                private_write(&staging.join("original.pdf"), pdf)?;
+                self.write_attachment_file(&staging, id, "original.pdf", pdf)?;
             }
             for (index, part) in content.media.iter().enumerate() {
-                private_write(&staging.join(format!("media-{index}")), &part.data)?;
+                self.write_attachment_file(&staging, id, &format!("media-{index}"), &part.data)?;
             }
             // A completed directory appears atomically, so readers never observe a partial upload.
             if destination.exists() {
@@ -128,10 +255,7 @@ impl LocalFileStore {
 impl LocalFileStore {
     fn manifest(&self, id: &str) -> Result<(PathBuf, Manifest), FileError> {
         let directory = self.location(id)?;
-        let metadata = bounded_read(
-            File::open(directory.join("manifest.json")).map_err(missing_file)?,
-            512 * 1024,
-        )?;
+        let metadata = self.read_attachment_file(&directory, id, "manifest.json", 512 * 1024)?;
         let manifest: Manifest = serde_json::from_slice(&metadata).map_err(|_| {
             FileError("The saved file details could not be read. Please add the file again.".into())
         })?;
@@ -151,10 +275,7 @@ impl LocalFileStore {
                 "Pages of this file cannot be shown as pictures. For a PDF added before this was possible, add it again.".into(),
             ));
         }
-        let bytes = bounded_read(
-            File::open(directory.join("original.pdf")).map_err(missing_file)?,
-            MAX_FILE_BYTES,
-        )?;
+        let bytes = self.read_attachment_file(&directory, id, "original.pdf", MAX_FILE_BYTES)?;
         xberg::pdf::PdfRenderSession::open(&bytes, None).map_err(extraction_error)
     }
 }
@@ -244,12 +365,12 @@ impl FileStore for LocalFileStore {
     ) -> Result<(String, Vec<u8>, bool), FileError> {
         let (dir, manifest) = self.manifest(id)?;
         let mut name = manifest.attachment.name;
-        let path = if manifest.has_raw {
-            dir.join("source.bin")
+        let file_name = if manifest.has_raw {
+            "source.bin"
         } else if manifest.has_pages {
-            dir.join("original.pdf")
+            "original.pdf"
         } else if dir.join("original.bin").is_file() {
-            dir.join("original.bin")
+            "original.bin"
         } else if let Some(mime) = manifest.media_types.first() {
             if mime == "image/png" {
                 name = Path::new(&name)
@@ -257,43 +378,33 @@ impl FileStore for LocalFileStore {
                     .to_string_lossy()
                     .into_owned();
             }
-            dir.join("media-0")
+            "media-0"
         } else {
             name.push_str(".txt");
-            dir.join("text.txt")
+            "text.txt"
         };
-        let mut file = File::open(path).map_err(missing_file)?;
-        let len = file.metadata().map_err(storage_error)?.len();
-        let start = offset as u64;
-        if len > MAX_FILE_BYTES || start > len {
+        let all = self.read_attachment_file(&dir, id, file_name, MAX_FILE_BYTES)?;
+        if offset > all.len() {
             return Err(FileError("Invalid attachment range.".into()));
         }
-        file.seek(std::io::SeekFrom::Start(start))
-            .map_err(storage_error)?;
-        let chunk_size = usize::try_from((len - start).min(48 * 1024))
-            .expect("a 48 KiB attachment chunk fits in usize");
-        let mut bytes = vec![0; chunk_size];
-        file.read_exact(&mut bytes).map_err(storage_error)?;
-        let more = start + (bytes.len() as u64) < len;
+        let end = offset.saturating_add(48 * 1024).min(all.len());
+        let bytes = all[offset..end].to_vec();
+        let more = end < all.len();
         Ok((name, bytes, more))
     }
 
     fn load(&self, id: &str) -> Result<FileContent, FileError> {
         let (directory, manifest) = self.manifest(id)?;
-        let text = bounded_read(
-            File::open(directory.join("text.txt")).map_err(missing_file)?,
-            MAX_DOCUMENT_BYTES as u64,
-        )?;
+        let text =
+            self.read_attachment_file(&directory, id, "text.txt", MAX_DOCUMENT_BYTES as u64)?;
         let text = String::from_utf8(text).map_err(|_| {
             FileError("The saved text could not be read. Please add the file again.".into())
         })?;
         let mut media = Vec::new();
         let mut remaining = MAX_FILE_BYTES;
         for (index, mime_type) in manifest.media_types.into_iter().enumerate() {
-            let data = bounded_read(
-                File::open(directory.join(format!("media-{index}"))).map_err(missing_file)?,
-                remaining,
-            )?;
+            let data =
+                self.read_attachment_file(&directory, id, &format!("media-{index}"), remaining)?;
             remaining = remaining.saturating_sub(data.len() as u64);
             let duration_millis = media_duration::milliseconds(&mime_type, &data);
             media.push(MediaPart {
@@ -304,11 +415,8 @@ impl FileStore for LocalFileStore {
         }
         let raw = if manifest.has_raw {
             Some(
-                bounded_read(
-                    File::open(directory.join("source.bin")).map_err(missing_file)?,
-                    MAX_FILE_BYTES,
-                )?
-                .into(),
+                self.read_attachment_file(&directory, id, "source.bin", MAX_FILE_BYTES)?
+                    .into(),
             )
         } else {
             None
@@ -894,6 +1002,31 @@ fn missing_file(_: std::io::Error) -> FileError {
 fn storage_error(_: std::io::Error) -> FileError {
     FileError("I couldn't save this attachment on your computer. Check available disk space and try again.".into())
 }
+fn vault_file_error(error: &VaultError) -> FileError {
+    FileError(error.to_string())
+}
+fn is_attachment_file(name: &str) -> bool {
+    matches!(name, "manifest.json" | "text.txt" | "source.bin")
+        || name.starts_with("original.")
+        || name.starts_with("media-")
+}
+fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
+    static NEXT_MIGRATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let seq = NEXT_MIGRATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{name}.migrate-{}-{seq}.tmp", std::process::id()));
+    let result = (|| {
+        private_write(&temp, bytes)?;
+        fs::rename(&temp, path).map_err(storage_error)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
 fn extraction_error(_: xberg::XbergError) -> FileError {
     FileError("I couldn't read this file. It may be password-protected, damaged, or an unsupported format. Try exporting an unlocked copy as PDF or text.".into())
 }
@@ -1121,6 +1254,107 @@ mod tests {
                 .text
                 .contains("Keep this")
         );
+    }
+
+    struct XorVaultCipher(u8);
+
+    impl sovra_core::VaultCipher for XorVaultCipher {
+        fn encrypt(
+            &self,
+            domain: &str,
+            aad: &[u8],
+            plaintext: &[u8],
+        ) -> Result<Vec<u8>, VaultError> {
+            let mut out = sovra_core::vault::SVE1_MAGIC.to_vec();
+            let tag = domain
+                .bytes()
+                .chain(aad.iter().copied())
+                .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+            out.push(tag);
+            out.extend(plaintext.iter().map(|b| b ^ tag ^ self.0));
+            Ok(out)
+        }
+
+        fn decrypt(
+            &self,
+            domain: &str,
+            aad: &[u8],
+            ciphertext: &[u8],
+        ) -> Result<Vec<u8>, VaultError> {
+            let rest = ciphertext
+                .strip_prefix(sovra_core::vault::SVE1_MAGIC)
+                .ok_or(VaultError::InvalidCiphertext)?;
+            let (&tag, body) = rest.split_first().ok_or(VaultError::InvalidCiphertext)?;
+            let expected = domain
+                .bytes()
+                .chain(aad.iter().copied())
+                .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+            if tag != expected {
+                return Err(VaultError::InvalidCiphertext);
+            }
+            Ok(body.iter().map(|b| b ^ tag ^ self.0).collect())
+        }
+    }
+
+    #[test]
+    fn attachments_encrypt_round_trip_fail_closed_when_locked_and_migrate() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("secret-notes.txt");
+        let secret_text = "Top-secret attachment body 4242";
+        fs::write(&source, secret_text).unwrap();
+        let managed = root.path().join("managed");
+
+        let vault = SharedVaultCipher::unlocked(std::sync::Arc::new(XorVaultCipher(0x6D)));
+        let store = LocalFileStore::new(managed.clone()).with_vault(vault.clone());
+        let att = store.prepare("enc-doc-1", &source).unwrap();
+
+        // Raw files on disk must be encrypted with SVE1 and hide plaintext.
+        let att_dir = managed.join("enc-doc-1");
+        for name in ["manifest.json", "text.txt", "original.bin"] {
+            let raw = fs::read(att_dir.join(name)).unwrap();
+            assert!(is_encrypted_blob(&raw), "{name} should start with SVE1");
+            assert!(
+                !raw.windows(secret_text.len())
+                    .any(|w| w == secret_text.as_bytes()),
+                "{name} leaked plaintext"
+            );
+        }
+
+        // Load and chunk reads decrypt transparently.
+        let loaded = store.load(&att.id).unwrap();
+        assert_eq!(loaded.text, secret_text);
+        let (_, chunk, more) = store.attachment_chunk(&att.id, 0).unwrap();
+        assert!(!more);
+        assert_eq!(chunk, secret_text.as_bytes());
+
+        // Locking fails closed on both reads and writes.
+        vault.lock();
+        assert!(store.load(&att.id).is_err());
+        assert!(store.attachment_chunk(&att.id, 0).is_err());
+        assert!(store.prepare("enc-doc-2", &source).is_err());
+        assert!(store.migrate_attachments_vault(false).is_err());
+
+        // Plaintext store refuses to read SVE1 blobs.
+        let plain_store = LocalFileStore::new(managed);
+        assert!(plain_store.load(&att.id).is_err());
+
+        // Unlock and migrate back to plaintext.
+        vault.unlock(std::sync::Arc::new(XorVaultCipher(0x6D)));
+        store.migrate_attachments_vault(false).unwrap();
+        for name in ["manifest.json", "text.txt", "original.bin"] {
+            let raw = fs::read(att_dir.join(name)).unwrap();
+            assert!(!is_encrypted_blob(&raw), "{name} should now be plaintext");
+        }
+        assert_eq!(plain_store.load(&att.id).unwrap().text, secret_text);
+
+        // Migrate plaintext forward to encrypted again (idempotent).
+        store.migrate_attachments_vault(true).unwrap();
+        store.migrate_attachments_vault(true).unwrap();
+        for name in ["manifest.json", "text.txt", "original.bin"] {
+            let raw = fs::read(att_dir.join(name)).unwrap();
+            assert!(is_encrypted_blob(&raw), "{name} should be encrypted again");
+        }
+        assert_eq!(store.load(&att.id).unwrap().text, secret_text);
     }
 }
 

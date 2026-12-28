@@ -33,6 +33,8 @@ pub enum Command {
     /// Set up the visible Chrome helper, or show the one screen still needed.
     Chrome(crate::chrome_helper::ChromeCommand),
     Auth(crate::auth::AuthCommand),
+    /// Opt-in local data encryption, unlock, lock and recovery key management.
+    Vault(crate::vault::VaultCommand),
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
@@ -140,6 +142,7 @@ pub enum Event {
     /// The visible Chrome helper: the one sentence and screen for this computer.
     Chrome(crate::chrome_helper::ChromeStatus),
     Auth(crate::auth::AuthEvent),
+    Vault(crate::vault::VaultEvent),
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
     FilePrepared(crate::files::FilePrepared),
@@ -267,6 +270,7 @@ impl Event {
             | Self::Presence(_)
             | Self::Chrome(_)
             | Self::Auth(_)
+            | Self::Vault(_)
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }

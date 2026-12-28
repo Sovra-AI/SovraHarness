@@ -74,6 +74,7 @@ mod time_zone;
 mod tool_calls;
 pub mod training;
 pub mod updates;
+pub mod vault;
 pub mod voice;
 mod web_search;
 pub mod work;
@@ -205,6 +206,10 @@ pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
     TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_text_tool_call,
     text_tool_call_start,
+};
+pub use vault::{
+    AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCipher, VaultCommand, VaultError,
+    VaultEvent, VaultStatus,
 };
 pub use web_search::{
     EngineOutcome, MAX_FUSED_HITS, QueryOutcome, RankedSearch, SearchHit, WEB_SEARCH_AGENT_ID,

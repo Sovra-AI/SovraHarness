@@ -22,7 +22,7 @@ use sovra_core::storage::{
 };
 use tokio::sync::RwLock;
 
-use crate::private_storage::{read_private_bounded, write_private};
+use crate::private_storage::{read_private_vault, write_private_vault};
 
 const PLACES_FILE: &str = "places.json";
 /// Far more than [`MAX_PLACES`] places need.
@@ -65,11 +65,12 @@ pub(crate) struct StorageRuntime {
 }
 
 impl StorageRuntime {
-    pub(crate) fn start(
+    pub(crate) fn start_with_vault(
         config: Option<StorageConfig>,
         files: Option<Arc<dyn FileStore>>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
+        vault: sovra_core::SharedVaultCipher,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(64);
         let Some(config) = config else {
@@ -87,6 +88,7 @@ impl StorageRuntime {
         let worker = Worker {
             shared: shared.clone(),
             directory: config.directory,
+            vault,
             events,
             messages: messages.clone(),
             tasks: tokio::task::JoinSet::new(),
@@ -418,6 +420,7 @@ fn backup_path(path: &str, seconds: u64) -> String {
 struct Worker {
     shared: Shared,
     directory: PathBuf,
+    vault: sovra_core::SharedVaultCipher,
     events: Sender<Event>,
     messages: Sender<Message>,
     tasks: tokio::task::JoinSet<()>,
@@ -484,12 +487,21 @@ impl Worker {
             .iter()
             .map(|view| view.place.clone())
             .collect();
-        write_private(&self.directory, PLACES_FILE, &places)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "storage places could not be saved");
-                "Sovra could not save the list of storage places on this computer.".to_owned()
-            })
+        let bytes = serde_json::to_vec(&places).map_err(|_| {
+            "Sovra could not encode the list of storage places on this computer.".to_owned()
+        })?;
+        write_private_vault(
+            &self.directory,
+            PLACES_FILE,
+            crate::vault::DOMAIN_STORAGE,
+            &self.vault,
+            bytes,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "storage places could not be saved");
+            "Sovra could not save the list of storage places on this computer.".to_owned()
+        })
     }
 
     async fn command(&mut self, command: StorageCommand) {
@@ -527,7 +539,14 @@ impl Worker {
                 return None;
             }
         }
-        let bytes = match read_private_bounded(&self.directory, PLACES_FILE, MAX_PLACES_BYTES).await
+        let bytes = match read_private_vault(
+            &self.directory,
+            PLACES_FILE,
+            crate::vault::DOMAIN_STORAGE,
+            &self.vault,
+            MAX_PLACES_BYTES,
+        )
+        .await
         {
             Ok(bytes) => bytes,
             Err(error) => {

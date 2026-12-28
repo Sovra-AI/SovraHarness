@@ -26,6 +26,7 @@ impl RuntimeStatus {
             | Event::Records(_)
             | Event::Projects(_)
             | Event::Auth(_)
+            | Event::Vault(_)
             | Event::Memory(_)
             | Event::Connections(_)
             | Event::Mcp(_)

@@ -59,6 +59,8 @@ impl Skill {
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
             "report-bug" => "Report a problem with Sovra",
+            "lock" => "Lock Sovra now",
+            "encryption" => "Encrypt Sovra's local data & account security",
             "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "build-ui" => "Build a screen of your own",
@@ -274,6 +276,14 @@ impl Skill {
             "report-bug" => (
                 "Sovra closed while I was writing. Help me tell the Sovra team what happened.".to_owned(),
                 "/report-bug".to_owned(),
+            ),
+            "lock" => (
+                "Lock Sovra right away so no one at this computer can read my encrypted chats or files without unlocking.".to_owned(),
+                "/lock".to_owned(),
+            ),
+            "encryption" => (
+                "Turn on AES-256 local data encryption, save a recovery key, change my passphrase, or manage my local account.".to_owned(),
+                "/encryption".to_owned(),
             ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
@@ -924,6 +934,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open Advanced sign-in and connect to the service that manages your account.",
             SkillAction::AdvancedSignIn,
             &["advanced-sign-in"],
+        ),
+        action(
+            "lock",
+            "Lock Sovra",
+            "Lock Sovra and wipe the local encryption key from memory until you unlock it again.",
+            SkillAction::LockSovra,
+            &["lock-sovra"],
+        ),
+        action(
+            "encryption",
+            "Local data encryption & account security",
+            "Turn local AES-256 encryption on or off, manage your passphrase, recovery key, auto-lock timer, and local account.",
+            SkillAction::SecuritySettings,
+            &["security", "local-encryption"],
         ),
         action(
             "report-bug",
