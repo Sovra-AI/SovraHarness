@@ -29,8 +29,11 @@ for you to fill in.
 
 - **Sovra may ask you something first**, such as which folder you mean. Just answer.
   Nothing is made while Sovra only asks.
-- **One message makes one workflow.** Only what you wrote yourself counts as asking for
-  one. What you pasted under an empty line, a quote or a piece of code does not.
+- **One message makes one workflow.** What you pasted under an empty line, as a quote or as
+  a piece of code does not count as asking for one. After `/workflows`, and when you answer
+  Sovra's question, your whole message counts.
+- **Did you paste something?** The AI reads all of your message, so look at the cards before
+  you press **Run**.
 - **If nothing was made**, a line under the reply says so. Say more about what it
   should do, or start a new chat for something else.
 - **Stop** stops the building. What was made is kept, and **Carry on** goes on with it.
@@ -44,6 +47,7 @@ Sometimes Sovra shows a plan on a card, and builds nothing until you press **Bui
 there. This happens when:
 
 - the workflow needs an app that is not connected yet;
+- another plan in this chat still waits for you;
 - Sovra offers a workflow you did not ask for;
 - you asked for a change to a plan.
 
@@ -137,10 +141,10 @@ or Telegram, and one in a project you share with other people.
 
 ### Test run
 
-**⋯** then **Test run, nothing changes** shows what each step would do. It really reads
-the files and asks your AI, and really looks things up in your apps where you allow that.
-It changes nothing and sends nothing. If Sovra's helper chose a folder, you are asked
-before the test run reads it.
+**⋯** then **Test run, nothing changes** shows what each step would do. It changes nothing
+in your files or your apps, and writes in no chat. It does really look: it reads the files,
+gives your AI what the workflow gives it, and looks things up in your apps where you allow
+that. If Sovra's helper chose a folder, you are asked before the test run reads it.
 
 A test run asks you the questions too. Your answers count for that test run only. When it
 worked, nothing went wrong in it. That does not mean the workflow does what you want:

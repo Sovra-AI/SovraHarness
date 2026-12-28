@@ -3071,12 +3071,15 @@ message in which they ask for one, and **Build it** on the card of a plan
 - **What counts as asking** (`asks_to_make`) is read from the person's own message
   and from nothing a model says. The message is `/workflows`, `/workflow` or
   `/automate` with words after it. Or its own words are certain
-  (`asks_in_plain_words`). Or it answers what the helper asked about a workflow the
-  person had asked for.
+  (`asks_in_plain_words`). Or a request before it brought neither a workflow nor a plan
+  (`still_planning`), as when the helper asked something back: then any message without a
+  shortcut counts as more of that request.
 - **What was copied does not ask.** Plain words are read up to an empty line, a
   piece of code or a line that begins with `>` (`typed`). What was copied from a page
   or an email most often comes after one. Words that were pasted in one block with the
-  person's own are still taken for theirs.
+  person's own are still taken for theirs. After a shortcut, and for more of an open
+  request, the whole message counts. The model is always given all of the message, so
+  what was copied can still change what is built.
 - **When a plan comes first instead.** An app the message needs is not connected
   (`waits_for_an_app`), a plan in this chat is still open, or the message is
   "Change the plan:" or **Ask for it again**. A workflow the helper offers by
