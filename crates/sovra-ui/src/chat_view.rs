@@ -881,7 +881,17 @@ fn render_first_step(
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.handle_llm_setup_action("ollama", window, cx);
                             }))
-                    })),
+                    }))
+                    .child(
+                        design::button("chat-first-step-group", "Borrow an AI from a group", cx)
+                            .ghost()
+                            .accessibility_label(
+                                "Open Groups to borrow an AI from your family or team",
+                            )
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.select_tab(sovra_core::NavTab::Groups, cx);
+                            })),
+                    ),
             )
             .into_any_element(),
     )

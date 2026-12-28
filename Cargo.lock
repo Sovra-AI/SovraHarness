@@ -16302,6 +16302,7 @@ version = "0.68.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "async-trait",
+ "blake3",
  "curve25519-dalek 5.1.0",
  "flate2",
  "getrandom 0.4.4",
@@ -16310,6 +16311,7 @@ dependencies = [
  "iroh-gossip",
  "iroh-mdns-address-lookup",
  "n0-future",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",

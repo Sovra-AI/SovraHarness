@@ -389,7 +389,11 @@ encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `unfinished/`, `schedules.json`, `notifications/`, `models/connections.json`,
 `connected-services/services.json`, `storage/places.json`,
 `terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
-`groups/`. Turning encryption on or off migrates covered stores atomically
+`groups/` (each group record in `groups.db` is one sealed blob while
+encryption is on, the plain tables are removed, and the database file is
+rewritten so those names are not left in free space or the write-ahead log;
+if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turning encryption
+on or off migrates covered stores atomically
 without a restart; on SSDs/copy-on-write filesystems, deleting prior plaintext
 files after enabling encryption later does not guarantee physical erasure of
 old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
@@ -522,13 +526,23 @@ from Debug output. These are substantive cryptographic controls; this review
 has not independently audited the protocol or established forward secrecy.
 Evidence: [mesh cipher](../crates/sovra-mesh/src/cipher.rs).
 
-Core's lane-key policy retires keys held by removed computers for new content.
-Removal cannot erase information or keys already delivered. New members can
-receive older keys and read history, which is a deliberate sharing policy users
-must understand before admitting someone. Contributor-only access uses separate
-keys for submitted content rather than receiving readers' group keys. Review
-membership changes as data-access grants, not just collaboration settings.
-Evidence: [lane-key policy](../crates/sovra-core/src/group/lane_keys.rs).
+Core's lane-key policy evaluates write, admin, and department authority against
+causal membership checkpoints (`membership_heads`) so demotions never rewrite
+past history, former-admin redactions never resurrect, and removed devices
+cannot redact future shares. Detached ciphertext blobs (`groups/blobs/`) are
+purged from disk upon `Redact` / `Erase` while retaining the signed tombstone
+header (`AuditEvent::Purged`). Single-use `InviteId`s deduplicate concurrent
+backup-admin invite redemptions, same-room 6-digit pairing uses a CPace PAKE
+exchange bound to both peer keys, and audit origins are scoped by
+`(GroupId, DeviceId)` to prevent multi-group self-forks. Borrowed AI turns
+(`AdkHarness::through_group`) disable tools and strip personal profile, private
+memory recall, indexed files, and other groups' notes before leaving the
+machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
+lending peer. Removal still cannot erase plaintext already received or saved
+outside the group store. Evidence:
+[lane-key policy](../crates/sovra-core/src/group/lane_keys.rs),
+[SQLite and blob store](../crates/sovra-mesh/src/sqlite_store.rs),
+[borrowed AI isolation](../crates/sovra-adk/src/group_work.rs).
 
 **UI observation, voice and connected accounts.**
 Development inspection omits native input values to avoid disclosing passwords
@@ -754,14 +768,15 @@ may show project names, to-do titles and times on paired or locked devices.
 Meeting records stay out of Group copies. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy to the selected group or person. Each preview
-page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
-active notes other than an incoming group copy, and enabled file and folder names.
-Sharing omits file contents, local paths, coding links and remembered details.
-Active board cards, saved work and chats require explicit selection on each version.
-These selections can contain quoted file text or sensitive information. Review every
-page. Sovra rechecks membership, permission, recipient and the previous version
-under the group write lock. Group document rules apply after sending.
+Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
+`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
+files) to the selected group, circle, or person. Static snapshot preview pages
+hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
+local paths, coding links, and remembered details. Sovra rechecks membership,
+causal authority (`membership_heads`), permission, recipient, and previous
+version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
+disable tools and exclude `about_you`, personal memories, indexed files, and
+other groups' notes from requests sent to lending peers.
 
 ### External terminal sessions
 

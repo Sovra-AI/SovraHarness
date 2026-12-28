@@ -56,7 +56,7 @@
       }
     },
     {
-      "target": "166a71c44c8dc512",
+      "target": "624574379ddb692c",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -96,7 +96,7 @@
       }
     },
     {
-      "target": "36b5e8db1847b162",
+      "target": "baa1808e550912f4",
       "label": "Expand sidebar and chat history",
       "role": "Button",
       "visible": true,
@@ -108,7 +108,7 @@
       }
     },
     {
-      "target": "0f061f168ab6ad80",
+      "target": "74ff39904ee343ee",
       "label": "Sidebar navigation",
       "role": "ScrollView",
       "visible": true,
@@ -141,7 +141,7 @@
       }
     },
     {
-      "target": "24af3770019c95e5",
+      "target": "90b2e9eb6dc314c7",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -165,7 +165,7 @@
       }
     },
     {
-      "target": "086e6771299cdad6",
+      "target": "49745d48bb73d8c2",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -259,7 +259,7 @@
       }
     },
     {
-      "target": "a386ea60ee80fe33",
+      "target": "389d2b8122d30f61",
       "visible": true,
       "bounds": {
         "x": 41.5,
@@ -269,7 +269,7 @@
       }
     },
     {
-      "target": "2bc1887274c7a741",
+      "target": "65f071141d48b690",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -282,7 +282,7 @@
       }
     },
     {
-      "target": "ccfedd60e5355a8a",
+      "target": "3ba3d125b52beaf4",
       "visible": true,
       "bounds": {
         "x": 41.5,
@@ -313,7 +313,7 @@
       }
     },
     {
-      "target": "f0611cd81ae63d8a",
+      "target": "770299f0265aab64",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -326,7 +326,7 @@
       }
     },
     {
-      "target": "b15305eea828c155",
+      "target": "d96b318aab6e51f9",
       "visible": true,
       "bounds": {
         "x": 41.5,
@@ -336,7 +336,7 @@
       }
     },
     {
-      "target": "1b84ca7b20dfbb97",
+      "target": "82ec98eb95aa7f57",
       "label": "Account & security",
       "role": "Button",
       "visible": true,
@@ -380,7 +380,7 @@
       }
     },
     {
-      "target": "89b6c97d428fa7a2",
+      "target": "11a998d08a59b881",
       "label": "Conversation",
       "role": "Log",
       "visible": false,
@@ -416,7 +416,7 @@
       }
     },
     {
-      "target": "20d0785bb4c65208",
+      "target": "13fee7eeaa4b0865",
       "label": "Team",
       "role": "Button",
       "visible": false,
@@ -429,7 +429,7 @@
       }
     },
     {
-      "target": "42166d367ba6a033",
+      "target": "b268aa01b66a79b5",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -439,7 +439,7 @@
       }
     },
     {
-      "target": "21e0c6a36cdbe0de",
+      "target": "40fb71423cb277b1",
       "label": "Artifacts",
       "role": "Button",
       "visible": false,
@@ -452,7 +452,7 @@
       }
     },
     {
-      "target": "7ebb17e3f8c7a3e6",
+      "target": "440ad86702ea42f8",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -474,7 +474,7 @@
       }
     },
     {
-      "target": "ed734c381b19c866",
+      "target": "e0b7b60f6bb65858",
       "label": "Groups",
       "role": "Button",
       "visible": false,
@@ -487,7 +487,7 @@
       }
     },
     {
-      "target": "9c39a6d590f6b48a",
+      "target": "662acdc367012103",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -509,7 +509,7 @@
       }
     },
     {
-      "target": "bc69215662cfc647",
+      "target": "6c51dbc5fda47464",
       "label": "Training",
       "role": "Button",
       "visible": false,
@@ -522,7 +522,7 @@
       }
     },
     {
-      "target": "e09304a1f3cc3c0f",
+      "target": "f496f2ac780df80b",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -532,7 +532,7 @@
       }
     },
     {
-      "target": "f3ce0f4bff6fa24f",
+      "target": "cf2bd7f2119d64ad",
       "label": "Knowledge",
       "role": "Button",
       "visible": false,
@@ -545,7 +545,7 @@
       }
     },
     {
-      "target": "2dc61a3bc38be9b6",
+      "target": "6b89862b619292ef",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -555,7 +555,7 @@
       }
     },
     {
-      "target": "663c0fad11d0ec07",
+      "target": "c594a3b4592b9198",
       "label": "Skills",
       "role": "Button",
       "visible": false,
@@ -568,7 +568,7 @@
       }
     },
     {
-      "target": "b04ea3537ffdf795",
+      "target": "3fcbb2123c5dcf51",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -578,7 +578,7 @@
       }
     },
     {
-      "target": "49a0c48551144e3f",
+      "target": "c62a30ef758c8365",
       "label": "Plugins",
       "role": "Button",
       "visible": false,
@@ -591,7 +591,7 @@
       }
     },
     {
-      "target": "aa290996dfe274cb",
+      "target": "7f10a5c694047a4b",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -601,7 +601,7 @@
       }
     },
     {
-      "target": "190cfc40d1e1e6e6",
+      "target": "251885e4657e6400",
       "label": "Models",
       "role": "Button",
       "visible": false,
@@ -614,7 +614,7 @@
       }
     },
     {
-      "target": "57f4dc6fad88ad81",
+      "target": "fba16b0121a42bde",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -624,7 +624,7 @@
       }
     },
     {
-      "target": "73299711454a7141",
+      "target": "066240f44b8d6e37",
       "label": "Schedules",
       "role": "Button",
       "visible": false,
@@ -637,7 +637,7 @@
       }
     },
     {
-      "target": "ec5cecf4c424412e",
+      "target": "ce127dd6cce76d96",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -647,7 +647,7 @@
       }
     },
     {
-      "target": "b0094c10fd559a28",
+      "target": "590c95259d86a798",
       "label": "Connections",
       "role": "Button",
       "visible": false,
@@ -660,7 +660,7 @@
       }
     },
     {
-      "target": "fc9fb92043330ed3",
+      "target": "58f68554ca7dc9e1",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -670,7 +670,7 @@
       }
     },
     {
-      "target": "6cd17baefadc07f0",
+      "target": "9fa44845f79ca1e4",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -683,7 +683,7 @@
       }
     },
     {
-      "target": "c178664ecee18901",
+      "target": "5b238949b199ac2b",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -775,6 +775,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "527229e3c3f230cc",
-  "view": "c9b9df0e44e75702"
+  "revision": "fb97dc0fa080f35d",
+  "view": "6d55c1d656df14e6"
 }

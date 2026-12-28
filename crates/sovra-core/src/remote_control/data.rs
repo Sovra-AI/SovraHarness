@@ -23,6 +23,7 @@ use crate::{
 
 use super::WireError;
 pub use super::agents::agents;
+pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
 
 /// Most items one reply carries. A phone pages for more.
 pub const MAX_PAGE: usize = 200;
@@ -132,6 +133,28 @@ pub enum DataQuery {
         connector: String,
         skill: String,
     },
+    /// Summary of every group this computer belongs to, reachability, and unread counts.
+    GroupsOverview {},
+    /// Unified feed, roster, circles, pending invites and AI toggles for one group.
+    GroupDetail {
+        group: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<usize>,
+    },
+    /// Validated phone mutation against Sovra Groups.
+    GroupMutate {
+        action: PhoneGroupAction,
+    },
+    /// Download one decrypted chunk of a shared group file.
+    GroupFileChunk {
+        group: String,
+        op: String,
+        offset: u64,
+    },
     /// Every coding agent on this computer, what needs the person first.
     Agents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,7 +179,8 @@ impl DataQuery {
             Self::Chats { limit }
             | Self::Messages { limit, .. }
             | Self::Agents { limit }
-            | Self::Notifications { limit } => *limit,
+            | Self::Notifications { limit }
+            | Self::GroupDetail { limit, .. } => *limit,
             Self::Schedules {}
             | Self::ProjectChats { .. }
             | Self::Library { .. }
@@ -170,6 +194,9 @@ impl DataQuery {
             | Self::Groups {}
             | Self::ConnectorStatus { .. }
             | Self::InstallConnector { .. }
+            | Self::GroupsOverview {}
+            | Self::GroupMutate { .. }
+            | Self::GroupFileChunk { .. }
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
@@ -177,6 +204,22 @@ impl DataQuery {
             | Self::Approval { .. } => None,
         };
         library::validate(self)?;
+        if let Self::GroupDetail { group, filter, .. } = self
+            && (crate::group::GroupId::from_hex(group).is_err()
+                || super::groups::parse_filter(filter.as_deref()).is_none())
+        {
+            return Err(WireError);
+        }
+        if let Self::GroupMutate { action } = self {
+            action.validate()?;
+        }
+        if let Self::GroupFileChunk { group, op, offset } = self
+            && (crate::group::GroupId::from_hex(group).is_err()
+                || crate::group::OpHash::from_hex(op).is_err()
+                || *offset > crate::group::MAX_SHARED_FILE_BYTES)
+        {
+            return Err(WireError);
+        }
         if let Self::Meetings { project }
         | Self::Library {
             project: Some(project),

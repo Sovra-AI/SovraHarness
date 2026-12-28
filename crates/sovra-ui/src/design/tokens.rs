@@ -168,6 +168,7 @@ pub struct LayoutTokens {
     /// The same where panes stand side by side, which have more height to give.
     pub pane_request_column_max_height: Rems,
     pub dialog_width: Rems,
+    pub modal_width: Rems,
     pub side_panel_width: Rems,
     pub list_row_min_height: Rems,
     /// The chat history keeps at least this much of the sidebar (search, filters and
@@ -516,6 +517,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             pane_request_max_height: rem(144.),
             pane_request_column_max_height: rem(240.),
             dialog_width: rem(432.),
+            modal_width: rem(560.),
             side_panel_width: rem(260.),
             list_row_min_height: rem(72.),
             history_rail_min_height: rem(200.),

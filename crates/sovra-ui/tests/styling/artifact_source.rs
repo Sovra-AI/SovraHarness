@@ -54,11 +54,13 @@ fn family() -> GroupState {
             person: PersonId([20; 32]),
             name: "Dad".into(),
             role: Role::Member,
+            invite: None,
         },
         MembershipBody::AddDevice {
             person: PersonId([20; 32]),
             device: dad,
             name: "Dad's desktop".into(),
+            invite: None,
         },
     ] {
         let draft = fold(group, &ops, &AcceptAll).draft(mum, Timestamp(2), body);
@@ -174,13 +176,11 @@ fn code_artifact_cards_show_source_inside_the_card(cx: &mut TestAppContext) {
                     "the page should be several source lines at {where_}: {page:?} vs {:?}",
                     note.bounds()
                 );
-                assert_source(
-                    window,
-                    ("shared-artifact-card", 0usize),
-                    ("shared-artifact-blurb", 0usize),
-                    ("shared-artifact-open", 0usize),
-                    &where_,
+                assert!(
+                    window.try_find("shared-artifacts").is_none(),
+                    "exclusive group inbox keeps shared artifacts out of Artifacts at {where_}"
                 );
+                assert!(window.try_find("artifacts-group-hint").is_some());
                 window.remove_window();
             })
             .unwrap();

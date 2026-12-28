@@ -25,6 +25,7 @@ mod file_index_view;
 mod follow_end;
 mod github_card;
 mod google_card;
+mod group_share_sheet;
 mod groups_view;
 mod knowledge_explorer;
 mod knowledge_map;

@@ -159,6 +159,22 @@ impl Space {
             }),
         }
     }
+
+    /// Whether two computers should compare and sync this lane directly. Two devices
+    /// belonging to the same person always sync their own person's history even when
+    /// that person has `Role::Contributor`.
+    pub fn syncs_between(&self, roster: &GroupState, me: &DeviceId, them: &DeviceId) -> bool {
+        if let (Some(a), Some(b)) = (roster.owner_of(me), roster.owner_of(them))
+            && a.person == b.person
+        {
+            return match self {
+                Self::Group => true,
+                Self::Pair { .. } => self.includes(roster, &a.person),
+                Self::Department { .. } => self.includes_now(roster, &a.person),
+            };
+        }
+        self.reaches(roster, me) && self.reaches(roster, them)
+    }
 }
 
 /// The spaces `me` belongs to: the whole group, a pair with every other person who

@@ -105,27 +105,39 @@ impl ProjectPublication {
         }
         let mut mine = artifacts.filter(|item| {
             item.language == SHARED_PROJECT
-                && item.author == *me
+                && owned_by(item, me, Some(self.audience.person))
                 && item.origin == self.id
+                && item.space == self.space
                 && item.is_latest()
         });
         let current = mine.next();
         if current.map(|item| item.id) != self.previous
-            || current.is_some_and(|item| item.space != self.space)
             || mine.next().is_some()
             || (self.text.is_none() && current.is_none())
         {
             return Err(changed());
         }
-        if self.text.is_some() && self.space != Space::Group {
-            let Some(other) = self.space.other(&self.audience.person) else {
-                return Err(changed());
-            };
-            if self.space != Space::pair(self.audience.person, other)
-                || self.audience.person == other
-                || self.audience.person_name(other).is_none()
-            {
-                return Err(changed());
+        if self.text.is_some() {
+            match self.space {
+                Space::Group => {}
+                Space::Pair { .. } => {
+                    let Some(other) = self.space.other(&self.audience.person) else {
+                        return Err(changed());
+                    };
+                    if self.space != Space::pair(self.audience.person, other)
+                        || self.audience.person == other
+                        || self.audience.person_name(other).is_none()
+                    {
+                        return Err(changed());
+                    }
+                }
+                Space::Department { id } => {
+                    if !group.departments.contains_key(&id)
+                        || !self.space.includes_now(group, &self.audience.person)
+                    {
+                        return Err(changed());
+                    }
+                }
             }
         }
         Ok(())
@@ -238,10 +250,48 @@ pub fn has_shared_chat(text: &str, title: &str) -> bool {
     text.lines().any(|line| line == heading)
 }
 
-/// The newest version of `project` this computer shared with the group.
+/// True when `item` belongs to `owner_person` (falling back to `me` for legacy
+/// items that recorded no `PersonId`).
+fn owned_by(item: &SharedArtifact, me: &DeviceId, owner_person: Option<PersonId>) -> bool {
+    match (item.person, owner_person) {
+        (Some(person), Some(owner)) => person == owner,
+        (None, _) | (Some(_), None) => item.author == *me,
+    }
+}
+
+fn infer_owner_person(me: &DeviceId, shared: &[SharedArtifact]) -> Option<PersonId> {
+    shared
+        .iter()
+        .find(|item| item.author == *me && item.person.is_some())
+        .and_then(|item| item.person)
+}
+
+/// The newest version of `project` this person shared with the group (any device
+/// belonging to `owner_person`, falling back to `me` when `person` is absent).
 pub fn my_shared<'a>(
     project_id: &str,
     me: &DeviceId,
+    shared: &'a [SharedArtifact],
+) -> Option<&'a SharedArtifact> {
+    let owner_person = infer_owner_person(me, shared);
+    shared
+        .iter()
+        .filter(|item| {
+            item.language == SHARED_PROJECT
+                && item.origin == project_id
+                && owned_by(item, me, owner_person)
+                && item.is_latest()
+        })
+        .max_by_key(|item| (item.shared_at, item.id))
+}
+
+/// Like [`my_shared`], scoped to an explicit `owner_person` and `space` so a
+/// project shared to multiple spaces or circles stays independent.
+pub fn my_shared_in_space<'a>(
+    project_id: &str,
+    me: &DeviceId,
+    owner_person: PersonId,
+    space: Space,
     shared: &'a [SharedArtifact],
 ) -> Option<&'a SharedArtifact> {
     shared
@@ -249,7 +299,8 @@ pub fn my_shared<'a>(
         .filter(|item| {
             item.language == SHARED_PROJECT
                 && item.origin == project_id
-                && item.author == *me
+                && item.space == space
+                && owned_by(item, me, Some(owner_person))
                 && item.is_latest()
         })
         .max_by_key(|item| (item.shared_at, item.id))
@@ -273,9 +324,32 @@ pub fn offered_projects(
     me: &DeviceId,
     shared: &[SharedArtifact],
 ) -> Vec<OfferedProject> {
+    let owner_person = infer_owner_person(me, shared);
+    offered_projects_inner(book, me, owner_person, shared)
+}
+
+/// Like [`offered_projects`], using an explicit `owner_person` so another device
+/// belonging to the same person is never offered back as someone else's project.
+pub fn offered_projects_for_person(
+    book: &super::ProjectBook,
+    me: &DeviceId,
+    owner_person: PersonId,
+    shared: &[SharedArtifact],
+) -> Vec<OfferedProject> {
+    offered_projects_inner(book, me, Some(owner_person), shared)
+}
+
+fn offered_projects_inner(
+    book: &super::ProjectBook,
+    me: &DeviceId,
+    owner_person: Option<PersonId>,
+    shared: &[SharedArtifact],
+) -> Vec<OfferedProject> {
     let mut offered: Vec<_> = shared
         .iter()
-        .filter(|item| item.language == SHARED_PROJECT && item.author != *me && item.is_latest())
+        .filter(|item| {
+            item.language == SHARED_PROJECT && !owned_by(item, me, owner_person) && item.is_latest()
+        })
         .collect();
     offered.sort_by_key(|item| std::cmp::Reverse((item.shared_at, item.id)));
     offered

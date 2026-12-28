@@ -728,6 +728,7 @@ impl Shell {
             }
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
+            SkillAction::Skills => self.select_tab(NavTab::Skills, cx),
             SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(
                 &crate::team_view::AskTeam {
@@ -1185,6 +1186,13 @@ mod tests {
                             you: "private name".into(),
                             shown: true,
                             new: 0,
+                            role: sovra_core::group::Role::Admin,
+                            can_share: true,
+                            can_borrow_ai: false,
+                            online_peers: 0,
+                            total_peers: 1,
+                            circles: Vec::new(),
+                            others: Vec::new(),
                         },
                     ]),
                     cx,

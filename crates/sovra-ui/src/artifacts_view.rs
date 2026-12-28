@@ -80,33 +80,6 @@ fn bounded_reading(content: &str) -> String {
     }
 }
 
-/// The first words of a shared piece of writing, on one line.
-/// Code and web pages use `source_card_lines` instead.
-///
-/// Reads only as far as it needs: the rest of a long piece is never touched.
-fn snippet(content: &str) -> String {
-    const LIMIT: usize = 160;
-    let mut out = String::new();
-    let mut taken = 0;
-    'words: for word in content.split_whitespace() {
-        if !out.is_empty() {
-            if taken == LIMIT {
-                break;
-            }
-            out.push(' ');
-            taken += 1;
-        }
-        for c in word.chars() {
-            if taken == LIMIT {
-                break 'words;
-            }
-            out.push(c);
-            taken += 1;
-        }
-    }
-    out
-}
-
 /// What a card shows under its caption. Source stays text; nothing is run.
 enum CardBlurb {
     Sentence(String),
@@ -355,28 +328,11 @@ fn render_card_blurb(
     }
 }
 
-/// A shared artifact as a card shows it, without its (possibly large) content.
-struct SharedCard {
-    id: OpHash,
-    title: String,
-    kind: ArtifactKind,
-    shared_by: String,
-    shared_at: Timestamp,
-    blurb: CardBlurb,
-    two_versions: bool,
-    /// "Just you and Dad" for a two-person space.
-    space_label: Option<String>,
-}
-
 /// What the page needs from this computer's group, copied small each render.
 struct GroupGlance {
     name: String,
     /// This person may add to the group (not a Viewer).
     can_share: bool,
-    /// Everyone else, for "Just Dad".
-    others: Vec<(sovra_core::group::PersonId, String)>,
-    /// The latest version of each shared artifact.
-    cards: Vec<SharedCard>,
 }
 
 fn now() -> Timestamp {
@@ -591,44 +547,16 @@ impl ArtifactsView {
         cx.notify();
     }
 
-    /// The group this computer is in, if any, with its latest shared artifacts.
-    fn group_glance(&self, cx: &Context<Self>) -> Option<GroupGlance> {
-        self.glance(true, cx)
-    }
-
-    /// The group's name and people only, for pages that show no shared cards.
+    /// The group's name and whether this person may share there.
     fn group_summary(&self, cx: &Context<Self>) -> Option<GroupGlance> {
-        self.glance(false, cx)
-    }
-
-    fn glance(&self, with_cards: bool, cx: &Context<Self>) -> Option<GroupGlance> {
         let shell = self.shell.upgrade()?;
         let groups = shell.read(cx).groups(cx);
         let group = groups.group.as_ref()?;
-        let cards = groups
-            .artifacts
-            .iter()
-            .filter(|artifact| with_cards && artifact.is_latest())
-            .map(|artifact| SharedCard {
-                id: artifact.id,
-                title: artifact.title.clone(),
-                kind: artifact.kind,
-                shared_by: artifact.shared_by.clone(),
-                shared_at: artifact.shared_at,
-                blurb: card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
-                    snippet(&artifact.content)
-                }),
-                two_versions: matches!(artifact.status, DetailStatus::Disputed { .. }),
-                space_label: groups.space_label(&artifact.space),
-            })
-            .collect();
         Some(GroupGlance {
             name: group.name.clone(),
             can_share: groups
                 .my_role()
                 .is_some_and(sovra_core::group::Role::writes),
-            others: groups.others(),
-            cards,
         })
     }
 
@@ -737,6 +665,8 @@ impl ArtifactsView {
                     new_version_of: version_of,
                     local_id: artifact.id.clone(),
                     with: with.map(|(person, _)| *person),
+                    space: None,
+                    request_id: None,
                 }));
         self.share_notice = None;
         if sent.is_ok() {
@@ -1373,7 +1303,6 @@ impl ArtifactsView {
                         cx.notify();
                     })),
             );
-        let now = now();
         let kinds_label = if with_projects {
             "All types".to_owned()
         } else {
@@ -1412,14 +1341,26 @@ impl ArtifactsView {
                 })),
             );
         }
-        let show_shared = self.projects.scope.is_none()
-            && self.projects.section.is_none()
-            && self.search.read(cx).value().trim().is_empty();
-        let shared_section = show_shared
-            .then(|| self.group_glance(cx))
-            .flatten()
-            .filter(|glance| !glance.cards.is_empty())
-            .map(|glance| shared_section(&glance, now, cx));
+        // Exclusive Group Inbox: items shared in a group live inside Groups -> Shared
+        // until explicitly saved here. Only show a subtle hint when in a group.
+        let group_hint = self.group_summary(cx).map(|glance| {
+            h_flex()
+                .id("artifacts-group-hint")
+                .test_support()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(format!(
+                            "Looking for items shared in {}? Open Groups → Shared.",
+                            glance.name
+                        )),
+                )
+        });
         let content = if total == 0 {
             empty_state(cx).into_any_element()
         } else if shown.is_empty() {
@@ -1511,7 +1452,7 @@ impl ArtifactsView {
             .child(library_header(cx))
             .children(tools)
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
-            .when(show_shared, |page| page.children(shared_section))
+            .children(group_hint)
             .children((page_count > 1).then_some(paging))
             .child(content)
     }
@@ -1656,40 +1597,42 @@ impl ArtifactsView {
                     SharingState::NotShared | SharingState::UpToDate => None,
                 };
                 let shared = artifact.clone();
-                let name = group.name.clone();
-                actions = actions.child(
-                    design::button("artifact-share-group", label, cx)
-                        .disabled(self.pending_share.is_some() || self.pending_withdraw.is_some())
-                        .icon(Icon::new(IconName::Users))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.share_with_group(&shared, version_of, None, &name, cx);
-                        })),
-                );
-                // A brand-new share may go to just one person instead.
-                if version_of.is_none() {
-                    for (index, other) in group.others.iter().take(4).enumerate() {
-                        let shared = artifact.clone();
-                        let name = group.name.clone();
-                        let other = other.clone();
-                        actions = actions.child(
-                            design::button(
-                                ("artifact-share-just", index),
-                                format!("Just {}", other.1),
-                                cx,
-                            )
-                            .ghost()
-                            .accessibility_label(format!("Share only with {}", other.1))
+                let sheet_item = crate::group_share_sheet::ShareItem::Artifact {
+                    title: artifact.title.clone(),
+                    kind: artifact.kind,
+                    language: artifact.language.clone(),
+                    content: artifact.content.clone(),
+                    local_id: artifact.id.clone(),
+                    new_version_of: version_of,
+                };
+                let name = group.name;
+                actions = actions
+                    .child(
+                        design::button("artifact-share-group", label, cx)
                             .disabled(
                                 self.pending_share.is_some() || self.pending_withdraw.is_some(),
                             )
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    view.share_with_group(&shared, None, Some(&other), &name, cx);
-                                },
-                            )),
-                        );
-                    }
-                }
+                            .icon(Icon::new(IconName::Users))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.share_with_group(&shared, version_of, None, &name, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("artifact-share-sheet", "Share…", cx)
+                            .ghost()
+                            .accessibility_label("Choose group, circle, or person to share with")
+                            .disabled(
+                                self.pending_share.is_some() || self.pending_withdraw.is_some(),
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    let item = sheet_item.clone();
+                                    shell.update(cx, |shell, cx| {
+                                        shell.open_share_sheet(item, window, cx);
+                                    });
+                                }
+                            })),
+                    );
             }
         }
         // A screen is changed by saying what to change, beside the screen itself.
@@ -2303,119 +2246,6 @@ impl ArtifactsView {
             .child(actions)
             .children(self.share_feedback(None, cx))
     }
-}
-
-/// "Shared in <group>": the latest version of each artifact people shared.
-fn shared_section(
-    glance: &GroupGlance,
-    now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    v_flex()
-        .id("shared-artifacts")
-        .test_support()
-        .w_full()
-        .gap(t.space.small)
-        .child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(format!("Shared in {}", glance.name)),
-        )
-        .child(
-            div()
-                .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child("Things people in your group shared. Open one to read it or keep a copy."),
-        )
-        .child(
-            h_flex()
-                .id("shared-artifact-grid")
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.medium)
-                .children(
-                    glance
-                        .cards
-                        .iter()
-                        .enumerate()
-                        .map(|(index, card)| shared_card(card, index, now, cx)),
-                ),
-        )
-}
-
-fn shared_card(
-    card: &SharedCard,
-    index: usize,
-    now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let id = card.id;
-    let mut caption = format!(
-        "{} · shared by {} · {}",
-        card.kind.label(),
-        card.shared_by,
-        format_relative_time(card.shared_at, now)
-    );
-    if card.two_versions {
-        caption.push_str(" · two versions");
-    }
-    if let Some(label) = &card.space_label {
-        caption.push_str(" · ");
-        caption.push_str(&label.to_lowercase());
-    }
-    v_flex()
-        .id(("shared-artifact-card", index))
-        .test_support()
-        .prefer_width(t.layout.card_min_width)
-        .max_w(t.layout.card_max_width)
-        .gap(t.space.small)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
-        .child(
-            h_flex()
-                .gap(t.space.small)
-                .items_center()
-                .min_w_0()
-                .child(Icon::new(kind_icon(card.kind)).text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .id(("shared-artifact-title", index))
-                        .test_support()
-                        .role(gpui_kit::Role::Note)
-                        .aria_label(card.title.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .text_ellipsis()
-                        .child(card.title.clone()),
-                ),
-        )
-        .child(
-            div()
-                .id(("shared-artifact-meta", index))
-                .test_support()
-                .role(gpui_kit::Role::Note)
-                .aria_label(caption.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(caption),
-        )
-        .child(render_card_blurb(
-            ("shared-artifact-blurb", index),
-            &card.blurb,
-            cx,
-        ))
-        .child(
-            h_flex().child(
-                design::button(("shared-artifact-open", index), "Open", cx)
-                    .small()
-                    .accessibility_label(format!("Open {}", card.title))
-                    .on_click(cx.listener(move |view, _, _, cx| view.show_shared(id, cx))),
-            ),
-        )
 }
 
 /// Title plus a short description. Caption size keeps the sentence to a couple
