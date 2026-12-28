@@ -160,6 +160,8 @@ pub struct BoardView {
     /// Where the **+** is that the list of steps is open at.
     pressed: Spot,
     pane: Spot,
+    /// Where the pane is that the board is a part of.
+    whole: Spot,
     /// Whether the keyboard is on the board and was the last thing used. Read
     /// once for each frame.
     by_keys: bool,
@@ -248,11 +250,17 @@ impl BoardView {
             drawn: Rc::default(),
             pressed: Spot::default(),
             pane: Spot::default(),
+            whole: Spot::default(),
             by_keys: false,
             marked: Spot::default(),
             show: None,
             newest: newest::Newest::default(),
         }
+    }
+
+    /// Tells the board where the pane is that it is a part of.
+    pub(super) fn lies_in(&mut self, whole: Spot) {
+        self.whole = whole;
     }
 
     // -----------------------------------------------------------------------
@@ -663,8 +671,16 @@ impl BoardView {
         let b = &t.board;
         let rem = window.rem_size();
         let margin = b.popup_margin.to_pixels(rem);
-        let room = self
-            .pane
+        // In a small window with large words there is not enough left of the
+        // board for the list. It lies over what stands above the board then.
+        let least = b.picker_least.to_pixels(rem);
+        let low = |pane: Bounds<Pixels>| pane.size.height < least;
+        let pane = if self.pane.get().is_some_and(low) && self.whole.get().is_some() {
+            &self.whole
+        } else {
+            &self.pane
+        };
+        let room = pane
             .get()
             .map_or_else(|| window.bounds().size, |pane| pane.size);
         let widest = (room.width - margin * 2.).max(Pixels::ZERO);
@@ -674,7 +690,7 @@ impl BoardView {
         Some(
             design::popup(
                 &self.pressed,
-                &self.pane,
+                pane,
                 PopupSide::Middle,
                 b.popup_gap.to_pixels(rem),
                 margin,

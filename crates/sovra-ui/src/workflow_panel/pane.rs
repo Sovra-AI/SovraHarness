@@ -351,9 +351,14 @@ impl WorkflowPane {
                 pane.editor_event(event, window, cx);
             },
         );
+        let whole = Spot::default();
         let board = {
-            let editor = editor.clone();
-            cx.new(|cx| BoardView::new(editor, window, cx))
+            let (editor, whole) = (editor.clone(), whole.clone());
+            cx.new(|cx| {
+                let mut board = BoardView::new(editor, window, cx);
+                board.lies_in(whole);
+                board
+            })
         };
         let board_events = cx.subscribe(&board, |pane, _, event: &BoardEvent, cx| {
             pane.board_event(event, cx);
@@ -403,7 +408,7 @@ impl WorkflowPane {
             keyboard: None,
             scroll: ScrollHandle::new(),
             reveal: Cell::new(None),
-            whole: Spot::default(),
+            whole,
             run_at: Spot::default(),
             menu_at: Spot::default(),
             _board_events: board_events,
