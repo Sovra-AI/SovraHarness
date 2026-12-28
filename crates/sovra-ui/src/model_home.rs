@@ -329,6 +329,7 @@ impl ModelsView {
         &self,
         index: usize,
         rec: &RecommendedModelCard,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
@@ -355,11 +356,16 @@ impl ModelsView {
 
         let badge = rec.kind.badge();
         let summary = rec.kind.summary();
+        let padding = if narrow {
+            t.space.small
+        } else {
+            t.space.medium
+        };
         v_flex()
             .id(("models-home-rec", index))
             .test_support()
             .w_full()
-            .p(t.space.medium)
+            .p(padding)
             .gap(t.space.small)
             .sovra_surface(
                 if is_active {
@@ -855,7 +861,7 @@ impl ModelsView {
                     recommendations
                         .iter()
                         .enumerate()
-                        .map(|(idx, rec)| self.render_recommendation_card(idx, rec, cx)),
+                        .map(|(idx, rec)| self.render_recommendation_card(idx, rec, narrow, cx)),
                 );
             }
             next = next.child(
