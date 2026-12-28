@@ -153,6 +153,19 @@ impl Window {
         self.until_the_reply_ends(chat).await;
     }
 
+    /// The person says to go on with a workflow that was left unfinished, right after they
+    /// stopped a reply. The end of that reply may come only now, so what the card says is
+    /// what tells the two apart: it goes on, and then it is over.
+    async fn carries_on(&mut self, chat: &Chat, script: Vec<Says>) {
+        *chat.script.lock().unwrap() = script.into();
+        let prompt = self.state.submit_prompt(BUILD_IT).expect("it is sent");
+        chat.client
+            .send(self.state.prompt_command(&prompt))
+            .unwrap();
+        self.until_it_is_being_built(chat).await;
+        self.until_the_building_ends(chat).await;
+    }
+
     /// The person presses **Build it**, and nothing else.
     pub(crate) async fn builds(
         &mut self,
@@ -631,9 +644,8 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
     // failed, so the helper has the plan and the workflow's id only from what
     // it is told now. It adds what is left.
     window
-        .says(
+        .carries_on(
             &chat,
-            BUILD_IT,
             vec![
                 change(json!({
                     "workflow": rows[0].id.as_str(),
@@ -643,7 +655,6 @@ async fn a_build_that_breaks_off_says_so_and_carry_on_finishes_the_same_workflow
             ],
         )
         .await;
-    window.until_the_building_ends(&chat).await;
     let told = chat.requests()[before..]
         .iter()
         .map(read_by_the_model)
