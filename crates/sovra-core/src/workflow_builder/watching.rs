@@ -184,14 +184,20 @@ impl FallsShort {
 
     /// What the card of the plan says of it.
     pub fn said_of(self, made: &WorkflowRow) -> String {
+        // One that is run by hand is neither on nor off.
+        let (off, use_it) = if made.when == Some(When::ByHand) {
+            ("", "run it")
+        } else {
+            (" It is off.", "turn it on")
+        };
         let way_on = if self.known {
-            "Press Carry on to have the rest added, or read its steps before you turn it on."
+            format!("Press Carry on to have the rest added, or read its steps before you {use_it}.")
         } else {
             "To go on, open it and tell Sovra's helper in the chat beside it what is missing."
+                .to_owned()
         };
         format!(
-            "Sovra's helper ended its work on {}, and it may not be finished. {} It is off. \
-             {way_on}",
+            "Sovra's helper ended its work on {}, and it may not be finished. {}{off} {way_on}",
             in_quotes(&made.shown_as),
             self.counts()
         )

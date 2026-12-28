@@ -662,6 +662,33 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
     ] {
         assert_eq!(face.said_of(Some(&row)), said);
     }
+    // One that is run by hand is neither on nor off.
+    let by_hand = |steps| WorkflowRow {
+        when: Some(When::ByHand),
+        ..there(steps, false)
+    };
+    let run_it = READ_IT.replace("turn it on", "run it");
+    for (face, row, said) in [
+        (
+            &finished,
+            by_hand(Some(2)),
+            format!("Sovra's helper made {name}. It has 2 steps. {run_it}"),
+        ),
+        (
+            &finished,
+            by_hand(None),
+            format!("Sovra's helper made {name}. {run_it}"),
+        ),
+        (
+            &short,
+            by_hand(Some(1)),
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 1 step so far. {run_it}"
+            ),
+        ),
+    ] {
+        assert_eq!(face.said_of(Some(&row)), said);
+    }
     // Before the list of workflows is read, and for a phone, nothing is
     // claimed that is not known.
     for face in [&finished, &short] {

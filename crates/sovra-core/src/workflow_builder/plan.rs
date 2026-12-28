@@ -36,7 +36,7 @@ use super::{
 use crate::mcp::McpService;
 use crate::shown_words::visible;
 use crate::workflow_desk::WorkflowRow;
-use crate::workflows::{WorkflowId, in_quotes};
+use crate::workflows::{When, WorkflowId, in_quotes};
 
 /// The longest a person may make one assumption. Longer than the helper may
 /// write one, so the full location of a folder fits.
@@ -1252,14 +1252,16 @@ impl PlanFace {
             | Self::StoppedBefore
             | Self::Forgotten => return self.said().to_owned(),
         };
-        let has = match row.steps {
-            None => String::new(),
-            Some(0) => "has no steps yet, and it ".to_owned(),
-            Some(1) => format!("has 1 step{so_far}, and it "),
-            Some(more) => format!("has {more} steps{so_far}, and it "),
-        };
+        let has = row.steps.map(|steps| match steps {
+            0 => "It has no steps yet".to_owned(),
+            1 => format!("It has 1 step{so_far}"),
+            more => format!("It has {more} steps{so_far}"),
+        });
+        let and_it = has
+            .as_ref()
+            .map_or_else(|| "It".to_owned(), |has| format!("{has}, and it"));
         if row.on {
-            return format!("{opening} It {has}is on. {NOT_COMPARED}.");
+            return format!("{opening} {and_it} is on. {NOT_COMPARED}.");
         }
         // Without **Carry on**: after Sovra was closed, or a newer plan.
         let way_on = if matches!(self, Self::StoppedShort { known: false, .. }) {
@@ -1267,9 +1269,16 @@ impl PlanFace {
         } else {
             ""
         };
+        // One that is run by hand is neither on nor off.
+        if row.when == Some(When::ByHand) {
+            let has = has.map(|has| format!("{has}. ")).unwrap_or_default();
+            return format!(
+                "{opening} {has}{way_on}{NOT_COMPARED}, so read its steps before you run it."
+            );
+        }
         format!(
-            "{opening} It {has}is off. {way_on}{NOT_COMPARED}, so read its steps before you turn \
-             it on."
+            "{opening} {and_it} is off. {way_on}{NOT_COMPARED}, so read its steps before you \
+             turn it on."
         )
     }
 

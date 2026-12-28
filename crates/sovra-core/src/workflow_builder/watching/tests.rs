@@ -278,6 +278,10 @@ fn a_build_that_ended_far_from_its_plan_says_so_and_offers_to_go_on() {
         "{said}"
     );
     assert!(said.contains("Press Carry on"), "{said}");
+    assert!(
+        said.ends_with("before you run it.") && !said.contains("off"),
+        "it is run by hand: {said}"
+    );
     let look = first_look(&view, Some(&face(true)), Some(short), true).unwrap();
     assert_eq!(
         look.says,
