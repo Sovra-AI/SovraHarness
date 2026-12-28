@@ -4586,8 +4586,8 @@ impl Render for Shell {
             design::WidthClass::of_window(window),
             design::has_room_beside_a_whole_chat(window, cx),
         );
-        self.nav_keys.follow(window);
-        self.drawer_keys.follow(window);
+        self.nav_keys.follow(self.state.active_tab, window);
+        self.drawer_keys.follow(self.state.active_tab, window);
         self.short_window = design::is_short_window(window);
         self.read_aloud = window.is_a11y_active();
         self.window_rems = design::window_room(window);

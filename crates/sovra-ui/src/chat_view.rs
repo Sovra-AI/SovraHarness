@@ -1451,6 +1451,13 @@ pub(crate) fn member_avatar<V>(
 fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let chat = &t.chat;
+    // The chat cuts off what is beyond its left edge, where this stands. So the ring takes the
+    // place of the disc, which gives way for it.
+    let disc = if active {
+        chat.avatar - chat.avatar_ring_offset - chat.avatar_ring_offset
+    } else {
+        chat.avatar
+    };
     h_flex()
         .relative()
         .size(chat.avatar)
@@ -1458,15 +1465,23 @@ fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded_full()
-        .bg(t.subtle)
-        .child(logo("assistant-avatar", chat.avatar - t.space.small))
+        .child(
+            h_flex()
+                .size(disc)
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(t.subtle)
+                .child(logo("assistant-avatar", chat.avatar - t.space.small)),
+        )
         .children(active.then(|| {
             div()
+                .id("assistant-ring")
+                .test_support()
                 .absolute()
-                .top(-chat.avatar_ring_offset)
-                .left(-chat.avatar_ring_offset)
-                .size(chat.avatar + chat.avatar_ring_offset + chat.avatar_ring_offset)
+                .top_0()
+                .left_0()
+                .size(chat.avatar)
                 .rounded_full()
                 .border_1()
                 .border_color(chat.avatar_ring)
@@ -3101,6 +3116,35 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    /// The chat ends right beside Sovra's sign, and cuts off what is beyond its edge.
+    #[gpui_kit::test]
+    fn the_ring_round_the_sign_that_thinks_is_whole(cx: &mut TestAppContext) {
+        for width in [640., 1500.] {
+            let (client, _commands, _events) = Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(700.)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.send_prompt_text("What is due today?", window, cx);
+                });
+                window.render_frame(cx);
+                let ring = window.find("assistant-ring").bounds();
+                let chat = window.find("chat-scroll-area").bounds();
+                assert!(
+                    ring.left() >= chat.left() && ring.right() <= chat.right(),
+                    "{ring:?} in {chat:?}"
+                );
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

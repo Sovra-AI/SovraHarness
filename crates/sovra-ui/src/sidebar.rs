@@ -60,6 +60,8 @@ pub(crate) struct NavKeyboard {
     chrome: std::cell::Cell<SidebarChrome>,
     /// The entry that held the keyboard in the last frame.
     last: Option<NavTab>,
+    /// The page that was open, and how the sidebar was drawn then.
+    open: Option<(NavTab, SidebarChrome)>,
 }
 
 impl NavKeyboard {
@@ -69,6 +71,7 @@ impl NavKeyboard {
             focus: std::array::from_fn(|_| cx.focus_handle()),
             chrome: std::cell::Cell::new(SidebarChrome::Docked),
             last: None,
+            open: None,
         }
     }
 
@@ -93,8 +96,15 @@ impl NavKeyboard {
     }
 
     /// Called by the shell before each frame: when the keyboard has moved to
-    /// another entry, the list scrolls the least it can to show that entry.
-    pub(crate) fn follow(&mut self, window: &Window) {
+    /// another entry, or another page was opened, the list scrolls the least it
+    /// can to show that entry.
+    pub(crate) fn follow(&mut self, open: NavTab, window: &Window) {
+        let open = (open, self.chrome.get());
+        if self.open.replace(open) != Some(open)
+            && let Some(row) = self.row(open.0)
+        {
+            self.scroll.scroll_to_item(row);
+        }
         let now = NavTab::ALL
             .into_iter()
             .find(|tab| self.focus(*tab).is_focused(window));
@@ -396,6 +406,7 @@ fn render_collapsed_sidebar(
         .flex_shrink_0()
         .justify_between()
         .p(t.space.compact)
+        .gap(t.space.compact)
         .items_center()
         .sovra_surface(Surface::Chrome, cx);
     collapsed_sidebar = if design::is_rtl(cx) {
@@ -444,7 +455,15 @@ fn render_collapsed_sidebar(
                     }))
                 })),
         )
-        .child(profile)
+        // A line says that the pages end here, and that one that is cut goes on.
+        .child(
+            div()
+                .flex_shrink_0()
+                .pt(t.space.compact)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(profile),
+        )
 }
 
 fn render_brand_header(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
