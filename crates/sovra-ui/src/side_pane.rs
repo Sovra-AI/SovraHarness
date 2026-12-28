@@ -371,7 +371,7 @@ impl Shell {
         let slot = match (beside, view.room) {
             // As wide as it is ever to be, and it alone gives way to the chat.
             (true, Room::Rest) if roomy => slot
-                .flex_basis(t.workflow.pane_max_width)
+                .flex_basis(t.board.pane_width)
                 .flex_grow_0()
                 .flex_shrink_1()
                 .min_w_0()

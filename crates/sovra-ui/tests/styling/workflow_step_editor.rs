@@ -15,7 +15,7 @@ use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity, Focusable as _,
-    Pixels, TestAppContext, Window, point, px, size,
+    Pixels, TestAppContext, Window, px, size,
 };
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{Asked, DeskRefusal, Proposer};
@@ -148,7 +148,7 @@ impl Stage {
     /// The person closes the card. Its cross is on the board, which asks the
     /// editor.
     fn close(&self, cx: &mut TestAppContext) {
-        self.give(cx, |editor, cx| editor.request_close(cx));
+        self.give(cx, StepEditor::request_close);
     }
 
     /// Waits as long as it takes for what was typed to be saved by itself.
@@ -2258,7 +2258,7 @@ fn a_new_step_is_chosen_with_the_keyboard(cx: &mut TestAppContext) {
     // Words no step is called by are something to ask Sovra for.
     let slot = Slot::new(SequenceRef::Top, 0);
     stage.give(cx, |editor, cx| {
-        editor.edit(EditorSubject::NewStep(slot), cx)
+        editor.edit(EditorSubject::NewStep(slot), cx);
     });
     let words = "order a pizza for the team";
     stage.with(cx, |window, cx| window.input(words, cx));
@@ -2401,7 +2401,7 @@ fn a_question_reports_its_words_and_its_kind_of_answer(cx: &mut TestAppContext) 
         press(window, cx, "workflow-step-detail-add");
     });
     let more = FormField::one_more(std::slice::from_ref(&only));
-    expect(&stage, edits, &form(vec![only.clone(), more.clone()]));
+    expect(&stage, edits, &form(vec![only, more.clone()]));
     let edits = stage.change(cx, |window, cx| {
         window.click(("workflow-step-detail-remove", 0usize), cx);
         frames(window, cx);

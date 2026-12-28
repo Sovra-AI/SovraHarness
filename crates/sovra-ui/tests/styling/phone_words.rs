@@ -394,11 +394,11 @@ fn what_is_sent_on_workflows_does_not_block_the_phone_either(cx: &mut TestAppCon
     );
     let sent = desk.press(cx, "Button", "Build it");
     assert_eq!(sent["active_tab"], "Chat");
-    let asked = asked_of_the_helper(&desk);
-    assert!(
-        matches!(asked.as_slice(), [one] if one.contains("Every evening at 18:00")),
-        "{asked:?}"
-    );
+    let words = invoices
+        .split_once(": ")
+        .expect("its name, then its words")
+        .1;
+    assert!(took(&desk, cx, &format!("/workflows {words}")));
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
     let reply = chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed anything");
     was_taken(&reply, Some(MessageWaits::ForTheReply.words()));

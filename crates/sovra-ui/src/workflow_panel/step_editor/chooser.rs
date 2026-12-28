@@ -32,7 +32,7 @@ use super::super::access::{changed_since, key_of, what_may_workflows_do};
 use super::super::apps::{Closed, Thing, known_app_of, letting, quoted};
 use super::super::fixes::{asks_the_app, let_in, let_words};
 use super::super::look::{self, Face, TileSize};
-use super::super::parts::shown;
+use super::super::parts::{pressed_once, shown};
 use super::super::step_words::NewStep;
 use super::{EditorSubject, FieldId, StepEditor, StepEditorEvent, shortened, shortened_to};
 use crate::design::{self, SovraStyled as _, TextRole};
@@ -824,10 +824,10 @@ impl StepEditor {
                     cx,
                 )
                 .flex_shrink_0()
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(pressed_once(cx.listener(|this, _, window, cx| {
                     this.chooser.focus.focus(window, cx);
                     this.turn_back(cx);
-                }))
+                })))
                 .map(design::in_sight),
             )
             .children(face.map(|face| look::tile(face, Hue::App, TileSize::Small, cx)))
@@ -1036,9 +1036,9 @@ impl StepEditor {
             ),
         };
         let picked = pick.clone();
-        let line = button.on_click(cx.listener(move |this, _, window, cx| {
+        let line = button.on_click(pressed_once(cx.listener(move |this, _, window, cx| {
             this.take(&picked, window, cx);
-        }));
+        })));
         let scroll = self.chooser.scroll.clone();
         div()
             .relative()
@@ -1189,10 +1189,10 @@ impl StepEditor {
                     cx,
                 )
                 .toggled(asked)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.chooser.access = (!asked).then(|| toggles.clone());
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight),
             )
             .when(asked, |block| {
@@ -1239,9 +1239,9 @@ impl StepEditor {
                 ))
                 .children(button.map(|(key, words, command)| {
                     design::button(SharedString::from(format!("{dom}-{key}")), words, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                             this.ask_app(command.clone(), cx);
-                        }))
+                        })))
                         .map(design::in_sight)
                 }))
                 .children(elsewhere.then(|| Self::open_connections(format!("{dom}-elsewhere"), cx)))
@@ -1294,7 +1294,7 @@ impl StepEditor {
                     let_words(kind, app),
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.ask_app(
                         McpCommand::LetWorkflows {
                             id: id.clone(),
@@ -1302,7 +1302,7 @@ impl StepEditor {
                         },
                         cx,
                     );
-                }))
+                })))
                 .map(design::in_sight),
             )
             .into_any_element()
@@ -1417,10 +1417,10 @@ impl StepEditor {
                     "Look at what changed",
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.chooser.access = Some(toggles.clone());
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight)
             }))
             .children(on_again.map(|command| {
@@ -1430,9 +1430,9 @@ impl StepEditor {
                     "Switch it on again",
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     this.ask_app(command.clone(), cx);
-                }))
+                })))
                 .map(design::in_sight)
             }))
             .into_any_element()
@@ -1466,7 +1466,9 @@ impl StepEditor {
 
     fn open_connections(id: String, cx: &mut Context<Self>) -> AnyElement {
         Self::fix_button(id, IconName::ArrowRight, "Open Connections", cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(StepEditorEvent::OpenConnections)))
+            .on_click(pressed_once(cx.listener(|_, _, _, cx| {
+                cx.emit(StepEditorEvent::OpenConnections);
+            })))
             .map(design::in_sight)
             .into_any_element()
     }
@@ -1566,10 +1568,10 @@ impl StepEditor {
                                 .accessibility_label(SharedString::from(format!(
                                     "Go on to what the step does in {name}"
                                 )))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                .on_click(pressed_once(cx.listener(move |this, _, window, cx| {
                                     this.chooser.focus.focus(window, cx);
                                     this.connected_now(app, cx);
-                                }))
+                                })))
                                 .map(design::in_sight),
                         )
                     })
@@ -1579,9 +1581,9 @@ impl StepEditor {
                             words,
                             cx,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                             this.ask_app(command.clone(), cx);
-                        }))
+                        })))
                         .map(design::in_sight)
                     }))
                     .children(elsewhere.then(|| {
@@ -1594,7 +1596,7 @@ impl StepEditor {
                                 .accessibility_label(SharedString::from(format!(
                                     "Do not connect {name}"
                                 )))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                .on_click(pressed_once(cx.listener(move |this, _, window, cx| {
                                     // Half a connection is of no use to
                                     // anybody. One that was here before has
                                     // been used, and stays.
@@ -1607,7 +1609,7 @@ impl StepEditor {
                                         );
                                     }
                                     this.turn_to(Page::Connect, window, cx);
-                                }))
+                                })))
                                 .map(design::in_sight),
                         )
                     }),
@@ -1665,9 +1667,9 @@ impl StepEditor {
                         "Switch it on again",
                         cx,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                         this.ask_app(command.clone(), cx);
-                    }))
+                    })))
                     .map(design::in_sight)
                     .into_any_element(),
                 )
@@ -1756,14 +1758,14 @@ impl StepEditor {
                                 .flex_shrink_0()
                                 .text_color(t.text_secondary),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                             if this.choosing_action {
                                 this.close_the_list();
                             } else {
                                 this.choose_what_it_does(other_app);
                             }
                             cx.notify();
-                        }))
+                        })))
                         .map(design::in_sight),
                 )
                 .child(design::label_in_sight())

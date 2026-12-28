@@ -2060,6 +2060,8 @@ impl StepEditor {
             self.stay();
         } else if self.picker.take().is_some() {
             self.fields.remove(&FieldId::SourceSearch);
+            // The search box had the keyboard, and is gone.
+            self.wants_focus = true;
         } else if self.choosing_action || matches!(self.subject, Some(EditorSubject::NewStep(_))) {
             if self.turn_back(cx) {
                 return true;

@@ -15,6 +15,7 @@ use sovra_core::workflow_desk::{DeskCommand, WorkflowView};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, PopupSide, SovraStyled as _, TextRole};
+use crate::workflow_panel::parts::pressed_once;
 
 /// One line of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +214,9 @@ impl WorkflowPane {
                                 .child(SharedString::from(keys))
                         })),
                 )
-                .on_click(cx.listener(move |pane, _, _, cx| pane.choose(item, cx)))
+                .on_click(pressed_once(
+                    cx.listener(move |pane, _, _, cx| pane.choose(item, cx)),
+                ))
                 .map(design::in_sight)
         };
         let menu = v_flex()
@@ -243,9 +246,10 @@ impl WorkflowPane {
             }))
             .on_mouse_down_out(cx.listener(move |pane, event: &MouseDownEvent, _, cx| {
                 // A press on ⋯ closes it by itself.
-                if !at
-                    .get()
-                    .is_some_and(|button| button.contains(&event.position))
+                if event.click_count == 1
+                    && !at
+                        .get()
+                        .is_some_and(|button| button.contains(&event.position))
                 {
                     pane.menu_open = false;
                     cx.notify();

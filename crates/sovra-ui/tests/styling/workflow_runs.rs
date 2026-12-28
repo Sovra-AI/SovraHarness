@@ -849,7 +849,7 @@ fn the_list_of_runs_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
                     Some(Role::Group),
                     "{where_}"
                 );
-                reveal(window, "workflow-pane", "workflow-runs-more", cx);
+                reveal(window, "workflow-sheet", "workflow-runs-more", cx);
                 let more = window.find("workflow-runs-more").bounds();
                 let pane = window.find("workflow-pane").bounds();
                 assert!(

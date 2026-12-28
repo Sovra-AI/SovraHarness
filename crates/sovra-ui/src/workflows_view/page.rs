@@ -684,10 +684,13 @@ fn row(
             .child(
                 div()
                     .min_w_0()
+                    // Under the name it has the whole width, and breaks there.
+                    .when(room != Room::Whole, gpui_kit::Styled::flex_1)
                     .whitespace_normal()
                     .text_left()
                     .child(words.clone()),
             )
+            .when(room != Room::Whole, |result| result.w_full().items_start())
     });
     let (beside, below) = if room == Room::Whole {
         (result, None)

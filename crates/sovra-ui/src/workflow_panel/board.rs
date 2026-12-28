@@ -42,6 +42,7 @@ use sovra_core::workflows::{
     Board, Card, Definition, Edit, Lane, SequenceRef, Slot, Start, StepId, StepView,
 };
 
+use super::parts::pressed_once;
 use super::step_editor::Moves;
 use super::{EditorSubject, StepEditor};
 use crate::design::{self, PopupSide, Sight, SovraStyled as _, Spot, TextRole};
@@ -532,6 +533,7 @@ impl BoardView {
             .and_then(|at| at.checked_sub(1))
             .and_then(|at| self.stops.get(at))
             .map(|(stop, _)| stop.clone());
+        self.show = self.cursor.clone().map(|stop| (stop, SHOW_FRAMES));
         cx.emit(event);
         cx.notify();
     }
@@ -569,7 +571,13 @@ impl BoardView {
         let Some(row) = self.row_of(&stop) else {
             return;
         };
-        if self.list.bounds_for_item(row).is_none() {
+        // The list also knows rows that lie a little outside of what it draws.
+        let drawn = self.list.viewport_bounds();
+        let is_near = self
+            .list
+            .bounds_for_item(row)
+            .is_some_and(|row| row.bottom() > drawn.top() && row.top() < drawn.bottom());
+        if !is_near {
             self.list.scroll_to(ListOffset {
                 item_ix: row,
                 offset_in_item: Pixels::ZERO,
@@ -685,10 +693,12 @@ impl BoardView {
                     .bg(b.raise)
                     .shadow(b.popup_shadow.clone())
                     .on_mouse_down_out(cx.listener(move |_, event: &MouseDownEvent, _, cx| {
-                        // A press on the same + closes it by itself.
-                        if !spot
-                            .get()
-                            .is_some_and(|plus| plus.contains(&event.position))
+                        // A press on the same + closes it by itself, and the
+                        // second one of a double click closes nothing.
+                        if event.click_count == 1
+                            && !spot
+                                .get()
+                                .is_some_and(|plus| plus.contains(&event.position))
                         {
                             cx.emit(BoardEvent::Close);
                         }
@@ -809,9 +819,9 @@ impl Render for BoardView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.put_back(cx)),
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.press_beside(window, cx);
-            }))
+            .on_click(pressed_once(cx.listener(
+                |this, _: &ClickEvent, window, cx| this.press_beside(window, cx),
+            )))
             .child(design::dots(b.dot_step, b.dot, b.dots))
             .child(self.pane.probe())
             .child(design::room_probe(cx, |board: &mut Self| &mut board.room))

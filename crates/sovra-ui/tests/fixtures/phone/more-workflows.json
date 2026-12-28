@@ -77,6 +77,26 @@
       }
     },
     {
+      "target": "495a86b5ba6bbe23",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 34.0,
+        "width": 760.0,
+        "height": 312.5
+      }
+    },
+    {
+      "target": "1944bfdcaa14bee8",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 34.0,
+        "width": 760.0,
+        "height": 422.5
+      }
+    },
+    {
       "target": "d9ba13a38c2117d2",
       "label": "Collapse sidebar",
       "role": "Button",
@@ -86,38 +106,6 @@
         "y": 42.0,
         "width": 22.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "0f83924ceff025eb",
-      "label": "Workflows",
-      "role": "Heading",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 58.0,
-        "width": 768.0,
-        "height": 33.5
-      }
-    },
-    {
-      "target": "bc74e472d44d5978",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 58.0,
-        "width": 768.0,
-        "height": 83.5
-      }
-    },
-    {
-      "target": "1944bfdcaa14bee8",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 58.0,
-        "width": 768.0,
-        "height": 419.0
       }
     },
     {
@@ -133,15 +121,15 @@
       }
     },
     {
-      "target": "92e5f5c827a8e0f2",
-      "label": "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.",
-      "role": "Note",
+      "target": "5303c74e63f6d6f9",
+      "label": "What should Sovra do for you?",
+      "role": "Heading",
       "visible": true,
       "bounds": {
-        "x": 384.0,
-        "y": 99.5,
-        "width": 768.0,
-        "height": 42.0
+        "x": 388.0,
+        "y": 110.0,
+        "width": 760.0,
+        "height": 39.5
       }
     },
     {
@@ -213,6 +201,18 @@
       }
     },
     {
+      "target": "09cc4aa703725c1a",
+      "label": "Say it like you would to a friend. Sovra builds it, you press Run.",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 157.5,
+        "width": 760.0,
+        "height": 27.0
+      }
+    },
+    {
       "target": "9520b5f0c0228310",
       "visible": true,
       "bounds": {
@@ -233,18 +233,6 @@
         "y": 182.0,
         "width": 239.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "dc62c188aa4d89ee",
-      "label": "For example: “Every weekday at nine, count the files in my Invoices folder and tell me how many there are.”",
-      "role": "Note",
-      "visible": true,
-      "bounds": {
-        "x": 401.0,
-        "y": 182.5,
-        "width": 734.0,
-        "height": 42.0
       }
     },
     {
@@ -291,6 +279,17 @@
       }
     },
     {
+      "target": "a84295346bc353c2",
+      "label": "What should Sovra do for you?",
+      "visible": true,
+      "bounds": {
+        "x": 405.0,
+        "y": 217.5,
+        "width": 686.0,
+        "height": 44.0
+      }
+    },
+    {
       "target": "8ddcc3232134f8bb",
       "visible": true,
       "bounds": {
@@ -298,6 +297,40 @@
         "y": 219.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "c478edfe2248e216",
+      "label": "What should Sovra do for you?",
+      "role": "MultilineTextInput",
+      "visible": true,
+      "bounds": {
+        "x": 405.0,
+        "y": 221.5,
+        "width": 686.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5f2dceb1a6d5d32f",
+      "visible": true,
+      "bounds": {
+        "x": 405.0,
+        "y": 221.5,
+        "width": 686.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e01ec42318c0040b",
+      "label": "Build it",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1099.0,
+        "y": 221.5,
+        "width": 40.0,
+        "height": 40.0
       }
     },
     {
@@ -334,37 +367,15 @@
       }
     },
     {
-      "target": "1303316a089bbc83",
-      "label": "Describe a task in chat",
-      "role": "Button",
+      "target": "70dbb2177fc6174d",
+      "label": "Examples",
+      "role": "Group",
       "visible": true,
       "bounds": {
-        "x": 384.0,
-        "y": 265.5,
-        "width": 226.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "495a86b5ba6bbe23",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 265.5,
-        "width": 768.0,
-        "height": 136.0
-      }
-    },
-    {
-      "target": "43a0ce8c32c7c147",
-      "label": "Start an empty workflow",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 618.0,
-        "y": 265.5,
-        "width": 228.0,
-        "height": 36.0
+        "x": 388.0,
+        "y": 270.5,
+        "width": 760.0,
+        "height": 52.0
       }
     },
     {
@@ -401,6 +412,42 @@
       }
     },
     {
+      "target": "331c131fbabf0a17",
+      "label": "Check in on me: Say hello and ask if I am okay. If I say yes, ask me why and write something kind about my answer. If I say no, ask what would help.",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 477.0,
+        "y": 286.5,
+        "width": 170.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "df83456625a731fc",
+      "label": "Tasks due this week: Every Monday at 9:00, find my tasks that are due this week and tell me what they are.",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 655.0,
+        "y": 286.5,
+        "width": 210.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4c150a1a2d9dcb6b",
+      "label": "File my invoices: Every evening at 18:00, look for a new invoice in my Downloads folder and ask me before you move it into my Invoices folder.",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 873.0,
+        "y": 286.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "d0d53b608bd16508",
       "label": "Artifacts",
       "role": "Button",
@@ -431,18 +478,6 @@
         "y": 309.0,
         "width": 14.0,
         "height": 14.0
-      }
-    },
-    {
-      "target": "4e01065cd479fe28",
-      "label": "Describe a task and Sovra's helper shows you a short plan. Press Build it on the plan and it makes a draft for you, or build one here by hand: its steps, what each one says and when it starts. Open one to try it, turn it on and run it. One with a set time starts by itself once it is on.",
-      "role": "Note",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 317.5,
-        "width": 768.0,
-        "height": 84.0
       }
     },
     {
@@ -490,6 +525,18 @@
       }
     },
     {
+      "target": "245bbc62c61a1a10",
+      "label": "Your workflows",
+      "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 346.5,
+        "width": 760.0,
+        "height": 110.0
+      }
+    },
+    {
       "target": "6582490471fe6ad8",
       "label": "Workflows",
       "role": "Button",
@@ -500,6 +547,18 @@
         "y": 362.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "c16c8a38bc263949",
+      "label": "Your workflows",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 362.5,
+        "width": 152.0,
+        "height": 24.5
       }
     },
     {
@@ -536,6 +595,18 @@
       }
     },
     {
+      "target": "0eb1b411e276c0eb",
+      "label": "Looking for your workflows…",
+      "role": "Status",
+      "visible": true,
+      "bounds": {
+        "x": 388.0,
+        "y": 395.0,
+        "width": 760.0,
+        "height": 21.0
+      }
+    },
+    {
       "target": "184dda17ae720303",
       "visible": true,
       "bounds": {
@@ -566,27 +637,15 @@
       }
     },
     {
-      "target": "c16c8a38bc263949",
-      "label": "Your workflows",
-      "role": "Heading",
+      "target": "f6a3d6984385556d",
+      "label": "Build one yourself, step by step",
+      "role": "Button",
       "visible": true,
       "bounds": {
         "x": 384.0,
-        "y": 425.5,
-        "width": 768.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "245bbc62c61a1a10",
-      "label": "Your workflows",
-      "role": "Group",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 425.5,
-        "width": 768.0,
-        "height": 51.5
+        "y": 432.0,
+        "width": 296.0,
+        "height": 24.5
       }
     },
     {
@@ -610,18 +669,6 @@
         "y": 455.0,
         "width": 201.0,
         "height": 17.5
-      }
-    },
-    {
-      "target": "0eb1b411e276c0eb",
-      "label": "Looking for your workflows…",
-      "role": "Status",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 456.0,
-        "width": 768.0,
-        "height": 21.0
       }
     },
     {
@@ -911,7 +958,7 @@
       }
     }
   ],
-  "total": 82,
+  "total": 86,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -998,6 +1045,6 @@
     }
   ],
   "code_session": null,
-  "revision": "67ab5938bea6d5ca",
-  "view": "163927f4729669c7"
+  "revision": "f7d25242b06e1cea",
+  "view": "70206e44c1da932e"
 }

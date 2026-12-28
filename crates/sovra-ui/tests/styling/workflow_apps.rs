@@ -27,8 +27,8 @@ use sovra_core::workflows::{
 use sovra_core::{Command, Event, NavTab, Timestamp};
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, out_of_sight, reveal,
-    settle, show_flow, step, tab_reaches, there, wheel, wheel_in_sight,
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, reveal,
+    settle, show_flow, step, tab_reaches, there, wheel,
 };
 use super::workflow_editing::{open_from_list, show_steps, type_into};
 use super::workflow_running::{hear, look_at, opened, watch};
@@ -1537,4 +1537,56 @@ fn the_apps_sovra_knows_come_first_and_take_one_press(cx: &mut TestAppContext) {
             "{where_}"
         );
     }
+}
+
+/// The same with the pointer on the part of `list` that `page` has in sight.
+fn wheel_in_sight(
+    window: &mut Window,
+    page: &'static str,
+    list: &'static str,
+    delta: Pixels,
+    cx: &mut App,
+) {
+    let seen = window
+        .find(list)
+        .bounds()
+        .intersect(&window.find(page).bounds());
+    wheel_at(window, seen.center(), delta, cx);
+}
+
+/// Goes through `area` with `key` and says what had the keyboard while it was
+/// not wholly in sight there. What is taller than the area starts in sight.
+fn out_of_sight(
+    window: &mut Window,
+    area: &'static str,
+    key: &str,
+    presses: usize,
+    cx: &mut App,
+) -> (usize, Vec<String>) {
+    let (mut seen, mut hidden) = (HashSet::new(), Vec::new());
+    for _ in 0..presses {
+        window.press(key, cx);
+        frames(window, cx);
+        let open = window.find(area).bounds();
+        let inside = window.within(area);
+        // What holds the keyboard is in what holds it: the innermost is meant.
+        let Some(one) = inside
+            .elements()
+            .into_iter()
+            .filter(|one| one.focused() == Some(true))
+            .max_by_key(|one| one.path().len())
+        else {
+            continue;
+        };
+        let (name, place) = (format!("{:?}", one.path().last()), one.bounds());
+        let fits = place.size.height <= open.size.height;
+        if place.top() < open.top() - px(1.)
+            || place.top() >= open.bottom()
+            || (fits && place.bottom() > open.bottom() + px(1.))
+        {
+            hidden.push(format!("{key}: {name} at {place:?} in {open:?}"));
+        }
+        seen.insert(name);
+    }
+    (seen.len(), hidden)
 }

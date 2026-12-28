@@ -59,7 +59,7 @@ impl Render for Page {
                         div()
                             .id("list")
                             .test_support()
-                            .h(t.workflow.picker_max_height)
+                            .h(t.board.sources_height)
                             .overflow_y_scroll()
                             .child(v_flex().gap(t.space.large).children(buttons("row", 12, cx)))
                             .map(|list| design::follows_keyboard(&self.list, list)),

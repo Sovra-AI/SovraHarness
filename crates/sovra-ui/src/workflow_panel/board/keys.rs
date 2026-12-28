@@ -7,6 +7,7 @@ use sovra_core::workflows::{Board, Card, Lane, Slot, StepId};
 
 use super::carry::Carry;
 use super::{BoardEvent, BoardView, SHOW_FRAMES};
+use crate::workflow_panel::step_editor::StepEditor;
 
 /// What the arrow keys can be on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +84,8 @@ impl BoardView {
     /// Whether the mark of the keyboard is drawn at `stop`. A person who uses
     /// the pointer never sees it.
     pub(super) fn cursor_shows(&self, stop: &Stop) -> bool {
-        self.by_keys && self.cursor.as_ref() == Some(stop)
+        // While a card is moved the mark is on the place it would go to.
+        self.by_keys && self.choosing.is_none() && self.cursor.as_ref() == Some(stop)
     }
 
     /// Handles one key. Returns whether the board used it.
@@ -119,6 +121,8 @@ impl BoardView {
         if self.carry.is_going() {
             self.carry = Carry::Nothing;
         } else if self.choosing.take().is_some() {
+        } else if self.editor.update(cx, StepEditor::step_back) {
+            // A list or a question inside the card was what was open.
         } else if self.editor.read(cx).subject().is_some() {
             // The mark goes back to what was open.
             if self.cursor.is_none() {

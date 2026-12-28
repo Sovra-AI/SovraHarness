@@ -326,8 +326,13 @@ fn newest_is_seen(window: &mut Window, cx: &mut App, where_: &str) {
         .collect();
     assert_eq!(newest.len(), 1, "{where_}: {cards:?}");
     let (step, _, place) = newest[0];
+    // One that is higher than the board is read from its top.
+    let from_its_top = place.size.height > board.size.height
+        && (place.top() - board.top()).abs() <= px(1.)
+        && place.left() >= board.left()
+        && place.right() <= board.right();
     assert!(
-        within(*place, board),
+        within(*place, board) || from_its_top,
         "{step} at {where_}: {place:?} in {board:?}"
     );
     let widest = design::tokens(cx)
@@ -425,7 +430,11 @@ fn the_pane_opens_when_build_it_is_pressed_and_draws_each_step_as_it_comes(
                 "{where_}"
             );
             assert!(there(window, "workflow-board"), "{where_}");
-            assert_eq!(label(window, "workflow-run"), "Run", "{where_}");
+            assert_eq!(
+                label(window, "workflow-run"),
+                "Run this workflow now",
+                "{where_}"
+            );
             // The person watched it being made: what the helper changed last is
             // no news to them.
             assert!(!there(window, "workflow-happened"), "{where_}");
@@ -797,7 +806,11 @@ fn a_workflow_asked_for_without_a_plan_is_watched_and_settles_by_itself(cx: &mut
                 "1 thing to fill in",
                 "{where_}"
             );
-            assert_eq!(label(window, "workflow-run"), "Run", "{where_}");
+            assert_eq!(
+                label(window, "workflow-run"),
+                "Run this workflow now",
+                "{where_}"
+            );
             // There is no plan it could be sent on with. The chat is the way on.
             assert!(!there(window, "workflow-carry-on"), "{where_}");
             match reply {

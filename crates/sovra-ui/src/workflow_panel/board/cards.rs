@@ -4,9 +4,9 @@
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, div,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflows::{Card, Piece, StepId, StepState, StepView, line_words};
 
@@ -220,12 +220,15 @@ impl BoardView {
             card.app.as_ref().and_then(|app| app.name.as_deref()),
         );
         let (pressed, held) = (card.step.clone(), card.step.clone());
+        let on = self.cursor_shows(&Stop::Card(card.step.clone()));
         h_flex()
             .id(named("workflow-card", &card.step))
             .test_support()
             .role(Role::ListBoxOption)
             .aria_label(self.card_name(card))
-            .aria_selected(open)
+            .aria_selected(open || on)
+            // The board has the keyboard, and this is what it is on.
+            .when(on, StatefulInteractiveElement::aria_active_descendant)
             .aria_expanded(open)
             .w_full()
             .min_w_0()
@@ -241,7 +244,7 @@ impl BoardView {
                     this.press_down(&held, event);
                 }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if this.carry.is_going() {
                     // The card was carried and let go over itself.
@@ -249,7 +252,10 @@ impl BoardView {
                     return;
                 }
                 this.put_back(cx);
-                this.press_card(&pressed, window, cx);
+                // A double click is one press, and the card stays open.
+                if event.click_count() == 1 {
+                    this.press_card(&pressed, window, cx);
+                }
             }))
             .child(look::tile(&face, card.kind.hue(), TileSize::Card, cx))
             .child(Self::card_words(card, open, cx))

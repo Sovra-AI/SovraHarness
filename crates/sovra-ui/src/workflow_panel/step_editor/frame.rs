@@ -16,7 +16,7 @@ use gpui_kit::{
 use sovra_core::workflows::{Finding, FindingKind, Severity, Slot, StepId};
 
 use super::super::fixes::{Clock, Fix, asks_the_app};
-use super::super::parts::shown;
+use super::super::parts::{pressed_once, shown};
 use super::super::words::visible;
 use super::kinds::Fields;
 use super::{
@@ -73,11 +73,11 @@ impl StepEditor {
                         .gap(t.space.small)
                         .child(
                             design::primary_button("workflow-step-leave-no", "Keep editing", cx)
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(pressed_once(cx.listener(|this, _, _, cx| {
                                     this.stay();
                                     this.wants_focus = true;
                                     cx.notify();
-                                }))
+                                })))
                                 .map(design::in_sight),
                         )
                         .child(

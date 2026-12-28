@@ -285,12 +285,12 @@ mod tests {
         }
     }
 
-    fn done(ago: &str) -> Option<Last> {
-        Some(Last {
+    fn done(ago: &str) -> Last {
+        Last {
             status: Outcome::Done.words(),
             ago: ago.to_owned(),
             trial: false,
-        })
+        }
     }
 
     fn says(facts: &Facts) -> String {
@@ -309,7 +309,7 @@ mod tests {
             }),
             left: Left::ToFillIn(2),
             waits_for_a_yes: true,
-            last: done("yesterday"),
+            last: Some(done("yesterday")),
             next: Some("Next: Monday 4 January at 9:00.".to_owned()),
             ..Facts::default()
         };
@@ -429,7 +429,7 @@ mod tests {
         for facts in [
             Facts::default(),
             Facts {
-                last: done("just now"),
+                last: Some(done("just now")),
                 ..Facts::default()
             },
             Facts {

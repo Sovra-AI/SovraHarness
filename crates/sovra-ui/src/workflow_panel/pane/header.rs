@@ -466,7 +466,7 @@ impl WorkflowPane {
                     cx,
                 )
                 .toggled(self.menu_open)
-                .on_click(cx.listener(|pane, _, _, cx| {
+                .on_click(parts::pressed_once(cx.listener(|pane, _, _, cx| {
                     pane.running.stay();
                     pane.asking = None;
                     pane.menu_open = !pane.menu_open;
@@ -476,7 +476,7 @@ impl WorkflowPane {
                         Keyboard::Pane
                     });
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight),
             )
             .into_any_element()

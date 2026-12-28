@@ -359,7 +359,7 @@ impl Talk<'_> {
         let line: ChatMessage = workflow_chat_line(&workflow, id, words, Timestamp(5));
         for _ in 0..2 {
             let mut known = workflow_chat_thread(&workflow, "Count my invoices", Timestamp(1));
-            known.id = chat.to_owned();
+            chat.clone_into(&mut known.id);
             for event in workflow_line_events(known, &line, after) {
                 self.build.desk.tell(cx, event);
             }

@@ -17,7 +17,7 @@ use sovra_core::workflows::{Card, Gave, StepId, StepState};
 use super::{BoardView, named};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::workflow_panel::look::{self, Meaning};
-use crate::workflow_panel::parts::shown;
+use crate::workflow_panel::parts::{pressed_once, shown};
 use crate::workflow_panel::run_step;
 
 /// How much of a long answer is shown before a person asks for all of it.
@@ -112,13 +112,13 @@ impl BoardView {
                     None,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     if !this.looked_into.remove(&step) {
                         this.looked_into.insert(step.clone());
                     }
                     this.list.remeasure();
                     cx.notify();
-                }))
+                })))
                 .map(design::in_sight)
                 .into_any_element(),
             );
@@ -429,13 +429,13 @@ impl BoardView {
             }),
             cx,
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
             if !this.all_of.remove(&step) {
                 this.all_of.insert(step.clone());
             }
             this.list.remeasure();
             cx.notify();
-        }))
+        })))
         .map(design::in_sight)
         .into_any_element()
     }

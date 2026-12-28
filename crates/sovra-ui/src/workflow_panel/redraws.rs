@@ -433,10 +433,10 @@ mod tests {
     ];
 
     /// Nothing is built in a second, but for the caret: where a person can type
-    /// it goes on and off once, and what is round it is built with it.
+    /// it goes on or off every half a second, and what is round it is built with it.
     fn is_at_rest(built: &BTreeMap<Built, usize>, open: &str, when: &str) {
         let types = matches!(open, "a card" | "the list of steps");
-        let most = if types { 2 } else { 0 };
+        let most = if types { 3 } else { 0 };
         assert!(
             times(built, Built::Window) <= most,
             "{open} {when}: {built:?}"
@@ -462,6 +462,9 @@ mod tests {
             asks.run = run_row(0, true).run;
             stage.watch(cx, &definition, asks.clone());
             stage.hear(cx, asked(&definition, &asks.run, "ask0"));
+            let mut waits = run_row(0, true);
+            waits.needs_you = true;
+            stage.hear(cx, runs(&definition, vec![waits]));
             settle(cx);
             for press in presses {
                 stage.press(cx, press);

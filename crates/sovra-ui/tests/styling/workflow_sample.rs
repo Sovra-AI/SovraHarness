@@ -52,6 +52,28 @@ pub(super) fn say(id: &str, words: &str) -> Step {
     act(id, BuiltinAction::ChatSay, &[("text", text(words))])
 }
 
+/// Saves a note: the plainest thing that changes something.
+pub(super) fn note(id: &str, title: &str, words: &str) -> Step {
+    act(
+        id,
+        BuiltinAction::NoteSave,
+        &[("title", text(title)), ("text", text(words))],
+    )
+}
+
+/// Moves a file: a person agrees to it once before it happens.
+pub(super) fn tidy(id: &str, file: &str, into: &str) -> Step {
+    act(
+        id,
+        BuiltinAction::FilesMove,
+        &[
+            ("file", text(file)),
+            ("from", text(INBOX)),
+            ("into", text(into)),
+        ],
+    )
+}
+
 pub(super) fn ask(id: &str, question: &str) -> Step {
     Step::AskMeFirst(AskStep {
         id: step(id),
@@ -151,25 +173,6 @@ pub(super) fn family() -> Definition {
             id: step("end"),
             message: Template::plain("All done"),
         }),
-    ])
-}
-
-/// Three steps, the middle one an **If** with nothing under Otherwise:
-/// `first` (1), `check` (2) with `inside` (2.1) under Then, and `last` (3).
-pub(super) fn with_an_empty_branch() -> Definition {
-    built(vec![
-        act(
-            "first",
-            BuiltinAction::NoteSave,
-            &[("title", text("Found")), ("text", text("Something"))],
-        ),
-        branch(
-            "check",
-            Reference::new("first", ["note"]),
-            vec![say("inside", "It was there")],
-            Vec::new(),
-        ),
-        say("last", "Finished"),
     ])
 }
 

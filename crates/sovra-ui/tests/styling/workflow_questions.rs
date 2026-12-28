@@ -269,11 +269,9 @@ fn a_long_question_is_read_to_its_end_before_a_yes(cx: &mut TestAppContext) {
             assert_eq!(first.label(), Some("Read to the end first"));
 
             read_through(window, 0, OVER_THE_BOARD, cx);
-            assert!(
-                !is_off(window, "yes"),
-                "{size:?}: the end was reached: {}",
-                says(window, 0, "read-first")
-            );
+        });
+        desk.with(cx, |window, cx| {
+            assert!(!is_off(window, "yes"), "{size:?}: the end was reached");
             assert!(!there(window, part(0, "read-first")), "{size:?}");
             // Looking back up takes nothing away.
             reveal(window, OVER_THE_BOARD, ("workflow-question", 0usize), cx);
@@ -432,6 +430,9 @@ fn what_was_read_in_one_place_counts_in_the_other_until_the_question_changes(
     assert_eq!(asked(&desk), [answer(&changed, Answer::Yes)]);
 }
 
+/// The buttons that go on, and the one that does not, with its answer.
+type Buttons<'a> = (&'a [&'a str], Option<(&'a str, Answer)>);
+
 #[gpui_kit::test]
 fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
     let model = morning();
@@ -439,15 +440,14 @@ fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
         choice,
         label: choice.label().to_owned(),
     };
-    let kinds: [(QuestionKind, &[&str], Option<(&str, Answer)>); 4] = [
-        (QuestionKind::YesOrNo, &["yes"], Some(("no", Answer::No))),
+    let kinds: [(QuestionKind, Buttons<'_>); 4] = [
+        (QuestionKind::YesOrNo, (&["yes"], Some(("no", Answer::No)))),
         (
             QuestionKind::Choice {
                 options: vec!["Paid".to_owned(), "Later".to_owned()],
             },
-            &["choice-0", "choice-1"],
             // Stop at the top of the workflow is the way not to answer.
-            None,
+            (&["choice-0", "choice-1"], None),
         ),
         (
             QuestionKind::Form {
@@ -457,8 +457,7 @@ fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
                     kind: FieldKind::Text,
                 }],
             },
-            &["send"],
-            None,
+            (&["send"], None),
         ),
         (
             QuestionKind::Decision {
@@ -466,16 +465,18 @@ fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
                     .map(decision)
                     .to_vec(),
             },
-            &["try-again", "carry-on"],
-            Some((
-                "leave-it",
-                Answer::Decision {
-                    choice: Choice::LeaveIt,
-                },
-            )),
+            (
+                &["try-again", "carry-on"],
+                Some((
+                    "leave-it",
+                    Answer::Decision {
+                        choice: Choice::LeaveIt,
+                    },
+                )),
+            ),
         ),
     ];
-    for (kind, wait_for_it, stops) in kinds {
+    for (kind, (wait_for_it, stops)) in kinds {
         let desk = desk(cx, SMALL[0], ThemeMode::Dark);
         open(&desk, cx, &model);
         let asks = long(&model, kind);
@@ -1397,7 +1398,9 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     OVER_THE_BOARD
                 };
                 read_through(window, 0, around, cx);
-                press(window, part(0, "yes"), cx);
+            });
+            desk.with(cx, |window, cx| press(window, part(0, "yes"), cx));
+            desk.with(cx, |window, _| {
                 assert!(there(window, part(0, "sending")), "{where_}");
             });
             assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{where_}");

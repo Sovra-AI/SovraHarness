@@ -55,7 +55,7 @@ pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
     SpaceTokens, TileTokens, TileTone, tokens,
 };
-pub use workflow::{BoardTokens, KindTone, KindTones, WorkflowTokens, dots};
+pub use workflow::{BoardTokens, KindTone, KindTones, dots};
 pub(crate) use workflow::{choices_in_a_row, whole_columns, whole_table};
 
 /// "help" typed after the skills pill a few times, and then the whole word for good. The

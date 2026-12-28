@@ -614,10 +614,15 @@ impl WorkflowPane {
                 self.running.forget_refusal();
                 self.note_what_is_new(view, *by, cx);
                 self.follow(desk, news, cx);
-                // A person's own change is on the board as they make it, and what
-                // the helper changed is marked there.
+                // One the helper made to a workflow that stands already. While it
+                // builds one, the cards say enough.
+                let by_the_helper = (*change, *by) == (ChangeKind::Edited, Proposer::Helper)
+                    && !self.is_being_built();
                 let mut said = match (change, by) {
-                    (ChangeKind::Edited, _) => None,
+                    // A person's own change is on the board as they make it.
+                    (ChangeKind::Edited, _) => {
+                        by_the_helper.then(|| "Sovra changed this.".to_owned())
+                    }
                     (ChangeKind::Undone, _) => Some("Undone.".to_owned()),
                     (ChangeKind::Redone, _) => Some("Done again.".to_owned()),
                     (ChangeKind::VersionKept { version }, _) => {
@@ -632,11 +637,11 @@ impl WorkflowPane {
                 if let Some(gone) = self.part_gone.take().filter(|_| !own) {
                     said = Some(match said {
                         Some(said) => format!("{said} {gone}"),
-                        None => format!("Sovra changed this workflow. {gone}"),
+                        None => format!("Sovra changed this. {gone}"),
                     });
                 }
                 if let Some(said) = said {
-                    self.say(said, false, cx);
+                    self.say(said, by_the_helper, cx);
                 }
                 if let Some(step) = answered.and_then(|sent| sent.adds)
                     && self.editor.read(cx).subject() == Some(&EditorSubject::Step(step.clone()))
@@ -1482,15 +1487,29 @@ impl WorkflowPane {
                     .into_any_element(),
             ];
         }
+        // The helper has made the workflow, and nothing in it yet.
+        let begins = view.definition.steps.is_empty()
+            && self.is_being_built()
+            && self.build_shown(cx).is_some();
         let mut parts = Vec::new();
         parts.extend(self.notices(view, cx));
+        if begins {
+            parts.push(self.first_steps(cx));
+            return parts;
+        }
         parts.push(
             div()
                 .relative()
                 .w_full()
                 .flex_1()
                 .min_w_0()
-                .min_h(t.board.board_least)
+                // With hardly room for one step nothing is promised to it: what
+                // waits for an answer over or under it stays in the window.
+                .min_h(if self.is_tight() {
+                    gpui_kit::rems(0.)
+                } else {
+                    t.board.board_least
+                })
                 .child(self.board.clone())
                 .children(self.said_now(cx))
                 .into_any_element(),

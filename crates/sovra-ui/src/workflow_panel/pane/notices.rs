@@ -135,7 +135,10 @@ impl WorkflowPane {
                 .aria_label("What to know about this workflow now")
                 .w_full()
                 .min_w_0()
-                .flex_shrink_0()
+                // Under a header of several rows six tenths can be more than
+                // what is left, and the end of a question would be under the
+                // edge of the window.
+                .min_h_0()
                 .max_h(relative(0.6))
                 .overflow_y_scroll()
                 .flex()
@@ -475,7 +478,8 @@ impl WorkflowPane {
         div()
             .w_full()
             .min_w_0()
-            .flex_shrink_0()
+            // It gives way before the card the change is about does.
+            .min_h_0()
             .max_h(relative(0.5))
             .flex()
             .flex_col()
@@ -692,10 +696,10 @@ impl WorkflowPane {
         let b = &t.board;
         let rem = window.rem_size();
         let margin = b.popup_margin.to_pixels(rem);
-        let tallest = self
-            .whole
-            .get()
-            .map_or(Pixels::MAX, |pane| pane.size.height - margin * 2.);
+        let (widest, tallest) = self.whole.get().map_or((Pixels::MAX, Pixels::MAX), |pane| {
+            let around = margin * 2.;
+            (pane.size.width - around, pane.size.height - around)
+        });
         let content = v_flex()
             .id("workflow-asking")
             .test_support()
@@ -704,7 +708,7 @@ impl WorkflowPane {
             .track_focus(&self.asking_focus)
             .tab_group()
             .occlude()
-            .w(b.asking_width)
+            .w(b.asking_width.to_pixels(window.rem_size()).min(widest))
             .max_h(tallest)
             .overflow_y_scroll()
             .gap(t.space.small)
@@ -714,9 +718,12 @@ impl WorkflowPane {
             .border_color(b.line)
             .bg(b.raise)
             .shadow(b.popup_shadow.clone())
-            .on_mouse_down_out(cx.listener(|pane, _: &MouseDownEvent, _, cx| {
-                pane.asking = None;
-                cx.notify();
+            .on_mouse_down_out(cx.listener(|pane, event: &MouseDownEvent, _, cx| {
+                // The second press of a double click on Run is no answer.
+                if event.click_count == 1 {
+                    pane.asking = None;
+                    cx.notify();
+                }
             }))
             .child(design::announced(
                 div()

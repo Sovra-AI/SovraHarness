@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled as _,
     TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::workflows::{Card, Fork, Hue, Lane, NO, Slot, StepState, YES};
@@ -20,6 +20,7 @@ use super::keys::Stop;
 use super::{BoardView, place_key};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::workflow_panel::look::{self, Face, TileSize};
+use crate::workflow_panel::parts::pressed_once;
 
 /// The least room a card needs to be read beside another, in rems.
 const LEAST_CARD: f32 = 15.;
@@ -149,6 +150,10 @@ impl BoardView {
                         self.board.place_words(slot)
                     )))
                     .aria_selected(lit)
+                    .when(
+                        lit && self.by_keys,
+                        StatefulInteractiveElement::aria_active_descendant,
+                    )
                     .relative()
                     .flex()
                     .items_center()
@@ -171,6 +176,9 @@ impl BoardView {
             );
         }
         let open = self.open_place(cx).as_ref() == Some(slot);
+        // Where two paths meet, the **+** is a stop of the arrow keys.
+        let stop = Stop::Place(slot.clone());
+        let on = self.cursor_shows(&stop);
         let says = if self.board.follows_a_fork(slot) {
             "Add a step after both"
         } else {
@@ -185,6 +193,8 @@ impl BoardView {
                 .test_support()
                 .role(Role::Button)
                 .aria_label(name)
+                .aria_selected(on)
+                .when(on, StatefulInteractiveElement::aria_active_descendant)
                 .aria_expanded(open)
                 .group(group.clone())
                 .relative()
@@ -195,12 +205,13 @@ impl BoardView {
                 .cursor_pointer()
                 .when(!open, |plus| plus.tooltip(design::says(says)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.press_place(&pressed, cx);
-                }))
+                })))
                 .child(probe)
-                .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
+                .children(self.comes_into_sight(&stop, cx))
+                .children(self.keyboard_mark(&stop))
                 .child(
                     div()
                         .relative()
@@ -211,7 +222,7 @@ impl BoardView {
                         .rounded_full()
                         .border_1()
                         .map(|circle| {
-                            if open {
+                            if open || on {
                                 circle
                                     .border_color(cx.theme().transparent)
                                     .bg(b.accent_fill)
@@ -256,14 +267,24 @@ impl BoardView {
         let open = self.open_place(cx).as_ref() == Some(slot);
         let lit = self.is_target(slot);
         let on = self.cursor_shows(&Stop::Place(slot.clone()));
-        let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
+        let (does, id) = if self.is_moving() {
+            ("Put it", "workflow-place")
+        } else {
+            ("Add a step", "workflow-add")
+        };
+        let name = SharedString::from(format!("{does} {}", self.board.place_words(slot)));
         let pressed = slot.clone();
         Some(
             h_flex()
-                .id(SharedString::from(format!("workflow-add-{place}")))
+                .id(SharedString::from(format!("{id}-{place}")))
                 .test_support()
                 .role(Role::Button)
                 .aria_label(name)
+                .aria_selected(lit || on)
+                .when(
+                    self.by_keys && (lit || on),
+                    StatefulInteractiveElement::aria_active_descendant,
+                )
                 .aria_expanded(open)
                 .relative()
                 .max_w_full()
@@ -294,10 +315,10 @@ impl BoardView {
                     }
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.press_place(&pressed, cx);
-                }))
+                })))
                 .child(self.place_probe(slot))
                 .children(open.then(|| self.pressed.probe()))
                 .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
@@ -666,7 +687,8 @@ impl BoardView {
             .test_support()
             .role(Role::ListBoxOption)
             .aria_label(words.clone())
-            .aria_selected(open)
+            .aria_selected(open || on)
+            .when(on, StatefulInteractiveElement::aria_active_descendant)
             .aria_expanded(open)
             .relative()
             .max_w_full()
@@ -677,10 +699,10 @@ impl BoardView {
             .pr(t.space.medium)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_click(pressed_once(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
                 this.press_start(window, cx);
-            }))
+            })))
             .child(tile)
             .child(
                 div()

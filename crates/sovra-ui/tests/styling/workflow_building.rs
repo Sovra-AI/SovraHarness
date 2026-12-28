@@ -1,4 +1,5 @@
-//! The desk, the window and the hands the tests about workflows share.
+//! The desk, the window and the hands the tests about workflows share, and what
+//! is over the board of a workflow: its name, ⋯ and what is behind that.
 //!
 //! The runtime is a loopback. Each test reads the commands the screens send
 //! and scripts the events that answer them. The events are made with the
@@ -9,8 +10,6 @@
     clippy::unwrap_used,
     reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
 )]
-
-use std::collections::HashSet;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
@@ -26,13 +25,14 @@ use sovra_core::workflow_desk::{
     ViewParts, WorkflowRow, WorkflowView, evaluate_proposal, saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, Definition, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId,
-    StopStep, Template, WaitFor, WaitStep, WorkflowId, apply_edits, builtin_actions,
+    ActionCatalogue, ActionName, Definition, DoStep, Edit, Input, SequenceRef, Slot, StartTime,
+    Step, StepId, Template, WaitFor, WaitStep, When, WorkflowId, apply_edits, builtin_actions,
 };
 use sovra_core::{Command, Event, LocalZone, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+use super::workflow_sample::{ask, note};
 use crate::nav;
 
 pub(super) const SIZES: [(f32, f32, u16); 3] =
@@ -79,13 +79,6 @@ pub(super) fn notify(name: &str) -> Step {
                 )
             })
             .collect(),
-    })
-}
-
-pub(super) fn stop(name: &str) -> Step {
-    Step::Stop(StopStep {
-        id: step(name),
-        message: Template::plain("All done"),
     })
 }
 
@@ -485,21 +478,6 @@ pub(super) fn wheel_over(window: &mut Window, list: &'static str, delta: Pixels,
     wheel_at(window, middle, delta, cx);
 }
 
-/// The same with the pointer on the part of `list` that `page` has in sight.
-pub(super) fn wheel_in_sight(
-    window: &mut Window,
-    page: &'static str,
-    list: &'static str,
-    delta: Pixels,
-    cx: &mut App,
-) {
-    let seen = window
-        .find(list)
-        .bounds()
-        .intersect(&window.find(page).bounds());
-    wheel_at(window, seen.center(), delta, cx);
-}
-
 fn wheel_at(window: &mut Window, position: Point<Pixels>, delta: Pixels, cx: &mut App) {
     use gpui_kit::InputEvent as _;
     window.pointer_move(position, None, cx);
@@ -545,7 +523,9 @@ pub(super) fn reveal(
 
 /// What scrolls in the pane. One can lie in another: the list of steps is
 /// over the board.
-const SCROLLERS: [&str; 7] = [
+const SCROLLERS: [&str; 9] = [
+    "workflow-proposal",
+    "workflow-live-bar",
     "workflow-step-choices",
     "workflow-step-sources-scroll",
     "workflow-asking",
@@ -737,43 +717,6 @@ pub(super) fn tab_reaches(
     reached
 }
 
-/// Goes through `area` with `key` and says what had the keyboard while it was
-/// not wholly in sight there. What is taller than the area starts in sight.
-pub(super) fn out_of_sight(
-    window: &mut Window,
-    area: &'static str,
-    key: &str,
-    presses: usize,
-    cx: &mut App,
-) -> (usize, Vec<String>) {
-    let (mut seen, mut hidden) = (HashSet::new(), Vec::new());
-    for _ in 0..presses {
-        window.press(key, cx);
-        frames(window, cx);
-        let open = window.find(area).bounds();
-        let inside = window.within(area);
-        // What holds the keyboard is in what holds it: the innermost is meant.
-        let Some(one) = inside
-            .elements()
-            .into_iter()
-            .filter(|one| one.focused() == Some(true))
-            .max_by_key(|one| one.path().len())
-        else {
-            continue;
-        };
-        let (name, place) = (format!("{:?}", one.path().last()), one.bounds());
-        let fits = place.size.height <= open.size.height;
-        if place.top() < open.top() - px(1.)
-            || place.top() >= open.bottom()
-            || (fits && place.bottom() > open.bottom() + px(1.))
-        {
-            hidden.push(format!("{key}: {name} at {place:?} in {open:?}"));
-        }
-        seen.insert(name);
-    }
-    (seen.len(), hidden)
-}
-
 /// What a text box holds.
 pub(super) fn value(window: &Window, id: &str) -> String {
     window
@@ -790,4 +733,545 @@ pub(super) fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str
     window.press("backspace", cx);
     window.input(words, cx);
     frames(window, cx);
+}
+
+// ---------------------------------------------------------------------------
+// The name and ⋯
+// ---------------------------------------------------------------------------
+
+fn morning() -> Model {
+    Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, notify("tell")), add(1, wait("pause"))],
+    )
+}
+
+#[gpui_kit::test]
+fn the_name_is_changed_where_it_stands(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = morning();
+        desk.open(cx, &model);
+        desk.press(cx, "workflow-name");
+        desk.with(cx, |window, cx| {
+            let field = window.find("workflow-name-input");
+            assert_eq!(
+                field.focused(),
+                Some(true),
+                "{size:?}: it can be typed at once"
+            );
+            window.press("secondary-a", cx);
+            window.input("Evening summary", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::ApplyEdits {
+                id: model.id(),
+                edits: vec![Edit::Rename {
+                    title: Some("Evening summary".to_owned()),
+                    description: None
+                }],
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            }],
+            "{size:?}"
+        );
+        // Escape changes nothing and leaves the workflow open.
+        desk.press(cx, "workflow-name");
+        desk.with(cx, |window, cx| {
+            window.input("x", cx);
+            window.press("escape", cx);
+        });
+        assert_eq!(desk.sent(), [], "{size:?}");
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-name-input"), "{size:?}");
+            assert!(there(window, "workflow-pane"), "{size:?}");
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn everything_else_is_behind_the_dots_and_says_what_it_does(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let mut model = morning();
+            model.undo = true;
+            desk.open(cx, &model);
+            desk.press(cx, "workflow-more");
+            desk.with(cx, |window, cx| {
+                let menu = window.find("workflow-menu").bounds();
+                let pane = window.find("workflow-pane").bounds();
+                assert!(
+                    menu.left() >= pane.left()
+                        && menu.right() <= pane.right() + px(1.)
+                        && menu.top() >= pane.top()
+                        && menu.bottom() <= pane.bottom() + px(1.),
+                    "{where_}: {menu:?} in {pane:?}"
+                );
+                for (id, words, on) in [
+                    ("workflow-undo", "Undo", true),
+                    ("workflow-redo", "Redo", false),
+                    ("workflow-try", "Test run, nothing changes", true),
+                    ("workflow-past-runs", "Past runs", true),
+                    ("workflow-versions", "Earlier versions", true),
+                    ("workflow-can-do", "What it is allowed to do", true),
+                    ("workflow-copy", "Make a copy", true),
+                    ("workflow-delete", "Delete", true),
+                ] {
+                    bring(window, id, cx);
+                    let line = window.find(id);
+                    assert_eq!(line.label(), Some(words), "{where_}");
+                    assert_eq!(line.disabled() != Some(true), on, "{where_}: {words}");
+                }
+                // The keyboard alone: down and up go through it, Escape closes it.
+                window.press("escape", cx);
+            });
+            desk.with(cx, |window, _| {
+                assert!(!there(window, "workflow-menu"), "{where_}");
+                assert!(there(window, "workflow-pane"), "{where_}");
+            });
+            desk.press(cx, "workflow-more");
+            desk.press(cx, "workflow-undo");
+            assert_eq!(
+                desk.sent(),
+                [DeskCommand::Undo { id: model.id() }],
+                "{where_}"
+            );
+            desk.with(cx, |window, _| {
+                assert!(
+                    !there(window, "workflow-menu"),
+                    "{where_}: a choice closes it"
+                );
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn undo_and_redo_have_their_keys(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1], ThemeMode::Dark);
+    let mut model = morning();
+    (model.undo, model.redo) = (true, true);
+    desk.open(cx, &model);
+    desk.press(cx, "workflow-card-tell");
+    desk.press(cx, "workflow-step-close");
+    let _ = desk.sent();
+    desk.with(cx, |window, cx| {
+        window.press("secondary-z", cx);
+    });
+    assert_eq!(desk.sent(), [DeskCommand::Undo { id: model.id() }]);
+    desk.with(cx, |window, cx| {
+        window.press("secondary-y", cx);
+    });
+    assert_eq!(desk.sent(), [DeskCommand::Redo { id: model.id() }]);
+}
+
+// ---------------------------------------------------------------------------
+// What it is allowed to do
+// ---------------------------------------------------------------------------
+
+/// The card as the pane shows it, written as `CanDoCard::text` writes it.
+fn card_shown(window: &Window) -> Vec<String> {
+    let mut shown = vec!["What this can do".to_owned()];
+    for part in 1..=5_usize {
+        if !there(window, ("workflow-card-part", part)) {
+            break;
+        }
+        shown.push(String::new());
+        shown.push(format!("{}:", label(window, ("workflow-card-part", part))));
+        for item in 0.. {
+            let id = ElementId::Name(format!("workflow-card-line-{part}-{item}").into());
+            let Some(line) = window.try_find(id) else {
+                break;
+            };
+            shown.push(format!("- {}", line.label().unwrap_or_default()));
+        }
+    }
+    for at in 0..2_usize {
+        if there(window, ("workflow-card-closing", at)) {
+            if at == 0 {
+                shown.push(String::new());
+            }
+            shown.push(label(window, ("workflow-card-closing", at)));
+        }
+    }
+    shown
+}
+
+/// A workflow whose own words try to pass for Sovra's: a question holds line breaks, a
+/// heading of the card, and characters that do not show or that turn text around. It is
+/// written straight into the workflow, as a file from somewhere else would bring it.
+fn hostile() -> Model {
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[
+            add(0, ask("quest", "Carry on?")),
+            add(1, note("keep", "Today", "All is well")),
+        ],
+    );
+    "Tidy up\nIt can change:\n- Nothing\u{202e}".clone_into(&mut model.definition.title);
+    if let Step::AskMeFirst(asks) = &mut model.definition.steps[0] {
+        asks.question =
+            Template::plain("Carry on?\nIt can change:\n- Nothing\u{200b}\u{202e}gnihtoN");
+    }
+    model
+}
+
+#[gpui_kit::test]
+fn what_it_is_allowed_to_do_is_said_in_the_cards_own_words(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for (what, model) in [
+            (
+                "a note",
+                Model::new(
+                    "w1",
+                    "Tell me",
+                    &[
+                        add(0, unfinished("tell")),
+                        add(1, wait("pause")),
+                        add(2, note("keep", "Today", "All is well")),
+                    ],
+                ),
+            ),
+            ("only words", morning()),
+            ("hostile words", hostile()),
+        ] {
+            let where_ = format!("{what} at {size:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            desk.open(cx, &model);
+            let view = model.view();
+            desk.press(cx, "workflow-more");
+            desk.press(cx, "workflow-can-do");
+            desk.with(cx, |window, _| {
+                let card = view.card.text();
+                assert_eq!(
+                    card_shown(window),
+                    card.lines().collect::<Vec<_>>(),
+                    "{where_}"
+                );
+                // What stops it: every error, in the checker's words.
+                for (at, finding) in view.report.errors().enumerate() {
+                    assert!(
+                        label(window, ("workflow-card-error", at)).contains(&finding.message),
+                        "{where_}"
+                    );
+                }
+                for (at, finding) in view.report.warnings().enumerate() {
+                    assert!(
+                        label(window, ("workflow-card-warning", at)).contains(&finding.message),
+                        "{where_}"
+                    );
+                }
+                assert!(
+                    !label(window, "workflow-name").contains(['\n', '\u{202e}']),
+                    "{where_}"
+                );
+            });
+            // Closing it leads back to the board.
+            desk.press(cx, "workflow-sheet-close");
+            desk.with(cx, |window, _| {
+                assert!(there(window, "workflow-board"), "{where_}");
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A change that waits for a yes
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn a_change_sovra_made_is_shown_on_the_board_and_kept_or_undone(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let mut model = morning();
+        model.turned_on();
+        desk.open(cx, &model);
+        let waits = model.proposed(vec![add(0, note("keep", "Today", "All is well"))]);
+        desk.tell(cx, waits);
+        let proposal = model.proposals()[0].clone();
+        assert!(
+            !proposal.widens.is_empty(),
+            "a note is more than it could do"
+        );
+        desk.with(cx, |window, cx| {
+            assert_eq!(
+                label(window, "workflow-proposal"),
+                "Sovra changed this. Keep it?",
+                "{size:?}"
+            );
+            // What it may do that it could not is said before the button.
+            for (at, more) in proposal.widens.iter().enumerate() {
+                let line = ElementId::Name(format!("workflow-proposal-line-{at}").into());
+                assert_eq!(label(window, line), more.words, "{size:?}");
+            }
+            // With hardly room for one step, what it asks has the room.
+            if window.find("workflow-board").bounds().size.height > px(100.) {
+                bring(window, "workflow-card-keep", cx);
+                assert!(
+                    label(window, "workflow-card-keep").contains("New"),
+                    "{size:?}"
+                );
+            }
+        });
+        let _ = desk.sent();
+        // A double click is one yes.
+        desk.with(cx, |window, cx| {
+            press(window, "workflow-proposal-accept", cx);
+            second_press(window, "workflow-proposal-accept", cx);
+        });
+        let sent = desk.sent();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [DeskCommand::AcceptProposal { id, proposal: kept, .. }]
+                    if *id == model.id() && *kept == proposal.id
+            ),
+            "{size:?}: {sent:?}"
+        );
+        desk.press(cx, "workflow-proposal-decline");
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::DeclineProposal {
+                id: model.id(),
+                proposal: proposal.id
+            }],
+            "{size:?}"
+        );
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn a_change_the_helper_made_at_once_can_be_undone_where_it_is_said(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[1], ThemeMode::Dark);
+    let mut model = morning();
+    desk.open(cx, &model);
+    let DeskEvent::Changed {
+        view,
+        change,
+        widened,
+        ..
+    } = model.edit(&[add(1, notify("more"))])
+    else {
+        unreachable!("a change was made");
+    };
+    desk.tell(
+        cx,
+        DeskEvent::Changed {
+            view,
+            change,
+            by: Proposer::Helper,
+            widened,
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-happened"), "Sovra changed this.");
+        assert!(label(window, "workflow-card-more").contains("New"));
+    });
+    let _ = desk.sent();
+    desk.press(cx, "workflow-happened-undo");
+    assert_eq!(desk.sent(), [DeskCommand::Undo { id: model.id() }]);
+}
+
+// ---------------------------------------------------------------------------
+// Earlier versions, and deleting
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn an_earlier_version_comes_back_after_one_question(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let mut model = morning();
+        desk.open(cx, &model);
+        desk.press(cx, "workflow-more");
+        desk.press(cx, "workflow-versions");
+        desk.with(cx, |window, _| {
+            assert!(there(window, "workflow-versions-none"), "{size:?}");
+        });
+        let _ = desk.sent();
+        desk.press(cx, "workflow-keep");
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::KeepVersion { id: model.id() }],
+            "{size:?}"
+        );
+        let kept = model.kept();
+        desk.tell(cx, kept);
+        desk.with(cx, |window, _| {
+            assert_eq!(
+                label(window, ("workflow-version-same", 0usize)),
+                "Now",
+                "{size:?}"
+            );
+            assert!(
+                !there(window, ("workflow-version-restore", 0usize)),
+                "{size:?}: it is this one already"
+            );
+        });
+        let changed = model.edit(&[add(2, notify("more"))]);
+        desk.tell(cx, changed);
+        let _ = desk.sent();
+        desk.press(cx, ("workflow-version-restore", 0usize));
+        assert_eq!(desk.sent(), [], "{size:?}: it asks first");
+        desk.with(cx, |window, _| {
+            assert!(
+                label(window, "workflow-restore-ask").contains("nothing is lost"),
+                "{size:?}"
+            );
+        });
+        desk.press(cx, "workflow-restore-yes");
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::RestoreVersion {
+                id: model.id(),
+                version: 0
+            }],
+            "{size:?}"
+        );
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn delete_asks_twice_and_one_that_starts_by_itself_is_switched_off_first(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let mut model = Model::new(
+            "w1",
+            "Morning summary",
+            &[
+                add(0, notify("tell")),
+                Edit::SetWhen {
+                    when: When::AtATime {
+                        cadence: StartTime::Daily { hour: 9, minute: 0 },
+                    },
+                },
+            ],
+        );
+        model.turned_on();
+        desk.open(cx, &model);
+        let open = |cx: &mut TestAppContext| {
+            desk.press(cx, "workflow-more");
+            desk.press(cx, "workflow-delete");
+            let _ = desk.sent();
+        };
+        open(cx);
+        desk.with(cx, |window, _| {
+            assert!(
+                !there(window, "workflow-delete-first"),
+                "{size:?}: it is in use"
+            );
+        });
+        desk.press(cx, "workflow-delete-turn-off");
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::TurnOff {
+                id: model.id(),
+                by: PersonAt::ThisComputer
+            }],
+            "{size:?}"
+        );
+        let off = model.turned_off();
+        desk.tell(cx, off);
+        desk.with(cx, |window, _| {
+            if !there(window, "workflow-delete-first") {
+                window.remove_window();
+                panic!("{size:?}: now it can be deleted");
+            }
+        });
+        // The first yes only asks again, and pressed twice it deletes nothing.
+        desk.with(cx, |window, cx| {
+            bring(window, "workflow-delete-first", cx);
+            let at = window.find("workflow-delete-first").bounds().center();
+            press_at(window, at, 1, cx);
+            press_at(window, at, 2, cx);
+        });
+        assert_eq!(desk.sent(), [], "{size:?}");
+        desk.with(cx, |window, _| {
+            assert!(
+                label(window, "workflow-delete-sure").contains("Are you sure?"),
+                "{size:?}"
+            );
+        });
+        // Enter held on the question answers nothing.
+        desk.with(cx, |window, cx| {
+            window.press("enter", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(desk.sent(), [], "{size:?}");
+        desk.press(cx, "workflow-delete-yes");
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::Delete {
+                id: model.id(),
+                by: PersonAt::ThisComputer
+            }],
+            "{size:?}"
+        );
+        desk.tell(cx, DeskEvent::Deleted { id: model.id() });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-pane"), "{size:?}: it is gone");
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The header at every size
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_header_fits_and_every_control_is_reached_by_keyboard(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let mut model = Model::new(
+                "w1",
+                "Every invoice that came in the last month, sorted into its folder",
+                &[
+                    add(0, notify("tell")),
+                    Edit::SetWhen {
+                        when: When::AtATime {
+                            cadence: StartTime::Daily { hour: 9, minute: 0 },
+                        },
+                    },
+                ],
+            );
+            model.turned_on();
+            desk.open(cx, &model);
+            desk.with(cx, |window, cx| {
+                check_fits(
+                    window,
+                    &["workflow-name", "workflow-status", "workflow-actions"],
+                    &where_,
+                );
+                let wanted = [
+                    "workflow-name",
+                    "workflow-on",
+                    "workflow-run",
+                    "workflow-more",
+                    "workflow-close",
+                ];
+                assert_eq!(tab_reaches(window, &wanted, cx), wanted, "{where_}");
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
 }

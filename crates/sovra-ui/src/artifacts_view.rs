@@ -376,11 +376,11 @@ fn step_lines(steps: Vec<Sentence>, cx: &gpui_kit::App) -> gpui_kit::AnyElement 
                 .min_w_0()
                 .items_start()
                 .gap(t.space.small)
-                .pl(t.workflow.list_inset(step.depth, true))
+                .pl(t.board.list_inset(step.depth))
                 .children(step.number.map(|number| {
                     div()
                         .flex_shrink_0()
-                        .min_w(t.workflow.list_number)
+                        .min_w(t.board.list_number)
                         .text_color(t.text_secondary)
                         .child(number)
                 }))

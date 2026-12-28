@@ -249,275 +249,156 @@ headless layout, focus and protocol tests.
 
 ## Workflow picture
 
-`workflow_panel::FlowCanvas` draws a workflow as boxes joined by lines. The
-Workflow pane beside the chat owns it (see [The Workflow pane](#the-workflow-pane)).
-It is given a `FlowScene` from `sovra_core::workflows::layout`,
-shows it, and reports what a person did as `FlowCanvasEvent`s. It never changes
-a workflow, and a drag moves nothing until the pane hands it a new scene.
+`workflow_panel::BoardView` (`workflow_panel/board.rs`) draws a workflow as cards one under the
+other, joined by a line with a **+** on it. There is one picture of a workflow and no other view of
+it: a step is opened, filled in, added, moved and watched in the same place. The Workflow pane owns
+the board (see [The Workflow pane](#the-workflow-pane)).
 
-Its sizes and its few colours of its own are `tokens.workflow`
-(`design/workflow.rs`). Text, borders, the focus ring and the state colours come
-from `cx.theme()`.
+What is on it is decided in the core. `sovra_core::workflows::board` turns a definition into a
+`Board`: cards with their kind, a short title and one plain line, the places a step can come to, and
+the two paths under a card. It has no sizes and no positions. The view lays it out with ordinary
+flex elements and reports what a person did as `BoardEvent`s. It never changes a workflow itself.
 
-- **One unit, in rems.** The scene is in grid units. One unit is
-  `workflow.unit` (0.875rem) at zoom 1, so a box is 21rem by 7rem and the whole
-  picture follows **Text size**. Where the picture is looking is kept in grid
-  units, so it stays put when the text size changes.
-- **Words never go below a readable size.** Text in a box is `workflow.text`
-  times the zoom. Below `workflow.min_readable_zoom` it would be smaller than
-  `workflow.min_text` (0.6875rem), so it stays at that size and the box shows
-  what its room holds: fewer lines of its sentence, one icon for its marks, and
-  at the smallest zoom its number and kind only. The full words are always in
-  the tooltip and read out by a screen reader.
-- **First sight is readable.** The picture opens at the start of the workflow,
-  no smaller than the readable zoom and no larger than life. Only a pane too
-  short to hold the first box and what comes under it at that size opens
-  smaller (the minimum window at 200% text), so the first step, or the way to
-  add it, is never out of sight. **Fit** shows the whole picture; a picture
-  too large for the smallest zoom is shown from its first box.
-- **The steps sit in the middle.** Across, the picture is placed so that the
-  middle of the steps (`FlowScene::steps_bounds`) is the middle of the pane,
-  as far as that keeps the whole picture in sight. The lane of what can be
-  put back is beside the steps, so a workflow with one does not sit off to
-  the left.
-- **The last gap is joined on.** The scene's `tail` is painted as a plain
-  line from the last step into the gap after it, with no arrowhead, so the
-  last place to add a step does not hang under the picture.
-- **Never colour alone.** A state is an icon and a word. A mark is an icon and
-  its words. A step in a connected app has a plug where the other steps have the
-  icon of their kind, and names the app ("Do in Notion"). The box the keyboard is on and the selected box have a thicker
-  edge as well as the ring colour. The edge that slides along a running step
-  is still, and the whole width, when `cx.reduce_motion()` is on.
-- **One Tab stop.** The picture takes focus as a whole. Arrow keys move
-  between boxes, Enter opens one, **M** moves a step and **A** adds one (arrow
-  keys choose the gap, Enter confirms, Escape cancels), and plus, minus and 0
-  zoom and fit. The line under the picture says what is happening and is read
-  out when it changes. With the keyboard on a box, its whole sentence is shown
-  in a card above or below it, because a box cuts its sentence short. The
-  card is left out where there is no room for it clear of the box, and for the
-  chosen step of a run, which is in full beside the picture or under it.
-- **One order for the places.** `FlowScene::moves` says where a step can go, in
-  the order the steps are read, and which place comes first. The picture and the
-  step list both ask it. The two places that would leave the step where it is are
-  never offered.
-- **A double click is one press.** A box or a row opens its step at the first press
-  only. The second lands on whatever came to be there, such as a box where the
-  open step had its **Close**.
-- **Zoom with the wheel needs Alt.** The wheel moves the picture. With Alt (or
-  ⌘) held it zooms, as on the knowledge map. Ctrl and the wheel changes the
-  text size everywhere in Sovra before any page sees it.
-- **Only what is in the pane is built.** Boxes, headings and gaps outside the
-  pane are neither built nor painted, and the scene is never laid out again
-  while the picture is moved, so the largest workflow (200 steps) moves freely.
-- **The plus in each gap** is quiet until the pointer is on it and keeps its
-  size (1.5rem) at every zoom. It is left out when a gap is too small to hold
-  it; **A** still reaches every gap. The first gap of a column keeps its plus
-  as long as any other gap does: the heading over it has room of its own, and
-  its words, which never shrink below the readable size, grow upwards out of
-  that room and not down into the gap.
-- **A box says its kind once.** Its header is the number and the kind ("3
-  Do"), and the sentence under it has no kind word. Read aloud, a box is
-  "Step 3, Do." and then the sentence.
-- **States have the words a run uses.** `StepState` has the eleven states
-  `sovra_core::workflows::run_view` reports, each with the run view's own
-  words (`From` converts them). "Would do" is one of them: the state of a
-  step a trial run showed and did not do.
+Its sizes and colours are `tokens.board` (`design/workflow.rs`). Everything else comes from the
+theme and the shared tokens.
 
-`tests/styling/workflow_flow.rs` checks this at the minimum window, a 2560px
-window and 200% text in both themes, the contrast of every ink it uses, the
-keyboard alone, every kind of drag, and the time one frame of the largest
-workflow takes.
+- **One answer to "can this be changed?".** `BoardView::may_change` is asked by everything that is
+  drawn and by everything that is pressed. A **+** is there and works, or it is not there and the
+  line under the name says why. The board can be changed while a card is open, while the helper
+  writes and while the workflow runs. It cannot be changed while an older run, or a change that
+  waits for **Keep** or **Undo**, is on it.
+- **A + is easier to press than it looks.** It is 1.5rem to look at and 2.75rem to press
+  (`plus`, `plus_hit`). Pressing it clears whatever was open or marked, opens the step list there
+  and stays filled in. Pressing it again closes the list.
+- **A double click is one press.** What opens something and what lies where that opens takes only
+  the first press of a double click (`parts::pressed_once`), and a press outside of a popup closes it
+  only when it is a first one too. Without that a double click opens and closes at once, and it looks
+  as if nothing happened.
+- **A colour for each kind, and never colour alone.** `tokens.board.kinds` has a tone for what talks,
+  asks a person, asks the AI, works with files, uses an app, chooses a path, starts it and stops it.
+  `workflow_panel/look.rs` is the one place that gives a kind its icon and its tone, for the board,
+  the step list, the chat and the Workflows page. An app has a tile with its first letter: Sovra
+  ships no logos of others. The words on a card always say what its colour says.
+- **A value from an earlier step is a chip** in the tone of that step's kind, with its name in plain
+  words.
+- **What is left to fill in is said on the card** in amber words, and the card can be opened there.
+- **Two paths** stand side by side where each has room for a card, and one under the other with a line
+  down the side where not. Every fork decides that for the room it has itself. The first card after
+  both starts where they meet.
+- **A card opens in place** and has its fields in it, at most `card_open_width` wide. Everything
+  that is seldom needed is under **More**.
+- **A run is on the same cards.** A card that is being done has a ring in the accent colour, one
+  that waits for the person an amber one and the words "Your turn", and one that is done a tick. A
+  path that was not taken fades to `faded`. What a step gave is written on its card. It
+  comes from `sovra_core::workflows::readable_answer`, which makes a table, a few named lines or a
+  sentence of it. The raw answer of an app is under **Details** only, in a box with the app's name.
+- **One stop for the Tab key.** The arrow keys go from card to card and left and right into a path.
+  Enter opens a card, **A** adds after it, **M** moves it (arrow keys choose the place, Enter puts it
+  there), Delete takes it away and Escape ends one thing at a time. The card the keyboard is on is
+  told to a screen reader as the one that has it (`aria_active_descendant`), and it is brought into
+  sight.
+- **A card is carried by its first line.** After `drag_slop` it follows the pointer, the places it can
+  go to show, and the nearest one is lit. Escape puts it back. What cannot take it is not offered.
+  An open card has **Move up** and **Move down** under **More** as well.
+- **Taking a card away asks nothing.** A line at the foot says what went, with **Undo**.
+- **Only the rows in sight are built.** The board is a GPUI `list` with a row for each card of the
+  first level, so the largest workflow (200 steps) scrolls freely. A row that has to come into sight
+  is asked for with `BoardView::show_step`.
+- **Nothing on the board moves by itself.** The ring of a card that is being done is still, so there is
+  nothing for `cx.reduce_motion()` to stop.
+
+`tests/styling/workflow_board.rs` checks this at the minimum window, beside the chat, in a 2560px
+window and at 200% text: the **+** with the events a mouse makes in every state a board can be in, a
+double click, the keyboard alone, carrying a card, every card in both themes, and 200 steps. The
+contrast of every tone is checked beside the tokens, and `workflow_panel/redraws.rs` counts how often
+anything is built.
+
+### The step list and an open card
+
+`workflow_panel::StepEditor` is what is in the list at a **+** and in an open card. The board draws it
+where it belongs. It is given the workflow, reports what a person did as `StepEditorEvent`s carrying
+checked edits, and changes nothing itself.
+
+- **The step list is a popup at the + that was pressed** (`design::popup`). It is
+  over the + or under it, whichever has room, and always wholly inside the pane. It starts with a
+  search field, has Sovra's own steps in groups, then the connected apps with what each can do, and
+  ends with **Ask Sovra to add …** and **Connect an app**. What an app may not do stays in the list
+  with the reason and the way to allow it.
+- **What an app says is never said by Sovra.** The name of an app and what it calls the things it
+  does are cut and cleaned in one place (`connected_app_name`, `connected_tool_words`). What it says
+  about them stands in quotes that nothing in it can end (`apps::quoted`).
+- **Typing saves.** A text box saves a moment after the last key, on Enter and when it is left. Words
+  that cannot be saved stay in the box, with the reason under it.
+- **Close drops nothing without asking.** Closing a card saves what is in its boxes first. Text that
+  cannot be saved is asked about once, naming the box and its step: **Keep editing** or **Leave it**.
+  The pane's own **Close** goes the same way (`StepEditor::request_leave`). Text in a workflow another
+  one takes the place of is set aside and is there again when that workflow is shown again
+  (`set_aside`, `take_up`).
+- **Each change is answered in turn.** The desk answers changes in the order they were sent, and the
+  editor keeps them in that order with the field each was made in. The pane says which event answers
+  one (`change_made`, `show_refusal`), and gives it a change by Sovra's helper or by Undo as news
+  (`set_workflow`), so neither is taken for the other. The next change is built on the workflow with
+  the changes before it already made, because a question, an **If** and a **Wait** are replaced whole.
+- **What is typed wins over what arrives.** A box a person has typed in keeps their words when the
+  workflow changes under it, and the line under it says what it holds now.
+- **A folder is chosen, not typed.** **Choose a folder…** asks the pane for the computer's own folder
+  window (`StepEditorEvent::PickFolder`). Only when that window cannot open, or the press came from a
+  paired phone, does the editor show a box to type the whole location in
+  (`StepEditor::folder_window_failed`). Either way the pane asks the desk where the folder really is
+  (`DeskCommand::ResolveFolder`) and gives the step that location.
+
+`tests/styling/workflow_step_editor.rs` checks every kind of step and every field at the minimum
+window, a 2560px window and 200% text, that each field reports the exact edit a person meant, and
+that nothing typed is lost. `workflow_filling_in.rs` checks the file and folder windows, a press from a
+phone, a save that fails, a change by the helper meanwhile, and putting a workflow away with words that
+are not saved.
 
 ### The Workflow pane
 
-`workflow_panel/pane.rs` is the pane a workflow opens in, beside the chat. It
-reads the open workflow from the desk's state (`WorkspaceState.workflow_desk`)
-and keeps no copy of it: what a person does is sent as a desk command, and
-the pane draws again from the event that answers.
+`workflow_panel/pane.rs` is the pane a workflow opens in, beside the chat. It reads the open workflow
+from the desk's state (`WorkspaceState.workflow_desk`) and keeps no copy of it: what a person does is
+sent as a desk command, and the pane draws again from the event that answers.
 
-Opening a workflow opens the workflow's own chat first
-(`sovra_core::workflow_chat::workflow_chat_id`, the thread its **Say something
-in the chat** action writes into), and the pane sits beside that chat. Like a
-screen, it shows only for the chat it was opened beside.
+Opened from the Workflows page, a workflow has the chat it was built in or last run from beside it.
+Named in a chat, it opens beside that chat. Like a screen, it shows only for the chat it was opened
+beside.
 
-- **One column that scrolls as one.** Header, bands, the row of tabs, then
-  what the tab shows. That last part takes the height that is left and never
-  less than `workflow.pane_picture_min_height` (20rem). A pane too short for
-  that scrolls as a whole, so the picture, the list and the editor are never a
-  strip. The wheel over the picture moves the picture while there is more of
-  it to see that way (`Pane::wheel_shows_more`), and then scrolls the pane.
-- **Two tabs, one workflow.** **Flow** is the picture and **Steps** is the
-  step list (`pane/editing.rs`). Until the person chooses, the pane shows
-  **Steps** where it is narrower than Expanded or the text size is 150% or
-  more, and **Flow** everywhere else. The choice is kept while Sovra is open.
-  The tab that is showing has a line under it and says "Showing" in its
-  accessible name. There is no tab for anything that is not built.
-- **The editor keeps the person's bearings.** Opening a step, the **When** or
-  a new step opens the step editor. In a pane that is Expanded or wider it
-  sits beside the picture or the list, `workflow.pane_editor_width` (26rem)
-  wide, and the step stays marked in both. In a narrower pane it takes their
-  place, and the row of tabs becomes one button, **Back to the picture** or
-  **Back to the steps**. **Close** and Escape close it either way and hand
-  the keyboard back to the tab it came from. With the editor beside the
-  list, it follows the keyboard from step to step.
-- **One chooser for a new step.** A **+** in the picture and a **+** in the
-  list both open the editor's own list of what a step can do, which names the
-  place the step will go. The step is added and opens to be filled in.
-- **What just appeared is scrolled into view.** A sheet that opens, the
-  editor when it opens, and the reason a change in the picture or the list was
-  refused are each brought into view once, by the least scrolling
-  (`ScrollHandle::scroll_to_item`). The parts are the pane's own children so
-  that it can.
-- **The header wraps.** The name and the slot's own buttons are one row, the
-  state is a line under it, and the controls are a wrapping row. In a
-  Compact pane **Undo** and **Redo** show their icons only; the others keep
-  their words, because an icon would not say what they are.
-- **Reasons are sentences, in view.** Why a workflow cannot be turned on is
-  listed under the switch, each reason with an icon and the words "To fix".
-  A change the editor asked for is refused beside the field it was made in,
-  and the field is put back. A change made in the picture or the list is
-  refused in a line under them. Any other refusal is a line in the header.
-  Each is said once, is announced, and stays until the next change.
-- **Never colour alone.** **On** and **Off** are words. A line that is new or
-  changed in a suggestion has the word in front of it. A finding has an icon
-  and "To fix", "To fill in" or "Worth knowing"; what a change lets the
-  workflow do has one and "Lets it do more" (`parts::Sign`).
-- **Sheets open inside the pane.** The card, the versions and the questions
-  take the place of the tabs and what they show. Each has a heading and
-  **Close**, takes the keyboard when it opens, and closes with Escape, which
-  hands the keyboard back to the pane.
-- **Saying no is as easy as yes.** **Accept** and **Decline** are the same
-  size and the same look, side by side.
-- **A yes counts for what was read.** A sheet or a band that asks for a yes
-  keeps the hash of the version it was first shown with, and the press sends
-  that one. When the workflow is another by then, nothing is sent, the sheet
-  closes and a line says to look again. A change the person made themselves
-  does not count as one they have not read.
-- **A workflow's own words are never drawn as they are.** Names, questions,
-  messages and choices may be written by a model or come in a shared file.
-  `words::visible` writes a line break as ↵ and a character that does not show
-  as "[hidden character]". The helpers that draw a line (`parts::words`,
-  `said`, `signed`, `tag`, and the editor's own `line`, `label`, `help` and
-  `section`) go through it. Anything drawn another way calls `parts::shown`.
-  The box of a question is the one place with real lines (`visible_lines`): it
-  has an edge beside every line, and it tells who only hears them how many
-  there are.
-  A sheet is drawn from the fields of what it shows, never by splitting text.
-  A text box is one line: it shows line breaks as spaces, says so under it,
-  and does not count that as a change.
-- **Lists inside a band are shown whole.** The steps of a suggestion, before and
-  after, and those of the version in use beside the ones here, scroll with the
-  pane. A box with a scroll of its own cut its last line in half and hid that
-  there was more to read before the answer.
-- **Reading widths are capped.** Sheets and the editor's form keep to
-  `layout.reading_width` in a pane made full size on a large monitor.
+- **From top to bottom:** the header, what has to be said now, the board, and the bar for a change that
+  waits. What is said over the board takes at most six tenths of the height and scrolls. In a pane with
+  hardly room for one step it may take the room of the board.
+- **One main button.** **Run** is **Stop** while a run goes. A workflow that starts by itself has a
+  switch beside it, and no other workflow does. Everything else is under ⋯: Undo, Redo, a test run,
+  past runs, earlier versions, what it is allowed to do, a copy and Delete.
+- **One line says how it stands** (`pane/status.rs`): what needs the person, then a run that goes, then
+  what is left to fill in, then how the last run ended and when, then the next start, then "Ready". Where
+  the line is about something to do, it is a button that leads there.
+- **What is new is asked once, under the button.** Run, the switch and **Make it live** show the
+  sentences of `NewToAgree` in a small dialog at the button. A yes counts for what was read: the press
+  sends the hash of the workflow the dialog was opened with, and when it is another by then nothing is
+  sent and a line says to look again.
+- **Sheets open inside the pane.** Past runs, earlier versions, what it is allowed to do and Delete take
+  the place of the board. Each has a heading and **Close**, takes the keyboard when it opens, and closes
+  with Escape, which hands the keyboard back to the pane. Delete asks twice, and **Keep it** stands
+  where **Delete** was.
+- **A change by Sovra's helper is on the board** with the word "New" or "Changed". One that lets the
+  workflow do more waits for **Keep** or **Undo** in a bar that says what more. Any other is
+  made at once, and a line at the foot says so, with **Undo**.
+- **Reasons are sentences, in view.** A change the editor asked for is refused beside the field it was
+  made in. Any other refusal is said over the board. Each is announced and stays until the next change.
+- **A workflow's own words are never drawn as they are.** Names, questions, messages and choices may be
+  written by a model or come in a shared file. `sovra_core::shown_words::visible` writes a line break as ↵ and a character
+  that does not show as "[hidden character]". The helpers that draw a line (`parts::words`, `said`,
+  `signed`, `tag`) go through it. Anything drawn another way calls `parts::shown`. The box of a question
+  is the one place with real lines (`visible_lines`): it has an edge beside every line, and it tells who
+  only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
+  splitting text.
+- **Reading widths are capped.** Sheets, questions and bars keep to `layout.reading_width` in a pane made
+  full size on a large monitor.
 
-`tests/styling/workflow_building.rs` checks the pane at the minimum window, a
-2560px window and 200% text in both themes: nothing runs past its sides, no
-two header controls overlap, and Tab reaches every control.
-`tests/styling/workflow_editing.rs` checks, at the same sizes, which tab opens
-first, where the editor sits when a step is opened from the picture and from
-the list, the one chooser, each kind of step changed through the editor, a
-refusal beside its field, leaving with text that is not saved, and the folder
-window.
-
-## Workflow step list and step editor
-
-`workflow_panel::StepsList` shows a workflow as numbered sentences, and
-`workflow_panel::StepEditor` is where one step, what starts the workflow, or
-its limits are filled in, and where a new step is chosen. The Workflow pane
-mounts both ([The Workflow pane](#the-workflow-pane)). Each is given the
-workflow, reports what a person did as an event carrying checked edits
-(`StepsListEvent`, `StepEditorEvent`), and changes nothing itself.
-
-Their sizes and the two colours of a blank are in `tokens.workflow`
-(`design/workflow.rs`), beside the picture's. Everything else comes from the
-theme and the shared tokens.
-
-| Token | Value | What it is for |
-| --- | --- | --- |
-| `list_indent` | 1.25rem | How far the steps under an **If** sit in, for each **If** around them. `list_inset(depth, narrow)` halves it in a Compact pane, so a step five deep keeps most of the pane for its words. |
-| `list_number` | 2.5rem | The room a step's number takes ("12.3"). |
-| `picker_max_height` | 16.25rem | The tallest a list to choose from grows before it scrolls. |
-| `number_width` | 6rem | A box for a count or a length of time. |
-| `blank`, `blank_border` | amber, tinted | Behind and around a blank that is still to be filled in. |
-
-- **One wording.** A step's sentence is the one
-  `sovra_core::workflows::sentences` wrote, and it starts with the step's kind
-  ("Do:", "Ask me first:", "If"), so a row shows the kind's icon and does not
-  say the kind twice. A place a step can go is named as the picture names it
-  (`DropTarget::name`: "Before step 2", "In Otherwise of step 2"). Marks are
-  the picture's words with the picture's icons.
-- **Never colour alone.** A blank is a chip with a pen icon and the words of
-  its question. A finding is an icon and "Needs fixing" or "Worth knowing"
-  before the checker's sentence. The row the keyboard is on has a thicker edge
-  as well as the ring colour. A chosen option has a tick.
-- **What an app says is never said by Sovra.** The name of an app and what it calls the
-  things it does are cut and cleaned in one place (`connected_app_name`,
-  `connected_tool_words`). What it says about them stands in quotes that nothing in it
-  can end (`apps::quoted`), and what came back from it in a run stands in a box of its
-  own under **What came back from Notion, in its own words**, with hidden characters
-  marked. An app has a tile with its first letter: Sovra ships no logos of others.
-- **The list is one Tab stop, then the buttons of one row.** Arrow keys move
-  between rows, Enter opens one, **M** moves a step and **A** adds one (arrow
-  keys choose the place, Enter confirms, Escape cancels), the same keys as the
-  picture. The row the keyboard is on shows **Open**, **Move up**, **Move
-  down**, **Move to…** and **Remove** as ordinary buttons, for a person who
-  knows no shortcut. **Move up** and **Move down** go into and out of the
-  branches of an **If** in reading order, and each says where the step will
-  land in its accessible name and its tooltip. A step can also be dragged by
-  its handle; the places it can go are shown while it is carried and the one
-  it would go to is named.
-- **Only the rows in sight are built.** The list is a GPUI `list`, so the
-  largest workflow (200 steps) scrolls freely and the keyboard brings the row
-  it lands on into view.
-- **A form that reads top to bottom.** The editor is one column capped at
-  `layout.reading_width`. Each field has its label, one line of help and its
-  control. Choices are buttons that wrap, never a row that scrolls sideways.
-  What is said about a field sits directly under it: why its text cannot be
-  used, "Not saved yet", and the reason a change was refused.
-- **A change is one deliberate act.** Leaving a box or pressing Enter saves
-  it; typing alone reports nothing. Text that is typed and not saved is kept
-  for each field until the editor is closed, so opening another step and
-  coming back loses nothing.
-- **Close drops nothing without asking.** **Close** saves the boxes on screen
-  first, as leaving them would, and closes once the desk has answered. Text
-  that cannot be saved is asked about once, naming the box and its step:
-  **Keep editing** or **Leave it**. The pane's own **Close** goes the same way
-  (`StepEditor::request_leave`): at once when nothing is waiting, and with
-  `StepEditorEvent::Leave` when the editor had to save or ask first.
-  Text in a workflow another one takes the place of is set aside and is there
-  again when that workflow is shown again (`set_aside`, `take_up`).
-- **Each change is answered in turn.** The desk answers changes in the order
-  they were sent, and the editor keeps them in that order with the field each
-  was made in. The pane says which event answers one (`change_made`,
-  `show_refusal`), and gives it a change by Sovra's helper or by Undo as news
-  (`set_workflow`), so neither is taken for the other. The next change is
-  built on the workflow with the changes before it already made, because a
-  question, an **If** and a **Wait** are replaced whole. A change that could
-  not be saved leaves its text in the box to try again (`unanswered`).
-- **What is typed wins over what arrives.** A box a person has typed in keeps
-  their words when the workflow changes under it, and the line under it says
-  what it holds now. Words typed after Enter are not replaced by the answer to
-  it. A refusal that comes after the person moved to another step is shown at
-  the top of that step, naming the one it is about.
-- **A folder is chosen, not typed.** **Choose a folder…** asks the pane for
-  the computer's own folder window (`StepEditorEvent::PickFolder`). Only when
-  that window cannot open, or the press came from a paired phone, does the
-  editor show a box to type the whole location in
-  (`StepEditor::folder_window_failed`). Either way the pane asks the desk
-  where the folder really is (`DeskCommand::ResolveFolder`) and gives the
-  step that location. The editor says "Looking at that folder…" until the
-  answer comes, and shows the desk's reason beside the input when the folder
-  cannot be used. Each input has a look-up of its own, so several can be on
-  their way; a newer choice for the same input takes the place of the older
-  one, and an answer nobody waits for any more is let go. While the folder
-  window is open, every folder input says so.
-
-`tests/styling/workflow_steps.rs` and `tests/styling/workflow_step_editor.rs`
-check both at the minimum window, a 2560px window and 200% text in both themes,
-the keyboard alone, a drag by the handle, the 200-step list, and that every
-field reports the exact edit a person meant.
+`tests/styling/workflow_building.rs`, `workflow_running.rs`, `workflow_runs.rs`, `workflow_watch.rs` and
+`workflow_questions.rs` check the pane at the minimum window, a 2560px window and 200% text in both
+themes: nothing runs past its sides, no two header controls overlap, Tab reaches every control, and each
+press sends exactly the command it stands for.
 
 ## Responsive layout
 
