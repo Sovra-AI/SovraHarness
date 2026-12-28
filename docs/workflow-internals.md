@@ -1130,10 +1130,11 @@ for every accepted change, so a screen can show it first and by itself.
 Tightening and neutral changes give nothing: other text, labels, layout, lower
 limits, an added question.
 
-`widenings_and_words` is the same list with one kind more, `OtherWords`: what a
-step hands to something outside Sovra is not what it was. The step can do no more
-than before, so `widenings` leaves it out. What leaves Sovra is something else all
-the same, so every question to the person has it: a suggestion
+`widenings_and_words` is the same list with two kinds more. `OtherWords`: what a
+step hands to something outside Sovra is not what it was. `OtherQuestion`: a
+question whose answer matters outside Sovra asks something else. The steps can do no
+more than before, so `widenings` leaves both out. What leaves Sovra is something else
+all the same, so every question to the person has them: a suggestion
 (`Proposal::widens`) and [what a person agrees to](#what-a-person-agrees-to).
 
 The sentence (`words`) goes on after "This will now also:". It begins with what
@@ -1169,7 +1170,8 @@ as they were. Of a long list it has the new things first. A place is never cut.
 | `IfChanged` | What an **If** looks at, or what it compares that with, changed |
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
 | `WhenChanged` | The **When** changed |
-| `OtherWords` | Only in `widenings_and_words`: a step that reaches outside Sovra is given another word, value or earlier result than before, or hands on what a new step gives |
+| `OtherWords` | Only in `widenings_and_words`: a step that reaches outside Sovra is given another word, value or earlier result than before, the answer to another question, or what a new step gives |
+| `OtherQuestion` | Only in `widenings_and_words`: a question has other words, choices or boxes than before, its answer matters outside Sovra, and the sentence of no step says so (`Ask you "Which letters?" ("rent" or "tax"), instead of "Which colour?" ("red" or "blue").`) |
 
 - **A place is reported exactly.** An action says which of its inputs are
   places ([Places](#places-a-workflow-reaches)). A place a step names that it
@@ -1187,6 +1189,18 @@ as they were. Of a long list it has the new things first. A place is never cut.
   over, and an input that was taken away. A blank is reported when it is filled
   in. Only an action nobody has described is judged by everything it is given in
   both lists.
+- **An answer is judged by what it was an answer to**
+  ([`edit/questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). A step
+  looks an answer up by the name of the question and of the box, and nobody is shown
+  those names. So a step that is handed the answer to a question that changed is given
+  something else (`hands_another_answer`), and its sentence names the question:
+  `Look for your answer to "What is it about?" (the box "Topic") in Notion.` When
+  only boxes changed, the one that is handed over has to be among them. Where no such
+  step says it,
+  `is_another` looks at the question itself. For a choice or a form, its answer goes on
+  to something outside Sovra or decides in an **If** whether that is done. For a yes or
+  a no, anything outside Sovra comes after it. That an answer was given at all
+  (`answered`) is nobody's words and never counts.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
@@ -1227,7 +1241,8 @@ steps that reach something outside Sovra, and of those only what is new.
   because the choice can change after the yes.
 - **It counts as well when its answer goes on** to a step that reaches outside,
   or decides in an **If** whether one is done (`Reach::goes_on`), through however
-  many steps. What it is asked is then part of what leaves Sovra.
+  many steps. What it is asked is then part of what leaves Sovra. It goes on through a
+  question as well: what a question shows is part of what its answer is to.
 - **Every other step counts**, one that only reads included.
 
 `new_outside(agreed, now, catalogue, asks)` finds what is new. `agreed` is the
@@ -1245,8 +1260,10 @@ whether something new had to be left out of a sentence that was cut (`cut`).
 - **What the person typed themselves is not asked about** (`asks.wrote`,
   [`own_words.rs`](../crates/sovra-core/src/workflow_desk/own_words.rs)). That
   holds only for a step they agreed to, whose every other input is as agreed or
-  typed by them too. Only `DeskCommand::Edit` of the person's counts, and of its
-  edits only `SetInput` and `ClearInput`. What the words took the place of was
+  typed by them too. Only `DeskCommand::ApplyEdits` of the person's counts, and of its
+  edits only `SetInput` and `ClearInput`, and a `ReplaceStep` that puts a question. Of
+  a question the words it asks are judged by themselves, and its choices or boxes all
+  together. A yes-or-no answer has no words. What the words took the place of was
   empty, agreed to or typed by them: whoever changes one word in a text the helper
   wrote has not written that text. An undo, a version brought back and a suggestion
   that is kept type nothing. It holds for that very value in that very input. A
@@ -4086,6 +4103,15 @@ it** (`crates/sovra-runtime/src/workflow_runs/in_chats.rs`).
 - The question is open in the run's history and is asked and answered whether or not
   its line could be written. `QuestionRow::chat` says which chat it stands in, and
   `QuestionRow::line_id` which line it is. A screen draws the buttons there.
+- **Where the answer goes is said before it is given** (`answer_goes_to` in
+  [`workflows/answered.rs`](../crates/sovra-core/src/workflows/answered.rs), kept in
+  `QuestionRow::answer_goes_to`). It is worked out from the version the run keeps to:
+  `Your answer goes to Notion.`, `The answer goes to Notion.` when someone else
+  answers, and `What you write in "Topic" goes to Notion.` when there are more boxes.
+  It follows an answer through what the AI wrote, and through a file that was copied or
+  moved and a folder that was made. An app that Sovra has not checked has its address
+  beside its name. It is `None` for a yes or a no, and when no app is handed the answer.
+  In a trial it names only the apps in which something is looked up.
 - A line that cannot be written is tried five more times, with the driver's pause for a
   busy store between, and then the chat goes without it.
 - A question that was over before its line was written is not asked there any more. When
