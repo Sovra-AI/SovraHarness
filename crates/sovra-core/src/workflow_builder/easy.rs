@@ -44,6 +44,7 @@ mod ask_first;
 mod clock;
 mod guide;
 mod left_out;
+mod orders;
 mod places;
 mod read;
 mod short;
@@ -59,7 +60,7 @@ pub use write::EasyWorkflow;
 pub(super) use clock::may_say_when;
 use places::Told;
 pub(super) use places::without_examples;
-use read::{Fork, KINDS, Known, Reader, Ways, is_a_fork, listed, opened};
+use read::{Fork, KINDS, Known, Reader, Ways, is_a_fork, known, listed, opened};
 pub(super) use short::short;
 use write::easy_steps;
 
@@ -454,11 +455,8 @@ impl Work<'_> {
     }
 
     fn reader_at(&self, slot: &Slot) -> Vec<Known> {
-        done_before(&self.now.steps, &SequenceRef::Top, slot)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|step| Known::of(step, self.on.catalogue))
-            .collect()
+        let before = done_before(&self.now.steps, &SequenceRef::Top, slot).unwrap_or_default();
+        known(before, self.on.catalogue)
     }
 
     fn rename(&mut self, name: &Json) {

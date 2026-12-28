@@ -169,6 +169,7 @@ pub use effects::{
 pub use gate::{GateAnswer, REACHES_SOMETHING_ELSE, decide};
 pub use gave::{Gave, readable_answer};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
+pub(crate) use instruction::{ToldTheAi, gives_what_was_read};
 pub use marks::{Mark, marks};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,

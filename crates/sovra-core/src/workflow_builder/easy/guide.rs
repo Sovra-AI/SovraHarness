@@ -12,8 +12,8 @@ use super::apps::AppGuide;
 use super::read::{NOBODYS_HOME, may_be_left_out, short_name};
 use super::short::{SAY, short};
 use crate::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, PickableAction,
-    Shape, TextRule, Value, in_quotes,
+    ActionCatalogue, ActionName, ActionSpec, BuiltinAction, CallTest, EffectClass, InputSpec,
+    PickableAction, Shape, TextRule, Value, in_quotes,
 };
 
 /// What a workflow can be built from, in the easy form.
@@ -80,6 +80,16 @@ const IN_APPS: &str = "Look things up in an app the person has connected, such a
 /// What the AI is asked where the person wants something they said to be gone on with. It is
 /// a request to answer them: "Say more about this." alone got them a report on a text.
 pub(super) const EXPAND: &str = "Reply warmly and say more.";
+
+/// What the step for the AI is for. Called "Ask the AI about a text", with nothing in its
+/// example, it was never used for a file: the whole letter was said to the person.
+const FOR_THE_AI: &str = "Have the AI sum up a text, or find something in it";
+/// What comes after it, and what may not stand in it: what the AI is told to do is followed
+/// as it stands, so nothing that was read may be there.
+const AFTER_THE_AI: [&str; 2] = [
+    "Then {\"say\":\"{answer.answer}\"}, or nobody sees it.",
+    "What a file, a folder or an app gave goes in \"text\", never in \"question\".",
+];
 
 /// The steps that are no action.
 fn other_steps() -> Vec<EasyLine> {
@@ -149,9 +159,11 @@ fn edits() -> Vec<EasyLine> {
 }
 
 /// What stands for an input in an example, when its kind does not say it well.
-const EXAMPLES: [(&str, &str, &str); 2] = [
+const EXAMPLES: [(&str, &str, &str); 4] = [
     ("files.list", "ending", ".pdf"),
     ("files.make_folder", "name", "Letters"),
+    ("ai.answer", "question", "Sum it up in one line."),
+    ("ai.answer", "text", "{read.text}"),
 ];
 /// The words the examples here have for `input`, which may be left out of the action.
 pub(super) fn is_an_examples(action: &ActionName, input: &str, value: &str) -> bool {
@@ -251,6 +263,10 @@ fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
     if !others.is_empty() {
         notes.push(format!("May take {}.", others.join(" and ")));
     }
+    let asks_the_ai = pick.action == BuiltinAction::AiAnswer;
+    if asks_the_ai {
+        notes = AFTER_THE_AI.map(str::to_owned).to_vec();
+    }
     if spec.class() == EffectClass::Final {
         notes.push(format!("Careful: {ASK_FIRST}"));
     }
@@ -270,7 +286,7 @@ fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
         }
     }
     EasyLine {
-        to: pick.title.to_owned(),
+        to: if asks_the_ai { FOR_THE_AI } else { pick.title }.to_owned(),
         write: short(Json::Object(write)),
         note: (!notes.is_empty()).then(|| notes.join(" ")),
     }

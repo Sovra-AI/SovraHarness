@@ -8,14 +8,15 @@ use serde_json::{Map, Value as Json, json};
 use super::Wrong;
 use super::apps::{AppNames, Meant, as_part, from_part, is_taken};
 use super::guide::is_an_examples;
+use super::orders::put_apart;
 use super::places::{Folder, Told};
 use super::words::{length, name_of, pieces};
 use crate::mcp::app_named;
 use crate::workflows::{
     ANSWER, ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition,
     DoStep, EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number,
-    OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor,
-    WaitStep, Who, YOUR_ANSWER, connected_tool, in_quotes,
+    OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, ToldTheAi, Value,
+    WaitFor, WaitStep, Who, YOUR_ANSWER, connected_tool, gives_what_was_read, in_quotes,
 };
 
 /// The word each kind of step is written with. Its value is the main thing
@@ -110,11 +111,26 @@ pub(super) struct Known {
     folder: Option<String>,
     /// The answers there are to choose from.
     options: Vec<String>,
+    /// It came out of a file, a folder or an app, or is made of what did.
+    was_read: bool,
+}
+
+/// What `steps` give back, one after the other, for the steps after them.
+pub(super) fn known<'s>(
+    steps: impl IntoIterator<Item = &'s Step>,
+    catalogue: &ActionCatalogue,
+) -> Vec<Known> {
+    let mut all = Vec::new();
+    for step in steps {
+        all.extend(Known::of(step, catalogue, &all));
+    }
+    all
 }
 
 impl Known {
-    /// What `step` gives back, when it gives anything.
-    pub(super) fn of(step: &Step, catalogue: &ActionCatalogue) -> Option<Self> {
+    /// What `step` gives back, when it gives anything, with `before` it what the steps
+    /// before it do.
+    fn of(step: &Step, catalogue: &ActionCatalogue, before: &[Self]) -> Option<Self> {
         let (action, gives, folder) = match step {
             Step::Do(step) => (
                 Some(step.action.clone()),
@@ -142,6 +158,7 @@ impl Known {
             gives,
             folder,
             options,
+            was_read: gives_what_was_read(step, |earlier| was_read(before, earlier)),
         })
     }
 
@@ -158,6 +175,13 @@ impl Known {
         let one = given.next()?;
         given.next().is_none().then_some(one.as_str())
     }
+}
+
+/// Whether what the step `id` gives was read, by what is known of the steps so far.
+fn was_read(known: &[Known], id: &StepId) -> bool {
+    // The last one of a name is the one that counts.
+    let named = known.iter().rev().find(|known| known.id == *id);
+    named.is_some_and(|known| known.was_read)
 }
 
 impl Known {
@@ -684,6 +708,12 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Remembers what `step` gives back, for the steps after it.
+    pub(super) fn knows(&mut self, step: &Step) {
+        let known = Known::of(step, self.catalogue, &self.before);
+        self.before.extend(known);
+    }
+
     /// What is wrong at one place, in words that finish its sentence.
     fn no(&mut self, at: &str, why: impl Into<String>, write: Option<Json>) {
         self.wrong.push(Wrong {
@@ -756,7 +786,7 @@ impl<'a> Reader<'a> {
                 Err(steps) => steps,
             };
             for step in steps {
-                self.before.extend(Known::of(&step, self.catalogue));
+                self.knows(&step);
                 read.push(step);
             }
         }
@@ -788,7 +818,7 @@ impl<'a> Reader<'a> {
         if !is_yes_or_no {
             return None;
         }
-        trial.before.extend(Known::of(&question, self.catalogue));
+        trial.knows(&question);
         let approved = Reference::new(question.id().as_str(), [APPROVED]);
         // What an If asks of the answer.
         let asks = |parts: &Map<String, Json>| {
@@ -919,7 +949,7 @@ impl<'a> Reader<'a> {
         }
         let asks = Step::AskMeFirst(asks);
         let kept = self.before.clone();
-        self.before.extend(Known::of(&asks, self.catalogue));
+        self.knows(&asks);
         let mut way = |word: &str, items: &[Json]| {
             let kept = self.before.clone();
             let place = |number: usize| format!("Step {number} under \"{word}\" of {}", lower(at));
@@ -1752,6 +1782,11 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        if why.is_empty()
+            && let Some(reason) = self.keep_apart(spec, &mut inputs, &mut as_written)
+        {
+            why.push(reason);
+        }
         self.fill_in(spec, &mut inputs, &as_written);
         // Said nowhere in the step, a part with another name or a whole file included.
         let nowhere = strays.is_empty()
@@ -1824,6 +1859,39 @@ impl<'a> Reader<'a> {
             Some(Json::Object(write)),
         );
         None
+    }
+
+    /// Keeps what was read out of what the AI is told to do. Gives what is wrong when that
+    /// stands in the middle of a sentence, with the two put right in `as_written`.
+    fn keep_apart(
+        &self,
+        spec: &ActionSpec,
+        inputs: &mut BTreeMap<String, Input>,
+        as_written: &mut Map<String, Json>,
+    ) -> Option<String> {
+        let told = ToldTheAi::by(&spec.name)?;
+        let apart = put_apart(inputs.get(told.order)?, inputs.get(told.reads), |from| {
+            was_read(&self.before, &from.step)
+        })?;
+        let (order, reads) = (in_quotes(told.order), in_quotes(told.reads));
+        let asked = spec.inputs.get(told.order)?;
+        let text = spec.inputs.get(told.reads)?;
+        let given = self.given_as_text(text, &apart.reads).ok()?;
+        let Some(words) = apart.order else {
+            as_written.insert(told.order.to_owned(), blank_for(told.order, asked));
+            as_written.insert(told.reads.to_owned(), json!(apart.reads));
+            return Some(format!(
+                "its {order} holds only what a step read, which goes in {reads}. Say in {order} \
+                 what the AI is to do with it"
+            ));
+        };
+        let says = self.given_as_text(asked, &words).ok()?;
+        inputs.insert(told.order.to_owned(), says);
+        inputs.insert(told.reads.to_owned(), given);
+        as_written.insert(told.order.to_owned(), json!(words));
+        as_written.insert(told.reads.to_owned(), json!(apart.reads));
+        (!apart.is_plain)
+            .then(|| format!("its {order} holds what a step read, which goes in {reads}"))
     }
 
     /// The one other action of the same kind that takes every part this step was

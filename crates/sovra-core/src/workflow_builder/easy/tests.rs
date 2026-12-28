@@ -1415,6 +1415,38 @@ fn a_step_that_could_be_saved_and_never_run_is_a_mistake() {
 }
 
 #[test]
+fn what_was_read_never_tells_the_ai_what_to_do() {
+    let list = json!({ "do": "files.list", "id": "list", "folder": "/home/sam/Letters" });
+    let read = json!({ "do": "files.read_text", "id": "read", "folder": "/home/sam/Letters",
+                       "file": "a.txt" });
+    let with = |asks: Json| json!([list, read, asks]);
+    // Where it is not plain what is meant, one more call is enough.
+    let asks = json!({ "do": "ai.yes_no", "question": "Does {read.text} name {list.count}?" });
+    let wrong = wrong(&with(asks));
+    assert_eq!(wrong.at, "Step 3");
+    let steps = steps(&with(wrong.write.expect("the step to send")));
+    let Some(Step::Do(last)) = steps.last() else {
+        panic!("{steps:#?}");
+    };
+    assert_eq!(
+        last.inputs["question"],
+        text("Does the text name the count?")
+    );
+
+    // A change is read the same way.
+    let plain = json!({ "do": "ai.answer", "id": "more", "question": "Sum it up.",
+                        "text": "{read.text}" });
+    let workflow = changed(&empty(), &json!({ "steps": with(plain) }));
+    let edits =
+        json!({ "edits": [{ "change": "more", "question": "Say it in French: {read.text}" }] });
+    let Some(Step::Do(more)) = changed(&workflow, &edits).find(&"more".into()).cloned() else {
+        panic!("the step is there");
+    };
+    assert_eq!(more.inputs["question"], text("Say it in French"));
+    assert_eq!(more.inputs["text"], from("read", "text"));
+}
+
+#[test]
 fn a_step_that_cannot_be_undone_gets_its_question_from_sovra() {
     let moving = json!({ "do": "files.move", "file": "a.pdf", "from": "/home/sam/In",
                          "into": "/home/sam/Out", "replace": true });

@@ -29,16 +29,16 @@ use super::summary::input_name;
 
 /// The two things a step gives the AI, by the names of its inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ToldTheAi {
+pub(crate) struct ToldTheAi {
     /// What the AI is to do.
-    pub(super) order: &'static str,
+    pub(crate) order: &'static str,
     /// The text it does that with.
-    pub(super) reads: &'static str,
+    pub(crate) reads: &'static str,
 }
 
 impl ToldTheAi {
     /// `None` for an action that does not ask the AI anything.
-    pub(super) fn by(action: &ActionName) -> Option<Self> {
+    pub(crate) fn by(action: &ActionName) -> Option<Self> {
         match BuiltinAction::named(action)? {
             BuiltinAction::AiAnswer | BuiltinAction::AiYesNo => Some(Self {
                 order: "question",
@@ -87,34 +87,8 @@ impl<'a> WasRead<'a> {
         // A step only uses results of steps before it, so one pass finds all.
         let mut read = Self(BTreeSet::new());
         for row in definition.outline() {
-            let Step::Do(step) = row.step else {
-                continue;
-            };
-            let is_read = match BuiltinAction::named(&step.action) {
-                Some(
-                    BuiltinAction::NotifyShow
-                    | BuiltinAction::ChatSay
-                    | BuiltinAction::NoteSave
-                    | BuiltinAction::NoteRemove
-                    | BuiltinAction::AiAnswer
-                    | BuiltinAction::AiYesNo,
-                ) => references_of(row.step)
-                    .into_iter()
-                    .any(|from| read.has(&from.step)),
-                Some(
-                    BuiltinAction::FilesList
-                    | BuiltinAction::FilesReadText
-                    | BuiltinAction::FilesCopy
-                    | BuiltinAction::FilesRemoveCopy
-                    | BuiltinAction::FilesMove
-                    | BuiltinAction::FilesMoveBack
-                    | BuiltinAction::FilesMakeFolder,
-                )
-                // An app's, or one nobody has described.
-                | None => true,
-            };
-            if is_read {
-                read.0.insert(&step.id);
+            if gives_what_was_read(row.step, |earlier| read.has(earlier)) {
+                read.0.insert(row.step.id());
             }
         }
         read
@@ -130,6 +104,35 @@ impl<'a> WasRead<'a> {
         let mut used = Vec::new();
         input_references(input, &mut used);
         used.iter().any(|from| self.has(&from.step))
+    }
+}
+
+/// Whether what `step` gives was read somewhere, or is made of what was. `has` says it of
+/// the steps before it.
+pub(crate) fn gives_what_was_read(step: &Step, has: impl Fn(&StepId) -> bool) -> bool {
+    let Step::Do(does) = step else {
+        return false;
+    };
+    match BuiltinAction::named(&does.action) {
+        Some(
+            BuiltinAction::NotifyShow
+            | BuiltinAction::ChatSay
+            | BuiltinAction::NoteSave
+            | BuiltinAction::NoteRemove
+            | BuiltinAction::AiAnswer
+            | BuiltinAction::AiYesNo,
+        ) => references_of(step).into_iter().any(|from| has(&from.step)),
+        Some(
+            BuiltinAction::FilesList
+            | BuiltinAction::FilesReadText
+            | BuiltinAction::FilesCopy
+            | BuiltinAction::FilesRemoveCopy
+            | BuiltinAction::FilesMove
+            | BuiltinAction::FilesMoveBack
+            | BuiltinAction::FilesMakeFolder,
+        )
+        // An app's, or one nobody has described.
+        | None => true,
     }
 }
 

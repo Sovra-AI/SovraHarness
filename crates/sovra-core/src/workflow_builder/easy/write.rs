@@ -136,7 +136,7 @@ fn all(steps: &[Step], reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> 
         } else {
             written.push(one(step, reader, catalogue));
         }
-        reader.before.extend(Known::of(step, catalogue));
+        reader.knows(step);
     }
     written
 }
@@ -173,7 +173,7 @@ fn fork(
     if paths.id != name_of_paths(asks.id()) {
         said.insert(PATHS.to_owned(), json!(paths.id));
     }
-    reader.before.extend(Known::of(asks, catalogue));
+    reader.knows(asks);
     for (word, steps) in [("yes", &paths.then), ("no", &paths.otherwise)] {
         let kept = reader.before.clone();
         let steps = all(steps, reader, catalogue);
