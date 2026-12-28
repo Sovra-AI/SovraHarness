@@ -51,6 +51,9 @@
 //!   ([`runs_to_forget`]);
 //! - `summary.rs`: the one writer of every sentence about a workflow, and
 //!   the "What this can do" card ([`sentences`], [`can_do_card`]);
+//! - `board.rs`: a workflow as cards one under the other, with where a step
+//!   can be added and where the way divides ([`board`]);
+//! - `gave.rs`: what a step gave, so that a person can read it ([`Gave`]);
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
 //! - `trial_report.rs`: whether a trial run worked ([`trial_result`]) and
 //!   what it could not show ([`trial_notes`]);
@@ -80,6 +83,7 @@ mod acted_from;
 mod actions;
 mod address;
 mod ask_ai;
+mod board;
 mod builtin;
 mod check;
 mod connected;
@@ -92,6 +96,7 @@ mod edit;
 mod effects;
 mod flow;
 mod gate;
+mod gave;
 mod history;
 mod newest;
 mod run;
@@ -120,6 +125,10 @@ pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
+pub use board::{
+    AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, Start, YES,
+    board, line_words, two_paths,
+};
 pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
     builtin_actions, pickable_actions, shared_builtin_actions,
@@ -156,6 +165,7 @@ pub use flow::{
     Neighbours, StepApp, UndoItem, UndoLane, layout, layout_as, slot_at,
 };
 pub use gate::{GateAnswer, REACHES_SOMETHING_ELSE, decide};
+pub use gave::{Gave, readable_answer};
 pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use newest::{Came, Newest, newest};
 pub use run::{

@@ -713,7 +713,7 @@ fn plain_words(text: &str, most: usize) -> String {
 
 /// `created_by`, `createdBy` and `created-by` as "created by", and `page_url` as "page
 /// web address".
-fn as_words(name: &str) -> String {
+pub(super) fn as_words(name: &str) -> String {
     let words = in_words(name);
     let words: Vec<&str> = words
         .split(' ')

@@ -1274,6 +1274,7 @@ fn stands(step: &str, state: StepState) -> StepView {
         would: None,
         why: None,
         exchange: None,
+        gave: None,
     }
 }
 

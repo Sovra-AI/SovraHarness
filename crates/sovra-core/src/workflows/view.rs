@@ -13,6 +13,7 @@ use super::connected::{ANSWER, connected_app, connected_tool};
 use super::definition::{Definition, Step, StepId, Value, Who};
 use super::effects::{ActionName, EffectClass};
 use super::flow::Mark;
+use super::gave::{Gave, gave};
 use super::run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, NotDone, Outcome,
     RunState, RunStatus, StandIn, UndoEnd, WaitEnd, WaitId, Walk, WhenExpired, Would, WouldDo,
@@ -136,6 +137,9 @@ pub struct StepView {
     /// What went to a connected app and what came back, for a step that used one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange: Option<AppExchange>,
+    /// What the step gave, as a person can read it: an answer, a table, a text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gave: Option<Gave>,
 }
 
 /// What the latest try of a step gave to a connected app, and what the app answered.
@@ -297,6 +301,9 @@ pub fn run_view(state: &RunState, definition: &Definition, zone: &LocalZone) -> 
                 why: why(state, row.step, seen.state),
                 would,
                 exchange: exchange(state, row.step),
+                gave: matches!(seen.state, StepState::Done)
+                    .then(|| gave(state, row.step, zone))
+                    .flatten(),
             }
         })
         .collect();
