@@ -1,5 +1,5 @@
-//! What a call leaves out of the person's words about a question, and a time it made up,
-//! said once.
+//! What a call leaves out of the person's words about a question, a time it made up, and an
+//! answer nobody sees, said once.
 //!
 //! "Ask if I'm okay, then if yes say good, ask why" comes back from a small AI as a straight
 //! list, with "Why?" to be answered with yes or no. Every step of it is right by itself, so
@@ -13,12 +13,13 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value as Json, json};
 
 use super::clock::may_say_when;
-use super::read::{Fork, listed, opened};
+use super::read::{Fork, is_a_fork, listed, opened};
 use super::words::BY_HAND;
 use super::{ANSWERED_WITH, ChangeAsked, EditsAsked, On, Refused, Wrong, edits_asked};
 use crate::workflow_builder::ways::{WaysSaid, wants_words};
 use crate::workflows::{
-    AskKind, AskStep, Definition, Part, Step, StepId, When, apply_edits, in_quotes,
+    AskKind, AskStep, BuiltinAction, Definition, IfStep, Part, Step, StepId, When, apply_edits,
+    in_quotes, unused_results,
 };
 
 /// How much of the person's words is said back to the helper.
@@ -31,8 +32,12 @@ pub enum LeftOut {
     OwnWords,
     /// The person said what comes after a yes or a no, and nothing depends on an answer.
     Ways,
+    /// The person said what is done after a no, and nothing is.
+    AfterNo,
     /// It starts by itself, and the person said nothing of a time.
     ByHand,
+    /// The AI writes something that nobody sees and no step uses.
+    Unsaid,
 }
 
 /// Why `made`, which is what Sovra read out of `asked`, is not taken yet: what it leaves out
@@ -49,19 +54,19 @@ pub fn left_out(
     // Without all of the chat nobody knows that they said nothing of it.
     let says_when = may_say_when(said) || on.told.is_none_or(may_say_when);
     let now = after(made, on)?;
-    let mut lacks = lacking(on.workflow, &now, made, ways);
+    let mut lacks = lacking(on, &now, made, ways);
     if on.workflow.when == When::ByHand && now.when != When::ByHand && !says_when {
         lacks.insert(LeftOut::ByHand);
     }
     lacks.retain(|one| !told.contains(one));
     while !lacks.is_empty() {
-        let call = put_right(asked, on.workflow, &now, ways, &lacks);
+        let call = put_right(asked, on, &now, ways, &lacks);
         let taken = edits_asked(&call, on).ok();
         let then = taken.and_then(|taken| Some((after(&taken, on)?, taken)));
         if let Some((then, taken)) = then
             // One question more than before is no better than what it has.
             && taken.asked_first.len() <= made.asked_first.len()
-            && lacking(on.workflow, &then, &taken, ways).is_disjoint(&lacks)
+            && lacking(on, &then, &taken, ways).is_disjoint(&lacks)
             && (then.when == When::ByHand || !lacks.contains(&LeftOut::ByHand))
         {
             let refused = refused(&lacks, on, &now, &then, said, &call);
@@ -78,14 +83,13 @@ fn after(made: &EditsAsked, on: &On<'_>) -> Option<Definition> {
     Some(applied.definition)
 }
 
-/// What `now` lacks that `before` did not lack already.
-fn lacking(
-    before: &Definition,
-    now: &Definition,
-    made: &EditsAsked,
-    ways: WaysSaid,
-) -> BTreeSet<LeftOut> {
+/// What `now` lacks that the workflow did not lack already.
+fn lacking(on: &On<'_>, now: &Definition, made: &EditsAsked, ways: WaysSaid) -> BTreeSet<LeftOut> {
+    let before = on.workflow;
     let mut lacks = BTreeSet::new();
+    if new_answers(on, now).any(|(_, is_used)| !is_used) {
+        lacks.insert(LeftOut::Unsaid);
+    }
     if new_questions(before, now, made).any(wants_own_words) {
         lacks.insert(LeftOut::OwnWords);
     }
@@ -97,7 +101,36 @@ fn lacking(
     if ways.any() && looks(before) == looks(now) {
         lacks.insert(LeftOut::Ways);
     }
+    let mut forks = new_forks(before, now).peekable();
+    if ways.no_does && forks.peek().is_some() && forks.all(|way| way.otherwise.is_empty()) {
+        lacks.insert(LeftOut::AfterNo);
+    }
     lacks
+}
+
+/// The new questions that lead two ways, by what comes after their answer.
+fn new_forks<'a>(before: &'a Definition, now: &'a Definition) -> impl Iterator<Item = &'a IfStep> {
+    now.outline().into_iter().filter_map(move |row| {
+        let Step::If(way) = row.step else {
+            return None;
+        };
+        let asks = now.find(&way.left.step)?;
+        (before.find(&way.id).is_none() && is_a_fork(asks, row.step)).then_some(way)
+    })
+}
+
+/// The new steps in which the AI writes something, and whether another step uses it.
+fn new_answers<'a>(on: &On<'a>, now: &'a Definition) -> impl Iterator<Item = (StepId, bool)> {
+    let unused = unused_results(now, on.catalogue);
+    let before = on.workflow;
+    now.outline().into_iter().filter_map(move |row| {
+        let Step::Do(step) = row.step else {
+            return None;
+        };
+        let is_one = BuiltinAction::named(&step.action) == Some(BuiltinAction::AiAnswer);
+        (is_one && before.find(&step.id).is_none())
+            .then(|| (step.id.clone(), !unused.contains(&step.id)))
+    })
 }
 
 /// The questions the change makes or words anew. One that Sovra put there is none.
@@ -131,11 +164,12 @@ fn words_of(asks: &AskStep) -> String {
 /// The call with what it lacks, made of its own steps.
 fn put_right(
     asked: &ChangeAsked,
-    before: &Definition,
+    on: &On<'_>,
     now: &Definition,
     ways: WaysSaid,
     lacks: &BTreeSet<LeftOut>,
 ) -> ChangeAsked {
+    let before = on.workflow;
     let mut call = asked.clone();
     if lacks.contains(&LeftOut::OwnWords) {
         // A question is called as it was read, so that the call can name its answer.
@@ -152,10 +186,88 @@ fn put_right(
     if lacks.contains(&LeftOut::Ways) {
         call.steps = with_ways(&call.steps, before, ways);
     }
+    if lacks.contains(&LeftOut::AfterNo) {
+        call.steps = with_a_no(&opened(&call.steps), &mut false);
+    }
     if lacks.contains(&LeftOut::ByHand) {
         call.when = json!(BY_HAND);
     }
+    if lacks.contains(&LeftOut::Unsaid) {
+        call.steps = with_what_is_said(&opened(&call.steps), &mut new_answers(on, now));
+    }
     call
+}
+
+/// What stands under a "no" that was left out: only the helper has read what it is, and
+/// if it sends this as it is, the person is asked for it.
+fn after_a_no() -> Json {
+    json!([{ "do": "chat.say", "text": { "blank": "What should it say after a no?" } }])
+}
+
+/// `written` with a "no" for the first question that has only a "yes". `done` is whether it
+/// was found already.
+fn with_a_no(written: &Json, done: &mut bool) -> Json {
+    match written {
+        Json::Array(items) => items
+            .iter()
+            .map(|item| with_a_no(&opened(item), done))
+            .collect(),
+        Json::Object(parts) => {
+            let mut now = parts.clone();
+            if !*done && Fork::of(written).is_some_and(|fork| !fork.has_a_no()) {
+                *done = true;
+                now.insert("no".to_owned(), after_a_no());
+            }
+            for part in now.values_mut().filter(|part| part.is_array()) {
+                *part = with_a_no(part, done);
+            }
+            Json::Object(now)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Every list of steps in `written`, with a step that says it after each answer of the AI
+/// that no step uses. `answers` are those steps as they were read, in the same order.
+fn with_what_is_said(written: &Json, answers: &mut impl Iterator<Item = (StepId, bool)>) -> Json {
+    match written {
+        Json::Array(items) => {
+            let mut now = Vec::new();
+            for item in items.iter().map(opened) {
+                let is_one =
+                    item.get("do").and_then(Json::as_str) == Some(BuiltinAction::AiAnswer.name());
+                let found = is_one.then(|| answers.next()).flatten();
+                let mut item = with_what_is_said(&item, answers);
+                let Some((id, false)) = found else {
+                    now.push(item);
+                    continue;
+                };
+                if let Json::Object(parts) = &mut item {
+                    parts.insert("id".to_owned(), json!(id));
+                }
+                now.push(item);
+                now.push(says_it(&id));
+            }
+            Json::Array(now)
+        }
+        Json::Object(parts) => parts
+            .iter()
+            .map(|(name, part)| {
+                let part = match part {
+                    Json::Array(_) => with_what_is_said(part, answers),
+                    other => other.clone(),
+                };
+                (name.clone(), part)
+            })
+            .collect::<Map<String, Json>>()
+            .into(),
+        other => other.clone(),
+    }
+}
+
+/// The step that says what the AI wrote in the step `id`.
+fn says_it(id: &StepId) -> Json {
+    json!({ "do": "chat.say", "text": format!("{{{id}.answer}}") })
 }
 
 /// Every question in `written` that wants words, answered in the person's own.
@@ -225,8 +337,8 @@ fn with_ways(steps: &Json, before: &Definition, ways: WaysSaid) -> Json {
     if let Json::Object(asks) = &mut items[at] {
         asks.remove("choices");
         asks.insert("yes".to_owned(), Json::Array(after));
-        if ways.no {
-            asks.insert("no".to_owned(), json!([]));
+        if ways.no_does {
+            asks.insert("no".to_owned(), after_a_no());
         }
     }
     Json::Array(items)
@@ -279,12 +391,29 @@ fn refused(
             in_quotes(&said)
         ));
     }
+    if lacks.contains(&LeftOut::AfterNo) {
+        let said: String = said.trim().chars().take(MAX_SAID_CHARS).collect();
+        refused.reasons.push(format!(
+            "The person wrote: {} In this call nothing is done after a no. Put the steps for that \
+             under \"no\" of the question.",
+            in_quotes(&said)
+        ));
+    }
     if lacks.contains(&LeftOut::ByHand) {
         refused.reasons.push(
             "The person said nothing of when it starts. With \"when\":\"by hand\" it runs when \
              they press Run."
                 .to_owned(),
         );
+    }
+    if lacks.contains(&LeftOut::Unsaid) {
+        for (id, _) in new_answers(on, now).filter(|(_, is_used)| !is_used) {
+            refused.reasons.push(format!(
+                "Nobody sees what the AI writes in the step \"{id}\": no step uses it. This step \
+                 after it says it: {}",
+                says_it(&id)
+            ));
+        }
     }
     let write: Map<String, Json> = ChangeAsked::PARTS
         .iter()
@@ -439,6 +568,36 @@ mod tests {
         assert!(of("say hello every morning at 8", &[]).is_none());
     }
 
+    /// Seen with qwen3-coder:30b, one time in five: it asks the AI and leaves it at that.
+    #[test]
+    fn what_the_ai_writes_and_nobody_sees_is_shown_once_with_a_step_that_says_it() {
+        let asks = json!({ "ask": "Why?", "id": "why", "answer": "text" });
+        let ai = json!({ "do": "ai.answer", "id": "expand", "question": "Say more about this.",
+                         "text": "{why.answer}" });
+        let sent = json!([{ "ask": "Are you okay?", "yes": [say("Good!"), asks, ai],
+                            "no": [{ "stop": "Bye." }] }]);
+        let (lacks, refused) = of(&sent, SAID, &[]).expect("nobody sees it");
+        assert_eq!(lacks, BTreeSet::from([LeftOut::Unsaid]));
+        assert_eq!(
+            write(&refused)["steps"],
+            json!([{ "ask": "Are you okay?",
+                     "yes": [say("Good!"), asks, ai, say("{expand.answer}")],
+                     "no": [{ "stop": "Bye." }] }])
+        );
+        assert!(refused.reasons[1].contains("\"expand\""), "{refused:?}");
+        assert!(of(&write(&refused)["steps"], SAID, &[]).is_none());
+        assert!(of(&sent, SAID, &[LeftOut::Unsaid]).is_none());
+        // In a note it is seen, and a step without a name gets the one it was read by.
+        let note = json!({ "do": "note.save", "title": "Why", "text": "{expand.answer}" });
+        assert!(of(&json!([asks, ai, note]), "ask why and keep it", &[]).is_none());
+        let nameless = json!([asks, { "do": "ai.answer", "question": "Say more about this.",
+                                      "text": "{why.answer}" }]);
+        let (_, refused) = of(&nameless, "ask why and expand", &[]).unwrap();
+        let steps = &write(&refused)["steps"];
+        let id = steps[1]["id"].as_str().expect("it has a name now");
+        assert_eq!(steps[2], say(&format!("{{{id}.answer}}")));
+    }
+
     #[test]
     fn a_way_for_a_no_is_given_a_place() {
         let sent = json!([{ "ask": "Are you okay?" }, say("Good!")]);
@@ -450,7 +609,38 @@ mod tests {
         .unwrap();
         assert_eq!(
             write(&refused)["steps"],
-            json!([{ "ask": "Are you okay?", "yes": [say("Good!")], "no": [] }])
+            json!([{ "ask": "Are you okay?", "yes": [say("Good!")], "no": after_a_no() }])
         );
+        // One that only ends the workflow needs none.
+        let stops = "ask if I'm okay, if yes say good, if no stop";
+        let (_, refused) = of(&sent, stops, &[]).unwrap();
+        assert_eq!(
+            write(&refused)["steps"],
+            json!([{ "ask": "Are you okay?", "yes": [say("Good!")] }])
+        );
+    }
+
+    /// Seen with qwen3-coder:30b, one time in five.
+    #[test]
+    fn a_no_that_does_nothing_is_shown_once_where_the_person_said_what_it_does() {
+        let said = "ask me if I have eaten, if no tell me to eat something, if yes ask what I ate \
+                    and save it as a note";
+        let yes = json!([
+            { "ask": "What did you eat?", "id": "what", "answer": "text" },
+            { "do": "note.save", "title": "Meal", "text": "{what.answer}" },
+        ]);
+        let sent = json!([{ "ask": "Have you eaten?", "id": "eat", "yes": yes }]);
+        let (lacks, refused) = of(&sent, said, &[]).expect("the no is left out");
+        assert_eq!(lacks, BTreeSet::from([LeftOut::AfterNo]));
+        assert_eq!(
+            write(&refused)["steps"],
+            json!([{ "ask": "Have you eaten?", "id": "eat", "yes": yes, "no": after_a_no() }])
+        );
+        assert!(refused.reasons[1].contains("if no tell me to eat something"));
+        assert!(of(&sent, said, &[LeftOut::AfterNo]).is_none());
+        let whole = json!([{ "ask": "Have you eaten?", "yes": yes, "no": [say("Eat!")] }]);
+        assert!(of(&whole, said, &[]).is_none());
+        let stops = "ask if I have eaten, if yes ask what and save it, if no stop";
+        assert!(of(&sent, stops, &[]).is_none(), "a no ends it by itself");
     }
 }

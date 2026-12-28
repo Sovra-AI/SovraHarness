@@ -491,6 +491,10 @@ impl Fork {
         })
     }
 
+    pub(super) const fn has_a_no(&self) -> bool {
+        !self.no.is_empty()
+    }
+
     fn written(self) -> Json {
         let mut parts = self.asks;
         for ((word, _), steps) in WAYS.iter().zip([self.yes, self.no]) {

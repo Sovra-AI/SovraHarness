@@ -10,6 +10,8 @@
 pub(super) struct WaysSaid {
     pub(super) yes: bool,
     pub(super) no: bool,
+    /// After a no something is to be done, and it does not only end there.
+    pub(super) no_does: bool,
 }
 
 impl WaysSaid {
@@ -22,27 +24,41 @@ impl WaysSaid {
             "is", "it", "its", "it's", "my", "person", "pick", "press", "reply", "respond",
             "response", "s", "said", "say", "says", "she", "tap", "the", "they", "was", "we",
         ];
+        // "If no, stop" is what a no does by itself.
+        const ENDS: [&str; 9] = [
+            "cancel", "end", "ends", "finish", "leave", "nothing", "quit", "skip", "stop",
+        ];
         let words = words_of(said);
+        let does = |after: usize| {
+            let mut next = words[after..].iter().take(4).peekable();
+            next.peek().is_some() && !next.any(|word| ENDS.contains(&word.as_str()))
+        };
         let mut found = Self::default();
+        let after_a_no = |found: &mut Self, after: usize| {
+            found.no = true;
+            found.no_does |= does(after);
+        };
         for (at, word) in words.iter().enumerate() {
             let next = words.get(at + 1).map(String::as_str);
             match word.as_str() {
-                "otherwise" => found.no = true,
-                "or" if next == Some("else") => found.no = true,
+                "otherwise" => after_a_no(&mut found, at + 1),
+                "or" if next == Some("else") => after_a_no(&mut found, at + 2),
                 "if" if next == Some("so") => found.yes = true,
-                "if" if next == Some("not") => found.no = true,
+                "if" if next == Some("not") => after_a_no(&mut found, at + 2),
                 _ => {}
             }
             if !WHEN.contains(&word.as_str()) {
                 continue;
             }
-            let answer = words[at + 1..]
+            let answer = words
                 .iter()
+                .enumerate()
+                .skip(at + 1)
                 .take(6)
-                .find(|word| !BETWEEN.contains(&word.as_str()) && *word != "you");
-            match answer.map(String::as_str) {
-                Some("yes" | "yeah" | "yep") => found.yes = true,
-                Some("no" | "nope") => found.no = true,
+                .find(|(_, word)| !BETWEEN.contains(&word.as_str()) && *word != "you");
+            match answer.map(|(at, word)| (at, word.as_str())) {
+                Some((_, "yes" | "yeah" | "yep")) => found.yes = true,
+                Some((at, "no" | "nope")) => after_a_no(&mut found, at + 1),
                 _ => {}
             }
         }
@@ -154,6 +170,25 @@ mod tests {
             "say yes in the chat",
         ] {
             assert_eq!(ways(said), (false, false), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_no_that_only_ends_it_is_told_from_one_that_does_something() {
+        for said in [
+            "ask me if I have eaten, if no tell me to eat something, if yes ask what I ate",
+            "copy it, otherwise tell me",
+            "ask me first. If not, say sorry.",
+        ] {
+            assert!(WaysSaid::in_words(said).no_does, "{said}");
+        }
+        for said in [
+            "ask if it is right, if no stop",
+            "say hello or else do nothing",
+            "ask me first, and if the answer is no",
+            "if yes say good",
+        ] {
+            assert!(!WaysSaid::in_words(said).no_does, "{said}");
         }
     }
 
