@@ -11,6 +11,7 @@ use super::builtin::BuiltinAction;
 use super::check::{Standing, class_as_written, own_question, standing_at};
 use super::definition::{ANSWERED, AskKind, Definition, Input, Reference, Shape, Step, StepId};
 use super::effects::ActionCatalogue;
+use super::instruction::{ToldTheAi, WasRead};
 use super::summary::{MadeBy, reference_words};
 
 /// What an earlier result is wanted for, which decides the kinds that fit.
@@ -64,8 +65,9 @@ pub struct EarlierStep {
 /// `wanted`, in reading order.
 ///
 /// `input` is the input being filled in, when `user` is a **Do** step. It
-/// matters twice. A place is written in the workflow and never handed on by a
-/// step, so nothing is offered for one. And an input that comes from an
+/// matters three times. A place is written in the workflow and never handed on by a
+/// step, so nothing is offered for one. For what the AI is told to do nothing is
+/// offered that was read ([`WasRead`]). And an input that comes from an
 /// earlier step can make a call stricter, which decides whether the question
 /// directly before the step covers it: a covered step may not use the answer
 /// to its own question.
@@ -89,13 +91,15 @@ pub fn earlier_results(
         return Vec::new();
     }
     let not_its_own = forbidden_answer(&standing, catalogue, input);
+    let tells_the_ai = tells_the_ai(&standing, input).then(|| WasRead::of(definition));
     let numbers = definition.numbers();
     let mut steps: Vec<EarlierStep> = Vec::new();
     for row in definition.outline() {
         let step = row.step.id();
         // The first step keeps a name that is used twice, as everywhere else.
         let listed = steps.iter().any(|earlier| earlier.step == *step);
-        if listed || not_its_own == Some(step) {
+        let was_read = tells_the_ai.as_ref().is_some_and(|read| read.has(step));
+        if listed || was_read || not_its_own == Some(step) {
             continue;
         }
         let Some(whole) = standing.gives(step) else {
@@ -172,6 +176,14 @@ fn is_a_place(standing: &Standing<'_>, catalogue: &ActionCatalogue, input: Optio
         .get(&step.action)
         .and_then(|spec| spec.inputs.get(input))
         .is_some_and(|spec| spec.place.is_some())
+}
+
+/// Whether the input being filled in says what the AI is to do.
+fn tells_the_ai(standing: &Standing<'_>, input: Option<&str>) -> bool {
+    let (Step::Do(step), Some(input)) = (standing.step, input) else {
+        return false;
+    };
+    ToldTheAi::by(&step.action).is_some_and(|told| told.order == input)
 }
 
 /// The question whose answer this step may not use, when there is one.

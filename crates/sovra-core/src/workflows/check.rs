@@ -22,6 +22,7 @@ use super::definition::{
     When, Who, carried_out, references_of, takes_from,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
+use super::instruction::{ToldTheAi, WasRead};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
 use super::summary::{Called, MadeBy, REMOVED_STEP, input_name, span_words};
 use texts::{Place, Places, Reader};
@@ -69,6 +70,9 @@ pub enum FindingKind {
     /// A place a step reads from, changes or sends to is taken from an
     /// earlier step, where it must be written in the workflow.
     PlaceFromEarlierStep,
+    /// What a step tells the AI to do holds something that was read in a file, a
+    /// folder or an app, or was made of that.
+    ReadAsInstruction,
     /// A value nobody has filled in yet. The message holds the question to
     /// put to the person.
     Blank,
@@ -425,6 +429,8 @@ struct Checker<'a> {
     seen: BTreeSet<&'a StepId>,
     /// One wait alone outlasts the run, and has been reported.
     a_wait_is_too_long: bool,
+    /// The steps whose result was read somewhere.
+    was_read: WasRead<'a>,
     /// The input being looked at, for the findings made meanwhile.
     input: Option<String>,
     /// The step whose standing is wanted, when the walk is made for that.
@@ -452,6 +458,7 @@ impl<'a> Checker<'a> {
             branches,
             seen: BTreeSet::new(),
             a_wait_is_too_long: false,
+            was_read: WasRead::of(definition),
             input: None,
             looked_for: None,
             standing: None,
@@ -1365,6 +1372,24 @@ impl<'a> Checker<'a> {
                     "Step {number} is given its {} by an earlier step. That is written in the \
                      app's own form, so write it in step {number} itself.",
                     in_quotes(&input_name(name, Some(wanted)))
+                ),
+            );
+            return;
+        }
+        // What the AI is told to do is followed as it stands, and whoever wrote what a
+        // step read may have written orders into it.
+        if let Some(told) = ToldTheAi::by(&spec.name)
+            && told.order == name
+            && self.was_read.is_in(input)
+        {
+            self.error(
+                FindingKind::ReadAsInstruction,
+                Some(id),
+                format!(
+                    "Step {number} gives the AI something from a file, a folder or an app as \
+                     its {}. {}",
+                    told.order_words(spec),
+                    told.instead(spec)
                 ),
             );
             return;

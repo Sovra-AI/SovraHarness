@@ -205,6 +205,7 @@ fn accepted(definition: &Definition, actions: &ActionCatalogue, user: &StepId) -
                 FindingKind::Reference
                     | FindingKind::Input
                     | FindingKind::PlaceFromEarlierStep
+                    | FindingKind::ReadAsInstruction
                     | FindingKind::UsesOwnApproval
                     | FindingKind::Comparison
             )

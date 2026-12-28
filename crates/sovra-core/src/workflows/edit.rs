@@ -48,6 +48,7 @@ use super::definition::{
     Overlap, Place, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
+use super::instruction::ToldTheAi;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
 use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
@@ -290,6 +291,8 @@ pub enum RefusalKind {
     /// A step would take a place it reads from, changes or sends to from an
     /// earlier step, where a place is written in the workflow.
     PlaceFromEarlierStep,
+    /// A step would tell the AI to do what something it read says.
+    ReadAsInstruction,
     SecretLooking,
     /// Text holds characters that do not show.
     HiddenCharacters,
@@ -1062,6 +1065,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
         | FindingKind::PlaceFromEarlierStep
+        | FindingKind::ReadAsInstruction
         | FindingKind::SecretLooking
         | FindingKind::HiddenCharacters
         | FindingKind::LineBreak => true,
@@ -1293,6 +1297,28 @@ fn refusal_for(
                 ),
             )
             .with_fix(format!("Type or pick the {what} for {}.", named(step)))
+        }
+        FindingKind::ReadAsInstruction => {
+            let asks = step
+                .and_then(|id| next.find(id))
+                .and_then(|step| match step {
+                    Step::Do(step) => Some(&step.action),
+                    Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                })
+                .and_then(|action| Some((ToldTheAi::by(action)?, catalogue.get(action)?)));
+            match asks {
+                Some((told, spec)) => Refusal::new(
+                    RefusalKind::ReadAsInstruction,
+                    format!(
+                        "{} would give the AI something from a file, a folder or an app as its \
+                         {}. What was read never says what the AI should do.",
+                        start(step),
+                        told.order_words(spec)
+                    ),
+                )
+                .with_fix(told.instead(spec)),
+                None => Refusal::new(RefusalKind::ReadAsInstruction, finding.message.clone()),
+            }
         }
         // `refuses` lets none of these through. Should one arrive, the
         // checker's own sentence is the honest thing to show.
