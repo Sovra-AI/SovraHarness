@@ -11,8 +11,9 @@
 //! - what is kept beside the saved workflow: whether it is on, which version
 //!   is in use, who changed it and what waits for an answer ([`DeskRecord`]);
 //! - when a workflow may be turned on ([`turn_on_blockers`]);
-//! - which folders a person says yes to before the first try of a workflow
-//!   that Sovra's helper built parts of ([`DeskRecord::folders_to_ask`]);
+//! - what a person says yes to before a workflow runs, starts by itself or goes
+//!   live, and before a test run ([`WorkflowView::new_to_agree`],
+//!   [`WorkflowView::ask_before_try`]);
 //! - what a screen reads, folded from events ([`DeskState`], [`WorkflowView`]).
 //!
 //! Two rules hold everywhere here. A workflow changes only through a list of
@@ -24,6 +25,7 @@
 
 mod agreed;
 mod first_try;
+mod own_words;
 
 use std::collections::BTreeMap;
 
@@ -38,11 +40,13 @@ use crate::workflows::{
     FindingKind, MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime,
     Step, StepId, TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check,
     date_findings, sends_or_changes_outside, sentences, that_fit, try_end, widenings,
+    widenings_and_words,
 };
 
 use agreed::{Agreed, new_to_agree};
-pub use agreed::{NewToAgree, starts_by_itself};
-pub use first_try::{MAX_FOLDERS_KNOWN, waits_for_a_yes};
+pub use agreed::{NewToAgree, TOO_LONG_FOR_A_PHONE, starts_by_itself};
+pub use first_try::{TEST_RUN_WILL, waits_for_a_yes};
+use own_words::WordsTyped;
 
 /// The kind the desk's own record is saved under, beside company records.
 pub const DESK_RECORD: &str = "workflow_desk";
@@ -224,13 +228,13 @@ pub enum DeskCommand {
         id: WorkflowId,
         by: PersonAt,
     },
-    /// The person says yes: a try may read the folders Sovra's helper chose in
-    /// this workflow ([`WorkflowView::ask_before_try`]). Answered with
-    /// [`DeskEvent::TryAllowed`]. It starts nothing.
+    /// The person says yes to what a test run of this workflow will do
+    /// ([`WorkflowView::ask_before_try`]). Answered with
+    /// [`DeskEvent::TryAllowed`]. It starts nothing, and it is no yes to a run.
     LetTryRead {
         id: WorkflowId,
         /// The workflow the person was looking at. It is refused when it has
-        /// changed since: a yes is for the folders that were named.
+        /// changed since: a yes is for what they read.
         seen: DefinitionHash,
     },
     /// Move the workflow out of sight. It must be off.
@@ -573,7 +577,7 @@ pub fn decide(
                      answer on this workflow."
                 ),
             )
-            .with_fix("Accept or decline one of the waiting suggestions first."),
+            .with_fix("Press Keep or Undo on one of the waiting suggestions first."),
         );
     }
     Decision::Wait(applied)
@@ -821,14 +825,14 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
         0 => {}
         1 => blockers.push(TurnOnReason::new(
             StaysOff::SuggestionWaiting,
-            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
-             first.",
+            "A suggestion from Sovra's helper is waiting for your answer. Press Keep or Undo on \
+             it first.",
         )),
         more => blockers.push(TurnOnReason::new(
             StaysOff::SuggestionWaiting,
             format!(
-                "{more} suggestions from Sovra's helper are waiting for your answer. Accept or \
-                 decline them first."
+                "{more} suggestions from Sovra's helper are waiting for your answer. Press Keep \
+                 or Undo on each of them first."
             ),
         )),
     }
@@ -964,11 +968,13 @@ pub struct DeskRecord {
     /// workflow another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried: Option<Tried>,
-    /// The folders the person chose in this workflow themselves, and those
-    /// the helper chose that they said a try may read. At most
-    /// [`MAX_FOLDERS_KNOWN`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    folders_known: Vec<String>,
+    /// The workflow, exactly, that the person said a test run may look things
+    /// up for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_allowed: Option<DefinitionHash>,
+    /// What the person typed into it themselves since they last put it to use.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    words_typed: WordsTyped,
     /// What it is called under `/`, now and before.
     #[serde(default, skip_serializing_if = "crate::skills::Shortcuts::is_empty")]
     pub shortcuts: crate::skills::Shortcuts,
@@ -1124,6 +1130,8 @@ impl DeskRecord {
         now: &Definition,
         switch: bool,
     ) {
+        // Putting it to use is a yes to all of it.
+        self.words_typed.clear();
         let on = starts_by_itself(now) && (self.on || switch);
         if on {
             let same_times = before.is_some_and(|before| before.when == now.when);
@@ -1251,8 +1259,9 @@ pub fn widened_words(
 pub struct Proposal {
     pub id: ProposalId,
     pub edits: Vec<Edit>,
-    /// What accepting it would let the workflow do that it cannot do now.
-    /// Shown first, and by itself.
+    /// What accepting it would let the workflow do that it cannot do now, and
+    /// what it would hand to something outside Sovra that it does not now. Shown
+    /// first, and by itself.
     pub widens: Vec<Widening>,
     /// The workflow in sentences as it is now.
     pub before: Vec<Sentence>,
@@ -1275,7 +1284,9 @@ pub fn evaluate_proposal(
     Ok(Proposal {
         id: stored.id,
         edits: stored.edits.clone(),
-        widens: applied.widens,
+        // A workflow that starts by itself goes live with it at once, so other
+        // words that leave Sovra are told as well.
+        widens: widenings_and_words(working, &applied.definition, catalogue).0,
         before: sentences(working, catalogue, zone),
         after: sentences(&applied.definition, catalogue, zone),
         would_be: applied.definition,
@@ -1367,10 +1378,12 @@ pub struct WorkflowView {
     /// It has never been put to use, and Sovra's helper made or changed some
     /// of it.
     pub helper_built: bool,
-    /// The folders Sovra's helper chose that a try would really read, each in
-    /// full. While there are any, a screen asks the person about them before
-    /// it sends **Try it** ([`DeskCommand::LetTryRead`]), and a try sent all
-    /// the same is refused.
+    /// What a test run would really do that the person has not agreed to, one
+    /// sentence each, with every folder in full: look things up in apps, read
+    /// files and folders, and give the AI what was read. While there are any, a
+    /// screen shows them under [`TEST_RUN_WILL`] and asks before it sends
+    /// **Test run** ([`DeskCommand::LetTryRead`]), and one sent all the same is
+    /// refused.
     pub ask_before_try: Vec<String>,
     /// The try that counts of the workflow exactly as it is now: when it
     /// ended, whether it worked, and the first problem when it did not. A try
@@ -1419,9 +1432,8 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         (Some(_), None) => Agreed::ToThis,
         (Some(_), Some(Ok(Some(version)))) => Agreed::To(&version.definition),
     };
-    let ask_before_try =
-        record.folders_to_ask(definition, agreed.definition(definition), catalogue);
-    let new_to_agree = new_to_agree(agreed, definition, record.on, catalogue);
+    let ask_before_try = record.asks_before_try(definition, agreed, catalogue);
+    let new_to_agree = new_to_agree(agreed, definition, record, catalogue);
     match in_use {
         Some(Ok(Some(version))) => {
             widened_since_on = widenings(&version.definition, definition, catalogue);
@@ -2123,8 +2135,8 @@ pub fn version_in_use(
         return Ok(None);
     };
     let not_found = || {
-        "The version of this workflow that was turned on can no longer be found, so Sovra will \
-         not run it. Turn it on again."
+        "The version of this workflow you last used can no longer be found, so Sovra will not \
+         run it. Open it and press Run to use it as it is now."
             .to_owned()
     };
     let kept = usize::try_from(in_use.version)
@@ -2132,14 +2144,14 @@ pub fn version_in_use(
         .and_then(|index| versions.get(index))
         .ok_or_else(not_found)?;
     let definition = Definition::from_json(&kept.content).map_err(|_| {
-        "The version of this workflow that was turned on cannot be read, so Sovra will not run \
-         it. Turn it on again."
+        "The version of this workflow you last used cannot be read, so Sovra will not run it. \
+         Open it and press Run to use it as it is now."
             .to_owned()
     })?;
     if definition.id != *id || definition.hash() != in_use.hash {
         return Err(
-            "The version of this workflow that is kept is not the one that was turned on, so \
-             Sovra will not run it. Turn it on again."
+            "The version of this workflow that is kept is not the one you last used, so Sovra \
+             will not run it. Open it and press Run to use it as it is now."
                 .to_owned(),
         );
     }
@@ -2163,6 +2175,8 @@ pub fn version_with_hash(
     })
 }
 
+#[cfg(test)]
+mod attack_tests;
 #[cfg(test)]
 mod example_tests;
 #[cfg(test)]

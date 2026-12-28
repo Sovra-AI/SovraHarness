@@ -130,6 +130,8 @@ pub use builtin::{
     builtin_actions, pickable_actions, shared_builtin_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
+#[cfg(test)]
+pub(crate) use connected::tests::services as connected_services;
 pub use connected::{
     ANSWER, MAX_ANSWER_BYTES, arguments_from, connected_action, connected_app, connected_app_name,
     connected_name, connected_result, connected_tool, connected_tool_words, connected_words,
@@ -148,9 +150,12 @@ pub use definition::{
 pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{
     Applied, Edit, EditHistory, NewInWorkflow, Refusal, RefusalKind, Reverse, Widening,
-    WideningKind, all_that_reaches_outside, apply_edit, apply_edits, apply_reverse, as_edited,
-    edit_widens, new_outside_since, sends_or_changes_outside, widenings,
+    WideningKind, apply_edit, apply_edits, apply_reverse, as_edited, edit_widens,
+    sends_or_changes_outside, widenings,
 };
+pub(crate) use edit::{AskedFor, Asks, new_outside, widenings_and_words};
+#[cfg(test)]
+pub(crate) use edit::{all_that_reaches_outside, new_outside_since};
 pub use effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec,
     MAX_FOLDER_LOCATION_BYTES, Phrase, PlaceKind, StricterCall, TextRule, UndoDeclaration,

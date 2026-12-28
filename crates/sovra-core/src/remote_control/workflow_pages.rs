@@ -25,7 +25,9 @@ use crate::chat_history::ChatThread;
 use crate::group::ContentHash;
 use crate::shown_words::visible;
 use crate::workflow_builder::{BuildReply, PlanCard, PlanFace, PlanId, PlanStanding};
-use crate::workflow_desk::{InUse, PersonAt, RUNS_WHEN_PRESSED, WorkflowRow, WorkflowView};
+use crate::workflow_desk::{
+    InUse, PersonAt, RUNS_WHEN_PRESSED, TOO_LONG_FOR_A_PHONE, WorkflowRow, WorkflowView,
+};
 use crate::workflow_runs::{
     LatestRun, MadeFrom, NotRunRow, NotYet, QuestionKind, QuestionRow, Refused, RunFacts, RunRow,
     RunWatch, RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
@@ -428,16 +430,29 @@ pub const ON_ALREADY: &str = "It is on already.";
 /// What to ask the person before `view` is turned on, when there is something:
 /// everything in it they have not agreed to yet.
 pub fn ask_before_turning_on(view: &WorkflowView) -> Option<String> {
-    view.new_to_agree
-        .as_ref()
-        .map(|new| new.words_on_a_phone(true))
+    let new = view.new_to_agree.as_ref()?;
+    new.words_on_a_phone(true)
 }
 
-/// What a phone asks with when a press of **Run** waits for a yes.
-pub fn ask_words(not_yet: NotYet) -> String {
+/// Why a phone cannot run `view` or turn it on, whatever it says yes to: what is
+/// new in it cannot be shown there in full, and nobody agrees to words they were
+/// not shown.
+pub fn too_long_for_a_phone(view: &WorkflowView) -> Option<Refused> {
+    let new = view.new_to_agree.as_ref()?;
+    // The line over it differs by a few letters, and one answer holds for both.
+    let shown = [true, false].map(|switch| new.words_on_a_phone(switch));
+    shown
+        .iter()
+        .any(Option::is_none)
+        .then(|| Refused::new(WhyNot::NotReady, TOO_LONG_FOR_A_PHONE))
+}
+
+/// What a phone asks with when a press of **Run** waits for a yes. `None` when it
+/// cannot show all of it.
+pub fn ask_words(not_yet: NotYet) -> Option<String> {
     match not_yet.new_to_agree {
         Some(new) => new.words_on_a_phone(false),
-        None => not_yet.reason,
+        None => Some(not_yet.reason),
     }
 }
 
@@ -453,6 +468,7 @@ pub fn reasons_it_stays_off(view: &WorkflowView) -> Vec<Refused> {
     view.turn_on_blockers
         .iter()
         .map(|reason| Refused::new(WhyNot::from(&reason.kind), reason.text.as_str()))
+        .chain(too_long_for_a_phone(view))
         .collect()
 }
 
@@ -485,8 +501,11 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
         agreed: true,
         scheduled_too: true,
     };
-    let mut run =
-        may(may_run_now(&ready).map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix)));
+    let mut run = may(may_run_now(&ready)
+        .map_err(|not_yet| refused(&not_yet.reason, &not_yet.to_fix))
+        .and_then(|()| {
+            too_long_for_a_phone(view).map_or(Ok(()), |why| Err(refused(&why.reason, &[])))
+        }));
     let asked = RunFacts {
         report: None,
         agreed: false,
@@ -494,7 +513,7 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
         ..ready
     };
     // Nothing is asked about a press that is not taken.
-    let ask = (run["can"] == true).then(|| may_run_now(&asked).err().map(ask_words));
+    let ask = (run["can"] == true).then(|| may_run_now(&asked).err().and_then(ask_words));
     run["ask"] = ask.flatten().into();
     let reasons: Vec<Value> = reasons_it_stays_off(view)
         .iter()

@@ -676,7 +676,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
             worked: false,
             ended_early: Some(EndedEarly {
                 why: WhyEarly::SaidNo,
-                words: "The try ended early, because you said no.".to_owned(),
+                words: "The test run ended early, because you said no.".to_owned(),
             }),
             problems: Vec::new(),
         },
@@ -985,15 +985,15 @@ fn a_waiting_suggestion_stops_turning_on() {
     assert_eq!(
         blockers(&working, 1, None),
         [
-            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
-          first."
+            "A suggestion from Sovra's helper is waiting for your answer. Press Keep or Undo on it \
+             first."
         ]
     );
     assert_eq!(
         blockers(&working, 2, None),
         [
-            "2 suggestions from Sovra's helper are waiting for your answer. Accept or decline \
-          them first."
+            "2 suggestions from Sovra's helper are waiting for your answer. Press Keep or Undo on \
+             each of them first."
         ]
     );
 }
@@ -2007,8 +2007,8 @@ fn a_kept_version_that_is_not_what_was_turned_on_is_refused_in_plain_words() {
     let said = version_in_use(&id(), &record, &[kept(&other, 20)]).unwrap_err();
     assert_eq!(
         said,
-        "The version of this workflow that is kept is not the one that was turned on, so Sovra \
-         will not run it. Turn it on again."
+        "The version of this workflow that is kept is not the one you last used, so Sovra will not \
+         run it. Open it and press Run to use it as it is now."
     );
     // The version is not there at all.
     let said = version_in_use(&id(), &record, &[]).unwrap_err();
@@ -2241,7 +2241,7 @@ fn a_workflow_that_is_run_by_hand_is_never_on() {
 }
 
 #[test]
-fn a_question_on_a_phone_stays_short_and_says_how_much_more_there_is() {
+fn a_phone_asks_only_what_it_can_show_whole() {
     let of = |sentences: usize| NewToAgree {
         first: true,
         goes_live: true,
@@ -2249,16 +2249,16 @@ fn a_question_on_a_phone_stays_short_and_says_how_much_more_there_is() {
             .map(|index| format!("Move the file \"{index:04}.pdf\" into \"Paid\"."))
             .collect(),
         places: Vec::new(),
+        shortened: false,
     };
     let short = of(2);
-    assert_eq!(short.words_on_a_phone(false), short.words());
-    assert!(
-        short
-            .words_on_a_phone(true)
-            .starts_with("When it starts by itself, this will: Move the file")
-    );
-    let long = of(200).words_on_a_phone(false);
-    assert!(long.chars().count() < 2_300, "{}", long.chars().count());
-    assert!(long.contains(" more things. Read all of what it can do first."));
-    assert!(long.ends_with("starts by itself, too."), "{long}");
+    assert_eq!(short.words_on_a_phone(false), Some(short.words()));
+    let switch = short.words_on_a_phone(true).unwrap();
+    assert!(switch.starts_with("When it starts by itself, this will: Move the file"));
+    assert_eq!(of(200).words_on_a_phone(false), None);
+    let shortened = NewToAgree {
+        shortened: true,
+        ..short
+    };
+    assert_eq!(shortened.words_on_a_phone(false), None);
 }

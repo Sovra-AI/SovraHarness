@@ -141,12 +141,12 @@
         }
       ],
       "problems": [],
-      "words": "The try ended early, because you stopped it, from \"Sam's phone\". Try it again, to see the rest.",
+      "words": "The test run ended early, because you stopped it, from \"Sam's phone\". Start it again, to see the rest.",
       "worked": false
     },
     "waiting_its_turn": false,
     "words": "Stopped. Nothing was changed.",
     "workflow": "art-1765350000000-4"
   },
-  "view": "0932276c26e70d92"
+  "view": "2ed5fdbd12e3e875"
 }

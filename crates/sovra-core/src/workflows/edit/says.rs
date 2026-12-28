@@ -8,11 +8,16 @@
 //!   about the app, and a step reads the same whatever is new about it, so two
 //!   steps that do the same thing in the same place are said once.
 //! - **What has to be judged is there.** A place is never cut. A text or a list
-//!   that is very long is cut at the end of a piece, and how much more there is
-//!   stands there as a number.
+//!   that is very long is cut, and how much more there is stands there as a
+//!   number. What was agreed to is cut first: of a long text that changed, the
+//!   part around the change is said, and of a long list the things that were not
+//!   in it before. When something else had to be left out, [`Says::has_cut`]
+//!   tells.
 //! - **Words of the workflow stand in quotes**, as everywhere.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use super::reach::Reach;
 use crate::workflows::builtin::BuiltinAction;
@@ -35,6 +40,9 @@ use crate::workflows::summary::{
 const MOST_LETTERS: usize = 400;
 /// The most things of a list that are said one by one.
 const MOST_THINGS: usize = 10;
+/// How many letters that were there before are said before the first new one of a
+/// long text, so that a person sees where it stands.
+const LETTERS_BEFORE: usize = 40;
 /// Where a place comes from that no person wrote down. The checker refuses it.
 pub(super) const PLACE_NOT_WRITTEN: &str = "a place taken from an earlier step";
 const PLACE_NOT_CHOSEN: &str = "a place still to be chosen";
@@ -56,6 +64,10 @@ pub(super) struct Says<'a> {
     reach: Reach,
     /// The steps that can do something for good, and could not before.
     for_good: BTreeSet<&'a StepId>,
+    /// The same steps as they were, where the workflow was another one before.
+    was: BTreeMap<&'a StepId, &'a DoStep>,
+    /// Something new was left out of the sentences since this was last asked.
+    cut: Cell<bool>,
 }
 
 impl<'a> Says<'a> {
@@ -69,21 +81,34 @@ impl<'a> Says<'a> {
             steps,
             reach: Reach::of(definition),
             for_good: BTreeSet::new(),
+            was: BTreeMap::new(),
+            cut: Cell::new(false),
         }
     }
 
     /// The same, where the workflow was `before` until now.
-    pub(super) fn since(mut self, before: &Definition) -> Self {
+    pub(super) fn since(mut self, before: &'a Definition) -> Self {
         for (id, step) in &self.steps {
             if let Step::Do(step) = step
                 && let Some(Step::Do(old)) = before.find(id)
-                && self.strictest(step) == EffectClass::Final
-                && self.strictest(old) != EffectClass::Final
             {
-                self.for_good.insert(*id);
+                if self.strictest(step) == EffectClass::Final
+                    && self.strictest(old) != EffectClass::Final
+                {
+                    self.for_good.insert(*id);
+                }
+                if old.action == step.action {
+                    self.was.insert(*id, old);
+                }
             }
         }
         self
+    }
+
+    /// Whether a sentence said since this was last asked had to leave out
+    /// something that was not there before.
+    pub(super) fn has_cut(&self) -> bool {
+        self.cut.replace(false)
     }
 
     fn strictest(&self, step: &DoStep) -> EffectClass {
@@ -117,8 +142,7 @@ impl<'a> Says<'a> {
                 }
                 // Which chat that is depends on where it is run from.
                 (None, Some(BuiltinAction::ChatSay)) => {
-                    let text = step.inputs.get("text");
-                    let text = text.map_or_else(|| "…".to_owned(), |text| self.plain(text));
+                    let text = self.handed(step, "text").unwrap_or_else(|| "…".to_owned());
                     format!("say {text} in a chat")
                 }
                 (
@@ -139,8 +163,7 @@ impl<'a> Says<'a> {
                 ) => {
                     let apart = after_a_name_or_text(&spec.sentence);
                     action_words(&spec.sentence, |name| {
-                        let input = step.inputs.get(name)?;
-                        Some(self.given(input, spec, name, folders, apart.contains(name)))
+                        self.given(step, spec, name, folders, apart.contains(name))
                     })
                 }
             },
@@ -177,7 +200,7 @@ impl<'a> Says<'a> {
                 }
             }
         }
-        all_of_words(&counted(each, "more things"))
+        all_of_words(&self.counted(each, "more things"))
     }
 
     /// The same after "before": `it moves "a.pdf" into "Paid"`. `None` when no
@@ -194,7 +217,10 @@ impl<'a> Says<'a> {
                 }
             }
         }
-        (!each.is_empty()).then(|| format!("it {}", all_of_words(&counted(each, "more things"))))
+        (!each.is_empty()).then(|| {
+            let each = self.counted(each, "more things");
+            format!("it {}", all_of_words(&each))
+        })
     }
 
     /// Who a question goes to and what it asks: `you "Is this paid?"`.
@@ -212,19 +238,43 @@ impl<'a> Says<'a> {
         if let [Part::From(reference)] = template.0.as_slice() {
             return self.result(reference);
         }
-        let (mut said, mut more) = (String::new(), 0);
+        self.a_text(&pieces(&template.0), None)
+    }
+
+    /// `text`, where the same input was `before` until now. A long one is said
+    /// from where it is another one on.
+    fn a_text(&self, text: &[Piece<'_>], before: Option<&[Piece<'_>]>) -> String {
+        let new = before.map_or(0..text.len(), |before| otherwise_than(before, text));
+        let start = if text.len() <= MOST_LETTERS || new.is_empty() {
+            0
+        } else {
+            // The first letters are not worth counting instead of saying.
+            let start = new.start.saturating_sub(LETTERS_BEFORE);
+            if start > LETTERS_BEFORE { start } else { 0 }
+        };
+        let is_letter = |piece: &&Piece<'_>| matches!(piece, Piece::Letter(_));
+        let (mut said, mut words) = (String::new(), String::new());
+        let mut room = MOST_LETTERS;
+        let mut left_out = 0;
+        let mut new_left_out = false;
         let mut later: Vec<String> = Vec::new();
-        for part in &template.0 {
-            match part {
-                Part::Text(words) => {
-                    let room = MOST_LETTERS.saturating_sub(said.chars().count());
-                    let kept: String = words.chars().take(room).collect();
-                    more += words.chars().count() - kept.chars().count();
-                    said.push_str(&inside_quotes(&kept));
+        for (at, piece) in text.iter().enumerate().skip(start) {
+            match piece {
+                Piece::Letter(letter) => {
+                    if room > 0 {
+                        words.push(*letter);
+                        room -= 1;
+                    } else {
+                        left_out += 1;
+                        new_left_out |= new.contains(&at);
+                    }
                 }
-                Part::From(reference) => {
+                Piece::From(reference) => {
                     let result = self.result(reference);
-                    if more == 0 {
+                    if left_out == 0 {
+                        room = room.saturating_sub(result.chars().count());
+                        said.push_str(&inside_quotes(&words));
+                        words.clear();
                         said.push('[');
                         // A name in quotes inside it must not end these.
                         said.push_str(&inside_quotes(&result));
@@ -235,12 +285,27 @@ impl<'a> Says<'a> {
                 }
             }
         }
-        let mut pieces = vec![format!("\"{said}\"")];
-        if more > 0 {
-            pieces.push(more_letters(more));
+        if left_out > 0 {
+            left_out += words.chars().count() - words.trim_end().chars().count();
+            words.truncate(words.trim_end().len());
         }
-        pieces.extend(later);
-        all_of_words(&pieces)
+        said.push_str(&inside_quotes(&words));
+        let mut told = Vec::new();
+        let as_before = text.iter().take(start).filter(is_letter).count();
+        if as_before > 0 {
+            told.push(format!("{} as before", letters(as_before)));
+        }
+        told.push(format!("\"{said}\""));
+        if left_out > 0 {
+            told.push(if new_left_out {
+                self.cut.set(true);
+                more_letters(left_out)
+            } else {
+                format!("{} as before", more_letters(left_out))
+            });
+        }
+        told.extend(later);
+        all_of_words(&told)
     }
 
     /// What an **If** looks at: `whether the total is more than 300`.
@@ -265,8 +330,8 @@ impl<'a> Says<'a> {
             Comparison::IsMoreThan { value } => format!("is more than {}", self.plain(value)),
             Comparison::IsEmpty => "is empty".to_owned(),
             Comparison::IsOneOf { values } => {
-                let values = values.iter().map(said_whole_or_counted);
-                let values = counted(values.collect(), "more");
+                let values = values.iter().map(|value| self.value(value, None));
+                let values = self.counted(values.collect(), "more");
                 format!("is {}", any_of_words(&values))
             }
         };
@@ -289,7 +354,7 @@ impl<'a> Says<'a> {
             format!("use {} in {place}", in_quotes(does))
         };
         let gives = action_words(&gives, |name| {
-            Some(self.given(step.inputs.get(name)?, spec, name, Folders::InFull, true))
+            self.given(step, spec, name, Folders::InFull, true)
         });
         let apart = if gives.is_empty() || gives.starts_with(',') {
             ""
@@ -318,13 +383,15 @@ impl<'a> Says<'a> {
                 ) => None,
             }
         })?;
-        let looks_for = self.plain(step.inputs.get(&name)?);
+        let looks_for = self.handed(step, &name)?;
         gives.drain(at..at + takes);
         Some(looks_for)
     }
 
     /// What is asked of the AI, or, when it is given something that was read
-    /// outside Sovra, what that is.
+    /// outside Sovra, what that is. What it is asked about that stands there too
+    /// when it is not what it was, and when the answer goes on to a step that
+    /// reaches outside Sovra: whoever writes the question then writes what does.
     fn asks_the_ai(&self, step: &DoStep, spec: &ActionSpec, folders: Folders) -> String {
         let ai = spec.sends_to.as_deref().unwrap_or("the AI");
         let mut read: Vec<String> = Vec::new();
@@ -334,17 +401,24 @@ impl<'a> Says<'a> {
                 read.push(what);
             }
         }
-        if !read.is_empty() {
-            return format!(
-                "give {} to {ai}",
-                all_of_words(&counted(read, "more things"))
-            );
+        let question = if read.is_empty() { " " } else { ", asking " };
+        let mut words = if read.is_empty() {
+            format!("ask {ai}")
+        } else {
+            let read = self.counted(read.clone(), "more things");
+            format!("give {} to {ai}", all_of_words(&read))
+        };
+        let is_new = self.was.get(&step.id);
+        let is_new = is_new.is_some_and(|old| old.inputs != step.inputs);
+        if !read.is_empty() && !is_new && !self.reach.goes_on(&step.id) {
+            return words;
         }
-        let mut words = format!("ask {ai}");
-        for (lead, name) in [(" ", "question"), (" about ", "text")] {
-            if let Some(input) = step.inputs.get(name) {
+        for (lead, name) in [(question, "question"), (" about ", "text")] {
+            // What was read is said already.
+            let said = !read.is_empty() && step.inputs.get(name).is_some_and(is_a_result);
+            if !said && let Some(handed) = self.handed(step, name) {
                 words.push_str(lead);
-                words.push_str(&self.plain(input));
+                words.push_str(&handed);
             }
         }
         words
@@ -426,7 +500,10 @@ impl<'a> Says<'a> {
         };
         let gives = step.inputs.iter();
         let gives: Vec<String> = gives
-            .map(|(name, input)| format!("{}: {}", in_quotes(name), self.plain(input)))
+            .filter_map(|(name, _)| {
+                let given = self.handed(step, name)?;
+                Some(format!("{}: {given}", in_quotes(name)))
+            })
             .collect();
         if !gives.is_empty() {
             words.push_str(", giving it ");
@@ -440,12 +517,13 @@ impl<'a> Says<'a> {
     /// (the AI's answer)".
     fn given(
         &self,
-        input: &Input,
+        step: &DoStep,
         spec: &ActionSpec,
         name: &str,
         folders: Folders,
         apart: bool,
-    ) -> Said {
+    ) -> Option<Said> {
+        let input = step.inputs.get(name)?;
         let about = spec.inputs.get(name);
         let yes = match input {
             Input::Value(Value::YesNo(yes)) => Some(*yes),
@@ -457,18 +535,140 @@ impl<'a> Says<'a> {
             (Input::From(_) | Input::Template(_), true) => PLACE_NOT_WRITTEN.to_owned(),
             (Input::Blank { .. }, true) => PLACE_NOT_CHOSEN.to_owned(),
             (_, false) if apart && is_a_result(input) => format!("({})", self.plain(input)),
-            (_, false) => self.plain(input),
+            (_, false) => self.handed(step, name)?,
         };
-        Said::given(words, yes)
+        Some(Said::given(words, yes))
+    }
+
+    /// What `step` hands over as `name`, with what is new in it said first.
+    fn handed(&self, step: &DoStep, name: &str) -> Option<String> {
+        let input = step.inputs.get(name)?;
+        let before = self.was.get(&step.id).and_then(|old| old.inputs.get(name));
+        Some(match (input, before) {
+            (Input::Value(value), Some(Input::Value(before))) => self.value(value, Some(before)),
+            (Input::Value(Value::Text(text)), Some(Input::Template(before))) => {
+                let text = [Part::Text(text.clone())];
+                self.a_text(&pieces(&text), Some(&pieces(&before.0)))
+            }
+            (Input::Template(template), Some(before)) if !is_a_result(input) => {
+                let old: Option<Vec<Piece<'_>>> = match before {
+                    Input::Template(before) => Some(pieces(&before.0)),
+                    Input::Value(Value::Text(before)) => {
+                        Some(before.chars().map(Piece::Letter).collect())
+                    }
+                    Input::Value(_) | Input::From(_) | Input::Blank { .. } => None,
+                };
+                self.a_text(&pieces(&template.0), old.as_deref())
+            }
+            (
+                Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
+                Some(_) | None,
+            ) => self.plain(input),
+        })
     }
 
     fn plain(&self, input: &Input) -> String {
         match input {
-            Input::Value(value) => said_whole_or_counted(value),
+            Input::Value(value) => self.value(value, None),
             Input::From(reference) => self.result(reference),
             Input::Template(template) => self.text(template),
             Input::Blank { ask } => format!("(to fill in: {})", in_quotes(ask.trim())),
         }
+    }
+
+    /// A value that is no place, where it was `before` until now.
+    fn value(&self, value: &Value, before: Option<&Value>) -> String {
+        match value {
+            Value::Text(text) if text.len() <= MOST_LETTERS => in_quotes(text),
+            Value::Text(text) => {
+                let text: Vec<Piece<'_>> = text.chars().map(Piece::Letter).collect();
+                let before: Option<Vec<Piece<'_>>> = match before {
+                    Some(Value::Text(before)) => Some(before.chars().map(Piece::Letter).collect()),
+                    Some(
+                        Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
+                    )
+                    | None => None,
+                };
+                self.a_text(&text, before.as_deref())
+            }
+            Value::List(items) => {
+                // Each thing that was there counts for one that is there now.
+                let mut there: BTreeMap<String, usize> = BTreeMap::new();
+                if let Some(Value::List(before)) = before {
+                    for item in before {
+                        *there.entry(format!("{item:?}")).or_default() += 1;
+                    }
+                }
+                let each = items.iter().map(|item| {
+                    let left = there.get_mut(&format!("{item:?}"));
+                    let left = left.filter(|left| **left > 0);
+                    let as_before = left.map(|left| *left -= 1).is_some();
+                    (as_before, (None, item, as_before.then_some(item)))
+                });
+                let each = each.collect();
+                all_of_words(&self.things(each))
+            }
+            Value::Record(parts) if parts.is_empty() => "no details".to_owned(),
+            Value::Record(parts) => {
+                let old = match before {
+                    Some(Value::Record(before)) => Some(before),
+                    Some(Value::Text(_) | Value::Number(_) | Value::YesNo(_) | Value::List(_))
+                    | None => None,
+                };
+                let each = parts.iter().map(|(name, value)| {
+                    let old = old.and_then(|old| old.get(name));
+                    (old == Some(value), (Some(name.as_str()), value, old))
+                });
+                let each = each.collect();
+                format!("({})", self.things(each).join(", "))
+            }
+            Value::Number(_) | Value::YesNo(_) => value_words(value),
+        }
+    }
+
+    /// The parts of a list or a group, each with its name when it has one, its
+    /// value now and its value before. Of many, those that are not as before
+    /// (`true` when one is) come first.
+    fn things(&self, mut each: Vec<(bool, Thing<'_>)>) -> Vec<String> {
+        let mut left_out = 0;
+        let mut new_left_out = false;
+        if each.len() > MOST_THINGS + 1 {
+            each.sort_by_key(|(as_before, _)| *as_before);
+            left_out = each.len() - MOST_THINGS;
+            new_left_out = each
+                .iter()
+                .skip(MOST_THINGS)
+                .any(|(as_before, _)| !as_before);
+            each.truncate(MOST_THINGS);
+        }
+        let mut said: Vec<String> = each
+            .into_iter()
+            .map(|(_, (name, value, before))| {
+                let value = self.value(value, before);
+                name.map_or_else(
+                    || value.clone(),
+                    |name| format!("{}: {value}", in_quotes(name)),
+                )
+            })
+            .collect();
+        if new_left_out {
+            self.cut.set(true);
+            said.push(format!("{left_out} more"));
+        } else if left_out > 0 {
+            said.push(format!("{left_out} more as before"));
+        }
+        said
+    }
+
+    /// `items`, or the first of them and how many more there are.
+    fn counted(&self, mut items: Vec<String>, more: &str) -> Vec<String> {
+        if items.len() > MOST_THINGS + 1 {
+            let left = items.len() - MOST_THINGS;
+            items.truncate(MOST_THINGS);
+            items.push(format!("{left} {more}"));
+            self.cut.set(true);
+        }
+        items
     }
 
     /// What an earlier step gives, without its number: "the AI's answer".
@@ -495,6 +695,37 @@ impl<'a> Says<'a> {
         }
         on_one_line(&Called::of(MadeBy::step(step), field).alone())
     }
+}
+
+/// One part of a value: its name when it has one, what it is, and what it was.
+type Thing<'a> = (Option<&'a str>, &'a Value, Option<&'a Value>);
+
+/// One piece of a text: a letter, or what an earlier step gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece<'a> {
+    Letter(char),
+    From(&'a Reference),
+}
+
+fn pieces(parts: &[Part]) -> Vec<Piece<'_>> {
+    let mut pieces = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(words) => pieces.extend(words.chars().map(Piece::Letter)),
+            Part::From(reference) => pieces.push(Piece::From(reference)),
+        }
+    }
+    pieces
+}
+
+/// The part of `text` that is not as in `before`: what is left between the start
+/// and the end they share.
+fn otherwise_than(before: &[Piece<'_>], text: &[Piece<'_>]) -> Range<usize> {
+    let same = |(one, other): &(&Piece<'_>, &Piece<'_>)| one == other;
+    let start = text.iter().zip(before).take_while(same).count();
+    let both_left = text.len().min(before.len()) - start;
+    let end = text.iter().rev().zip(before.iter().rev()).take(both_left);
+    start..text.len() - end.take_while(same).count()
 }
 
 /// Whether all of `input` is what an earlier step gave.
@@ -548,29 +779,6 @@ fn place(value: &Value, about: Option<&InputSpec>, folders: Folders) -> String {
     }
 }
 
-fn said_whole_or_counted(value: &Value) -> String {
-    match value {
-        Value::Text(text) => {
-            let all = text.chars().count();
-            if all <= MOST_LETTERS {
-                return in_quotes(text);
-            }
-            let kept: String = text.chars().take(MOST_LETTERS).collect();
-            let kept = kept.trim_end();
-            format!(
-                "{} and {}",
-                in_quotes(kept),
-                more_letters(all - kept.chars().count())
-            )
-        }
-        Value::List(items) => {
-            let items = items.iter().map(said_whole_or_counted).collect();
-            all_of_words(&counted(items, "more"))
-        }
-        Value::Number(_) | Value::YesNo(_) | Value::Record(_) => value_words(value),
-    }
-}
-
 fn more_letters(more: usize) -> String {
     match more {
         1 => "1 more letter".to_owned(),
@@ -578,14 +786,11 @@ fn more_letters(more: usize) -> String {
     }
 }
 
-/// `items`, or the first of them and how many more there are.
-fn counted(mut items: Vec<String>, more: &str) -> Vec<String> {
-    if items.len() > MOST_THINGS + 1 {
-        let left = items.len() - MOST_THINGS;
-        items.truncate(MOST_THINGS);
-        items.push(format!("{left} {more}"));
+fn letters(count: usize) -> String {
+    match count {
+        1 => "1 letter".to_owned(),
+        count => format!("{count} letters"),
     }
-    items
 }
 
 /// "move" as in "it moves". Every sentence of an action begins with a verb of

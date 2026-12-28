@@ -779,8 +779,8 @@ fn a_read_that_fails_or_is_lost_in_a_trial_is_shown_as_that() {
     assert_eq!(
         result.problems,
         [
-            "The try did not get to the end of the workflow. Ended because a step could not be \
-             done. The service said no. Nothing was changed."
+            "The test run did not get to the end of the workflow. Ended because a step could not \
+             be done. The service said no. Nothing was changed."
         ]
     );
 }
@@ -855,7 +855,7 @@ fn a_question_is_asked_for_real_and_its_yes_covers_what_the_step_would_do() {
         .unwrap();
     assert_eq!(
         answered.text,
-        "What was answered at step 2 counted only for this try. A real run asks again, and \
+        "What was answered at step 2 counted only for this test run. A real run asks again, and \
          nothing was allowed by it."
     );
 
@@ -1019,22 +1019,22 @@ fn a_try_that_a_person_ended_early_has_nothing_to_fix() {
             trial(&left_alone),
             WhyEarly::NobodyAnswered,
             TryEnd::NobodyAnswered,
-            "The try ended early, because nobody answered \"Go ahead?\". Try it again and answer, \
-             to see the rest.",
+            "The test run ended early, because nobody answered \"Go ahead?\". Start it again and \
+             answer, to see the rest.",
         ),
         (
             trial(&no_from(Who::Me, ActedFrom::ThisComputer)),
             WhyEarly::SaidNo,
             TryEnd::SaidNo,
-            "The try ended early, because you said no to \"Go ahead?\". Try it again and answer \
-             yes, to see the rest.",
+            "The test run ended early, because you said no to \"Go ahead?\". Start it again and \
+             answer yes, to see the rest.",
         ),
         (
             ended_early(passed_on, no_from(sam, phone)),
             WhyEarly::SaidNo,
             TryEnd::SaidNo,
-            "The try ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's phone\". \
-             Try it again and answer yes, to see the rest.",
+            "The test run ended early, because \"Sam\" said no to \"Go ahead?\", from \"Sam's \
+             phone\". Start it again and answer yes, to see the rest.",
         ),
     ];
     for (sim, why, end, words) in trials {
@@ -1090,13 +1090,18 @@ fn a_real_run_that_ended_by_a_no_never_says_to_answer_yes() {
         assert_eq!(trial_result(&real.state(), &definition), None);
         let real = said(&real.state());
         assert!(real.contains("said no"), "{real}");
-        for told in ["answer yes", "The try", "Try it again", "ended early"] {
+        for told in [
+            "answer yes",
+            "The test run",
+            "Start it again",
+            "ended early",
+        ] {
             assert!(!real.contains(told), "{told}: {real}");
         }
         // A try of the same workflow, ended by the same no, does say it.
         let tried = ended_early(definition.clone(), no_from(by, from));
         let tried = said(&tried.state());
-        assert!(tried.contains("Try it again and answer yes"), "{tried}");
+        assert!(tried.contains("Start it again and answer yes"), "{tried}");
     }
 }
 
@@ -1155,8 +1160,8 @@ fn a_try_that_a_person_stopped_has_nothing_to_fix_either() {
     assert_eq!(result.problems, [] as [String; 0]);
     assert_eq!(
         result.ended_early.expect("a person ended it").words,
-        "The try ended early, because you stopped it, from \"Sam's phone\". Try it again, to see \
-         the rest."
+        "The test run ended early, because you stopped it, from \"Sam's phone\". Start it again, \
+         to see the rest."
     );
 }
 
@@ -1178,8 +1183,9 @@ fn the_question_a_try_ended_at_is_said_on_one_line_and_not_at_any_length() {
         .words;
     assert!(
         words.starts_with(
-            "The try ended early, because nobody answered \"Go ahead?' Everything was sent. Really? "
-        ) && words.ends_with("…\". Try it again and answer, to see the rest."),
+            "The test run ended early, because nobody answered \"Go ahead?' Everything was sent. \
+             Really? "
+        ) && words.ends_with("…\". Start it again and answer, to see the rest."),
         "{words}"
     );
     assert!(words.chars().count() < 300, "{words}");
@@ -3368,8 +3374,8 @@ fn a_trial_says_what_it_could_not_show() {
             ),
             (
                 TrialNoteKind::StartedByHand,
-                "This try was started by hand and did not wait for its time. A real run starts \
-                 weekdays at 9:00."
+                "This test run was started by hand and did not wait for its time. A real run \
+                 starts weekdays at 9:00."
             ),
             (
                 TrialNoteKind::OutcomeNotChecked,
@@ -3442,7 +3448,7 @@ fn a_call_of_a_trial_is_marked_and_held_to_what_sovra_knows_now() {
     assert_eq!(call.refused_in_a_trial(&builtin_actions()), None);
     // The catalogue has changed since the trial started: the action is gone,
     // or it now does more. The call is refused, whatever the run recorded.
-    let refusal = "This is a try, and this step could change something or reach another \
+    let refusal = "This is a test run, and this step could change something or reach another \
                    computer, so Sovra did not do it.";
     assert_eq!(
         call.refused_in_a_trial(&catalogue()).as_deref(),
