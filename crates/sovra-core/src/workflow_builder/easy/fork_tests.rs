@@ -267,6 +267,47 @@ fn an_answer_in_own_words_is_read_and_used_by_the_name_of_its_question() {
     assert_eq!(shape(&read), "ask(answer) if[chat.say][]");
 }
 
+/// An answer in own words leads one way only, so what stands under its "yes" is what is
+/// done once it is there. It was refused with a call that asks for a yes or a no instead,
+/// and a real model never found its way out of that.
+#[test]
+fn what_stands_under_the_yes_of_an_answer_in_own_words_comes_after_it() {
+    let save = json!({ "do": "note.save", "title": "Today's meal", "text": "{ate.answer}" });
+    let eaten = |under: Json| json!([{ "ask": "Have you eaten today?", "yes": under, "no": [say("Eat something.")] }]);
+    let asks = json!({ "ask": "What did you eat?", "id": "ate", "answer": "text" });
+    let mut with_yes = asks.clone();
+    with_yes["yes"] = json!([save]);
+    let read = steps(&eaten(json!([with_yes, say("Thank you.")])));
+    assert_eq!(
+        shape(&read),
+        "ask(Yes/No) if[ask(answer) note.save chat.say][chat.say]"
+    );
+    assert_eq!(read, steps(&eaten(json!([asks, save, say("Thank you.")]))));
+    // What is wrong in it is told where it stands.
+    let mut wrong = asks;
+    wrong["yes"] = json!([{ "do": "nothing.here" }]);
+    let call = json!({ "steps": [wrong] });
+    let refused = read_told(&empty(), &call, "").unwrap_err();
+    assert_eq!(refused.wrong[0].at, "Step 1 under \"yes\" of step 1");
+}
+
+/// A no written in every way there is one is still one no. It was saved as an approval,
+/// which a no ends, with a way for the no after it that could never be taken.
+#[test]
+fn a_no_that_is_written_several_ways_is_one_no() {
+    let asked = |test: &str, value: Json| {
+        let mut way = json!({
+            "if": "{ask.answer}", "then": [say("Eat something.")], "otherwise": [say("Good!")]
+        });
+        way[test] = value;
+        steps(&json!([{ "ask": "Have you eaten today?" }, way]))
+    };
+    let wanted = asked("equals", json!("no"));
+    assert_eq!(shape(&wanted), "ask(Yes/No) if[chat.say][chat.say]");
+    assert_eq!(asked("is_one_of", json!(["no", "No", "NO"])), wanted);
+    assert_eq!(asked("is_one_of", json!([false])), wanted);
+}
+
 #[test]
 fn a_question_that_mixes_its_answers_is_told_what_to_write() {
     let wrong = |step: Json| {
@@ -275,11 +316,11 @@ fn a_question_that_mixes_its_answers_is_told_what_to_write() {
         assert_eq!(refused.wrong.len(), 1, "{refused:#?}");
         refused.wrong[0].clone()
     };
-    let told = wrong(json!({ "ask": "Why?", "answer": "text", "yes": [say("Good!")] }));
+    let told = wrong(json!({ "ask": "Why?", "answer": "text", "no": [say("Oh.")] }));
     assert!(told.why.contains("not answered with yes or no"), "{told:?}");
     assert_eq!(
         told.write.unwrap(),
-        json!({ "ask": "Why?", "yes": [say("Good!")] })
+        json!({ "ask": "Why?", "no": [say("Oh.")] })
     );
     let told = wrong(json!({ "ask": "Why?", "answer": "because" }));
     assert_eq!(

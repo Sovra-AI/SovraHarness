@@ -854,7 +854,11 @@ impl<'a> Reader<'a> {
         if fork.yes.is_empty() && fork.no.is_empty() {
             return vec![Step::AskMeFirst(asks)];
         }
-        if asks.answer != AskKind::Approval {
+        // An answer in own words leads one way only: what is done once it is there.
+        let leads_on = matches!(asks.answer, AskKind::Form { .. })
+            && fork.no.is_empty()
+            && fork.paths.is_none();
+        if asks.answer != AskKind::Approval && !leads_on {
             let mut parts = fork.asks;
             for part in ["choices", "details", "answer"] {
                 parts.remove(part);
@@ -872,8 +876,8 @@ impl<'a> Reader<'a> {
             );
             return Vec::new();
         }
-        let goes_on = self.ways == Ways::GoAhead && is_last && only_end_it(&fork.no);
-        if !goes_on || fork.yes.is_empty() {
+        let goes_on = leads_on || self.ways == Ways::GoAhead && is_last && only_end_it(&fork.no);
+        if !leads_on && (!goes_on || fork.yes.is_empty()) {
             asks.answer = AskKind::Choice {
                 options: YES_AND_NO.map(str::to_owned).to_vec(),
             };
@@ -2342,8 +2346,8 @@ impl<'a> Reader<'a> {
             "contains" => Comparison::Contains { value: compared()? },
             "equals" => Comparison::Equals { value: compared()? },
             "is_more_than" => Comparison::IsMoreThan { value: compared()? },
-            "is_one_of" => Comparison::IsOneOf {
-                values: listed(value)
+            "is_one_of" => {
+                let values = listed(value)
                     .iter()
                     .map(|value| match value {
                         Json::Bool(yes) if like == Shape::YesNo => Some(Value::YesNo(*yes)),
@@ -2353,8 +2357,17 @@ impl<'a> Reader<'a> {
                     })
                     .collect::<Option<Vec<_>>>()
                     .filter(|values| !values.is_empty())
-                    .ok_or("its \"is_one_of\" must be a list like [\"Paid\",\"Sent\"].")?,
-            },
+                    .ok_or("its \"is_one_of\" must be a list like [\"Paid\",\"Sent\"].")?;
+                // ["no","No","NO"] is one no, and is asked for as one.
+                match values.first() {
+                    Some(Value::YesNo(yes)) if values.iter().all(|one| *one == values[0]) => {
+                        Comparison::Equals {
+                            value: Input::Value(Value::YesNo(*yes)),
+                        }
+                    }
+                    _ => Comparison::IsOneOf { values },
+                }
+            }
             _ if *value == Json::Bool(false) => {
                 return Err(
                     "asks whether something is not empty. Write \"is_empty\":true, and put the \
