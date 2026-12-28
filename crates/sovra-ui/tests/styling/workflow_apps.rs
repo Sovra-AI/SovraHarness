@@ -167,22 +167,15 @@ fn bring(window: &mut Window, page: &'static str, id: impl Into<ElementId>, cx: 
     } else {
         page
     };
-    let list = [
-        "workflow-step-known-scroll",
-        "workflow-step-apps-scroll",
-        "mcp-known-apps-scroll",
-    ]
-    .into_iter()
-    .find(|list| {
-        window
-            .find(id.clone())
-            .path()
-            .contains(&ElementId::Name((*list).into()))
-    });
-    let Some(list) = list else {
+    let list = "workflow-step-apps-scroll";
+    if !window
+        .find(id.clone())
+        .path()
+        .contains(&ElementId::Name(list.into()))
+    {
         reveal(window, page, id, cx);
         return;
-    };
+    }
     for _ in 0..200 {
         let part = window.find(id.clone()).bounds();
         let around = window.find(page).bounds();
@@ -283,6 +276,39 @@ fn editing(
 // ---------------------------------------------------------------------------
 // Connecting an app from the list
 // ---------------------------------------------------------------------------
+
+/// Regression, seen live: over the list of what a new step can do the wheel did nothing,
+/// and what was below the edge, such as **Open Connections**, could not be reached.
+#[gpui_kit::test]
+fn the_wheel_over_the_list_of_steps_moves_the_pane(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let (desk, _) = choosing(cx, size, ThemeMode::Dark, Vec::new());
+        tap(&desk, cx, "workflow-step-connect-app");
+        let end = "workflow-step-known-elsewhere";
+        desk.with(cx, |window, cx| {
+            let inside = window
+                .find(end)
+                .path()
+                .contains(&ElementId::Name("workflow-step-scroll".into()));
+            let page = if inside {
+                "workflow-step-scroll"
+            } else {
+                "workflow-pane"
+            };
+            let in_sight = |window: &Window| {
+                window.find(end).bounds().bottom() <= window.find(page).bounds().bottom()
+            };
+            for _ in 0..200 {
+                if in_sight(window) {
+                    return;
+                }
+                // The pointer rests in the middle of the list, as a person's does.
+                wheel_in_sight(window, page, "workflow-step-actions", px(-60.), cx);
+            }
+            panic!("the end of the list is never seen at {size:?}");
+        });
+    }
+}
 
 #[gpui_kit::test]
 fn an_app_is_connected_from_the_list_and_ends_in_a_step(cx: &mut TestAppContext) {

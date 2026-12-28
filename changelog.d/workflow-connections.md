@@ -9,3 +9,5 @@
 - **A workflow can ask the AI about a text.** Two new steps: one answers a question in
   words, the other with yes or no, so that an **If** can go on from it. The AI reads what
   an app or a file gave and can do nothing else, whatever the text says.
+- **The wheel works over the list of what a step can do**, and every app you can connect is
+  in sight. Before, what was below the edge could only be reached by keyboard.

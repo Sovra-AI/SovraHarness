@@ -170,20 +170,12 @@ impl ModelsView {
                 ))
                 .child(
                     v_flex()
-                        .id("mcp-known-apps-scroll")
+                        .id("mcp-known-apps-list")
                         .test_support()
                         .w_full()
                         .min_w_0()
-                        .max_h(t.workflow.picker_max_height)
-                        .overflow_y_scroll()
                         .gap(t.space.hair)
-                        .children(rows)
-                        .map(|area| {
-                            design::scrolls_before_its_page(
-                                &self.services_screen.known_scroll,
-                                area,
-                            )
-                        }),
+                        .children(rows),
                 )
                 .into_any_element(),
         )

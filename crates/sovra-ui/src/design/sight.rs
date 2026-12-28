@@ -153,10 +153,13 @@ where
 
 /// Whether a list that is at `now` got there because the wheel turned `by`. GPUI has added
 /// that already, even past an end of the list, which the next frame puts right. `most` is
-/// how far the list goes.
+/// how far the list goes: one that shows all it has never takes the wheel from its page,
+/// also when it is not made to scroll at the moment and GPUI added nothing.
 fn moved_by(by: Pixels, now: Pixels, most: Pixels) -> bool {
     let before = now - by;
-    if by < Pixels::ZERO {
+    if most <= SLACK {
+        false
+    } else if by < Pixels::ZERO {
         before > SLACK - most
     } else {
         by > Pixels::ZERO && before < -SLACK
@@ -623,6 +626,9 @@ mod tests {
         // A list that fits never holds the page back.
         assert!(!moved_by(px(-20.), px(-20.), px(0.)));
         assert!(!moved_by(px(20.), px(20.), px(0.)));
+        // And of one that does not scroll at all, which GPUI leaves where it is.
+        assert!(!moved_by(px(-20.), px(0.), px(0.)));
+        assert!(!moved_by(px(20.), px(0.), px(0.)));
     }
 
     #[test]

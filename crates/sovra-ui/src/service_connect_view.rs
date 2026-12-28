@@ -21,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div,
 };
 use sovra_core::Command;
@@ -70,7 +70,6 @@ pub(crate) struct ServicesScreen {
     pub(crate) confirm_pause: Option<String>,
     /// Which workflows use each app. The shell reads it from the workflows.
     pub(crate) uses: Rc<Uses>,
-    pub(crate) known_scroll: ScrollHandle,
     pub(crate) expanded: HashSet<String>,
     /// A problem with what was typed, shown under the add form.
     pub(crate) form_problem: Option<String>,
@@ -113,7 +112,6 @@ impl ServicesScreen {
             confirm_remove: None,
             confirm_pause: None,
             uses: Rc::default(),
-            known_scroll: ScrollHandle::new(),
             expanded: HashSet::new(),
             form_problem: None,
         }

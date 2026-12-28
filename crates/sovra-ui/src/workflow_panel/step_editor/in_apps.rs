@@ -68,7 +68,6 @@ pub(super) struct InOther {
     /// The keyboard waits here while what it was on makes way for another part.
     pub(super) focus: FocusHandle,
     scroll: ScrollHandle,
-    known_scroll: ScrollHandle,
 }
 
 impl InOther {
@@ -81,7 +80,6 @@ impl InOther {
             more_inputs: false,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            known_scroll: ScrollHandle::new(),
         }
     }
 
@@ -428,7 +426,7 @@ impl StepEditor {
             )
         });
         let block = if (choosing || searching) && !others.is_empty() {
-            block.child(self.apps_to_connect(&others, cx))
+            block.child(Self::apps_to_connect(&others, cx))
         } else {
             block
         };
@@ -887,23 +885,21 @@ impl StepEditor {
             .into_any_element()
     }
 
-    /// The apps Sovra knows and the person has not connected, each with **Connect**.
-    fn apps_to_connect(&self, others: &[&'static KnownApp], cx: &mut Context<Self>) -> AnyElement {
+    /// The apps Sovra knows and the person has not connected, each with **Connect**. All of
+    /// them: a list of its own that scrolls hid the later ones, Notion among them.
+    fn apps_to_connect(others: &[&'static KnownApp], cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let rows: Vec<AnyElement> = others
             .iter()
             .map(|app| known_app_row("workflow-step", app, Self::connect_pressed, cx))
             .collect();
         v_flex()
-            .id("workflow-step-known-scroll")
+            .id("workflow-step-known")
             .test_support()
             .w_full()
             .min_w_0()
-            .max_h(t.workflow.picker_max_height)
-            .overflow_y_scroll()
             .gap(t.space.hair)
             .children(rows)
-            .map(|area| design::scrolls_before_its_page(&self.in_other.known_scroll, area))
             .into_any_element()
     }
 
