@@ -259,7 +259,7 @@ impl Called {
 pub const YOUR_ANSWER: &str = "Your answer";
 
 /// Whether `fields` are the one box a person writes their answer to the question in.
-fn is_one_answer(fields: &[FormField]) -> bool {
+pub(super) fn is_one_answer(fields: &[FormField]) -> bool {
     matches!(fields, [only] if only.label.trim() == YOUR_ANSWER)
 }
 

@@ -42,7 +42,7 @@ impl DeskRecord {
         }
         let asks = Asks {
             about: AskedFor::TestRun,
-            wrote: &|step, input| self.wrote(step, input),
+            wrote: &|step, name| self.wrote(now, step, name),
         };
         new_outside(agreed.definition(now), now, catalogue, asks)
     }

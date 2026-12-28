@@ -240,6 +240,7 @@ fn a_question(workflow: &str, run: &str) -> QuestionRow {
         when_expired: Some(WhenExpired::Refuse),
         content: ContentHash([0x41; 32]),
         trial: false,
+        answer_goes_to: None,
         who: vec![Who::Me],
         asked_next: Vec::new(),
         chat: None,
@@ -2191,6 +2192,15 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert_eq!(of(2)["content"], "41".repeat(32));
     assert_eq!(of(2)["you_may_answer"], true);
     assert_eq!(of(2)["who_may_answer"], "You can answer.");
+    // A phone leaves a question with a field it does not know to the computer, so
+    // where the answer goes is said in a sentence it shows.
+    let mut goes_out = rows[2].clone();
+    goes_out.answer_goes_to = Some("Your answer goes to Notion.".into());
+    let shown = workflow_question(std::slice::from_ref(&goes_out), &goes_out.key());
+    assert_eq!(
+        shown["question"]["who_may_answer"],
+        "You can answer. Your answer goes to Notion."
+    );
     assert_eq!(of(3)["you_may_answer"], false);
     assert_eq!(of(5)["asks"], Json::Null);
     assert!(

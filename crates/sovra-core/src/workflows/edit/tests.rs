@@ -3085,7 +3085,8 @@ const fn kind_after(kind: Option<WideningKind>) -> Option<WideningKind> {
         Some(Kind::IfChanged) => Kind::LimitRaised,
         Some(Kind::LimitRaised) => Kind::WhenChanged,
         Some(Kind::WhenChanged) => Kind::OtherWords,
-        Some(Kind::OtherWords) => return None,
+        Some(Kind::OtherWords) => Kind::OtherQuestion,
+        Some(Kind::OtherQuestion) => return None,
     })
 }
 
@@ -3247,6 +3248,11 @@ fn every_kind_of_widening_is_said_to_a_person() {
                 ask.expires_after_ms *= 2;
                 ask.on_expiry = OnExpiry::Skip;
             }),
+            &test,
+        ),
+        (
+            filing.clone(),
+            asking(|ask| ask.question = Template::plain("Is it raining?")),
             &test,
         ),
         (morning(), after(&morning(), &[remove("done")]), &test),

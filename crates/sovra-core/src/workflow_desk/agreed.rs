@@ -150,7 +150,7 @@ pub(super) fn new_to_agree(
     }
     let asks = Asks {
         about: AskedFor::Run,
-        wrote: &|step, input| record.wrote(step, input),
+        wrote: &|step, name| record.wrote(now, step, name),
     };
     let NewInWorkflow {
         sentences,

@@ -79,6 +79,7 @@
 mod acted_from;
 mod actions;
 mod address;
+mod answered;
 mod ask_ai;
 mod board;
 mod builtin;
@@ -120,6 +121,7 @@ pub use crate::schedules::clock;
 pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
+pub use answered::answer_goes_to;
 pub use ask_ai::{AiAnswers, AiQuestion, answer_in_words, answer_yes_or_no};
 pub use board::{
     AnswerWith, Board, Card, CardApp, CardKind, Fork, Hue, Lane, NO, Names, Piece, RunPaths, Start,
@@ -153,7 +155,7 @@ pub use edit::{
     WideningKind, apply_edit, apply_edits, apply_reverse, as_edited, edit_widens,
     sends_or_changes_outside, widenings,
 };
-pub(crate) use edit::{AskedFor, Asks, new_outside, widenings_and_words};
+pub(crate) use edit::{AskedFor, Asks, ITS_ANSWERS, ITS_WORDS, new_outside, widenings_and_words};
 #[cfg(test)]
 pub(crate) use edit::{all_that_reaches_outside, new_outside_since};
 pub use effects::{
