@@ -53,7 +53,7 @@ use sovra_core::workflow_builder::{
     TurnFacts, WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan,
     asks_in_plain_words, asks_to_make, built_words, connected_apps, easy_guide, easy_step_schema,
     edits_asked, guide, is_only_words, left_out, place_faults, sounds_like_every_time, steps_gone,
-    steps_twice, waits_for_an_app,
+    steps_twice, waiting_words, waits_for_an_app,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{
@@ -273,7 +273,8 @@ impl Shared {
                 request_id: self.next(),
                 title: name,
                 description,
-                chat: None,
+                // What it has to say it says here, until it is run from another chat.
+                chat: Some(session.to_owned()),
             })
             .await;
         let HelperAnswer::Created { view } = answer else {
@@ -341,6 +342,7 @@ impl Shared {
                     request_id: self.next(),
                     title,
                     description: String::new(),
+                    chat: Some(session.to_owned()),
                 })
                 .await;
             match answer {
@@ -1469,7 +1471,26 @@ impl ChatPort {
         questions: Vec<AskedFirst>,
         on: &On<'_>,
     ) -> BuilderAnswer {
+        let waits = match &answer {
+            HelperAnswer::WaitingForPerson { view, proposal } => view
+                .proposals
+                .iter()
+                .find(|waiting| waiting.id == *proposal)
+                .map(|waiting| {
+                    let would_be = &waiting.would_be;
+                    waiting_words(&before.definition, would_be, on.catalogue, on.zone)
+                }),
+            HelperAnswer::Listed { .. }
+            | HelperAnswer::Opened { .. }
+            | HelperAnswer::Created { .. }
+            | HelperAnswer::Changed { .. }
+            | HelperAnswer::Refused(_)
+            | HelperAnswer::Failed { .. } => None,
+        };
         let mut told = self.shared.in_words(answer);
+        if let (BuilderAnswer::WaitingForPerson { says, .. }, Some(waits)) = (&mut told, waits) {
+            *says = waits;
+        }
         if let BuilderAnswer::Applied {
             view: now,
             compare,
@@ -1533,13 +1554,11 @@ impl ChatPort {
     fn asked_now(&self) -> String {
         let plans = self.shared.plans();
         let plan = plans.get(&self.session).filter(|_| self.turn.goes_on);
-        match plan.and_then(Planning::to_build) {
-            Some(plan) => plan.lines.join("\n"),
-            None => {
-                let message = &self.turn.message;
-                message.request.as_ref().unwrap_or(&message.said).clone()
-            }
+        if let Some(plan) = plan.and_then(Planning::to_build) {
+            return plan.lines.join("\n");
         }
+        let message = &self.turn.message;
+        message.request.as_ref().unwrap_or(&message.said).clone()
     }
 
     /// Why a list of all steps that leaves some out or makes them into other ones, and is

@@ -190,6 +190,7 @@ async fn made(fixture: &Fixture) -> (Arc<dyn WorkflowBuilder>, Box<WorkflowView>
     let BuilderAnswer::Created { view, .. } = turn.ask(create("Count my invoices")).await else {
         panic!("a planned workflow is made once the person has pressed Build it");
     };
+    assert_eq!(view.home_chat.as_deref(), Some(CHAT), "it talks here");
     (turn, view)
 }
 
@@ -749,6 +750,7 @@ async fn the_persons_own_words_make_one_workflow_at_once_and_show_no_plan() {
     assert!(filled, "everything asked for is in it");
     assert!(says.starts_with("\"Hello\" is ready. When you press Run, it will say"));
     assert!(view.helper_built && !view.on && view.in_use.is_none());
+    assert_eq!(view.home_chat.as_deref(), Some(CHAT), "it talks here");
     let BuilderAnswer::Applied { view: now, .. } = second else {
         panic!("one more step: {second:?}");
     };
@@ -971,6 +973,7 @@ async fn an_ai_that_may_build_at_once_still_turns_on_runs_and_accepts_nothing() 
             title: "Mine".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         })
         .await
     else {
@@ -1008,7 +1011,7 @@ async fn an_ai_that_may_build_at_once_still_turns_on_runs_and_accepts_nothing() 
         let now = fixture.open(id).await;
         assert!(!now.on && now.in_use.is_none(), "{now:?}");
     }
-    assert!(fixture.open(&others.id).await.definition.steps.is_empty());
+    assert_eq!(fixture.open(&others.id).await.definition.steps, []);
     assert_eq!(all(&port).await.len(), 2);
     fixture.desk.stop().await;
 }
@@ -1271,7 +1274,7 @@ async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
     for _ in 0..2 {
         let _ = empties.ask(change(None, &out)).await;
     }
-    assert!(fixture.open(&view.id).await.definition.steps.is_empty());
+    assert_eq!(fixture.open(&view.id).await.definition.steps, []);
     let port = asks(said);
     let first = port.ask(change(None, &list)).await;
     assert!(matches!(first, BuilderAnswer::Refused(_)), "{first:?}");
@@ -1906,8 +1909,10 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     // The helper proposes a step that lets it do more. Nothing is changed.
     let turn = fixture.person_writes();
     let widening = || add(1, tell_plainly());
-    let BuilderAnswer::WaitingForPerson { view: waiting } =
-        turn.ask(edit(&on, &[widening()])).await
+    let BuilderAnswer::WaitingForPerson {
+        view: waiting,
+        says,
+    } = turn.ask(edit(&on, &[widening()])).await
     else {
         panic!("a widening change to a workflow that is on waits");
     };
@@ -1915,6 +1920,11 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     assert_eq!(waiting.definition, on.definition);
     assert_eq!(waiting.proposals.len(), 1);
     assert_ne!(waiting.proposals[0].widens, [] as [Widening; 0]);
+    // It is said as what it would be, and as not done.
+    assert!(
+        says.starts_with("This change waits for you") && says.contains("saying \"It is done\""),
+        "{says}"
+    );
     let saved = fixture.open(&on.id).await;
     assert_eq!(saved.hash, on.hash, "the saved workflow is as it was");
     assert!(

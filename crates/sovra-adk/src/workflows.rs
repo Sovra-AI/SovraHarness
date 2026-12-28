@@ -104,17 +104,14 @@ const FAILED_NEXT: &str =
 /// The change that waits is the model's own. Told only that "a change is
 /// waiting", a model says that some other suggestion is in its way.
 const WAITING_SAY: &str = "Your change is ready and nothing is in its way. It lets the workflow \
-     do more than it could, so Sovra now shows it to the person as your suggestion, with Accept \
-     and Decline, beside the chat about this workflow. It is made when they press Accept. Tell \
-     them in one or two short sentences what you suggested and that Accept makes it, and end \
+     do more than it could, so Sovra now shows it to the person as your suggestion, with Keep \
+     and Undo, beside the chat about this workflow. It is made when they press Keep. Tell \
+     them in one or two short sentences what you suggested and that Keep makes it, and end \
      your reply. Do not send this change again.";
 const DRAFT_NEXT: &str = "It is an empty draft. Add all of its steps with one call \
      of workflow_edit. Build what quoted.approved_plan says: it is the plan as the person left \
      it, and it counts over anything you remember. Do not build on what is under \
      taken_out_by_the_person.";
-/// The end of a reply whose change the person has to accept.
-const WAITS_FOR_YOU: &str = "The change is ready, but it is not made yet: it lets the workflow do \
-     more than before. Press Accept beside this chat to make it.";
 /// After a change that Sovra tells the person about itself.
 const SOVRA_TELLS: &str = "The change is made. Sovra tells the person what is under sovra_says, so \
      do not describe the workflow. If they asked for something that is not in it yet, add that \
@@ -756,14 +753,14 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>, closes
             }
             told
         }
-        BuilderAnswer::WaitingForPerson { view } => {
+        BuilderAnswer::WaitingForPerson { view, says } => {
             let mut told = with_reading(
                 "waiting_for_person",
                 reading(&view, None, ask),
                 json!({ "changed": false, "say": WAITING_SAY }),
             );
-            if closes {
-                told[CLOSING] = json!(WAITS_FOR_YOU);
+            if closes && !says.is_empty() {
+                told[CLOSING] = json!(says);
             }
             told
         }

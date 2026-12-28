@@ -216,6 +216,8 @@ impl WorkflowBuilder for FakeBuilder {
 
 /// What Sovra says of a workflow a [`FakeBuilder`] has made.
 const MADE: &str = "\"Hello\" is ready.";
+/// What Sovra says of a change that waits for the person.
+const WAITS: &str = "This change waits for you, and nothing is changed yet.";
 
 fn tool(builder: &Arc<FakeBuilder>, job: Job) -> WorkflowTool {
     WorkflowTool {
@@ -783,7 +785,10 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
     );
     assert!(widened["quoted"].get("taken_out").is_none());
 
-    builder.answer_edits_with(BuilderAnswer::WaitingForPerson { view: seen(&[]) });
+    builder.answer_edits_with(BuilderAnswer::WaitingForPerson {
+        view: seen(&[]),
+        says: WAITS.into(),
+    });
     let waiting = call(
         &builder,
         Job::Edit,
@@ -801,6 +806,13 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             && say.contains("Do not send this change again")
             && !say.contains("Workflows page")
     }));
+    // Where Sovra has the last word, that ends the reply: a second call would be a
+    // suggestion of its own.
+    assert!(waiting.get(CLOSING).is_none());
+    let mut closes = tool(&builder, Job::Edit);
+    closes.closes = true;
+    let waiting = closes.run(&json!({"edits": ["tidy"]})).await.unwrap();
+    assert_eq!(waiting[CLOSING], WAITS);
 
     builder.answer_edits_with(BuilderAnswer::Refused(
         Refused::plain("The new step cannot be undone once it is done.")

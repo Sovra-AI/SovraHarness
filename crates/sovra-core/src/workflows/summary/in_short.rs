@@ -197,16 +197,19 @@ impl<'a> Teller<'a> {
             Some(self.input(input, spec.inputs.get(name)))
         };
         let short = match BuiltinAction::named(&step.action) {
-            Some(BuiltinAction::ChatSay) if !alone => {
-                given("text").map(|text| format!("say {text}"))
-            }
+            // Which chat that is depends on where it is run, so it is not said here.
+            Some(BuiltinAction::ChatSay) => given("text").map(|text| {
+                let place = if alone { " in the chat" } else { "" };
+                format!("say {text}{place}")
+            }),
+            Some(BuiltinAction::NoteSave) => given("text")
+                .zip(given("title"))
+                .map(|(text, title)| format!("save {text} as a note called {title}")),
             Some(BuiltinAction::AiAnswer | BuiltinAction::AiYesNo) => {
                 given("question").map(|question| format!("ask the AI {question}"))
             }
             Some(
-                BuiltinAction::ChatSay
-                | BuiltinAction::NotifyShow
-                | BuiltinAction::NoteSave
+                BuiltinAction::NotifyShow
                 | BuiltinAction::NoteRemove
                 | BuiltinAction::FilesList
                 | BuiltinAction::FilesReadText

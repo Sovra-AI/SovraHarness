@@ -985,7 +985,10 @@ fn the_desks_answer_is_passed_on_as_it_is() {
             view: seen.clone(),
             proposal: crate::workflow_desk::ProposalId(0),
         }),
-        BuilderAnswer::WaitingForPerson { view: seen }
+        BuilderAnswer::WaitingForPerson {
+            view: seen,
+            says: String::new()
+        }
     );
     let refusal = DeskRefusal::plain(
         crate::workflow_desk::Asked::Edit,

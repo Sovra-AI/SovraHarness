@@ -84,7 +84,8 @@ pub use talk::{
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{
     BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
-    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose, watching,
+    QUIET_AFTER_SECONDS, ToChoose, Watched, built_words, chat_now, first_look, to_choose,
+    waiting_words, watching,
 };
 
 // ---------------------------------------------------------------------------
@@ -217,6 +218,8 @@ pub enum BuilderAnswer {
     /// put in front of the person to accept or decline.
     WaitingForPerson {
         view: Box<WorkflowView>,
+        /// What Sovra says of it: [`waiting_words`]. Empty when that is left to the helper.
+        says: String,
     },
     /// Nothing was done, and this is why.
     Refused(Refused),
@@ -249,7 +252,10 @@ impl BuilderAnswer {
                 filled: false,
                 says: String::new(),
             },
-            HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
+            HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson {
+                view,
+                says: String::new(),
+            },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),
             HelperAnswer::Failed { message, .. } => Self::Failed { message },
         }
