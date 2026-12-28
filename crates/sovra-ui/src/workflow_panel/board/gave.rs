@@ -12,6 +12,7 @@ use gpui_kit::{
     ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, div, relative,
 };
+use sovra_core::shown_words::visible_lines;
 use sovra_core::workflows::{Card, Gave, StepId, StepState};
 
 use super::{BoardView, named};
@@ -156,6 +157,45 @@ impl BoardView {
         )
     }
 
+    /// Words of more than one line, such as what an AI wrote or a file holds,
+    /// line by line as they were written. The edge beside them says how far
+    /// they go, so none of them can pass for something Sovra says.
+    fn lines(id: SharedString, words: &str, short: bool, cx: &App) -> Div {
+        let mut lines = visible_lines(words);
+        if lines.len() < 2 {
+            return Self::sentence(id, words, cx).when(short, |text| text.line_clamp(FEW + 1));
+        }
+        let t = design::tokens(cx);
+        let all = lines.len();
+        if short {
+            lines.truncate(FEW + 1);
+        }
+        // Long ones of a few lines share what there is to see of a short one.
+        let each = (FEW + 1) / lines.len();
+        let said = format!("What it gave, {all} lines: {}", lines.join("\n"));
+        div().w_full().min_w_0().child(
+            v_flex()
+                .id(id)
+                .test_support()
+                .role(Role::Note)
+                .aria_label(said)
+                .w_full()
+                .min_w_0()
+                .pl(t.space.small)
+                .border_l_2()
+                .border_color(t.board.line)
+                .whitespace_normal()
+                .children(lines.into_iter().enumerate().map(|(n, line)| {
+                    let row = div().w_full().min_w_0();
+                    if line.is_empty() {
+                        return row.h(t.space.small);
+                    }
+                    row.when(short, |row| row.line_clamp(each))
+                        .child(design::paragraph(line).id(("line", n)))
+                })),
+        )
+    }
+
     fn given(&self, step: &StepId, gave: &Gave, room: Rems, cx: &mut Context<Self>) -> AnyElement {
         let all = self.all_of.contains(step);
         let t = design::tokens(cx);
@@ -193,11 +233,7 @@ impl BoardView {
                     .min_w_0()
                     .items_start()
                     .gap(t.space.compact)
-                    .child(
-                        Self::sentence(id, text, cx)
-                            .text_color(strong)
-                            .when(short, |text| text.line_clamp(FEW + 1)),
-                    )
+                    .child(Self::lines(id, text, short, cx).text_color(strong))
                     .when(*cut && !short, |words| {
                         words.child("There is more. The steps after this one were given all of it.")
                     })
