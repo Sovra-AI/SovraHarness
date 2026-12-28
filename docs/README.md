@@ -27,7 +27,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Keep company decisions, evidence and acceptance | [Decision records](decisions.md) |
 | Keep outside parties, separate pieces of work, packs and plans | [Company records](company-records.md) |
 | Run prompts or send messages later | [Schedules](schedules.md) |
-| Describe a task and build a workflow for it (running one is not in this version) | [Workflows](workflows.md) |
+| Say what you want done, and have Sovra build a workflow that does it | [Workflows](workflows.md) |
 | See what's new and keep Sovra up to date | [Notifications and updates](notifications.md) |
 | Share selected work across computers | [Groups](groups.md) |
 | Train a small model with your group or teach a chat model locally | [Training](training.md) |

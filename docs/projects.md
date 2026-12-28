@@ -27,9 +27,11 @@ to continue where you were. The arrow at the top returns to all projects.
 A [workflow](workflows.md), a [screen](screens.md) or the code of a reply opens beside
 the project's chat, in the place of the project tools. **Tools** puts it away and brings
 the tools back. In a smaller window it covers the project's page, and **Back to chat**
-leads back to the conversation. You can plan a workflow in a project chat with
+leads back to the conversation. To have a workflow built in a project chat, send
 `/workflows` and your own words. The chat stays in the project. The workflow is listed
-on the Workflows page, and in the project only if you add it from **Artifacts**.
+on the Workflows page, and in the project only if you add it from **Artifacts**. What it
+says when it runs stands in that chat, but not in a project you share with other people:
+there it uses a chat of its own, which they do not have.
 
 - **Overview** brings recent conversations, sources and saved work together.
 - **Agents** lets you choose a helper or a group for this conversation.
@@ -120,7 +122,7 @@ you want from **Projects**.
   when you want a document to stay in the project.
 - **Every Monday at nine, count the files in my Invoices folder** is something to do
   again and again, not a question about your documents. Sovra answers it with all its
-  tools, so it can plan a [workflow](workflows.md) for it.
+  tools, so it can build a [workflow](workflows.md) for it.
 
 When a chat starts with a project lookup or document question, its title
 comes from your question. You can rename it in the chat list.
