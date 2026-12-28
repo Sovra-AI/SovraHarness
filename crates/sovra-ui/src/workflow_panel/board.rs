@@ -26,7 +26,7 @@ mod lanes;
 mod newest;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::v_flex;
@@ -39,7 +39,7 @@ use gpui_kit::{
 };
 use sovra_core::LocalZone;
 use sovra_core::workflows::{
-    Board, Card, Definition, Edit, Lane, SequenceRef, Slot, Start, StepId, StepView,
+    Board, Card, Definition, Edit, Lane, RunPaths, SequenceRef, Slot, Start, StepId, StepView,
 };
 
 use super::parts::pressed_once;
@@ -138,7 +138,7 @@ pub struct BoardView {
     changes: Changes,
     run: Option<Rc<RunOnBoard>>,
     /// The paths the run did not take.
-    faded: BTreeSet<SequenceRef>,
+    way: RunPaths,
     fresh: HashMap<StepId, Fresh>,
     /// The cards whose whole answer is shown.
     all_of: HashSet<StepId>,
@@ -233,7 +233,7 @@ impl BoardView {
             editor,
             changes: Changes::Allowed,
             run: None,
-            faded: BTreeSet::new(),
+            way: RunPaths::default(),
             fresh: HashMap::new(),
             all_of: HashSet::new(),
             looked_into: HashSet::new(),
@@ -301,7 +301,7 @@ impl BoardView {
         self.fresh.clear();
         self.all_of.clear();
         self.looked_into.clear();
-        self.faded.clear();
+        self.way = RunPaths::default();
         self.pressed.forget();
         self.list.scroll_to(ListOffset {
             item_ix: 0,
@@ -336,9 +336,9 @@ impl BoardView {
     }
 
     fn read_the_run(&mut self) {
-        self.faded = self.run.as_ref().map_or_else(BTreeSet::new, |run| {
+        self.way = self.run.as_ref().map_or_else(RunPaths::default, |run| {
             let steps: Vec<StepView> = run.steps.values().cloned().collect();
-            self.board.paths_not_taken(&steps)
+            self.board.way_of(&steps)
         });
     }
 

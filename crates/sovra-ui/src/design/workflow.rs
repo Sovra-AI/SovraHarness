@@ -59,7 +59,8 @@ pub struct BoardTokens {
     /// The room over the first line of the Workflows page.
     pub page_top: Rems,
     pub card_width: Rems,
-    /// A card with a table on it, and two paths of which one has such a card.
+    /// A card with a table or a longer text on it, and two paths of which one has such
+    /// a card.
     pub card_wide: Rems,
     pub page_wide: Rems,
     /// A card that is open has its fields in it.

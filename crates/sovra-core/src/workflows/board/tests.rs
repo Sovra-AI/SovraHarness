@@ -545,7 +545,7 @@ fn a_run_fades_the_path_it_did_not_take() {
     };
     let no = SequenceRef::Otherwise { of: id("if") };
     let yes = SequenceRef::Then { of: id("if") };
-    let faded = |states: &[(&str, StepState)]| board.paths_not_taken(&steps(states));
+    let faded = |states: &[(&str, StepState)]| board.way_of(&steps(states)).not_taken;
     // Nothing was decided yet, or the run ended before it was.
     assert!(faded(&[("good", StepState::NotYet)]).is_empty());
     assert!(faded(&[("good", StepState::NotReached)]).is_empty());
@@ -555,6 +555,69 @@ fn a_run_fades_the_path_it_did_not_take() {
         faded(&[("good", StepState::Skipped)]),
         BTreeSet::from([yes])
     );
+}
+
+#[test]
+fn nothing_after_an_open_question_counts_as_gone() {
+    // Yes says something, no is empty, and both come together.
+    let mut workflow = Definition::draft(WorkflowId::from("w"), "Say hello");
+    workflow.steps = vec![
+        ask("ask", "Are you okay?", yes_or_no()),
+        on_a_yes("if", "ask", vec![say("good", "Good!")], Vec::new()),
+    ];
+    let board = of(&workflow);
+    let way = |ask: StepState, good: StepState| {
+        let one = |name: &str, state| StepView {
+            step: id(name),
+            number: String::new(),
+            depth: 0,
+            state,
+            tries: 1,
+            started_at: None,
+            ended_at: None,
+            why: None,
+            would: None,
+            exchange: None,
+            gave: None,
+        };
+        board.way_of(&[one("ask", ask), one("good", good)])
+    };
+    let yes = SequenceRef::Then { of: id("if") };
+    let no = SequenceRef::Otherwise { of: id("if") };
+
+    // While it waits, neither path was gone, and the empty one least of all.
+    for open in [
+        StepState::NotYet,
+        StepState::Running,
+        StepState::Waiting,
+        StepState::NeedsYou,
+        StepState::NobodyAnswered,
+        StepState::NotReached,
+    ] {
+        assert_eq!(
+            way(open, StepState::NotYet),
+            RunPaths::default(),
+            "{open:?}"
+        );
+        assert_eq!(way(open, StepState::NotReached), RunPaths::default());
+    }
+    // The moment between the answer and the step it leads to.
+    assert_eq!(way(StepState::Done, StepState::NotYet), RunPaths::default());
+
+    let on_the_way = way(StepState::Done, StepState::Running);
+    assert_eq!(on_the_way.taken, BTreeSet::from([yes.clone()]));
+    assert_eq!(on_the_way.not_taken, BTreeSet::from([no.clone()]));
+    assert!(on_the_way.to_the_end.is_empty());
+
+    let said_yes = way(StepState::Done, StepState::Done);
+    assert_eq!(
+        said_yes.to_the_end,
+        BTreeSet::from([SequenceRef::Top, yes.clone()])
+    );
+    let said_no = way(StepState::Done, StepState::Skipped);
+    assert_eq!(said_no.taken, BTreeSet::from([no.clone()]));
+    assert_eq!(said_no.not_taken, BTreeSet::from([yes]));
+    assert_eq!(said_no.to_the_end, BTreeSet::from([SequenceRef::Top, no]));
 }
 
 #[test]

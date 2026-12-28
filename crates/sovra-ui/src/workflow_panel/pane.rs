@@ -1220,7 +1220,9 @@ impl WorkflowPane {
             if !inside {
                 self.editor.update(cx, StepEditor::request_close);
             }
-        } else if self.running.shown.is_some() {
+        } else if self.running.shown.is_some() && self.looking_at_the_past() {
+            // Back to the workflow as it is now, as its button says. The run the person
+            // has just had stays on the cards: it is theirs to look at.
             self.leave_run(cx);
         } else {
             return false;

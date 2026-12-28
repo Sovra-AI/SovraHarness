@@ -154,6 +154,7 @@ impl BoardView {
                     .w_full()
                     .min_w_0()
                     .text_color(b.you)
+                    .text_ellipsis()
                     .line_clamp(2)
                     .child(shown(need.clone()))
                     .into_any_element(),
@@ -182,6 +183,7 @@ impl BoardView {
                 div()
                     .w_full()
                     .min_w_0()
+                    .text_ellipsis()
                     .line_clamp(2)
                     .child(shown(line_words(&card.line)))
                     .into_any_element(),
@@ -194,6 +196,7 @@ impl BoardView {
                 div()
                     .w_full()
                     .min_w_0()
+                    .text_ellipsis()
                     .line_clamp(2)
                     .sovra_text(TextRole::Item, cx)
                     .text_color(cx.theme().foreground)

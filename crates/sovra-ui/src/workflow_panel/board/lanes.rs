@@ -360,16 +360,17 @@ impl BoardView {
 
     /// Whether the run came to the end of `lane`.
     fn went_through(&self, lane: &Lane) -> bool {
-        if self.run.is_none() || self.faded.contains(&lane.sequence) {
-            return false;
-        }
-        lane.cards.last().is_none_or(|last| match &last.fork {
-            Some(fork) => {
-                self.state_of(&last.step) == Some(StepState::Done)
-                    && (self.went_through(&fork.yes) || self.went_through(&fork.no))
-            }
-            None => self.state_of(&last.step) == Some(StepState::Done),
-        })
+        self.way.to_the_end.contains(&lane.sequence)
+    }
+
+    /// Whether the run went into `lane`.
+    fn went_into(&self, lane: &Lane) -> bool {
+        self.way.taken.contains(&lane.sequence)
+    }
+
+    /// Whether the run left `lane` out.
+    fn left_out(&self, lane: &Lane) -> bool {
+        self.way.not_taken.contains(&lane.sequence)
     }
 
     // -----------------------------------------------------------------------
@@ -386,7 +387,7 @@ impl BoardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let b = design::tokens(cx).board;
-        let widest = if self.has_a_table() {
+        let widest = if self.gave_much() {
             b.page_wide
         } else {
             b.page_width
@@ -398,7 +399,7 @@ impl BoardView {
         let each = (wide - b.fork_gap.0) / 2.;
         let answered = self.state_of(&card.step) == Some(StepState::Done);
         let mut side = |way: Way, lane: &Lane| {
-            let faded = self.faded.contains(&lane.sequence);
+            let faded = self.left_out(lane);
             let went = self.went_through(lane);
             v_flex()
                 .relative()
@@ -407,8 +408,8 @@ impl BoardView {
                 .items_center()
                 .pt(b.fork_drop)
                 .when(faded, |lane| lane.opacity(b.faded))
-                .child(Self::arm(way, false, answered && !faded, cx))
-                .child(Self::sign(card, way, cx))
+                .child(Self::arm(way, false, self.went_into(lane), cx))
+                .child(Self::sign(card, way, lane, cx))
                 .children(self.lane(card, lane, followed, each, window, cx))
                 .when(followed && lane.goes_on(), |side| {
                     side.pb(b.fork_corner).child(Self::arm(way, true, went, cx))
@@ -479,7 +480,7 @@ impl BoardView {
     }
 
     /// "Yes" or "No" over a path.
-    fn sign(card: &Card, way: Way, cx: &App) -> AnyElement {
+    fn sign(card: &Card, way: Way, lane: &Lane, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         let b = &t.board;
         let (word, key) = match way {
@@ -493,7 +494,13 @@ impl BoardView {
             )))
             .test_support()
             .role(Role::Label)
-            .aria_label(SharedString::from(format!("{word}: {}", card.title)))
+            // Where it leads, for who cannot see what stands under it.
+            .aria_label(SharedString::from(format!(
+                "{word}: {}",
+                lane.cards
+                    .first()
+                    .map_or("nothing yet", |next| next.title.as_str())
+            )))
             .relative()
             .flex_shrink_0()
             .px(t.space.medium)
@@ -588,11 +595,10 @@ impl BoardView {
         let t = design::tokens(cx);
         let b = t.board.clone();
         let inside = (room - b.fork_indent.0).max(0.);
-        let answered = self.state_of(&card.step) == Some(StepState::Done);
-        let no_went = answered && !self.faded.contains(&fork.no.sequence);
+        let no_went = self.went_into(&fork.no);
         let met = self.went_through(&fork.yes) || self.went_through(&fork.no);
         let mut path = |way: Way, lane: &Lane| {
-            let faded = self.faded.contains(&lane.sequence);
+            let faded = self.left_out(lane);
             let goes_past = followed || way == Way::Yes;
             div()
                 .relative()
@@ -610,7 +616,7 @@ impl BoardView {
                         .h(b.fork_elbow)
                         .border_l(b.wire)
                         .border_b(b.wire)
-                        .border_color(b.wire_shade(answered && !faded))
+                        .border_color(b.wire_shade(self.went_into(lane)))
                         .rounded_bl(b.chip_radius),
                 )
                 .children(goes_past.then(|| {
@@ -628,7 +634,12 @@ impl BoardView {
                         .min_w_0()
                         .items_center()
                         .when(faded, |path| path.opacity(b.faded))
-                        .child(h_flex().w_full().min_w_0().child(Self::sign(card, way, cx)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .child(Self::sign(card, way, lane, cx)),
+                        )
                         .children(self.lane(card, lane, false, inside, window, cx)),
                 )
         };
@@ -638,7 +649,7 @@ impl BoardView {
             .test_support()
             .w_full()
             .max_w(
-                if self.has_a_table() {
+                if self.gave_much() {
                     b.card_wide
                 } else {
                     b.card_width
