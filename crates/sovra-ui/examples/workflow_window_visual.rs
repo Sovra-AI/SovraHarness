@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, HeadlessAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, ScrollDelta, point, px, size,
+};
 use sample::{Drawn, NOW, built, frames, id, notion, output, ran, text, weekly};
 use sovra_core::artifacts::ArtifactVersion;
 use sovra_core::group::ContentHash;
@@ -35,9 +37,9 @@ use sovra_core::workflow_runs::{
     WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, NO, Occurrence, RunId,
-    SequenceRef, StartTime, StartedBy, StepState, WaitAbout, WaitId, When, WhenExpired, Who,
-    WorkflowId, YES, apply_edits, check,
+    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, FieldKind, FormField, NO,
+    Occurrence, RunId, SequenceRef, StartTime, StartedBy, StepState, WaitAbout, WaitId, When,
+    WhenExpired, Who, WorkflowId, YES, apply_edits, check,
 };
 use sovra_core::{ChatMessage, Command, Event, LocalZone, Timestamp};
 use sovra_ui::workflow_panel::WorkflowApps;
@@ -339,16 +341,13 @@ impl Window {
         Ok(())
     }
 
-    fn click(&self, cx: &mut HeadlessAppContext, id: &'static str) -> Drawn<()> {
+    /// Presses `id` as a person would: brought into sight first.
+    fn click(&self, cx: &mut HeadlessAppContext, id: impl Into<ElementId>) -> Drawn<()> {
         frames(cx, self.handle)?;
-        cx.update_window(self.handle, |_, window, cx| window.click(id, cx))?;
-        self.answer(cx)
-    }
-
-    fn click_step(&self, cx: &mut HeadlessAppContext, id: String) -> Drawn<()> {
-        frames(cx, self.handle)?;
+        let id = id.into();
         cx.update_window(self.handle, |_, window, cx| {
-            window.click(gpui_kit::ElementId::Name(id.into()), cx);
+            bring_into_sight(window, &id, cx);
+            window.click(id, cx);
         })?;
         self.answer(cx)
     }
@@ -534,8 +533,8 @@ fn main() -> Drawn<()> {
     ] {
         for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
             for scene in [
-                "page", "board", "plus", "step", "start", "menu", "run", "turn", "done", "old",
-                "past", "versions", "can",
+                "page", "board", "plus", "step", "start", "menu", "run", "turn", "write", "done",
+                "old", "past", "versions", "can",
             ] {
                 let file = format!("window-{name}-{theme}-{scene}");
                 if !file.contains(&only) {
@@ -580,15 +579,11 @@ fn main() -> Drawn<()> {
 
 /// Brings the window to `scene` as a person would, by pressing what is there.
 fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> {
-    go_to_workflows(cx, window.handle)?;
-    window.answer(cx)?;
+    window.click(cx, "nav-workflows")?;
     if scene == "page" {
         return Ok(());
     }
-    cx.update_window(window.handle, |_, window, cx| {
-        window.click(("workflows-row", 0usize), cx);
-    })?;
-    window.answer(cx)?;
+    window.click(cx, ("workflows-row", 0usize))?;
     debug_assert!(
         check(&window.kept[0].definition, &window.catalogue)
             .errors()
@@ -596,12 +591,31 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
             .is_none()
     );
     match scene {
-        "plus" => window.click_step(cx, "workflow-add-top-1".to_owned()),
-        "step" => window.click_step(cx, "workflow-card-ask".to_owned()),
+        "plus" => window.click(cx, "workflow-add-top-1"),
+        "step" => window.click(cx, "workflow-card-ask"),
         "start" => window.click(cx, "workflow-start"),
         "menu" => window.click(cx, "workflow-more"),
         "run" => window.click(cx, "workflow-run"),
         "turn" => window.runs(cx, &WAITS, true),
+        "write" => {
+            let mut asks = question(&window.kept[0].definition);
+            asks.words = "What went well this week?".to_owned();
+            asks.kind = QuestionKind::Form {
+                fields: vec![FormField {
+                    name: "answer".to_owned(),
+                    label: "Your answer".to_owned(),
+                    kind: FieldKind::Text,
+                }],
+            };
+            window.runs(cx, &WAITS, true)?;
+            window.tell(
+                cx,
+                Event::Workflow(WorkflowEvent::Questions {
+                    questions: vec![asks],
+                    more: 0,
+                }),
+            )
+        }
         "done" => {
             window.runs(cx, &WAITS, true)?;
             window.runs(cx, &DONE, false)
@@ -609,11 +623,7 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
         "old" => {
             window.click(cx, "workflow-more")?;
             window.click(cx, "workflow-past-runs")?;
-            frames(cx, window.handle)?;
-            cx.update_window(window.handle, |_, window, cx| {
-                window.click(("workflow-run-row", 0usize), cx);
-            })?;
-            window.answer(cx)
+            window.click(cx, ("workflow-run-row", 0usize))
         }
         "past" | "versions" | "can" => {
             window.click(cx, "workflow-more")?;
@@ -631,10 +641,32 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
 }
 
 /// Opens the Workflows page from the sidebar, or from its narrow form.
-fn go_to_workflows(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn<()> {
-    frames(cx, window)?;
-    cx.update_window(window, |_, window, cx| {
-        window.click("nav-workflows", cx);
-    })?;
-    frames(cx, window)
+/// What scrolls: the sidebar's lists, the page, the board, a sheet and the menu.
+const SCROLLERS: [&str; 6] = [
+    "chat-history-rail-collapsed",
+    "sidebar-nav-scroll",
+    "sovra-workflows-view",
+    "workflow-board",
+    "workflow-page",
+    "workflow-menu",
+];
+
+fn bring_into_sight(window: &mut gpui_kit::Window, id: &ElementId, cx: &mut gpui_kit::App) {
+    for _ in 0..80 {
+        window.render_frame(cx);
+        let target = window.find(id.clone());
+        let Some(list) = SCROLLERS
+            .iter()
+            .rev()
+            .find(|list| target.path().contains(&ElementId::Name((**list).into())))
+        else {
+            return;
+        };
+        let (area, middle) = (window.find(*list).bounds(), target.bounds().center().y);
+        if target.visible() && middle > area.top() && middle < area.bottom() {
+            return;
+        }
+        let by = if middle <= area.top() { 40. } else { -40. };
+        window.scroll(*list, ScrollDelta::Pixels(point(px(0.), px(by))), cx);
+    }
 }
