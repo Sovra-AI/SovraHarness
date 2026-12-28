@@ -16,17 +16,16 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
-use sovra_core::ChatMessage;
 use sovra_core::skills::{Offered, Standing, WorkflowSkill};
-use sovra_core::workflow_chat::RunByName;
+use sovra_core::workflow_chat::{RunByName, workflow_chat_id};
 use sovra_core::workflows::{DefinitionHash, WorkflowId, in_quotes};
+use sovra_core::{ChatMessage, Speaker, WorkspaceState};
 
-use crate::chat_view::member_avatar;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::skill_library::tile;
-use crate::workflow_panel::person_at;
 use crate::workflow_panel::words::visible;
+use crate::workflow_panel::{look, person_at};
 
 /// The word that says what it is, wherever a workflow stands among skills. Its title is
 /// somebody's own, and could be that of a skill of Sovra's.
@@ -270,6 +269,20 @@ pub(crate) fn menu_line(
         .into_any_element()
 }
 
+/// What the workflow is called whose line `speaker` wrote. The line itself does not say:
+/// its workflow can have another name by now.
+pub(crate) fn called(state: &WorkspaceState, speaker: &Speaker) -> String {
+    state
+        .workflow_desk
+        .workflows
+        .iter()
+        .find(|row| speaker.member_id.ends_with(&workflow_chat_id(&row.id)))
+        .map_or_else(
+            || MARK.to_owned(),
+            |row| visible(&row.shown_as).into_owned(),
+        )
+}
+
 /// The line in a chat about a workflow whose name was sent there, with the way to its run.
 ///
 /// It is drawn as plain text: the workflow's title is in it, and no title makes a link.
@@ -280,17 +293,13 @@ pub(crate) fn line_about_a_run(
     cx: &Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
-    let icon = message
-        .speaker
-        .as_ref()
-        .map_or("", |speaker| speaker.icon.as_str());
     let words = visible(&message.text).into_owned();
     let to_open = about.run.clone().map(|run| (about.workflow.clone(), run));
     h_flex()
         .w_full()
         .items_start()
         .gap(t.chat.row_gap)
-        .child(member_avatar(icon, t.chat.avatar, cx))
+        .child(look::speaker(cx).mt(t.space.compact))
         .child(
             v_flex()
                 .flex_1()
@@ -323,10 +332,9 @@ pub(crate) fn line_about_a_run(
                         ),
                 )
                 .children(to_open.map(|(workflow, run)| {
-                    design::button(("workflow-line-open", index), "Open the run", cx)
-                        .small()
-                        .icon(IconName::Workflow)
-                        .accessibility_label(format!("Open the run: {}", in_quotes(&about.title)))
+                    design::text_button(("workflow-line-open", index), "Show the run", cx)
+                        .mx_0()
+                        .accessibility_label(format!("Show the run of {}", in_quotes(&about.title)))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.open_run(workflow.clone(), run.clone(), false, cx);
                         }))

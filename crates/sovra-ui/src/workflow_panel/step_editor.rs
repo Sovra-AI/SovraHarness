@@ -541,6 +541,9 @@ pub struct StepEditor {
     ahead: Rc<Definition>,
     /// The boxes to fill in again from the workflow when they are next drawn.
     resync: HashSet<Key>,
+    /// The boxes a person is done with, by Enter or by going on: they say what
+    /// the workflow holds in its own words, "9:00" for "9am".
+    written_out: HashSet<Key>,
     refused: Option<Refused>,
     /// What the last change did besides what was asked: which inputs a new
     /// action kept.
@@ -623,6 +626,7 @@ impl StepEditor {
             problems: HashMap::new(),
             sent: VecDeque::new(),
             resync: HashSet::new(),
+            written_out: HashSet::new(),
             refused: None,
             notice: None,
             picker: None,
@@ -1300,6 +1304,7 @@ impl StepEditor {
         let key = self.key(field);
         let kind = self.box_kind(field);
         let again = self.resync.remove(&key);
+        let done = self.written_out.contains(&key);
         let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
         // A box of one line takes the line breaks out of what it is given.
         // What it is compared with is written the same way, or a step that was
@@ -1336,6 +1341,7 @@ impl StepEditor {
             let mut now_accepted = None;
             if shown == given {
                 self.drafts.remove(&key);
+                self.written_out.remove(&key);
                 now_accepted = Some(shown);
                 if let TextBox::Rich(state) = &input
                     && !input.has_keyboard(window, cx)
@@ -1350,9 +1356,11 @@ impl StepEditor {
                 // over by the same thing said another way.
                 let is_the_same =
                     || matches!(self.edits_for(field, &shown), Ok(edits) if edits.is_empty());
-                if only_written_so || (input.has_keyboard(window, cx) && is_the_same()) {
+                let is_written = input.has_keyboard(window, cx) && is_the_same();
+                if !done && (only_written_so || is_written) {
                     now_accepted = Some(shown);
                 } else {
+                    self.written_out.remove(&key);
                     input.set(&given, &chips, window, cx);
                     now_accepted = Some(input.text(cx));
                 }
@@ -1456,6 +1464,7 @@ impl StepEditor {
             } if goes_on => {}
             InputEvent::PressEnter { .. } => this.entered(&of, window, cx),
             InputEvent::Blur => {
+                this.written_out.insert(this.key(&of));
                 this.commit(&of, cx);
                 cx.notify();
             }
@@ -1492,7 +1501,9 @@ impl StepEditor {
                 self.looks.remove(&of);
             }
         }
+        self.written_out.insert(self.key(field));
         self.commit(field, cx);
+        cx.notify();
     }
 
     /// What a text box holds now: `None` when it is not on screen.
@@ -1550,6 +1561,7 @@ impl StepEditor {
                 // What was said about the old text no longer holds.
                 let key = self.key(field);
                 self.problems.remove(&key);
+                self.written_out.remove(&key);
                 let text = self.text_of(field, cx);
                 if self.turned_down.get(&key) != text.as_ref()
                     && self.turned_down.remove(&key).is_some()
@@ -1883,6 +1895,7 @@ impl StepEditor {
         self.ahead = self.definition.clone();
         self.looks.clear();
         self.resync.clear();
+        self.written_out.clear();
         self.refused = None;
         self.notice = None;
         self.picker = None;

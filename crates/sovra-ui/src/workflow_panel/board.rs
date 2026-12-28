@@ -147,6 +147,8 @@ pub struct BoardView {
     list: ListState,
     /// How wide the board is, in whole rems.
     room: u16,
+    /// How high it is.
+    height: u16,
     /// The card the keyboard is on.
     cursor: Option<Stop>,
     /// The card being moved with the keys, or the place chosen for a new one.
@@ -238,6 +240,7 @@ impl BoardView {
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
             list: rows,
             room: 0,
+            height: 0,
             cursor: None,
             choosing: None,
             carry: Carry::Nothing,
@@ -761,6 +764,7 @@ impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         super::redraws::note(super::redraws::Built::Board);
+        self.stay_with_the_newest();
         self.go_to_row(window, cx);
         // The rows say where their places are as they are laid out again.
         self.drawn.borrow_mut().clear();
@@ -811,6 +815,9 @@ impl Render for BoardView {
             .child(design::dots(b.dot_step, b.dot, b.dots))
             .child(self.pane.probe())
             .child(design::room_probe(cx, |board: &mut Self| &mut board.room))
+            .child(design::height_probe(cx, |board: &mut Self| {
+                &mut board.height
+            }))
             .child(
                 list(
                     self.list.clone(),

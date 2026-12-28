@@ -26,7 +26,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
-use sovra_core::workflow_chat::RunByName;
+use sovra_core::workflow_chat::{RunByName, is_workflow_line};
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -515,6 +515,8 @@ impl ChatPresentation {
             let segments = match message.role {
                 MessageRole::User => 1,
                 MessageRole::Assistant if RunByName::of(message).is_some() => 1,
+                // It stands over the message box, with its answers.
+                MessageRole::Assistant if is_being_asked(state, message) => 0,
                 MessageRole::Assistant => self
                     .markdown
                     .get(&index)
@@ -1607,7 +1609,17 @@ fn render_assistant_segment(
             cx,
         )));
     }
-    if first && let Some(speaker) = &msg.speaker {
+    let by_a_workflow = is_workflow_line(msg);
+    // Several lines of one workflow are one thing it says.
+    let goes_on = by_a_workflow
+        && index
+            .checked_sub(1)
+            .and_then(|before| state.messages.get(before))
+            .is_some_and(|before| writer(before) == writer(msg));
+    if first
+        && !goes_on
+        && let Some(speaker) = &msg.speaker
+    {
         content = content.child(
             div()
                 .id(("team-speaker", index))
@@ -1615,7 +1627,11 @@ fn render_assistant_segment(
                 .mt(t.space.compact)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(signature(speaker)),
+                .child(if by_a_workflow {
+                    crate::workflow_shortcuts::called(state, speaker)
+                } else {
+                    signature(speaker)
+                }),
         );
     }
     if first {
@@ -1815,7 +1831,10 @@ fn render_assistant_segment(
                 content = content.child(live_line(chat, cx));
             }
         }
-        if !streaming && (answering || msg.model.is_some()) {
+        // What a workflow says in a few words is read, and there is nothing to
+        // do with it.
+        let brief = by_a_workflow && msg.text.lines().count() <= 1 && msg.text.len() <= 160;
+        if !streaming && !brief && (answering || msg.model.is_some()) {
             let citations = sovra_core::memory_citation_refs(&msg.text);
             if !citations.is_empty() {
                 content = content.child(crate::agui_widgets::render_memory_recall_card(
@@ -1934,7 +1953,7 @@ fn render_assistant_segment(
                             .as_ref()
                             .map(|model| render_model_pill(model, index, cx)),
                     )
-                    .children(answering.then(|| {
+                    .children((answering && !by_a_workflow).then(|| {
                         design::button(("record-decision", index), "Record a decision", cx)
                             .ghost()
                             .xsmall()
@@ -1960,7 +1979,13 @@ fn render_assistant_segment(
             );
         }
     }
-    let gutter = if first && let Some(speaker) = &msg.speaker {
+    let gutter = if goes_on {
+        div().w(t.chat.avatar).flex_shrink_0().into_any_element()
+    } else if first && by_a_workflow {
+        crate::workflow_panel::look::speaker(cx)
+            .mt(t.space.compact)
+            .into_any_element()
+    } else if first && let Some(speaker) = &msg.speaker {
         div()
             .mt(t.space.compact)
             .child(member_avatar(&speaker.icon, t.chat.avatar, cx))
@@ -1988,6 +2013,24 @@ fn render_assistant_segment(
         .gap(t.chat.row_gap)
         .child(gutter)
         .child(content)
+}
+
+/// Who wrote a line: a member of a team, or a workflow by its own name.
+fn writer(message: &ChatMessage) -> Option<&str> {
+    message
+        .speaker
+        .as_ref()
+        .filter(|_| is_workflow_line(message))
+        .map(|speaker| speaker.member_id.as_str())
+}
+
+/// Whether `message` is a question of a workflow that is not answered yet.
+fn is_being_asked(state: &WorkspaceState, message: &ChatMessage) -> bool {
+    is_workflow_line(message)
+        && state.workflow_runs.questions.iter().any(|question| {
+            question.chat.as_deref() == Some(state.session_id.as_str())
+                && question.line_id() == message.id
+        })
 }
 
 /// Data written for a program, not a person: folded away until asked for.

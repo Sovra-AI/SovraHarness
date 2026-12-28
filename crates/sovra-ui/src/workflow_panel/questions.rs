@@ -1,8 +1,9 @@
 //! The questions a workflow waits on, each as one card.
 //!
-//! There is one view, shown in the Workflow pane while that is on screen and in
-//! the workflow's own chat when it is not, so a question is never on screen
-//! twice. Everything on a card comes from the question's row
+//! There is one view. It is shown in the chat the question stands in, and in the
+//! Workflow pane where that covers the chat, so a question is never on screen
+//! twice: the line that asks it in the chat waits until it is answered.
+//! Everything on a card comes from the question's row
 //! (`sovra_core::workflow_runs::QuestionRow`): nothing is looked up elsewhere,
 //! and nothing is worded here that the row says itself.
 //!
@@ -75,31 +76,56 @@ enum Draft {
     Picked(Option<bool>),
 }
 
+/// Whose question it is, and where it is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Of {
+    workflow: WorkflowId,
+    run: RunId,
+    trial: bool,
+    /// The chat that has it as a line, and its answer under it. A test run
+    /// writes in none.
+    chat: Option<String>,
+}
+
+impl Of {
+    fn question(question: &QuestionRow) -> Self {
+        Self {
+            workflow: question.workflow.clone(),
+            run: question.run.clone(),
+            trial: question.trial,
+            chat: question.chat.clone(),
+        }
+    }
+}
+
 /// Why an answer was not taken.
 struct NotTaken {
     /// The question it was for ([`QuestionRow::key`]).
     question: String,
-    workflow: WorkflowId,
+    of: Of,
     why: String,
 }
 
 /// Where the cards are on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Place<'a> {
-    /// The workflow's own chat.
-    Chat,
-    /// The pane, with the run that is looked at in it.
-    Pane(Option<&'a RunId>),
+    /// The chat on screen, with the workflow it is about: the one open beside
+    /// it, or the one whose own chat it is.
+    Chat { about: Option<&'a WorkflowId> },
+    /// The pane, with its workflow and the run that is looked at in it.
+    Pane {
+        workflow: &'a WorkflowId,
+        run: Option<&'a RunId>,
+    },
 }
 
 /// The last question that was answered here or went by itself. A line stands
-/// where its card was and says what was answered and what happens now.
+/// where its card was and says what was answered and what happens now, unless
+/// the workflow says it in the chat.
 struct Settled {
     /// [`QuestionRow::key`].
     question: String,
-    workflow: WorkflowId,
-    run: RunId,
-    trial: bool,
+    of: Of,
     how: How,
     /// The run that was on screen with it, when it was in the pane.
     beside: Option<RunId>,
@@ -210,8 +236,7 @@ enum End {
 
 /// What is kept of a question for as long as it is open.
 struct Kept {
-    /// Its workflow and its run, and whether that is a try.
-    of: (WorkflowId, RunId, bool),
+    of: Of,
     /// The question that was on screen. One that has changed is read again.
     content: ContentHash,
     /// `None` until it was drawn once.
@@ -241,7 +266,7 @@ pub(crate) struct Questions {
     /// Why a field cannot be used, by question and field.
     wrong: HashMap<(String, String), String>,
     /// The answers that were sent and not taken yet, by question.
-    sent: HashMap<String, (RunId, WorkflowId)>,
+    sent: HashMap<String, Of>,
     not_taken: Option<NotTaken>,
     settled: Option<Settled>,
     /// The run that is on screen with the cards, when they are in the pane.
@@ -275,6 +300,8 @@ fn answer_button(
     design::with_soft_corners(parts::wrapping(id, label, name, cx), cx)
         .ghost()
         .min_h(t.board.action)
+        // So Yes and No are the same size.
+        .min_w(t.board.answer_width)
         .px(t.space.large)
         .bg(t.board.hover)
         .text_color(cx.theme().foreground)
@@ -341,7 +368,7 @@ impl Questions {
     /// `workflow` was opened, and its pane shows how its runs stand.
     pub(crate) fn opened(&mut self, workflow: &WorkflowId) {
         self.settled
-            .take_if(|settled| settled.workflow == *workflow);
+            .take_if(|settled| settled.of.workflow == *workflow);
     }
 
     /// Takes in one thing that happened about running workflows. `runs` is
@@ -388,7 +415,7 @@ impl Questions {
                 let question = self
                     .sent
                     .iter()
-                    .find(|(_, (run, _))| Some(run) == refusal.run.as_ref())
+                    .find(|(_, of)| Some(&of.run) == refusal.run.as_ref())
                     .map(|(question, _)| question.clone());
                 self.did_not_work(question, &refusal.reason);
             }
@@ -413,15 +440,13 @@ impl Questions {
     }
 
     /// A question that was on screen is not open any more.
-    fn went(&mut self, question: String, (workflow, run, trial): (WorkflowId, RunId, bool)) {
+    fn went(&mut self, question: String, of: Of) {
         match &mut self.settled {
             Some(settled) if settled.question == question => settled.done = true,
             Some(_) | None => {
                 self.settled = Some(Settled {
                     question,
-                    workflow,
-                    run,
-                    trial,
+                    of,
                     how: How::Elsewhere,
                     beside: self.beside.clone(),
                     done: true,
@@ -436,49 +461,42 @@ impl Questions {
             return;
         };
         self.settled.take_if(|settled| settled.question == question);
-        if let Some((_, workflow)) = self.sent.remove(&question) {
+        if let Some(of) = self.sent.remove(&question) {
             self.not_taken = Some(NotTaken {
                 question,
-                workflow,
+                of,
                 why: why.to_owned(),
             });
         }
     }
 
-    /// Whether there is anything to show about `workflow` in `place`.
-    pub(crate) fn has_any(
-        &self,
-        workflow: &WorkflowId,
-        runs: &RunsState,
-        place: Place<'_>,
-    ) -> bool {
-        runs.questions_of(workflow).next().is_some()
-            || self.line_about(workflow, runs, place).is_some()
+    /// Whether there is anything to show in `place`.
+    fn has_any(&self, shell: &Shell, place: Place<'_>) -> bool {
+        shell.questions_in(place).next().is_some()
+            || self.line_about(shell, place).is_some()
             || self
                 .not_taken
                 .as_ref()
-                .is_some_and(|not_taken| not_taken.workflow == *workflow)
+                .is_some_and(|not_taken| shell.stands_in(place, &not_taken.of))
     }
 
     /// The last question that was settled, when a line stands for it in
     /// `place`.
-    fn line_about(
-        &self,
-        workflow: &WorkflowId,
-        runs: &RunsState,
-        place: Place<'_>,
-    ) -> Option<&Settled> {
+    fn line_about(&self, shell: &Shell, place: Place<'_>) -> Option<&Settled> {
+        let runs = &shell.workspace().workflow_runs;
         let settled = self.settled.as_ref()?;
+        let of = &settled.of;
         let here = match (place, &settled.how) {
-            (Place::Chat, _) => true,
+            // The workflow's own line under the question says it there.
+            (Place::Chat { .. }, _) => shell.chat_that_is_there(of.chat.as_deref()).is_none(),
             // It stays with the run it was answered beside.
-            (Place::Pane(run), How::Here { .. }) => run == settled.beside.as_ref(),
+            (Place::Pane { run, .. }, How::Here { .. }) => run == settled.beside.as_ref(),
             // The pane says how the run stands, and in the list of runs too.
-            (Place::Pane(_), How::Elsewhere) => false,
+            (Place::Pane { .. }, How::Elsewhere) => false,
         };
         // When the run asks again, its next question says how it goes on.
-        let asks_again = || runs.questions.iter().any(|one| one.run == settled.run);
-        (here && settled.done && settled.workflow == *workflow && !asks_again()).then_some(settled)
+        let asks_again = || runs.questions.iter().any(|one| one.run == of.run);
+        (here && settled.done && shell.stands_in(place, of) && !asks_again()).then_some(settled)
     }
 
     // -----------------------------------------------------------------------
@@ -500,17 +518,12 @@ impl Questions {
         self.not_taken = None;
         self.settled = Some(Settled {
             question: key.clone(),
-            workflow: question.workflow.clone(),
-            run: question.run.clone(),
-            trial: question.trial,
+            of: Of::question(question),
             how: How::Here { words, stops },
             beside: self.beside.clone(),
             done: false,
         });
-        self.sent.insert(
-            key.clone(),
-            (question.run.clone(), question.workflow.clone()),
-        );
+        self.sent.insert(key.clone(), Of::question(question));
         let sent = cx
             .global::<RuntimeClient>()
             .0
@@ -656,17 +669,15 @@ impl Questions {
     fn keep(&mut self, questions: &[Rc<QuestionRow>], window: &Window, cx: &mut Context<Self>) {
         for question in questions {
             let kept = self.kept.entry(question.key()).or_insert_with(|| Kept {
-                of: (
-                    question.workflow.clone(),
-                    question.run.clone(),
-                    question.trial,
-                ),
+                of: Of::question(question),
                 content: question.content,
                 read: None,
                 text: cx.focus_handle().tab_stop(true),
                 reads_on: false,
                 answers: cx.focus_handle().tab_stop(false),
             });
+            // It says which chat it stands in a moment after it is asked.
+            kept.of.chat.clone_from(&question.chat);
             kept.reads_on = kept.text.is_focused(window);
             if kept.content != question.content {
                 kept.content = question.content;
@@ -1287,11 +1298,11 @@ impl Questions {
         &self,
         settled: &Settled,
         runs: &RunsState,
-        (place, run_on_screen): (Place<'_>, Option<&RunId>),
+        (in_pane, run_on_screen): (bool, Option<&RunId>),
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let on_screen = run_on_screen == Some(&settled.run);
+        let on_screen = run_on_screen == Some(&settled.of.run);
         let mut words = match &settled.how {
             How::Here { words, .. } => words.clone(),
             How::Elsewhere if on_screen => return None,
@@ -1303,7 +1314,12 @@ impl Questions {
             words.push_str(&now);
         }
         let shell = self.shell.clone();
-        let (workflow, run, trial) = (settled.workflow.clone(), settled.run.clone(), settled.trial);
+        let Of {
+            workflow,
+            run,
+            trial,
+            ..
+        } = settled.of.clone();
         Some(
             h_flex()
                 .id("workflow-answered")
@@ -1352,7 +1368,7 @@ impl Questions {
                                     })
                                     .map(design::in_sight)
                                 }))
-                                .children((place == Place::Chat).then(|| {
+                                .children((!in_pane).then(|| {
                                     design::quiet_button(
                                         "workflow-answered-close",
                                         None,
@@ -1381,11 +1397,11 @@ impl Settled {
         let listed = runs.listed.iter().flat_map(|listed| &listed.runs);
         let row = runs
             .latest
-            .get(&self.workflow)
+            .get(&self.of.workflow)
             .map(|latest| &latest.last)
             .into_iter()
             .chain(listed)
-            .find(|row| row.run == self.run)?;
+            .find(|row| row.run == self.of.run)?;
         if !row.in_progress {
             return Some(row.status.clone());
         }
@@ -1393,8 +1409,8 @@ impl Settled {
             // It is about to end, and then its own words say so.
             How::Here { stops: true, .. } => None,
             How::Here { stops: false, .. } | How::Elsewhere => Some(
-                if self.trial {
-                    "The try goes on."
+                if self.of.trial {
+                    "The test run goes on."
                 } else {
                     "The workflow goes on."
                 }
@@ -1563,40 +1579,41 @@ impl Render for Questions {
             return div().into_any_element();
         };
         let shell = shell.read(cx);
-        let Some(workflow) = shell.workflow_on_screen(cx) else {
-            return div().into_any_element();
-        };
-        let in_pane = shell.pane_that_asks(cx).is_some();
+        let pane = shell.pane_that_asks(cx);
         let on_screen = shell.workflow_run_on_screen(cx);
-        let around = shell
-            .pane_that_asks(cx)
-            .map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
+        let about = shell.workflow_on_screen(cx);
+        let place = match (pane, about.as_ref()) {
+            (Some(_), Some(workflow)) => Place::Pane {
+                workflow,
+                run: on_screen.as_ref(),
+            },
+            (Some(_), None) | (None, _) => Place::Chat {
+                about: about.as_ref(),
+            },
+        };
+        let in_pane = pane.is_some();
+        let around = pane.map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
         let zone = shell.workspace().local_zone_or_utc();
-        let mut questions: Vec<Rc<QuestionRow>> = shell
-            .workspace()
-            .workflow_runs
-            .questions_of(&workflow)
-            .cloned()
-            .map(Rc::new)
-            .collect();
-        // The run on screen comes first.
-        questions.sort_by_key(|question| Some(&question.run) != on_screen.as_ref());
-        self.around = around;
-        self.beside.clone_from(&on_screen);
-        self.keep(&questions, window, cx);
-        self.make_fields(&questions, window, cx);
+        let mut questions: Vec<Rc<QuestionRow>> =
+            shell.questions_in(place).cloned().map(Rc::new).collect();
         // An answer to a question that is not there any more has no card to
         // say so on.
         let late = self
             .not_taken
             .as_ref()
             .filter(|not_taken| {
-                not_taken.workflow == workflow
+                shell.stands_in(place, &not_taken.of)
                     && !questions
                         .iter()
                         .any(|question| question.key() == not_taken.question)
             })
             .map(|not_taken| not_taken.why.clone());
+        // The run on screen comes first.
+        questions.sort_by_key(|question| Some(&question.run) != on_screen.as_ref());
+        self.around = around;
+        self.beside.clone_from(&on_screen);
+        self.keep(&questions, window, cx);
+        self.make_fields(&questions, window, cx);
         if let Some(kept) = self
             .take_keyboard
             .take()
@@ -1606,15 +1623,11 @@ impl Render for Questions {
         }
         let this = &*self;
         let cx = &*cx;
-        let place = if in_pane {
-            Place::Pane(on_screen.as_ref())
-        } else {
-            Place::Chat
-        };
         let line = self.shell.upgrade().and_then(|shell| {
-            let runs = &shell.read(cx).workspace().workflow_runs;
-            let settled = this.line_about(&workflow, runs, place)?;
-            this.line(settled, runs, (place, on_screen.as_ref()), cx)
+            let shell = shell.read(cx);
+            let settled = this.line_about(shell, place)?;
+            let runs = &shell.workspace().workflow_runs;
+            this.line(settled, runs, (in_pane, on_screen.as_ref()), cx)
         });
         v_flex()
             .id("workflow-questions")
@@ -1660,9 +1673,48 @@ impl Shell {
             .filter(|_| self.side.covers_chat())
     }
 
-    /// The workflow whose questions belong on screen now: the one open in the
-    /// pane, or the one whose own chat this is.
-    pub(crate) fn workflow_on_screen(&self, cx: &App) -> Option<WorkflowId> {
+    /// The chat a question stands in, when that chat is there. A test run
+    /// writes in none, and one that was deleted since shows nothing.
+    fn chat_that_is_there<'a>(&self, chat: Option<&'a str>) -> Option<&'a str> {
+        chat.filter(|chat| {
+            let threads = &self.state.threads;
+            threads
+                .iter()
+                .any(|thread| thread.id == *chat && thread.is_active())
+        })
+    }
+
+    /// Whether what `of` names belongs in `place`. The pane has what is asked by
+    /// its workflow. A chat has what stands in it, and what stands in none of
+    /// the workflow it is about.
+    fn stands_in(&self, place: Place<'_>, of: &Of) -> bool {
+        match place {
+            Place::Pane { workflow, .. } => of.workflow == *workflow,
+            Place::Chat { about } => self.chat_that_is_there(of.chat.as_deref()).map_or_else(
+                || about == Some(&of.workflow),
+                |chat| chat == self.state.session_id,
+            ),
+        }
+    }
+
+    /// The questions that belong in `place`.
+    fn questions_in<'a>(&'a self, place: Place<'a>) -> impl Iterator<Item = &'a QuestionRow> {
+        self.state
+            .workflow_runs
+            .questions
+            .iter()
+            .filter(move |question| self.stands_in(place, &Of::question(question)))
+    }
+
+    /// Whether `question` waits in another chat than the one on screen.
+    pub(crate) fn asks_in_another_chat(&self, question: &QuestionRow) -> bool {
+        self.chat_that_is_there(question.chat.as_deref())
+            .is_some_and(|chat| chat != self.state.session_id)
+    }
+
+    /// The workflow this screen is about: the one open in the pane, or the one
+    /// whose own chat this is.
+    fn workflow_on_screen(&self, cx: &App) -> Option<WorkflowId> {
         if let Some(pane) = self.workflow_pane_on_screen(cx) {
             return pane.wanted().cloned();
         }
@@ -1686,13 +1738,29 @@ impl Shell {
         self.workflow_pane_on_screen(cx)?.run_on_screen()
     }
 
-    /// Opens the workflow a question belongs to on the run that asks it. From
-    /// the card in a chat, and from the bell.
+    /// Opens the workflow a question belongs to on the run that asks it, beside
+    /// the chat the question stands in. From the card in a chat, and from the
+    /// bell.
     pub(crate) fn open_question(&mut self, question: &QuestionRow, cx: &mut Context<Self>) {
-        if self.workflow_pane.read(cx).wanted() != Some(&question.workflow)
-            || self.workflow_on_screen(cx).as_ref() != Some(&question.workflow)
+        let workflow = &question.workflow;
+        let chat = self
+            .chat_that_is_there(question.chat.as_deref())
+            .map(str::to_owned);
+        if let Some(chat) = &chat
+            && !(self.state.showing_chat() && *chat == self.state.session_id)
         {
-            self.open_workflow(question.workflow.clone(), cx);
+            self.select_tab(sovra_core::NavTab::Chat, cx);
+            self.select_thread(chat, cx);
+        }
+        let beside = self
+            .workflow_pane_on_screen(cx)
+            .and_then(WorkflowPane::wanted);
+        if beside != Some(workflow) || !self.state.showing_chat() {
+            if chat.is_some() {
+                self.open_workflow_here(workflow.clone(), cx);
+            } else {
+                self.open_workflow(workflow.clone(), cx);
+            }
         }
         let (run, trial) = (question.run.clone(), question.trial);
         self.workflow_pane
@@ -1700,22 +1768,29 @@ impl Shell {
         cx.notify();
     }
 
-    /// Brings the question of `workflow` that stands in the chat into sight,
-    /// with the keyboard on its answers.
-    pub(crate) fn show_question_in_chat(&self, workflow: &WorkflowId, cx: &mut Context<Self>) {
-        let first = self
-            .state
-            .workflow_runs
-            .questions_of(workflow)
-            .next()
-            .map(QuestionRow::key);
+    /// Brings the question of `workflow` into sight in the chat it stands in,
+    /// with the keyboard on its answers. The workflow goes there too. The run
+    /// on the board comes before others.
+    pub(crate) fn show_question_in_chat(&mut self, workflow: &WorkflowId, cx: &mut Context<Self>) {
+        let on_board = self.workflow_run_on_screen(cx);
+        let questions = || self.state.workflow_runs.questions_of(workflow);
+        let Some(question) = questions()
+            .find(|question| Some(&question.run) == on_board.as_ref())
+            .or_else(|| questions().next())
+            .cloned()
+        else {
+            return;
+        };
+        if self.asks_in_another_chat(&question) {
+            self.open_question(&question, cx);
+        }
         self.workflow_questions.update(cx, |questions, cx| {
-            questions.take_keyboard = first;
+            questions.take_keyboard = Some(question.key());
             cx.notify();
         });
     }
 
-    /// Opens a workflow on one of its runs.
+    /// Opens a workflow on one of its runs, beside the chat on screen.
     pub(crate) fn open_run(
         &mut self,
         workflow: WorkflowId,
@@ -1727,23 +1802,31 @@ impl Shell {
             .workflow_pane_on_screen(cx)
             .and_then(WorkflowPane::wanted);
         if on_screen != Some(&workflow) {
-            self.open_workflow(workflow, cx);
+            self.open_workflow_here(workflow, cx);
         }
         self.workflow_pane
             .update(cx, |pane, cx| pane.show_question(run, trial, cx));
         cx.notify();
     }
 
-    /// The questions of the workflow that is on screen, over the message box,
-    /// while no pane covers the chat.
+    /// The questions that stand in the chat on screen, over the message box,
+    /// while no pane covers it.
     pub(crate) fn chat_questions(&self, cx: &App) -> Option<Entity<Questions>> {
         if self.pane_that_asks(cx).is_some() {
             return None;
         }
-        let workflow = self.workflow_on_screen(cx)?;
+        let about = self.workflow_on_screen(cx);
+        let place = Place::Chat {
+            about: about.as_ref(),
+        };
+        self.questions_for(place, cx)
+    }
+
+    /// The cards of the questions in `place`, when there is anything to show.
+    pub(crate) fn questions_for(&self, place: Place<'_>, cx: &App) -> Option<Entity<Questions>> {
         self.workflow_questions
             .read(cx)
-            .has_any(&workflow, &self.state.workflow_runs, Place::Chat)
+            .has_any(self, place)
             .then(|| self.workflow_questions.clone())
     }
 }

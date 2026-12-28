@@ -217,7 +217,18 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                     reveal(window, part, cx);
                     let column = window.find("workflows-column").bounds();
                     let bounds = window.find(part).bounds();
-                    within(bounds, column, part, &where_);
+                    // What is pressed is a little larger than its words, which start
+                    // where every other line does.
+                    let words = if part == "workflows-new" {
+                        let round = design::tokens(cx)
+                            .space
+                            .compact
+                            .to_pixels(window.rem_size());
+                        bounds.inset(round)
+                    } else {
+                        bounds
+                    };
+                    within(words, column, part, &where_);
                     let top = bounds.top() - column.top();
                     assert!(
                         above.is_none_or(|above| top >= above),

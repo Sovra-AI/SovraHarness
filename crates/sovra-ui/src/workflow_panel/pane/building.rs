@@ -18,8 +18,8 @@ use gpui_kit::{
 };
 use sovra_core::models::waiting::is_this_computer;
 use sovra_core::workflow_builder::{
-    BuildView, ChatNow, FirstThing, PlanCard, PlanFace, PlanId, QUIET_AFTER_SECONDS, Watched,
-    chat_now, first_look, watching, within_bounds,
+    BuildReply, BuildView, ChatNow, FirstThing, PlanCard, PlanFace, PlanId, PlanStanding,
+    QUIET_AFTER_SECONDS, Watched, chat_now, first_look, watching, within_bounds,
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskState, WorkflowView};
 use sovra_core::workflows::{Definition, StepId, WorkflowId};
@@ -258,7 +258,9 @@ impl WorkflowPane {
         }
         let shell = self.shell.upgrade()?;
         let state = shell.read(cx).workspace();
-        let card = self.plan(state)?;
+        let Some(card) = self.plan(state) else {
+            return self.broke_off_without_a_plan(view, state);
+        };
         let face = plan_card::face_of(state, card);
         let short = plan_card::falls_short(card, &face, state);
         let carry_on = plan_card::can_carry_on(card, &face, state);
@@ -268,6 +270,31 @@ impl WorkflowPane {
         }
         let look = first_look(view, Some(&face), short, carry_on)?;
         Some((look.says, look.next == FirstThing::CarryOn))
+    }
+
+    /// The same for a workflow that was asked for in the person's own words:
+    /// there is no plan it could be carried on from.
+    fn broke_off_without_a_plan(
+        &self,
+        view: &WorkflowView,
+        state: &WorkspaceState,
+    ) -> Option<(String, bool)> {
+        let watch = self
+            .watch
+            .as_ref()
+            .filter(|_| state.session_id == self.beside)?;
+        let PlanStanding::Built {
+            workflow,
+            reply: BuildReply::BrokeOff,
+        } = state.workflow_plans.standing(&watch.plan)?
+        else {
+            return None;
+        };
+        let face = PlanFace::StoppedShort {
+            workflow: workflow.clone(),
+            known: false,
+        };
+        first_look(view, Some(&face), None, false).map(|look| (look.says, false))
     }
 
     /// Whether the pane covers the chat.

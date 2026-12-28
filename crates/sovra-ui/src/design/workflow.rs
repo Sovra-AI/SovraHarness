@@ -334,6 +334,8 @@ pub struct BoardTokens {
     pub popup_margin: Rems,
     pub action: Rems,
     pub action_radius: Rems,
+    /// The least one of the answers to a question is wide.
+    pub answer_width: Rems,
     pub hero_radius: Rems,
     /// The least of the board that stays in sight under what is said over it.
     pub board_least: Rems,
@@ -625,8 +627,9 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         popup_margin: rem(12.),
         action: rem(36.),
         action_radius: rem(11.),
+        answer_width: rem(88.),
         hero_radius: rem(18.),
-        board_least: rem(96.),
+        board_least: rem(72.),
         glow_height: rem(260.),
         asking_width: rem(340.),
         name_least: rem(150.),

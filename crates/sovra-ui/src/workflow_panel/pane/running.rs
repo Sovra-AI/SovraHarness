@@ -358,24 +358,19 @@ impl WorkflowPane {
         if !self.asks_in_the_pane(cx) {
             return None;
         }
-        let shell = self.shell.upgrade()?;
-        let shell = shell.read(cx);
-        let questions = &shell.workflow_questions;
-        questions
-            .read(cx)
-            .has_any(
-                self.wanted.as_ref()?,
-                &shell.workspace().workflow_runs,
-                Place::Pane(self.running.shown.as_ref().map(|shown| &shown.run)),
-            )
-            .then(|| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .child(questions.clone())
-                    .into_any_element()
-            })
+        let place = Place::Pane {
+            workflow: self.wanted.as_ref()?,
+            run: self.running.shown.as_ref().map(|shown| &shown.run),
+        };
+        let questions = self.shell.upgrade()?.read(cx).questions_for(place, cx)?;
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .child(questions)
+                .into_any_element(),
+        )
     }
 
     // -----------------------------------------------------------------------

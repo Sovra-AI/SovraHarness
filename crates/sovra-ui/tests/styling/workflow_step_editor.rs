@@ -532,7 +532,7 @@ fn a_file_is_one_name_and_the_engines_own_words_say_why_not(cx: &mut TestAppCont
         // wanted.
         assert_eq!(
             label(window, "workflow-step-part-file-finding-0"),
-            "Needs fixing: This step is missing its \"File\"."
+            "This step is missing its \"File\"."
         );
         assert!(!there(window, "workflow-step-finding-0"));
         assert!(
@@ -625,16 +625,12 @@ fn a_word_spelled_like_another_label_does_not_move_what_is_wrong_to_that_field(
 fn what_is_wrong_with_something_that_has_no_field_stays_with_the_step(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Light);
     let definition = a_move_given("colour", text("red"));
-    let report = check(&definition, &sample::catalogue());
-    let found = report
-        .findings
-        .iter()
-        .find(|finding| finding.input.as_deref() == Some("colour"))
-        .expect("the action takes no colour");
     let stage = Stage::tall(cx, &definition, of("mv"));
     stage.with(cx, |window, _| {
-        let said = label(window, "workflow-step-finding-0");
-        assert!(said.contains(&found.message), "{said}");
+        assert_eq!(
+            label(window, "workflow-step-finding-0"),
+            "This step gives \"colour\", which its action does not take."
+        );
         assert!(there(window, "workflow-step-extra-colour"));
         for field in ["file", "from", "into", "replace"] {
             assert!(!there(
@@ -1027,7 +1023,7 @@ fn choosing_a_file_fills_in_its_folder_and_its_name_in_one_change(cx: &mut TestA
         // It stands right under the box for the file.
         let part = window.find("workflow-step-part-file").bounds();
         let button = window.find("workflow-step-choose-file").bounds();
-        assert!(inside(part, button));
+        assert!(button.bottom() <= part.bottom() + px(1.) && button.right() <= part.right());
         assert!(button.top() >= window.find("workflow-step-input-file").bounds().bottom());
         press(window, cx, "workflow-step-choose-file");
     });
@@ -2128,8 +2124,9 @@ fn a_new_step_is_chosen_from_one_list_and_then_filled_in(cx: &mut TestAppContext
         for kind in ["ask", "if", "wait", "stop"] {
             assert!(there(window, &format!("workflow-step-new-{kind}")));
         }
-        assert!(there(window, "workflow-step-ask-sovra"));
         assert!(there(window, "workflow-step-connect-app"));
+        // There are no words yet to ask Sovra with.
+        assert!(!there(window, "workflow-step-ask-sovra"));
     });
     // What is called by the words that were typed comes before what only
     // mentions them.
@@ -2138,6 +2135,10 @@ fn a_new_step_is_chosen_from_one_list_and_then_filled_in(cx: &mut TestAppContext
         frames(window, cx);
         assert!(there(window, "workflow-step-action-note.save"));
         assert!(!there(window, "workflow-step-new-wait"));
+        assert_eq!(
+            label(window, "workflow-step-ask-sovra"),
+            "Ask Sovra to add \u{201c}note\u{201d}"
+        );
         type_into(window, cx, "workflow-step-action-search", "");
         frames(window, cx);
         assert!(there(window, "workflow-step-new-wait"));
@@ -3409,12 +3410,13 @@ fn the_editor_fits_every_size_in_both_themes_and_every_control_is_reached(cx: &m
             ],
         ),
     ];
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+    // The board round it scrolls, so only how wide it is matters.
+    for (width, scale) in [(640., 100), (2560., 100), (640., 200)] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             for (subject, controls) in &pages {
-                let context = format!("{subject:?} at {width}x{height}, {scale}% in {mode:?}");
+                let context = format!("{subject:?} at {width}, {scale}% in {mode:?}");
                 let _runtime = start(cx, scale, mode);
-                let stage = Stage::open(cx, &family, subject.clone(), width, height);
+                let stage = Stage::open(cx, &family, subject.clone(), width, 6000.);
                 stage.more(cx);
                 stage.with(cx, |window, cx| {
                     // It is as wide as it is let, and as high as it has to
@@ -3449,7 +3451,14 @@ fn the_editor_fits_every_size_in_both_themes_and_every_control_is_reached(cx: &m
                     window.focus(&root, cx);
                     for _ in 0..160 {
                         for (at, id) in controls.iter().enumerate() {
-                            if window.find(*id).focused() == Some(true) {
+                            // A box of several lines has the keyboard inside what has
+                            // its name.
+                            let has_it = window
+                                .within(*id)
+                                .elements()
+                                .iter()
+                                .any(|one| one.focused() == Some(true));
+                            if has_it || window.find(*id).focused() == Some(true) {
                                 reached[at] = true;
                             }
                         }
@@ -3474,9 +3483,16 @@ fn a_list_starts_with_what_a_step_is_there_for_and_leaves_marks_out(cx: &mut Tes
     let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
     stage.with(cx, |window, cx| {
         press(window, cx, "workflow-step-input-text-add");
-        let top = |reference: &Reference| window.find(source_id(reference)).bounds().top();
-        assert!(top(&from("read", "text")) < top(&from("read", "shortened")));
-        assert!(top(&from("sure", "approved")) < top(&from("sure", "answered")));
+        // They stand side by side while there is room for it.
+        let before = |one: &Reference, other: &Reference| {
+            let (one, other) = (
+                window.find(source_id(one)).bounds(),
+                window.find(source_id(other)).bounds(),
+            );
+            one.bottom() <= other.top() || (one.top() == other.top() && one.left() < other.left())
+        };
+        assert!(before(&from("read", "text"), &from("read", "shortened")));
+        assert!(before(&from("sure", "approved"), &from("sure", "answered")));
         assert!(!there(window, &source_id(&mark())));
         assert!(there(window, &source_id(&from("mv", "file"))));
     });

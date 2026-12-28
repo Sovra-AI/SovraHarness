@@ -553,10 +553,8 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
             "1 run could not be stopped. It would not stop. Sovra could not write this down yet."
         );
         assert_eq!(label(window, "workflows-stopped"), stopped().words());
-        // It keeps its place and cannot be pressed again.
-        let stop = window.find("workflows-stop-everything");
-        assert_eq!(stop.disabled(), Some(true));
-        assert_eq!(stop.bounds().origin, stops_at.origin);
+        // There is nothing left to stop.
+        assert!(!there(window, "workflows-stop-everything"));
     });
 
     // Letting them run again names the stop that was on screen.
@@ -581,7 +579,6 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
         assert_eq!(again.bounds().origin, again_at.origin);
         let stop = window.find("workflows-stop-everything");
         assert_ne!(stop.disabled(), Some(true));
-        assert_eq!(stop.bounds().origin, stops_at.origin);
         window.click("workflows-run-again", cx);
     });
     assert_eq!(asked(&desk), []);

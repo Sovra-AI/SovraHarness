@@ -67,6 +67,9 @@ pub(super) struct Build {
     pub(super) model: Model,
     /// The chat it is built in.
     pub(super) chat: String,
+    /// The plan the runtime names with it. A card in the chat has it, unless the workflow
+    /// was asked for in the person's own words.
+    pub(super) plan: PlanId,
 }
 
 fn counts(id: &str) -> Step {
@@ -116,7 +119,12 @@ impl Build {
         desk.stands(cx, "a", PlanStanding::Approved);
         let mut model = Model::new("w1", "Count my invoices", &[]);
         model.tried = false;
-        Self { desk, model, chat }
+        Self {
+            desk,
+            model,
+            chat,
+            plan: PlanId::new("a"),
+        }
     }
 
     fn stands(&self, cx: &mut TestAppContext, reply: BuildReply) {
@@ -124,7 +132,7 @@ impl Build {
             cx,
             Event::WorkflowPlan(PlanEvent {
                 session_id: self.chat.clone(),
-                plan: PlanId::new("a"),
+                plan: self.plan.clone(),
                 standing: PlanStanding::Built {
                     workflow: WorkflowId::from("w1"),
                     reply,
@@ -730,6 +738,82 @@ fn a_short_workflow_that_lacks_nothing_can_be_run(cx: &mut TestAppContext) {
         "the run is asked for"
     );
     build.close(cx);
+}
+
+/// A person asked for it in their own words, so the chat has no card with a plan: the pane
+/// opens all the same, fills in by a card at a time, and settles by itself.
+#[gpui_kit::test]
+fn a_workflow_asked_for_without_a_plan_is_watched_and_settles_by_itself(cx: &mut TestAppContext) {
+    for (size, reply) in [
+        ((1600., 1000., 100), BuildReply::Ended),
+        ((640., 420., 100), BuildReply::Ended),
+        ((1600., 1000., 100), BuildReply::BrokeOff),
+        ((640., 420., 200), BuildReply::BrokeOff),
+    ] {
+        let where_ = format!("{size:?} {reply:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let chat = desk.session(cx);
+        let mut model = Model::new("w1", "Count my invoices", &[]);
+        model.tried = false;
+        let mut build = Build {
+            desk,
+            model,
+            chat,
+            plan: PlanId::new("no-card-has-this"),
+        };
+        assert!(
+            !build
+                .desk
+                .with(cx, |window, _| there(window, "workflow-pane")),
+            "{where_}"
+        );
+        build.draft(cx);
+        build.desk.with(cx, |window, _| {
+            assert!(window.find("workflow-pane").visible(), "{where_}");
+            assert!(there(window, "workflow-build-plan"), "{where_}");
+            assert!(
+                !there(window, ("workflow-build-plan-line", 0usize)),
+                "{where_}: there is no plan to show"
+            );
+            assert_eq!(
+                label(window, "workflow-status"),
+                "Sovra's helper is building it.",
+                "{where_}"
+            );
+        });
+        for (at, edit) in steps().into_iter().enumerate() {
+            build.helper(cx, edit);
+            let where_ = format!("{where_}, step {}", at + 1);
+            build.desk.with(cx, |window, cx| {
+                calm(window, docks(size), true, &where_);
+                newest_is_seen(window, cx, &where_);
+            });
+        }
+        build.ends(cx, reply);
+        build.desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-build-stop"), "{where_}");
+            assert_eq!(
+                label(window, "workflow-status"),
+                "1 thing to fill in",
+                "{where_}"
+            );
+            assert_eq!(label(window, "workflow-run"), "Run", "{where_}");
+            // There is no plan it could be sent on with. The chat is the way on.
+            assert!(!there(window, "workflow-carry-on"), "{where_}");
+            match reply {
+                BuildReply::BrokeOff => assert_eq!(
+                    label(window, "workflow-first-says"),
+                    "Building stopped. What was made is kept. To go on, tell Sovra's helper in \
+                     the chat what is missing. One thing is left for you to choose.",
+                    "{where_}"
+                ),
+                BuildReply::Ended | BuildReply::Going => {
+                    assert!(!there(window, "workflow-first-says"), "{where_}");
+                }
+            }
+        });
+        build.close(cx);
+    }
 }
 
 /// Seen live: the page said "Ready to try" of a workflow in the middle of being

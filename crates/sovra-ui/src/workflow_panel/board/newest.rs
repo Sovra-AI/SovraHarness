@@ -20,6 +20,9 @@ pub(super) struct Newest {
     step: Option<StepId>,
     /// The person has gone somewhere else on the board.
     elsewhere: bool,
+    /// How wide and how high the board was, in whole rems, when the card was
+    /// last brought into sight.
+    room: (u16, u16),
 }
 
 impl BoardView {
@@ -55,6 +58,21 @@ impl BoardView {
         }
         self.newest.step = Some(step);
         cx.notify();
+    }
+
+    /// Before the board is drawn: another window, or another size of its text,
+    /// takes the newest card out of nobody's sight.
+    pub(super) fn stay_with_the_newest(&mut self) {
+        let room = (self.room, self.height);
+        if self.newest.room == room {
+            return;
+        }
+        self.newest.room = room;
+        if !self.newest.elsewhere
+            && let Some(step) = self.newest.step.clone()
+        {
+            self.show = Some((Stop::Card(step), SHOW_FRAMES));
+        }
     }
 
     /// The helper is done: there is no newest card to go along with.

@@ -377,24 +377,38 @@ fn words_after_new_chat_are_kept_in_an_empty_chat(cx: &mut TestAppContext) {
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
 }
 
-/// The two buttons on Workflows that go to chat, pressed on the phone.
+/// An example on Workflows, sent from the phone. The message box is not in between, so
+/// nothing in it stands in the phone's way.
 #[gpui_kit::test]
-fn the_buttons_on_workflows_do_not_block_the_phone_either(cx: &mut TestAppContext) {
-    const DESCRIBE: &str = "Describe a task in chat";
+fn what_is_sent_on_workflows_does_not_block_the_phone_either(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx, 1280., 900.);
     desk.press(cx, "Button", "Workflows");
-    desk.press(cx, "Button", DESCRIBE);
-    assert_eq!(held(&desk, cx, "Message Sovra"), "/workflows ");
-    chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed it");
-    assert!(took(&desk, cx, OTHER_WORDS));
+    let _ = asked_of_the_helper(&desk);
+    let invoices = "File my invoices: Every evening at 18:00, look for a new invoice in my \
+                    Downloads folder and ask me before you move it into my Invoices folder.";
+    desk.press(cx, "Button", invoices);
+    assert_eq!(
+        asked_of_the_helper(&desk),
+        [""; 0],
+        "it is there to be changed"
+    );
+    let sent = desk.press(cx, "Button", "Build it");
+    assert_eq!(sent["active_tab"], "Chat");
+    let asked = asked_of_the_helper(&desk);
+    assert!(
+        matches!(asked.as_slice(), [one] if one.contains("Every evening at 18:00")),
+        "{asked:?}"
+    );
     assert_eq!(held(&desk, cx, "Message Sovra"), "");
+    let reply = chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed anything");
+    was_taken(&reply, Some(MessageWaits::ForTheReply.words()));
 
-    // A letter typed at the computer, and it is somebody's.
+    // What somebody types at the computer meanwhile is theirs.
+    at_the_computer(&desk, cx, "chat-composer-input", "plan the party", "");
     desk.press(cx, "Button", "Workflows");
-    desk.press(cx, "Button", DESCRIBE);
-    at_the_computer(&desk, cx, "chat-composer-input", "x", "");
-    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
-    assert_eq!(held(&desk, cx, "Message Sovra"), "/workflows x");
+    desk.press(cx, "Button", invoices);
+    desk.press(cx, "Button", "Build it");
+    assert_eq!(held(&desk, cx, "Message Sovra"), "plan the party");
 }
 
 /// **Ask for it again** on a plan that was there before Sovra was closed.

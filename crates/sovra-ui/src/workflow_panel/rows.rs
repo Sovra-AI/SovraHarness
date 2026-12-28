@@ -270,7 +270,7 @@ mod tests {
         let failed = says(
             &ready,
             &ran(
-                "It stopped at a step that did not work. The file was not there.".to_owned(),
+                "It ended because a step could not be done. The file was not there.".to_owned(),
                 0,
                 false,
             ),

@@ -35,6 +35,17 @@ pub(super) struct Status {
     pub(super) leads_to: Option<LeadsTo>,
 }
 
+/// Where a run asks what it asks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum AsksIn {
+    /// Over the board, where that covers the chat.
+    #[default]
+    ThePane,
+    /// In the chat beside the pane.
+    TheChat,
+    AnotherChat,
+}
+
 /// A run that is going, or an older one that is looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Run {
@@ -43,8 +54,7 @@ pub(super) enum Run {
     Going {
         trial: bool,
         needs_you: bool,
-        /// The question stands in the chat beside the pane.
-        in_the_chat: bool,
+        asks_in: AsksIn,
         waits_its_turn: bool,
         /// What it says while it only waits for a time: "Waiting until 9:00."
         until: Option<String>,
@@ -184,14 +194,14 @@ pub(super) fn status(facts: &Facts) -> Status {
         Some(Run::Coming) => return plain("Starting\u{2026}".to_owned(), Mark::Busy),
         Some(Run::Going {
             needs_you: true,
-            in_the_chat,
+            asks_in,
             ..
         }) => {
             return Status {
-                words: if *in_the_chat {
-                    "Waiting for you in the chat"
-                } else {
-                    "Waiting for you"
+                words: match asks_in {
+                    AsksIn::ThePane => "Waiting for you",
+                    AsksIn::TheChat => "Waiting for you in the chat",
+                    AsksIn::AnotherChat => "Waiting for you in another chat",
                 }
                 .to_owned(),
                 mark: Mark::You,
@@ -269,7 +279,7 @@ mod tests {
         Run::Going {
             trial: false,
             needs_you: false,
-            in_the_chat: true,
+            asks_in: AsksIn::TheChat,
             waits_its_turn: false,
             until: None,
         }
@@ -293,7 +303,7 @@ mod tests {
             run: Some(Run::Going {
                 trial: false,
                 needs_you: true,
-                in_the_chat: true,
+                asks_in: AsksIn::TheChat,
                 waits_its_turn: false,
                 until: None,
             }),

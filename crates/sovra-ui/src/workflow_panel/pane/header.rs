@@ -20,7 +20,7 @@ use sovra_core::workflow_runs::RunsState;
 use sovra_core::workflows::{FindingKind, RunId, StepState, WorkflowId};
 
 use super::running::Stops;
-use super::status::{self, Facts, Last, LeadsTo, Left, Mark, Run, Status};
+use super::status::{self, AsksIn, Facts, Last, LeadsTo, Left, Mark, Run, Status};
 use super::{Keyboard, Stage, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
@@ -243,7 +243,20 @@ impl WorkflowPane {
     /// workflow that is going.
     fn run_now(&self, runs: &RunsState, cx: &Context<Self>) -> Option<Run> {
         let needs_you = |run: &RunId| runs.questions.iter().find(|one| one.run == *run);
-        let in_the_chat = |run: &RunId| needs_you(run).is_some() && !self.asks_in_the_pane(cx);
+        let asks_in = |run: &RunId| match needs_you(run) {
+            Some(question) if !self.asks_in_the_pane(cx) => {
+                let elsewhere = self
+                    .shell
+                    .upgrade()
+                    .is_some_and(|shell| shell.read(cx).asks_in_another_chat(question));
+                if elsewhere {
+                    AsksIn::AnotherChat
+                } else {
+                    AsksIn::TheChat
+                }
+            }
+            Some(_) | None => AsksIn::ThePane,
+        };
         if self.running.is_pressed() {
             return Some(Run::Coming);
         }
@@ -256,7 +269,7 @@ impl WorkflowPane {
             return Some(Run::Going {
                 trial: row.trial,
                 needs_you: row.needs_you,
-                in_the_chat: in_the_chat(&row.run),
+                asks_in: asks_in(&row.run),
                 waits_its_turn: row.waiting_its_turn,
                 until: None,
             });
@@ -282,7 +295,7 @@ impl WorkflowPane {
                     .steps
                     .iter()
                     .any(|step| step.state == StepState::NeedsYou),
-            in_the_chat: in_the_chat(&run.run),
+            asks_in: asks_in(&run.run),
             waits_its_turn: run.waiting_its_turn,
             until: super::running::only_waits(run).then(|| run.status.clone()),
         })

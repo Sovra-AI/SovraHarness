@@ -13,14 +13,23 @@ use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{ElementId, ScrollDelta, TestAppContext, Window, point, px};
 use sovra_core::development::UiRequest;
+use sovra_core::group::ContentHash;
 use sovra_core::projects::{Project, ProjectBook, ProjectCommand, ProjectEvent};
-use sovra_core::workflow_builder::{BuildReply, PlanStanding};
-use sovra_core::workflow_chat::is_workflow_chat;
-use sovra_core::workflow_desk::DeskEvent;
-use sovra_core::{Command, Event, NavTab, Timestamp};
+use sovra_core::workflow_builder::{BuildReply, PlanId, PlanStanding};
+use sovra_core::workflow_chat::{
+    answer_line_id, is_workflow_chat, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
+    workflow_line_events,
+};
+use sovra_core::workflow_desk::{DeskEvent, PersonAt};
+use sovra_core::workflow_runs::{
+    QuestionKind, QuestionRow, RunRow, StartAnswer, WorkflowCommand, WorkflowEvent,
+};
+use sovra_core::workflows::{Answer, Occurrence, RunId, WaitAbout, WaitId, Who};
+use sovra_core::{ChatMessage, Command, Event, NavTab, Timestamp};
 
-use super::workflow_building::{self, Model, add, press_at, wait};
+use super::workflow_building::{self, Model, add, notify, press_at, press_by_hand, step, wait};
 use super::workflow_plan::{Desk, LINES, desk, label, reveal, there};
+use super::workflow_running;
 use super::workflow_watch::{Build, docks, steps};
 use crate::nav::click_in_sidebar;
 use crate::remote_control::{pair, request};
@@ -194,7 +203,12 @@ fn a_workflow_is_planned_and_built_in_a_projects_chat(cx: &mut TestAppContext) {
         assert_eq!(desk.tab(cx), NavTab::Projects, "{where_}: nobody is moved");
         let mut model = Model::new("w1", "Count my invoices", &[]);
         model.tried = false;
-        let mut build = Build { desk, model, chat };
+        let mut build = Build {
+            desk,
+            model,
+            chat,
+            plan: PlanId::new("a"),
+        };
         // The pane has the place of the project's tools, whatever they were.
         build.desk.with(cx, |window, _| {
             assert!(window.find("workflow-pane").visible(), "{where_}");
@@ -303,6 +317,260 @@ fn a_pane_left_in_a_project_is_not_drawn_on_its_other_pages(cx: &mut TestAppCont
     open_chat(&desk, cx, &chat);
     assert_eq!(desk.tab(cx), NavTab::Projects);
     assert!(shown(&desk, cx));
+}
+
+/// What stands in the chat on screen, from the top down, with who wrote it.
+fn conversation(desk: &Desk, cx: &mut TestAppContext) -> Vec<String> {
+    desk.with(cx, |window, _| {
+        let mut lines: Vec<_> = (0..12usize)
+            .filter_map(|at| window.try_find(("assistant-answer", at)))
+            .map(|line| {
+                (
+                    line.bounds().top(),
+                    line.label().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        lines.sort_by(|one, other| f32::from(one.0).total_cmp(&f32::from(other.0)));
+        lines.into_iter().map(|(_, words)| words).collect()
+    })
+}
+
+/// A run of a workflow, and what it says and asks in chats as the runtime tells it.
+struct Talk<'a> {
+    build: &'a Build,
+    run: RunId,
+}
+
+impl Talk<'_> {
+    fn hears(&self, cx: &mut TestAppContext, event: WorkflowEvent) {
+        self.build.desk.tell(cx, Event::Workflow(event));
+    }
+
+    /// The runtime tells of a line in `chat`, and tells of it twice.
+    fn line(
+        &self,
+        cx: &mut TestAppContext,
+        (chat, id): (&str, String),
+        words: &str,
+        after: Option<&str>,
+    ) {
+        let workflow = self.build.model.id();
+        let line: ChatMessage = workflow_chat_line(&workflow, id, words, Timestamp(5));
+        for _ in 0..2 {
+            let mut known = workflow_chat_thread(&workflow, "Count my invoices", Timestamp(1));
+            known.id = chat.to_owned();
+            for event in workflow_line_events(known, &line, after) {
+                self.build.desk.tell(cx, event);
+            }
+        }
+    }
+
+    fn question(&self, chat: Option<&str>) -> QuestionRow {
+        QuestionRow {
+            run: self.run.clone(),
+            workflow: self.build.model.id(),
+            title: "Count my invoices".to_owned(),
+            wait: WaitId {
+                step: step("ask"),
+                occurrence: Occurrence::default(),
+                about: WaitAbout::Question { round: 1 },
+            },
+            words: "Shall I go on?".to_owned(),
+            kind: QuestionKind::YesOrNo,
+            covers: None,
+            expires_at: None,
+            when_expired: None,
+            who: vec![Who::Me],
+            asked_next: Vec::new(),
+            content: ContentHash([7; 32]),
+            trial: false,
+            chat: chat.map(str::to_owned),
+        }
+    }
+
+    /// The questions that wait, and that the run is going.
+    fn waits(&self, cx: &mut TestAppContext, questions: Vec<QuestionRow>) {
+        let needs_you = !questions.is_empty();
+        self.hears(cx, WorkflowEvent::Questions { questions, more: 0 });
+        self.hears(
+            cx,
+            workflow_running::page(
+                &self.build.model,
+                vec![RunRow {
+                    needs_you,
+                    ..workflow_running::row(self.run.as_str(), 100)
+                }],
+            ),
+        );
+    }
+}
+
+/// Presses **Run** as a hand does and lets the run begin. Returns the chat the press gave.
+fn runs_from(build: &Build, cx: &mut TestAppContext) -> Option<String> {
+    let _ = build.desk.sent();
+    build
+        .desk
+        .with(cx, |window, cx| press_by_hand(window, "workflow-run", cx));
+    let (press, chat) = build
+        .desk
+        .sent()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Workflow(WorkflowCommand::RunNow { press, chat, .. }) => Some((press, chat)),
+            _ => None,
+        })
+        .unwrap();
+    build.desk.tell(
+        cx,
+        Event::Workflow(WorkflowEvent::StartAnswered {
+            workflow: build.model.id(),
+            press,
+            answer: StartAnswer::Started {
+                run: RunId::from("r1"),
+            },
+        }),
+    );
+    let run = workflow_running::watch(&build.model, "r1", false);
+    build.desk.tell(
+        cx,
+        Event::Workflow(workflow_running::opened(&build.model, run)),
+    );
+    chat
+}
+
+/// A workflow that lacks nothing, built in the chat of a project beside it.
+fn built_in_the_project(cx: &mut TestAppContext) -> Build {
+    let desk = in_a_project(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let chat = desk.session(cx);
+    desk.shows(cx, "a", &LINES, &[]);
+    press_on_the_card(&desk, cx, "workflow-plan-build");
+    desk.stands(cx, "a", PlanStanding::Approved);
+    let model = Model::new("w1", "Count my invoices", &[]);
+    let mut build = Build {
+        desk,
+        model,
+        chat,
+        plan: PlanId::new("a"),
+    };
+    build.draft(cx);
+    build.helper(cx, add(0, notify("hello")));
+    build.helper(cx, add(1, notify("ask")));
+    build.helper(cx, add(2, notify("bye")));
+    build.ends(cx, BuildReply::Ended);
+    build
+}
+
+/// The owner's own case: what a run says and asks stands in the chat it was started in,
+/// under what was said before, and takes nothing from the message that is being written.
+#[gpui_kit::test]
+fn a_run_talks_in_the_projects_chat_it_was_started_from(cx: &mut TestAppContext) {
+    let build = built_in_the_project(cx);
+    writes(&build.desk, cx, "And tomorrow I want");
+    assert_eq!(runs_from(&build, cx).as_deref(), Some(build.chat.as_str()));
+    let talk = Talk {
+        build: &build,
+        run: RunId::from("r1"),
+    };
+    let chat = build.chat.as_str();
+    talk.line(cx, (chat, "said-hello".to_owned()), "Hello", None);
+    let question = talk.question(Some(chat));
+    talk.line(cx, (chat, question.line_id()), &question.words, None);
+    talk.waits(cx, vec![question.clone()]);
+    // It is asked once, with its answers, and the line in the chat waits for that.
+    let yes = ElementId::from("workflow-question-0-yes");
+    build.desk.with(cx, |window, _| {
+        assert!(window.find(yes.clone()).visible());
+        let card = window.find(("workflow-question", 0usize)).bounds();
+        let area = window.find("sovra-chat-main").bounds();
+        assert!(card.left() >= area.left() && card.right() <= area.right());
+        assert_eq!(
+            label(window, "workflow-status"),
+            "Waiting for you in the chat"
+        );
+    });
+    let said = conversation(&build.desk, cx);
+    assert_eq!(said.last().map(String::as_str), Some("Hello"), "{said:?}");
+
+    let _ = build.desk.sent();
+    build
+        .desk
+        .with(cx, |window, cx| press_by_hand(window, yes.clone(), cx));
+    let answered = build.desk.sent().into_iter().any(|command| {
+        matches!(
+            command,
+            Command::Workflow(WorkflowCommand::Answer {
+                answer: Answer::Yes,
+                by: PersonAt::ThisComputer,
+                ..
+            })
+        )
+    });
+    assert!(answered);
+    talk.hears(
+        cx,
+        WorkflowEvent::Answered {
+            run: question.run.clone(),
+            wait: question.wait.clone(),
+        },
+    );
+    talk.waits(cx, Vec::new());
+    // What follows may be told first: the answer stands under its question all the same.
+    talk.line(cx, (chat, "said-bye".to_owned()), "All done", None);
+    talk.line(
+        cx,
+        (chat, answer_line_id(&question.run, &question.wait)),
+        "You said yes.",
+        Some(&question.line_id()),
+    );
+    let said = conversation(&build.desk, cx);
+    assert_eq!(
+        said[said.len() - 4..],
+        ["Hello", "Shall I go on?", "You said yes.", "All done"],
+        "{said:?}"
+    );
+    build.desk.with(cx, |window, _| {
+        assert!(!there(window, yes.clone()));
+        assert!(!there(window, "workflow-answered"), "the chat says it");
+    });
+    assert_eq!(held(&build.desk, cx), "And tomorrow I want");
+    assert_eq!(build.desk.session(cx), build.chat, "nobody was moved");
+    assert_eq!(project(&build.desk, cx).as_deref(), Some("kitchen"));
+    build.close(cx);
+}
+
+/// A run may ask in another chat than the one on screen: the pane says so and leads there.
+#[gpui_kit::test]
+fn the_pane_leads_to_the_chat_a_question_stands_in(cx: &mut TestAppContext) {
+    let build = built_in_the_project(cx);
+    let _ = runs_from(&build, cx);
+    let talk = Talk {
+        build: &build,
+        run: RunId::from("r1"),
+    };
+    let own = workflow_chat_id(&build.model.id());
+    let question = talk.question(Some(&own));
+    talk.line(cx, (&own, question.line_id()), &question.words, None);
+    talk.waits(cx, vec![question]);
+    let yes = ElementId::from("workflow-question-0-yes");
+    build.desk.with(cx, |window, cx| {
+        assert!(!there(window, yes.clone()), "it is not asked here");
+        assert_eq!(
+            label(window, "workflow-status"),
+            "Waiting for you in another chat"
+        );
+        press_by_hand(window, "workflow-status-go", cx);
+    });
+    assert_eq!(build.desk.session(cx), own);
+    assert!(shown(&build.desk, cx), "the workflow came along");
+    build.desk.with(cx, |window, _| {
+        assert!(window.find(yes).visible());
+        assert_eq!(
+            label(window, "workflow-status"),
+            "Waiting for you in the chat"
+        );
+    });
+    build.close(cx);
 }
 
 /// A line of the conversation, as somebody reads it.

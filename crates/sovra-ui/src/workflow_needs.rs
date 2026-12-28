@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
@@ -24,13 +24,15 @@ use sovra_core::mcp::{
     check_service_address, service_id_for,
 };
 use sovra_core::workflow_builder::{AppNeed, AppsInChat, AskedInChat, NeedState, Needs, PlanCard};
+use sovra_core::workflows::{CardKind, Hue};
 use sovra_core::{CatalogueKind, Command};
 
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::service_connect_view::{AddMode, FULL_TEXT};
 use crate::shell::Shell;
 use crate::workflow_panel::access::look_and_change;
+use crate::workflow_panel::look::{self, Face, TileSize};
 use crate::workflow_panel::parts::{self, Tone};
 use crate::workflow_plan_card;
 
@@ -251,11 +253,10 @@ impl Shell {
 
 /// What the message of the person needs, under everything in the chat.
 pub(crate) fn render_in_chat(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let t = design::tokens(cx);
     let asked = shell.chat.apps.shown.as_ref()?;
     let part = render(&asked.needs, &Place::Chat, shell, cx);
     let again = asked.again.clone().map(|message| {
-        design::primary_button("workflow-need-go-on", "Go on with it", cx)
+        design::action_button("workflow-need-go-on", "Go on with it", cx)
             .accessibility_label("Go on with what you asked for")
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_prompt_text(&message, window, cx);
@@ -264,17 +265,11 @@ pub(crate) fn render_in_chat(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
             .map(design::in_sight)
     });
     Some(
-        v_flex()
+        look::chat_card(cx)
             .id("workflow-needs-chat-card")
             .track_focus(&shell.chat.apps.focus)
             .tab_stop(false)
-            .w_full()
-            .min_w_0()
-            .max_w(t.layout.card_max_width)
             .items_start()
-            .gap(t.space.medium)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
             .child(part)
             .children(again)
             .into_any_element(),
@@ -338,6 +333,11 @@ fn app(
         | NeedState::MoreFromThePerson
         | NeedState::MayDoNothing => IconName::Info,
     };
+    let ink = match icon {
+        IconName::Check => t.board.done,
+        IconName::TriangleAlert => t.board.you,
+        _ => t.text_secondary,
+    };
     let problem = shell
         .chat
         .apps
@@ -388,12 +388,21 @@ fn app(
         .min_w_0()
         .items_start()
         .gap(t.space.small)
-        .child(design::status_icon(icon, |icon| {
-            icon.size(t.layout.icon_small)
+        .child(look::tile(
+            &Face::of(CardKind::App, Some(&need.name)),
+            Hue::App,
+            TileSize::Small,
+            cx,
+        ))
+        .child(div().flex_1().min_w_0().pt(t.space.hair).child(more))
+        .child(
+            div()
                 .flex_shrink_0()
-                .text_color(t.text_secondary)
-        }))
-        .child(div().flex_1().min_w_0().child(more))
+                .pt(t.space.compact)
+                .child(design::status_icon(icon, |icon| {
+                    icon.size(t.layout.icon_small).text_color(ink)
+                })),
+        )
         .into_any_element()
 }
 
@@ -489,8 +498,8 @@ fn buttons(
         // One button of a card is the loud one, and with a plan that is Build it.
         let id = place.id(id, at);
         let button = match place {
-            Place::Plan(..) => design::button(id, label.clone(), cx),
-            Place::Chat => design::primary_button(id, label.clone(), cx),
+            Place::Plan(..) => design::calm_button(id, label.clone(), cx),
+            Place::Chat => design::action_button(id, label.clone(), cx),
         };
         let (app, to) = (need.app.clone(), place.clone());
         let label = if label.contains(name.as_str()) {
@@ -509,8 +518,8 @@ fn buttons(
         Place::Plan(plan, card) if !need.is_ready() => {
             let (plan, card, app) = (*plan, Rc::clone(card), need.app.clone());
             Some(
-                design::button(place.id("leave-out", at), "Leave it out", cx)
-                    .ghost()
+                design::quiet_button(place.id("leave-out", at), None, "Leave it out", None, cx)
+                    .mx_0()
                     .accessibility_label(format!("Leave out {name} and ask for the plan again"))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.plan_without(&card, &app, plan, window, cx);
@@ -525,6 +534,7 @@ fn buttons(
             .w_full()
             .min_w_0()
             .flex_wrap()
+            .items_center()
             .gap(t.space.small)
             .children(main)
             .children(out)

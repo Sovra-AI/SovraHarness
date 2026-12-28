@@ -8,8 +8,8 @@
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
-//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, says how
-//!   one is built, and what can be done with it then.
+//! - `Workflows` asks what Sovra should do, has examples to begin with, and offers to
+//!   build one step by step.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -244,17 +244,18 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         if tab == "Workflows" {
             // What a phone reads and can press on the first-use page. It names
             // no workflow, because there is none.
+            let invoices = "File my invoices: Every evening at 18:00, look for a new invoice in \
+                            my Downloads folder and ask me before you move it into my Invoices \
+                            folder.";
             for (role, label) in [
-                ("Heading", "Workflows"),
+                ("Heading", "What should Sovra do for you?"),
                 (
                     "Note",
-                    "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.",
+                    "Say it like you would to a friend. Sovra builds it, you press Run.",
                 ),
-                (
-                    "Note",
-                    "For example: “Every weekday at nine, count the files in my Invoices folder and tell me how many there are.”",
-                ),
-                ("Button", "Describe a task in chat"),
+                ("Button", invoices),
+                ("Button", "Build it"),
+                ("Button", "Build one yourself, step by step"),
             ] {
                 assert!(
                     anywhere(&view, role, label).is_some(),
@@ -262,34 +263,10 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     names(&view)
                 );
             }
-            assert!(
-                view["elements"]
-                    .as_array()
-                    .is_some_and(|els| els.iter().any(|el| {
-                        el["role"] == "Note"
-                            && el["label"].as_str().is_some_and(|label| {
-                                label.contains("starts by itself once it is on")
-                            })
-                    })),
-                "Workflows does not say what this version can do: {}",
-                names(&view)
-            );
-            assert!(
-                anywhere(&view, "Heading", "You asked for").is_none(),
-                "nothing was asked for yet: {}",
-                names(&view)
-            );
-            // The action takes the phone to Chat with the shortcut ready. What is
-            // typed is never reported, so the skill's own mark in the box says it.
-            let chat = desk.press(cx, "Button", "Describe a task in chat");
-            assert_eq!(chat["active_tab"], "Chat");
-            assert!(
-                chat["elements"].as_array().is_some_and(|els| els
-                    .iter()
-                    .any(|el| el["label"] == "Skill: Automate a task")),
-                "the message box does not start with the skill: {}",
-                names(&chat)
-            );
+            // An example puts its words into the field, to be changed or sent. What is
+            // typed is never reported.
+            let filled = desk.press(cx, "Button", invoices);
+            assert_eq!(filled["active_tab"], "Workflows");
             let back = open_tab(&mut desk, cx, tab);
             assert_navigation(&back, tab);
         }

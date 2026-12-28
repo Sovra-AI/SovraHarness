@@ -672,6 +672,7 @@ impl StepEditor {
                         "workflow-step-source-step-{}",
                         step.step
                     )))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .items_start()

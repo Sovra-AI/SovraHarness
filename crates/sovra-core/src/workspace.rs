@@ -378,7 +378,7 @@ impl TourStep {
             Self::Schedules => {
                 Some("Press Create schedule, then type what Sovra should do and when.")
             }
-            Self::Workflows => Some("Press Describe a task in chat, then say what you want done."),
+            Self::Workflows => Some("Try: \"Every Monday, tell me which tasks are due.\""),
             Self::Training => Some(
                 "Press Start training to try the garden sample. Nothing starts, and no text leaves this computer, until you press the button.",
             ),
@@ -3383,7 +3383,7 @@ mod tests {
         assert!(!step.explanation().contains("cannot"));
         assert!(
             step.try_this()
-                .is_some_and(|words| words.contains("Describe a task in chat"))
+                .is_some_and(|words| words.contains("Every Monday"))
         );
     }
 

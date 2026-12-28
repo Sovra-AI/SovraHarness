@@ -564,7 +564,7 @@ mod tests {
                 FindingKind::Waiting,
                 Some("pause")
             ),
-            [limits(), (open("pause"), "Open step 1".to_owned())]
+            [limits(), (open("pause"), "Open the card".to_owned())]
         );
         // No limit of the workflow lets a step wait as long as this.
         assert_eq!(
@@ -573,7 +573,7 @@ mod tests {
                 FindingKind::Waiting,
                 Some("pause")
             ),
-            [(open("pause"), "Open step 1".to_owned())]
+            [(open("pause"), "Open the card".to_owned())]
         );
         // Each wait fits, and all of them together do not: no one step is it.
         let minutes = |minutes: u64| WaitFor::Duration {
@@ -593,7 +593,7 @@ mod tests {
     fn an_empty_workflow_leads_to_its_first_step() {
         assert_eq!(
             leads(&workflow(Vec::new()), FindingKind::NoSteps, None),
-            [(at(SequenceRef::Top, 0), "Add a step".to_owned())]
+            [(at(SequenceRef::Top, 0), "Add a step there".to_owned())]
         );
     }
 
@@ -650,7 +650,7 @@ mod tests {
         ]);
         assert_eq!(
             leads(&silent, FindingKind::NeedsAskFirst, Some("move")),
-            [(open("sure"), "Open step 1".to_owned())]
+            [(open("sure"), "Open the card".to_owned())]
         );
         // It asks for a choice, which is no yes: another question is needed.
         let options = vec!["One".to_owned(), "Two".to_owned()];

@@ -18,12 +18,10 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, button::ButtonVariants as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
@@ -32,12 +30,14 @@ use sovra_core::workflow_builder::{
     PlanCommand, PlanFace, PlanId, PlanStanding, within_bounds, without_it,
 };
 use sovra_core::workflow_desk::WorkflowRow;
+use sovra_core::workflows::Hue;
 use sovra_core::{AgUiWidget, Command, WorkspaceState};
 
 use crate::RuntimeClient;
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
 use crate::shell::Shell;
 use crate::workflow_needs;
+use crate::workflow_panel::look::{self, Face, TileSize};
 use crate::workflow_panel::parts::{self, Tone};
 use crate::workflow_panel::words;
 
@@ -475,22 +475,29 @@ pub(crate) fn render(
     let card = Rc::new(card.clone());
     let edits = chat.plan_edits.get(&card.plan);
     let waiting = face == PlanFace::Waiting;
-    let mut body = v_flex()
+    let mut body = look::chat_card(cx)
         .id(("workflow-plan", place.widget))
         .test_support()
         .role(Role::Group)
         .aria_label("The plan for a workflow")
-        .w_full()
-        .min_w_0()
-        .max_w(t.layout.card_max_width)
-        .gap(t.space.medium)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Matte, cx)
-        .child(parts::heading(
-            ("workflow-plan-title", place.widget),
-            "Here is the plan",
-            cx,
-        ))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.small)
+                .child(look::tile(
+                    &Face::Icon(IconName::Workflow),
+                    Hue::Start,
+                    TileSize::Small,
+                    cx,
+                ))
+                .child(div().flex_1().min_w_0().child(parts::heading(
+                    ("workflow-plan-title", place.widget),
+                    "Here is the plan",
+                    cx,
+                ))),
+        )
         .child(
             v_flex()
                 .id(("workflow-plan-lines", place.widget))
@@ -499,16 +506,9 @@ pub(crate) fn render(
                 .aria_label("What it will do")
                 .w_full()
                 .min_w_0()
-                .gap(t.space.compact)
                 .children(card.lines.iter().enumerate().map(|(at, line)| {
-                    parts::words(
-                        id("line", place, at),
-                        format!("{}. {}", at + 1, within_bounds(line)),
-                        Role::ListItem,
-                        TextRole::Body,
-                        Tone::Plain,
-                        cx,
-                    )
+                    let last = at + 1 == card.lines.len();
+                    planned(id("line", place, at), at + 1, line, last, cx)
                 })),
         );
     if let Some(edits) = edits {
@@ -534,6 +534,9 @@ pub(crate) fn render(
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
+                .p(t.space.medium)
+                .rounded(t.board.field_radius)
+                .bg(t.board.canvas)
                 .child(parts::heading(
                     ("workflow-plan-assumed-title", place.widget),
                     "What I assumed",
@@ -599,6 +602,58 @@ pub(crate) fn render(
         .into_any_element()
 }
 
+/// One line of the plan with its number, joined to the one after it as the
+/// cards of the workflow will be.
+fn planned(name: ElementId, number: usize, line: &str, last: bool, cx: &App) -> AnyElement {
+    let t = design::tokens(cx);
+    let b = &t.board;
+    let text = parts::shown(within_bounds(line));
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_stretch()
+        .gap(t.space.small)
+        .child(
+            v_flex()
+                .flex_shrink_0()
+                .items_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(b.tile_small)
+                        .rounded_full()
+                        .bg(b.hover)
+                        .sovra_text(TextRole::Detail, cx)
+                        .text_color(t.text_secondary)
+                        .child(number.to_string()),
+                )
+                .when(!last, |rail| {
+                    rail.child(div().flex_1().w(b.wire).min_h(t.space.small).bg(b.wire_ink))
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pt(t.space.hair)
+                .when(!last, |words| words.pb(t.space.medium))
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .text_color(cx.theme().foreground)
+                .child(
+                    design::paragraph(text.clone())
+                        .id(name)
+                        .test_support()
+                        .role(Role::ListItem)
+                        .aria_label(format!("{number}. {text}")),
+                ),
+        )
+        .into_any_element()
+}
+
 /// Under the plan, in Sovra's own words: what pressing does, or what became of
 /// it. An icon goes with each, and the words say it by themselves.
 fn standing(
@@ -649,7 +704,7 @@ fn standing(
             } else {
                 Role::Status
             },
-            TextRole::Body,
+            TextRole::Detail,
             Tone::Quiet,
             cx,
         )))
@@ -672,7 +727,12 @@ fn actions(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let t = design::tokens(cx);
-    let row = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+    let row = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.small);
     if *face == PlanFace::Waiting {
         if edits.is_some_and(|edits| edits.pressed) {
             return None;
@@ -680,7 +740,7 @@ fn actions(
         let (build, change, not_now) = (Rc::clone(card), Rc::clone(card), Rc::clone(card));
         let row = row
             .child(
-                design::primary_button(("workflow-plan-build", place.widget), "Build it", cx)
+                design::action_button(("workflow-plan-build", place.widget), "Build it", cx)
                     .disabled(waits.is_some())
                     .when_some(waits, |button, why| {
                         button.accessibility_label(format!("Build it. {why}"))
@@ -691,7 +751,7 @@ fn actions(
                     .map(design::in_sight),
             )
             .child(
-                design::button(
+                design::calm_button(
                     ("workflow-plan-change-plan", place.widget),
                     "Change the plan",
                     cx,
@@ -702,16 +762,22 @@ fn actions(
                 .map(design::in_sight),
             )
             .child(
-                design::button(("workflow-plan-not-now", place.widget), "Not now", cx)
-                    .ghost()
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        let command = PlanCommand::NotNow {
-                            session_id: shell.state.session_id.clone(),
-                            plan: not_now.plan.clone(),
-                        };
-                        shell.answer_plan(&not_now, command, place, window, cx);
-                    }))
-                    .map(design::in_sight),
+                design::quiet_button(
+                    ("workflow-plan-not-now", place.widget),
+                    None,
+                    "Not now",
+                    None,
+                    cx,
+                )
+                .mx_0()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let command = PlanCommand::NotNow {
+                        session_id: shell.state.session_id.clone(),
+                        plan: not_now.plan.clone(),
+                    };
+                    shell.answer_plan(&not_now, command, place, window, cx);
+                }))
+                .map(design::in_sight),
             );
         return Some(row.into_any_element());
     }
@@ -721,7 +787,7 @@ fn actions(
         let (plan, workflow) = (card.plan.clone(), workflow.clone());
         return Some(
             row.child(
-                design::button(
+                design::calm_button(
                     ("workflow-plan-watch", place.widget),
                     "Show it being built",
                     cx,
@@ -743,7 +809,7 @@ fn actions(
         // The approval stands, so all the helper needs is to be sent on.
         .when(carry_on, |row| {
             row.child(
-                design::primary_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
+                design::action_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
                     .accessibility_label("Carry on building this workflow")
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.carry_on_building(window, cx);
@@ -753,12 +819,13 @@ fn actions(
             )
         })
         .when_some(made.cloned(), |row, workflow| {
+            let open = ("workflow-plan-open", place.widget);
             row.child(
-                design::button(
-                    ("workflow-plan-open", place.widget),
-                    "Open the workflow",
-                    cx,
-                )
+                if carry_on {
+                    design::calm_button(open, "Open the workflow", cx)
+                } else {
+                    design::action_button(open, "Open the workflow", cx)
+                }
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.open_workflow(workflow.clone(), cx);
                 }))
@@ -767,7 +834,7 @@ fn actions(
         })
         .when(again, |row| {
             row.child(
-                design::button(
+                design::calm_button(
                     ("workflow-plan-again", place.widget),
                     "Ask for it again",
                     cx,
@@ -844,12 +911,15 @@ fn assumption(
     if taken_out {
         line = line.line_through();
     }
-    let mut buttons = h_flex().min_w_0().flex_wrap().gap(t.space.compact);
+    let mut buttons = h_flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.large);
     if taken_out {
         let back = Rc::clone(card);
         buttons = buttons.child(
-            design::button(id("put-back", place, at), "Put it back", cx)
-                .ghost()
+            design::text_button(id("put-back", place, at), "Put it back", cx)
                 .accessibility_label(format!("Put back assumption {number}"))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     let answer = (at, AssumptionAnswer::AsItWas);
@@ -861,8 +931,7 @@ fn assumption(
         let (rewrite, out) = (Rc::clone(card), Rc::clone(card));
         buttons = buttons
             .child(
-                design::button(id("change", place, at), "Change", cx)
-                    .ghost()
+                design::text_button(id("change", place, at), "Change", cx)
                     .accessibility_label(format!("Change assumption {number}"))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.rewrite_assumption(&rewrite, at, place, window, cx);
@@ -870,8 +939,7 @@ fn assumption(
                     .map(design::in_sight),
             )
             .child(
-                design::button(id("take-out", place, at), "Take out", cx)
-                    .ghost()
+                design::text_button(id("take-out", place, at), "Take out", cx)
                     .accessibility_label(format!("Take out assumption {number}"))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         let answer = (at, AssumptionAnswer::TakenOut);
@@ -927,9 +995,10 @@ fn rewriting(
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
-                .gap(t.space.compact)
+                .items_center()
+                .gap(t.space.small)
                 .child(
-                    design::button(id("keep", place, at), "Save", cx)
+                    design::calm_button(id("keep", place, at), "Save", cx)
                         .accessibility_label(format!("Save assumption {number}"))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.keep_assumption(&keep, place, window, cx);
@@ -937,8 +1006,8 @@ fn rewriting(
                         .map(design::in_sight),
                 )
                 .child(
-                    design::button(id("leave", place, at), "Cancel", cx)
-                        .ghost()
+                    design::quiet_button(id("leave", place, at), None, "Cancel", None, cx)
+                        .mx_0()
                         .accessibility_label(format!("Leave assumption {number} as it was"))
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.leave_assumption(&leave, place, window, cx);

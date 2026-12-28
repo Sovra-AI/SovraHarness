@@ -477,6 +477,7 @@ impl Shell {
                 title: String::new(),
                 description: String::new(),
                 by: Proposer::Person,
+                // No chat is open on this page for it to be at home in.
                 chat: None,
             },
             cx,
@@ -500,6 +501,8 @@ impl Shell {
                 title: format!("Copy of {}", of.title),
                 description: of.description.clone(),
                 by: Proposer::Person,
+                // It opens in a chat of its own. The one beside the workflow it
+                // was made from is about that one.
                 chat: None,
             },
             cx,

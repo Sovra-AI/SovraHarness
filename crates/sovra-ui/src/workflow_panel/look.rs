@@ -7,7 +7,7 @@
 //! the only sign: the icon and the words beside it say the same.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon};
+use gpui_kit::component::{ActiveTheme as _, Icon, v_flex};
 use gpui_kit::{
     AnyElement, App, Div, FontWeight, Hsla, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, div,
@@ -151,6 +151,23 @@ pub(crate) fn speaker(cx: &App) -> Div {
             TileSize::Small,
             cx,
         ))
+}
+
+/// A card about a workflow in a chat: what is planned, and what it needs.
+pub(crate) fn chat_card(cx: &App) -> Div {
+    let t = design::tokens(cx);
+    let b = &t.board;
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .max_w(t.layout.card_max_width)
+        .gap(t.space.medium)
+        .p(t.space.medium)
+        .rounded(b.card_radius)
+        .border_1()
+        .border_color(b.line)
+        .bg(b.surface)
+        .shadow(b.card_shadow.clone())
 }
 
 /// Something an earlier step gives, inside a line of words.
