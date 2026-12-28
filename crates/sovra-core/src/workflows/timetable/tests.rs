@@ -971,7 +971,7 @@ fn every_reason_for_no_start_is_a_plain_sentence() {
         ),
         (
             WhyNotStarted::TurnedOff,
-            "The workflow was turned off just before.",
+            "The workflow was switched off just before.",
         ),
         (
             WhyNotStarted::CouldNot,
@@ -979,8 +979,8 @@ fn every_reason_for_no_start_is_a_plain_sentence() {
         ),
         (
             WhyNotStarted::NoVersion,
-            "Sovra could not find the version of the workflow that was turned on. Turn it on \
-             again.",
+            "Sovra could not find the version of the workflow that was switched on. \
+             Switch it on again.",
         ),
     ] {
         assert_eq!(NotStarted { due_at, why }.why_words(&zone, now), said);

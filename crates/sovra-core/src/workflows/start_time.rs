@@ -283,7 +283,7 @@ impl StartTime {
                 }
             }
             Self::Once { delay_ms } => (delay_ms > MAX_START_GAP_MS)
-                .then_some("it cannot start more than a year after it is turned on"),
+                .then_some("it cannot start more than a year after it is switched on"),
             Self::OnceAt { at } => at
                 .local_time()
                 .is_none()
@@ -609,7 +609,7 @@ mod tests {
             ),
             (
                 StartTime::Once { delay_ms: u64::MAX },
-                "it cannot start more than a year after it is turned on",
+                "it cannot start more than a year after it is switched on",
             ),
         ];
         for (start, fault) in faults {

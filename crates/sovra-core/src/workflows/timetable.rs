@@ -431,9 +431,9 @@ impl NotStarted {
             WhyNotStarted::EverythingStopped => EVERYTHING_WAS_STOPPED.to_owned(),
             WhyNotStarted::DailyLimit => NotRunReason::DailyLimit.words_then().to_owned(),
             WhyNotStarted::QueueFull => NotRunReason::QueueFull.words_then().to_owned(),
-            WhyNotStarted::TurnedOff => "The workflow was turned off just before.".to_owned(),
+            WhyNotStarted::TurnedOff => "The workflow was switched off just before.".to_owned(),
             WhyNotStarted::NoVersion => "Sovra could not find the version of the workflow that \
-                                         was turned on. Turn it on again."
+                                         was switched on. Switch it on again."
                 .to_owned(),
             WhyNotStarted::CouldNot => {
                 "Sovra could not start it. Run it by hand to see why.".to_owned()

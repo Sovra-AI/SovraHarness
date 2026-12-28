@@ -34,7 +34,7 @@ use crate::workflows::effects::{
 use crate::workflows::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::workflows::summary::{
     Called, MadeBy, Said, action_words, all_of_words, any_of_words, capitalised, is_one_answer,
-    not_known, people_words, span_words, value_in, value_words,
+    not_known, people_words, span_words, value_in, value_words, which_words,
 };
 
 /// The most letters of a text that are said. It is no place: those are said
@@ -61,7 +61,7 @@ pub(super) enum Folders {
 
 /// How an answer of the person's is said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answers {
+pub(super) enum Answers {
     /// "your answer".
     Short,
     /// With what it answers, where a person says yes to handing it over: the question,
@@ -372,7 +372,15 @@ impl<'a> Says<'a> {
             (AskKind::Form { fields }, []) => ("answers", Some(boxes(fields, beside))),
             (AskKind::Form { fields }, [name, ..]) => {
                 let field = fields.iter().find(|field| field.name == *name)?;
-                let shown = (!is_one_answer(fields)).then(|| format!("the box {}", beside(field)));
+                let shown = (!is_one_answer(fields)).then(|| {
+                    // Two with the same words are told apart by where they stand.
+                    let alike = fields.iter().filter(|one| one.label == field.label);
+                    let at = alike.clone().position(|one| one.name == *name);
+                    match at.filter(|_| alike.count() > 1) {
+                        Some(at) => format!("the {} box {}", which_words(at), beside(field)),
+                        None => format!("the box {}", beside(field)),
+                    }
+                });
                 ("answer", shown)
             }
         };
@@ -471,8 +479,8 @@ impl<'a> Says<'a> {
     }
 
     /// What an **If** looks at: `whether the total is more than 300`.
-    pub(super) fn whether(&self, step: &IfStep) -> String {
-        let test = self.test(step);
+    pub(super) fn whether(&self, step: &IfStep, answers: Answers) -> String {
+        let test = self.test(step, answers);
         if test.starts_with("whether ") {
             test
         } else {
@@ -480,9 +488,9 @@ impl<'a> Says<'a> {
         }
     }
 
-    fn test(&self, step: &IfStep) -> String {
-        let left = self.result(&step.left, Answers::Short);
-        let plain = |value: &Input| self.plain(value, Answers::Short);
+    fn test(&self, step: &IfStep, answers: Answers) -> String {
+        let left = self.result(&step.left, answers);
+        let plain = |value: &Input| self.plain(value, answers);
         let test = match &step.test {
             // "whether the folder was new" says a yes by itself.
             Comparison::Equals {

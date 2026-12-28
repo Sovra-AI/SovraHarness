@@ -51,9 +51,9 @@ use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
 use super::instruction::ToldTheAi;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, named_in, place_words, span_words, when_phrase};
-use says::{Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
+use says::{Answers, Folders, PLACE_NOT_WRITTEN, Says, sentence, waits};
 
-use questions::Questions;
+use questions::{Decides, Questions};
 pub(crate) use questions::{ITS_ANSWERS, ITS_WORDS};
 use reach::Reach;
 pub(super) use reach::only_shown_in_a_test_run;
@@ -1655,7 +1655,8 @@ pub enum WideningKind {
     RunsSooner,
     /// A **Stop** is gone, so what came after it can run.
     StopRemoved,
-    /// What an **If** looks at, or what it compares that with, changed.
+    /// What an **If** looks at, or what it compares that with, changed. Its answer can be
+    /// another one while it is written as before: two boxes can trade names.
     IfChanged,
     LimitRaised,
     WhenChanged,
@@ -1796,6 +1797,7 @@ fn every_widening_asked(
     leaving(&was, &now, catalogue, &says, &mut found);
     new_places(&was, &now, catalogue, &says, &mut found);
     step_changes(&was, &now, catalogue, &says, &mut found);
+    other_cases(&was, &now, catalogue, &says, &mut found);
     let lost = lost_gates(&was, &now, catalogue);
     question_changes(&was, &now, &lost, (&said_before, &says), &mut found);
     order_changes(&was, &now, lost, &says, &mut found);
@@ -1814,22 +1816,13 @@ fn every_widening_asked(
             });
         }
     }
-    for seen in &now.rows {
-        if let Step::If(test) = seen.step
-            && let Some(Step::If(old)) = was.get(&test.id)
-            && (old.left != test.left || old.test != test.test)
-        {
-            found.push(WideningKind::IfChanged, vec![test.id.clone()], || {
-                let (now, was) = (says.whether(test), said_before.whether(old));
-                if now == was {
-                    // Two steps can give something of the same name.
-                    format!("Decide by what another step gave than before: {now}.")
-                } else {
-                    format!("Decide by {now}, instead of {was}.")
-                }
-            });
-        }
-    }
+    other_ifs(
+        (&was, &now),
+        asked,
+        &questions,
+        (&said_before, &says),
+        &mut found,
+    );
     raised_limits(&before.limits, &after.limits, &mut found);
     if before.when != after.when {
         found.push(WideningKind::WhenChanged, Vec::new(), || {
@@ -2194,6 +2187,48 @@ fn other_questions(
     }
 }
 
+/// Every **If** that goes by something else than before. One that is written as it was can
+/// do that as well, when the answer it looks at is another one now. That is said where
+/// something outside Sovra can still be reached from it.
+fn other_ifs(
+    (was, now): (&Reading<'_>, &Reading<'_>),
+    reach: &Reach,
+    questions: &Questions<'_>,
+    (said_before, says): (&Says<'_>, &Says<'_>),
+    found: &mut Found<'_>,
+) {
+    for seen in &now.rows {
+        let Step::If(test) = seen.step else {
+            continue;
+        };
+        let Some(Step::If(old)) = was.get(&test.id) else {
+            continue;
+        };
+        let answers = match questions.decides(&test.id) {
+            Decides::AsBefore => continue,
+            // Which one that is now is what has to be said.
+            Decides::ByAnotherResult => Answers::Full,
+            Decides::ByAnotherTest => Answers::Short,
+        };
+        let is_written_as_before = old.left == test.left && old.test == test.test;
+        if is_written_as_before && !reach.reaches_from(&test.id) {
+            continue;
+        }
+        found.push(WideningKind::IfChanged, vec![test.id.clone()], || {
+            let (now, was) = (
+                says.whether(test, answers),
+                said_before.whether(old, answers),
+            );
+            if now == was {
+                // Two steps can give something of the same name.
+                format!("Decide by another result than before: {now}.")
+            } else {
+                format!("Decide by {now}, instead of {was}.")
+            }
+        });
+    }
+}
+
 /// The inputs `step` is given otherwise than `old`, one that is gone among them.
 /// A blank hands nothing over until it is filled in, which is reported then.
 fn given_otherwise<'a>(old: &'a DoStep, step: &'a DoStep) -> BTreeSet<&'a str> {
@@ -2292,8 +2327,8 @@ fn new_places(
     }
 }
 
-/// A step that is in both workflows under one name: what it can do, how it is
-/// put back, and when it runs.
+/// A step that is in both workflows under one name: what it can do, and how it is
+/// put back.
 fn step_changes(
     was: &Reading<'_>,
     now: &Reading<'_>,
@@ -2301,11 +2336,8 @@ fn step_changes(
     says: &Says<'_>,
     found: &mut Found<'_>,
 ) {
-    for (seen, step) in now.does() {
-        let Some(old_seen) = was.seen(&step.id) else {
-            continue;
-        };
-        let Step::Do(old) = old_seen.step else {
+    for (_, step) in now.does() {
+        let Some(Step::Do(old)) = was.get(&step.id) else {
             continue;
         };
         let old_facts = catalogue.facts(&old.action);
@@ -2334,20 +2366,46 @@ fn step_changes(
                 )
             });
         }
-        // Deeper inside the same branches is fewer cases, never more.
-        let matters = class.changes() || facts.leaves_computer;
-        if matters && !seen.around.starts_with(&old_seen.around) {
-            found.push(
-                WideningKind::RunsInOtherCases,
-                vec![step.id.clone()],
-                || {
-                    sentence(&format!(
-                        "{}, in more cases than before",
-                        says.does(step, Folders::ByLastName)
-                    ))
-                },
-            );
+    }
+}
+
+/// Every step that changes or sends something and is done for other answers than before.
+///
+/// One that is new under its name can be an old one written out again somewhere else. What
+/// it does was agreed to then, and not that it is done there.
+fn other_cases(
+    was: &Reading<'_>,
+    now: &Reading<'_>,
+    catalogue: &ActionCatalogue,
+    says: &Says<'_>,
+    found: &mut Found<'_>,
+) {
+    for (seen, step) in now.does() {
+        let facts = catalogue.facts(&step.action);
+        if !facts.strictest_class(&step.inputs).changes() && !facts.leaves_computer {
+            continue;
         }
+        let around: Vec<_> = match was.seen(&step.id) {
+            Some(old) if matches!(old.step, Step::Do(_)) => vec![&old.around],
+            Some(_) | None => {
+                let old = was.does().filter(|(_, old)| same_call(old, step));
+                old.map(|(old, _)| &old.around).collect()
+            }
+        };
+        // Deeper inside the same branches is fewer cases, never more.
+        if around.is_empty() || around.iter().any(|old| seen.around.starts_with(old)) {
+            continue;
+        }
+        found.push(
+            WideningKind::RunsInOtherCases,
+            vec![step.id.clone()],
+            || {
+                sentence(&format!(
+                    "{}, in more cases than before",
+                    says.does(step, Folders::ByLastName)
+                ))
+            },
+        );
     }
 }
 
