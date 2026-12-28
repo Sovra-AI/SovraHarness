@@ -1221,7 +1221,7 @@ counts as cut**, so a small change in a long question fits on a phone.
 | `ChangesSomewhereNew` | A step names a place to change that it did not name before (`Move "a.pdf" from "/home/sam/Inbox" into "/home/sam/Paid".`) |
 | `LooserClass` | A step can now do more: change where it only read, or do something that cannot be undone |
 | `UndoChanged` | A step's way back is gone or is another one |
-| `RunsInOtherCases` | A step that changes or sends something moved out of a branch it was in |
+| `RunsInOtherCases` | A step that changes something or leaves this computer is done for other answers than before: it moved out of a branch it was in, or the same call is written again under a new name where no step made it (`Look for "rent" in Notion, in more cases than before.`) |
 | `QuestionRemoved` | A question is gone while the step it covered stays, or a question that covered no step is gone |
 | `QuestionMoved` | A yes-or-no question no longer stands directly before the step it covered |
 | `NotYesOrNo` | A yes-or-no question now asks for a choice or a form |
@@ -1230,7 +1230,7 @@ counts as cut**, so a small change in a long question fits on a phone.
 | `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
 | `RunsSooner` | A step that changes something or leaves this computer used to come after a question, a wait or a **Stop**, and now runs before it or can run without it |
 | `StopRemoved` | A **Stop** is gone (`Carry on where it stopped before.`) |
-| `IfChanged` | What an **If** looks at, or what it compares that with, changed. Of an answer, that is the box the person sees |
+| `IfChanged` | What an **If** looks at, or what it compares that with, is another one than before (`Questions::decides`). Of an answer, that is the box the person sees, so an **If** that is written as it was can go by another one |
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
 | `WhenChanged` | The **When** changed |
 | `OtherWords` | Only in `widenings_and_words`: a step that reaches outside Sovra is given another word, value or earlier result than before, the answer to another question, or what a new step gives |
@@ -1255,14 +1255,17 @@ counts as cut**, so a small change in a long question fits on a phone.
 - **An answer is judged by what it was an answer to**
   ([`edit/questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). A step
   looks an answer up by the name of the question and of the box, and nobody is shown
-  those names. So both what a step is handed and what an **If** goes by are compared by
-  the box the person sees: when two boxes trade their names, each answer is another one,
-  although nothing on the card changed. A step that is handed the answer to a question
-  that changed is given something else (`hands_another_answer`), and its sentence names
-  the question:
-  `Look for your answer to "What is it about?" (the box "Topic") in Notion.` When
-  only boxes changed, the one that is handed over has to be among them. That an answer
-  was given at all (`answered`) is nobody's words and never counts.
+  those names. So what a step is handed, what an **If** goes by and what a later
+  question shows are compared by the box the person sees: when two boxes trade their
+  names, each answer is another one, although nothing on the card changed. Of an **If**
+  the sentence says which box decides now, and the first or the second of two with the
+  same words: `Decide by whether your answer to "How are you?" (the box "Did you sleep
+  well?") is yes, instead of …`. An **If** that only follows its box to a new name goes
+  by the same. A step that is handed the answer to a question that changed is given
+  something else (`hands_another_answer`), and its sentence names the question: `Look
+  for your answer to "What is it about?" (the box "Topic") in Notion.` When only boxes
+  changed, the one that is handed over has to be among them. That an answer was given at
+  all (`answered`) is nobody's words and never counts.
 - **Only what a person would see is another question** (`takes_otherwise`,
   `asks_otherwise`). The order of choices and boxes is none, but for boxes that look
   alike. Neither is another saved name of a box, nor the same step under another name in
@@ -1340,17 +1343,17 @@ whether something new had to be left out of a sentence that was cut (`cut`).
   app or the AI is said again, although nothing in that step changed
   (`Reach::sends_on`).
 - **What the person typed themselves is not asked about** (`asks.wrote`,
-  [`own_words.rs`](../crates/sovra-core/src/workflow_desk/own_words.rs)). That
-  holds only for a step they agreed to, whose every other input is as agreed or
-  typed by them too. Only `DeskCommand::ApplyEdits` of the person's counts, and of its
-  edits only `SetInput` and `ClearInput`, and a `ReplaceStep` that puts a question. Of
-  a question the words it asks are judged by themselves, and its choices or boxes all
-  together. A yes-or-no answer has no words. What the words took the place of was
-  empty, agreed to or typed by them: whoever changes one word in a text the helper
-  wrote has not written that text. An undo, a version brought back and a suggestion
-  that is kept type nothing. It holds for that very value in that very input. A
-  place is always asked about, and so is an earlier result that was not handed over
-  there before.
+  [`own_words.rs`](../crates/sovra-core/src/workflow_desk/own_words.rs)). That holds
+  only for a step they agreed to, whose every other input is as agreed or typed by them
+  too. Only `DeskCommand::ApplyEdits` of the person's counts, and of its edits only
+  `SetInput` and `ClearInput`, and a `ReplaceStep` that puts a question. Of a question
+  the words it asks are judged by themselves, and its choices or boxes all together. An
+  answer those words show is not theirs: another one there is asked about. A yes-or-no
+  answer has no words. What the words took the place of was empty, agreed to or typed by
+  them: whoever changes one word in a text the helper wrote has not written that text.
+  An undo, a version brought back and a suggestion that is kept type nothing. It holds
+  for that very value in that very input. A place is always asked about, and so is an
+  earlier result that was not handed over there before.
 - **It leaves a sentence out only there, and where nothing outside Sovra is
   reached.** A workflow whose **When** changed to **When I press Run** gives no
   sentence for that: a person is there each time.

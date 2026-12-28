@@ -125,6 +125,9 @@ such as a line in a chat or a note.
 can still do something outside Sovra after your answer. A question you wrote yourself is not
 asked about, if you had said yes to that step before.
 
+**Sovra also asks when another answer than before decides, or when a step is done in more
+cases than before**, such as a look-up that waited for your yes and would now always be done.
+
 If the list is longer than the space it has, an arrow leads down, and **Run it** can be
 pressed once you have seen the end. A very long text is shortened in the list, and the list
 says how many letters are missing. Press **Read all of it** under it to open the card. Then
