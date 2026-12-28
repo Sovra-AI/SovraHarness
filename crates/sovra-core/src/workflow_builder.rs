@@ -63,8 +63,8 @@ mod tests;
 pub use apps_in_chat::{AppsInChat, AskedInChat};
 pub use easy::{
     AppGuide, AppLine, AppSays, AskedFirst, ChangeAsked, EasyGuide, EasyLine, EasyWorkflow,
-    EditsAsked, On, Wrong, app_guides, apps_in_words, connected_apps, easy_guide, easy_step_schema,
-    edits_asked, is_one_step,
+    EditsAsked, LeftOut, On, Wrong, app_guides, apps_in_words, connected_apps, easy_guide,
+    easy_step_schema, edits_asked, is_one_step, left_out,
 };
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
 pub use needs::{AppNeed, NeedState, Needs, apps_said, without_it};

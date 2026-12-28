@@ -48,11 +48,11 @@ use sovra_core::mcp::McpService;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
     ApprovedPlan, AskedFirst, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan,
-    EasyWorkflow, EditsAsked, Gone, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan, PlanAsk,
-    PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, TurnFacts,
+    EasyWorkflow, EditsAsked, Gone, LeftOut, MAX_PLANS_KEPT, NamedWorkflow, Needs, On, Plan,
+    PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, Refused, TurnFacts,
     WorkflowBuilder, app_guides, apps_in_words, apps_said, asks_for_a_plan, asks_in_plain_words,
-    connected_apps, easy_guide, easy_step_schema, edits_asked, guide, is_only_words, place_faults,
-    sounds_like_every_time, steps_gone, steps_twice,
+    connected_apps, easy_guide, easy_step_schema, edits_asked, guide, is_only_words, left_out,
+    place_faults, sounds_like_every_time, steps_gone, steps_twice,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
@@ -571,6 +571,7 @@ impl ChatBuilders {
                 apps,
                 compared: Mutex::new(Vec::new()),
                 left_out: Mutex::new(BTreeSet::new()),
+                unheard: Mutex::new(BTreeSet::new()),
             }),
         }
     }
@@ -613,6 +614,9 @@ struct Turn {
     /// The steps the helper was told it left out, or made into another thing, when it
     /// wrote them all again. When it does the same once more it means to.
     left_out: Mutex<BTreeSet<Gone>>,
+    /// What the helper was told its call leaves out of the person's words about a
+    /// question. Each is told once.
+    unheard: Mutex<BTreeSet<LeftOut>>,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -1085,8 +1089,6 @@ impl ChatPort {
         }
     }
 
-    /// Makes one change: the call is read as the edits it means, a place the
-    /// helper made up is refused, and the desk decides the rest.
     /// What the person told in this chat: what they wrote, and the plan as they approved
     /// it. `None` when Sovra does not know all of it.
     fn told(&self) -> Option<String> {
@@ -1098,6 +1100,8 @@ impl ChatPort {
         Some(told.join("\n"))
     }
 
+    /// Makes one change: the call is read as the edits it means, a place the
+    /// helper made up is refused, and the desk decides the rest.
     async fn change(&self, named: Option<WorkflowId>, asked: &ChangeAsked) -> BuilderAnswer {
         let view = match self.meant(named).await {
             Ok(view) => view,
@@ -1130,16 +1134,20 @@ impl ChatPort {
                 && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
             told: told.as_deref(),
         };
+        let made = match edits_asked(asked, &on) {
+            Ok(made) => made,
+            Err(refused) => return BuilderAnswer::Refused(refused),
+        };
+        if let Err(refused) = place_faults(&view.definition, &made.edits, &catalogue) {
+            return BuilderAnswer::Refused(refused);
+        }
+        if let Some(refused) = self.is_unheard(asked, &made, &on) {
+            return BuilderAnswer::Refused(refused);
+        }
         let EditsAsked {
             edits,
             asked_first: questions,
-        } = match edits_asked(asked, &on) {
-            Ok(edits) => edits,
-            Err(refused) => return BuilderAnswer::Refused(refused),
-        };
-        if let Err(refused) = place_faults(&view.definition, &edits, &catalogue) {
-            return BuilderAnswer::Refused(refused);
-        }
+        } = made;
         if let Some(refused) = self.is_there_already(&view, &edits, &questions, &on) {
             return BuilderAnswer::Refused(refused);
         }
@@ -1217,6 +1225,30 @@ impl ChatPort {
                 twice.remove(&self.session);
             }
             None | Some(_) => {}
+        }
+    }
+
+    /// Why a call is not taken the first time that leaves out what the person said about a
+    /// question: that they answer in their own words, or what comes after a yes or a no.
+    fn is_unheard(&self, asked: &ChangeAsked, made: &EditsAsked, on: &On<'_>) -> Option<Refused> {
+        let mut told = self
+            .turn
+            .unheard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (lacks, refused) = left_out(asked, made, on, &self.asked_now(), &told)?;
+        told.extend(lacks);
+        Some(refused)
+    }
+
+    /// What this change is for, in the person's own words: the message of this turn, or
+    /// the plan while it is built.
+    fn asked_now(&self) -> String {
+        let plans = self.shared.plans();
+        let plan = plans.get(&self.session).filter(|_| self.turn.goes_on);
+        match plan.and_then(Planning::to_build) {
+            Some(plan) => plan.lines.join("\n"),
+            None => self.turn.said.clone(),
         }
     }
 

@@ -42,6 +42,7 @@ use crate::workflows::{
 mod apps;
 mod ask_first;
 mod guide;
+mod left_out;
 mod places;
 mod read;
 mod words;
@@ -50,6 +51,7 @@ mod write;
 pub use apps::{AppGuide, AppLine, AppSays, app_guides, apps_in_words, connected_apps};
 pub use ask_first::AskedFirst;
 pub use guide::{EasyGuide, EasyLine, easy_guide, easy_step_schema};
+pub use left_out::{LeftOut, left_out};
 pub use write::EasyWorkflow;
 
 use places::Told;

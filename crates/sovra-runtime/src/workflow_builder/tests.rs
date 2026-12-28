@@ -907,6 +907,61 @@ async fn a_step_that_is_there_is_added_again_only_after_the_person_was_asked() {
 /// The helper makes the workflow and shows another plan in the same reply, one
 /// after the other or both at once. The first card is not left saying that the
 /// helper is building it.
+/// The request and the call are word for word what was typed and what qwen3-coder:30b
+/// sent. It is shown the call that does what was asked, once. After that it may do as it
+/// means to.
+#[tokio::test]
+async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
+    let fixture = Fixture::new();
+    let (_, view) = made(&fixture).await;
+    let said = "add another block after hello that asks if I'm okay and waits for a respoonse, \
+                then if yes say good, ask why and expand";
+    let asks = |said: &str| -> Arc<dyn WorkflowBuilder> {
+        let before = Some("say hello".to_owned());
+        let beside = Some(view.id.clone());
+        let port = fixture
+            .builders
+            .port(CHAT, said, before, beside, true, Vec::new());
+        Arc::new(port)
+    };
+    let list = json!({ "steps": [
+        { "do": "chat.say", "text": "Hello" },
+        { "ask": "Are you okay?" },
+        { "do": "chat.say", "text": "Good!" },
+        { "ask": "Why?" },
+        { "do": "chat.say", "text": "Let's expand on that." },
+    ] });
+    let port = asks(said);
+    let BuilderAnswer::Refused(refused) = port.ask(change(None, &list)).await else {
+        panic!("it is told what is missing");
+    };
+    let steps = fixture.open(&view.id).await.definition.steps.len();
+    assert_eq!(steps, 0, "and nothing was changed");
+    let shown = refused.wrong[0]
+        .write
+        .clone()
+        .expect("the call that has it");
+    let taken = port.ask(change(None, &shown)).await;
+    assert!(matches!(taken, BuilderAnswer::Applied { .. }), "{taken:?}");
+
+    // Sent once more as it was, it is what the helper means.
+    let out = json!({ "steps": [] });
+    let empties = asks("take everything out");
+    for _ in 0..2 {
+        let _ = empties.ask(change(None, &out)).await;
+    }
+    assert!(fixture.open(&view.id).await.definition.steps.is_empty());
+    let port = asks(said);
+    let first = port.ask(change(None, &list)).await;
+    assert!(matches!(first, BuilderAnswer::Refused(_)), "{first:?}");
+    let second = port.ask(change(None, &list)).await;
+    assert!(
+        matches!(second, BuilderAnswer::Applied { .. }),
+        "{second:?}"
+    );
+    fixture.desk.stop().await;
+}
+
 #[tokio::test]
 async fn a_newer_plan_in_the_same_reply_ends_the_building_of_the_first() {
     for at_once in [false, true] {
