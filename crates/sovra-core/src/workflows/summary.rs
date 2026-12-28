@@ -299,7 +299,7 @@ fn box_words(fields: &[FormField], name: &str) -> Option<String> {
 
 /// "first" for 0, "second" for 1: a place in a form. A form the checker lets
 /// through has no more than ten boxes.
-fn which_words(at: usize) -> String {
+pub(super) fn which_words(at: usize) -> String {
     const FIRST: [&str; 10] = [
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
         "tenth",

@@ -35,7 +35,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::questions::{Questions, Wrote};
+use super::questions::{Decides, Questions, Wrote};
 use super::says::{Folders, Says};
 use super::{Widening, WideningKind, every_widening_asked, given_otherwise};
 use crate::workflows::builtin::BuiltinAction;
@@ -197,6 +197,11 @@ pub(crate) fn new_outside(
             WideningKind::OtherQuestion => {
                 let mut asked = one.steps.iter();
                 asked.any(|ask| questions.is_another(ask, &reach))
+            }
+            WideningKind::IfChanged => {
+                let mut ifs = one.steps.iter();
+                reach.matters(one, &was, now.when)
+                    && ifs.any(|step| questions.decides(step) != Decides::AsBefore)
             }
             kind => !is_about_reach(kind) && reach.matters(one, &was, now.when),
         };
