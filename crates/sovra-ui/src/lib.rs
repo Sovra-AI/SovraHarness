@@ -34,6 +34,7 @@ mod knowledge_view;
 mod leaving;
 mod login;
 mod markdown_segments;
+mod media_lightbox;
 mod memory_view;
 mod message_review;
 mod microsoft_card;

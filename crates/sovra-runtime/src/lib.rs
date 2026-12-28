@@ -42,8 +42,10 @@ pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
 mod bug_reports;
+mod chat_media;
 mod file_index;
 mod files;
+mod media_playback;
 pub use bug_reports::BugReportStorage;
 mod github;
 mod google;
@@ -460,6 +462,7 @@ pub fn start_with_auth(
         agent_config,
         RuntimeServices {
             voice: None,
+            playback: None,
             code: None,
             training: None,
             memory_extraction_slots: 0,
@@ -506,6 +509,8 @@ pub struct RuntimeServices {
     /// Fixed bundled executable selected by the composition root, never a workspace.
     pub auth_plugin: Option<std::path::PathBuf>,
     pub voice: Option<VoiceConfig>,
+    /// Local streaming WAV playback device for inline chat audio cards.
+    pub playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
@@ -659,6 +664,7 @@ async fn serve(
     let RuntimeServices {
         auth_plugin,
         voice,
+        playback,
         code,
         training,
         memory: memory_factory,
@@ -1051,6 +1057,18 @@ async fn serve(
     }
     let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
+    let mut media_playback =
+        media_playback::MediaPlaybackRuntime::new(playback.clone(), events.clone());
+    let live_attachments = chat_media::LiveChatAttachments::default();
+    let chat_media_provider: Arc<dyn sovra_core::chat_media::ChatMediaProvider> =
+        Arc::new(chat_media::RuntimeChatMediaProvider {
+            meetings: Some(projects.meetings()),
+            artifacts: Some(artifact_library.clone()),
+            memory: memory.clone(),
+            files: files.clone(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
+        });
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -1160,6 +1178,8 @@ async fn serve(
             connectors: Some(connector_hub.clone()),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
         },
     );
     let mut vault_runtime = {
@@ -1326,7 +1346,89 @@ async fn serve(
                 }
                 skills.send_plugin(command);
             }
-            Command::Voice(command) => voice.send(command),
+            Command::Voice(command) => {
+                if matches!(command, sovra_core::voice::VoiceCommand::Speak { .. }) {
+                    media_playback.stop().await;
+                }
+                voice.send(command);
+            }
+            Command::MediaPlayback(command) => {
+                let meetings = projects.meetings();
+                let started = media_playback
+                    .handle(
+                        command,
+                        &handle,
+                        Some(&meetings),
+                        memory.as_ref(),
+                        files.as_ref(),
+                    )
+                    .await;
+                if started {
+                    voice.stop_speaking();
+                }
+            }
+            Command::LoadMediaPreview { request_id, source } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let files_opt = files.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    let result = media_playback::load_media_preview(
+                        source,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        files_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await;
+                    let _ = events_out
+                        .send(Event::MediaPreviewLoaded { request_id, result })
+                        .await;
+                });
+            }
+            Command::PresentInChat { session_id, item } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    match chat_media::validate_present_in_chat(
+                        &session_id,
+                        &item,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(validated) => {
+                            let _ = events_out
+                                .send(Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(validated),
+                                })
+                                .await;
+                        }
+                        Err(message) => {
+                            let _ = events_out
+                                .send(Event::AgentError {
+                                    session_id,
+                                    message,
+                                })
+                                .await;
+                        }
+                    }
+                });
+            }
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
@@ -1606,6 +1708,7 @@ async fn serve(
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                 let schedule_tools = schedules.tools_for(&session_id);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                let base = base.with_chat_media_provider(Arc::clone(&chat_media_provider));
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
                     previous.task.abort();
@@ -1828,6 +1931,7 @@ async fn serve(
             }
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
+                live_attachments.remove_chat(&session_id);
                 // The chat's Raspberry Pi choice goes with it.
                 mcp.forget_session(&session_id);
                 chat_history.delete(session_id);
@@ -2040,8 +2144,16 @@ async fn serve(
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
-                    let chrome_bridge = Arc::clone(&chrome_bridge);
+                    let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
+                        Arc::new(chrome::SessionChromeControl::new(
+                            Arc::clone(&chrome_bridge),
+                            session_id.clone(),
+                            events.clone(),
+                            files.clone(),
+                            live_attachments.clone(),
+                        ));
                     let screen_search = web_search_enabled.then(|| search.clone());
+                    let media_provider = Arc::clone(&chat_media_provider);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base
@@ -2057,8 +2169,9 @@ async fn serve(
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
-                        let base = base.with_chrome(chrome_bridge).unwrap_or(base);
+                        let base = base.with_chrome(chrome_control).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                        let base = base.with_chat_media_provider(media_provider);
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })
                 } else {
@@ -2185,6 +2298,7 @@ async fn serve(
         run.task.abort();
     }
     drop(project_prep);
+    media_playback.stop().await;
     voice.stop().await;
     code.stop().await;
     training.stop().await;

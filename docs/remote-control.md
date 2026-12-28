@@ -304,7 +304,7 @@ input or pairing.
 | Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
 | Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
 | Open project chat | Generation, session, sequence, observed revision, `project` ID and optional `chat` ID | Switches the computer into that project chat or starts a new one inside it |
-| Data | Generation, session, sequence and a query: `chats`, `project_chats`, `library`, `library_item`, `library_link`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `project_chats`, `library`, `library_item`, `library_link`, `media`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `media` streams bounded 512 KiB chunks for client-local playback/viewing, `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -476,11 +476,12 @@ new phone is being paired. `query.kind` is one of:
 | Query | Fields | `result.value` |
 | --- | --- | --- |
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
-| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
+| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms, media_items?}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. `media_items` (omitted when empty) carries inline type-aware cards (`id`, `title`, `file_name`, `mime`, `media_kind`, optional `size_bytes`, `duration_ms`, `language`, `preview_text`, and opaque `source`: `recording`, `artifact`, `project_source` or `attachment`), including saved artifacts projected from `ArtifactSaved` widgets. An older computer omits `approvals` and `media_items`. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
 | `project_chats` | `project` | As for `chats`, scoped to the 200 most recently attached conversations. Both lists include a `project` ID on project rows. |
-| `library` | Optional `project`, `filter`, `query` and `offset` | Active projects with IDs, names and revisions. Up to 40 items with ID, title, kind, detail, project IDs, origin and `updated_at_ms`. Filter by `saved`, `meeting`, `file`, `folder`, `note` or `recording`. Search up to 128 characters across titles, project names and details. |
-| `library_item` | `id`, `item_kind`, `updated_at_ms`, `project` (optional for saved work), `offset` | Up to 32 KiB of text. A folder returns indexed names. Recording media stays on the computer. Both library reads use opaque `next_offset` values. Start at zero and stop at null. |
+| `library` | Optional `project`, `filter`, `query` and `offset` | Active projects with IDs, names and revisions. Up to 40 items with ID, title, kind, detail, project IDs, origin and `updated_at_ms`. Recording rows also include `recording_name`, `recorded_at_ms`, `mime`, `media_kind` and `size_bytes`. Filter by `saved`, `meeting`, `file`, `folder`, `note` or `recording`. Search up to 128 characters across titles, project names and details. |
+| `library_item` | `id`, `item_kind`, `updated_at_ms`, `project` (optional for saved work), `offset` | Up to 32 KiB of text. A folder returns indexed names. Still refuses `"recording"` as a text-reader query; use `media` to stream authorized recording bytes to the phone for local playback. Both library reads use opaque `next_offset` values. Start at zero and stop at null. |
+| `media` | `source_kind` (`"recording"\|"artifact"\|"project_source"\|"attachment"`), `scope_id?` (required for `recording`, `project_source` and `attachment`; validated project ID for `recording` and `project_source`), `id`, `version_ms?`, `offset` (default `0`), `thumbnail?` (optional boolean) | `{source_kind, id, file_name, mime, media_kind, total_bytes, duration_ms?, offset, data, next}` where `data` is standard base64 of up to 512 KiB (`MEDIA_CHUNK_BYTES`) and `next` is the following byte offset or `null` when complete. Streams over the authenticated E2E-encrypted Iroh QUIC link for client-local playback/viewing only; never triggers desktop speakers, players or browsers. Enforces active-project checks before and after read, `SavedRecording::parse_name`, `O_NOFOLLOW`, regular non-executable `nlink == 1`, `RIFF..WAVE..data` or EBML header checks, optional `version_ms`, `offset <= len` and soft-delete exclusion. See [media-request.json](../crates/sovra-core/src/remote_control/fixtures/media-request.json), [media-response.json](../crates/sovra-core/src/remote_control/fixtures/media-response.json), [messages-media-response.json](../crates/sovra-core/src/remote_control/fixtures/messages-media-response.json) and [chat-media-inspect.json](../crates/sovra-core/src/remote_control/fixtures/chat-media-inspect.json). |
 | `library_link` | `project`, `revision`, `id`, `updated_at_ms`, `linked` | Confirm access to the current document and future edits first. Returns project, saved ID, link state and new revision after saving. Refresh after a conflict. |
 | `meeting_projects` | none | Active `projects` with `id`, `name` and `meeting_count` |
 | `meetings` | `project` | Project ID and name, then `meetings` ordered by most recent edit. Each has an ID, title, revision, creation and update times in milliseconds, and an action count. |
@@ -862,12 +863,24 @@ and progress cards inline as the computer works. A team reply shows the
 helper’s name and role. Each card fits the phone’s chat width with a row for
 each visible step or helper.
 
-Chat observations can include `message_id`, `speaker` and `activity_cards`
-on message elements. `live_team` carries the running team card when its
-message scrolls out of the desktop window. Saved message records carry the same optional speaker
-and card fields. Cards contain a title, status and bounded rows of visible
+Chat observations (`Inspect`) and saved message records (`DataQuery::Messages`)
+can include `message_id`, `speaker`, `activity_cards`, and `media_items` on
+message elements. `media_items` describes inline type-aware cards (`audio`,
+`video`, `image`, `pdf`, `document`, `code`, `table`, `webpage`, `diagram`,
+`screen`, `file`) for recordings, saved artifacts (including `ArtifactSaved`
+widgets), project documents, and chat attachments. Each item carries an opaque
+`source` instead of a filesystem path; see
+[chat-media-inspect.json](../crates/sovra-core/src/remote_control/fixtures/chat-media-inspect.json)
+and [messages-media-response.json](../crates/sovra-core/src/remote_control/fixtures/messages-media-response.json).
+When the person taps a card or **Expand** on the phone, the phone opens a
+full-screen viewer and streams bounded 512 KiB chunks via `DataQuery::Media`
+over the authenticated E2E-encrypted Iroh QUIC link (never an unauthenticated
+LAN HTTP server). Playback and viewing happen locally on the phone and never
+trigger the computer's speakers, media players, or desktop browser.
+`live_team` carries the running team card when its message scrolls out of the
+desktop window. Cards contain a title, status and bounded rows of visible
 labels. The phone treats them as read-only content. Computers running an
-older version omit the fields and the phone still displays the conversation.
+older version omit these fields and the phone still displays the conversation.
 
 A long reply is drawn on the computer in parts, split at its code blocks, and
 only the first part is the message element. When that part has scrolled out of

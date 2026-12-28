@@ -29,7 +29,10 @@ pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, gro
 pub const MAX_PAGE: usize = 200;
 /// Items per reply when the phone names no limit.
 pub const DEFAULT_PAGE: usize = 50;
+/// Raw byte chunk size for `DataQuery::Media` (base64 JSON stays well under 8 MiB).
+pub const MEDIA_CHUNK_BYTES: usize = 512 * 1024;
 const MAX_CHAT_ID_BYTES: usize = 128;
+const MAX_MEDIA_ID_BYTES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -72,6 +75,21 @@ pub enum DataQuery {
         chat: String,
         id: String,
         offset: usize,
+    },
+    /// Stream bounded binary chunks for a recording, artifact, project source,
+    /// or chat attachment so the phone plays/views it locally without touching
+    /// the computer's speakers or browser.
+    Media {
+        source_kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_ms: Option<i64>,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        thumbnail: bool,
     },
     ProjectChats {
         project: String,
@@ -200,6 +218,7 @@ impl DataQuery {
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
+            | Self::Media { .. }
             | Self::Folders { .. }
             | Self::Approval { .. } => None,
         };
@@ -265,6 +284,43 @@ impl DataQuery {
             && (id.is_empty() || id.len() > MAX_CHAT_ID_BYTES || id.chars().any(char::is_control))
         {
             return Err(WireError);
+        }
+        if let Self::Media {
+            source_kind,
+            scope_id,
+            id,
+            ..
+        } = self
+        {
+            if !matches!(
+                source_kind.as_str(),
+                "recording" | "artifact" | "project_source" | "attachment"
+            ) {
+                return Err(WireError);
+            }
+            if id.is_empty() || id.len() > MAX_MEDIA_ID_BYTES || id.chars().any(char::is_control) {
+                return Err(WireError);
+            }
+            if let Some(scope) = scope_id
+                && (scope.is_empty()
+                    || scope.len() > MAX_CHAT_ID_BYTES
+                    || scope.chars().any(char::is_control))
+            {
+                return Err(WireError);
+            }
+            let needs_scope = matches!(
+                source_kind.as_str(),
+                "recording" | "project_source" | "attachment"
+            );
+            if needs_scope && scope_id.is_none() {
+                return Err(WireError);
+            }
+            if matches!(source_kind.as_str(), "recording" | "project_source")
+                && let Some(scope) = scope_id
+                && !crate::projects::valid_id(scope)
+            {
+                return Err(WireError);
+            }
         }
         if let Self::Messages { chat, .. }
         | Self::Outputs { chat }
@@ -352,6 +408,97 @@ pub fn attachment_refs(files: &[crate::files::Attachment]) -> Vec<Value> {
         .collect()
 }
 
+/// Project inline `MediaItem` and `ArtifactSaved` widgets into the phone wire shape.
+pub fn media_items_for_phone(message: &crate::agui::ChatMessage) -> Vec<Value> {
+    message
+        .widgets
+        .iter()
+        .filter_map(|widget| {
+            let item = match widget {
+                crate::agui::AgUiWidget::MediaItem(item) => std::borrow::Cow::Borrowed(item),
+                crate::agui::AgUiWidget::ArtifactSaved {
+                    artifact_id,
+                    title,
+                    artifact_kind,
+                } => {
+                    std::borrow::Cow::Owned(crate::chat_media::ChatMediaItem::from_artifact_saved(
+                        artifact_id.clone(),
+                        title.clone(),
+                        *artifact_kind,
+                    ))
+                }
+                _ => return None,
+            };
+            let source = match &item.source {
+                crate::chat_media::ChatMediaSource::Recording {
+                    project_id,
+                    name,
+                    recorded_at_ms,
+                } => json!({
+                    "type": "recording",
+                    "project_id": project_id,
+                    "name": name,
+                    "recorded_at_ms": recorded_at_ms,
+                }),
+                crate::chat_media::ChatMediaSource::Artifact {
+                    artifact_id,
+                    artifact_kind,
+                    updated_at_ms,
+                } => {
+                    let mut obj = json!({
+                        "type": "artifact",
+                        "artifact_id": artifact_id,
+                        "artifact_kind": artifact_kind,
+                    });
+                    if let Some(ms) = updated_at_ms {
+                        obj["updated_at_ms"] = json!(ms);
+                    }
+                    obj
+                }
+                crate::chat_media::ChatMediaSource::ProjectSource {
+                    project_id,
+                    source_id,
+                    updated_at_ms,
+                } => json!({
+                    "type": "project_source",
+                    "project_id": project_id,
+                    "source_id": source_id,
+                    "updated_at_ms": updated_at_ms,
+                }),
+                crate::chat_media::ChatMediaSource::Attachment {
+                    chat_id,
+                    attachment_id,
+                } => json!({
+                    "type": "attachment",
+                    "chat_id": chat_id,
+                    "attachment_id": attachment_id,
+                }),
+            };
+            let mut row = json!({
+                "id": item.id,
+                "title": item.title,
+                "file_name": item.file_name,
+                "mime": item.mime_type,
+                "media_kind": item.media_kind,
+                "source": source,
+            });
+            if let Some(size) = item.size_bytes {
+                row["size_bytes"] = json!(size);
+            }
+            if let Some(duration) = item.duration_ms {
+                row["duration_ms"] = json!(duration);
+            }
+            if let Some(lang) = &item.language {
+                row["language"] = json!(lang);
+            }
+            if let Some(preview) = &item.preview_text {
+                row["preview_text"] = json!(preview);
+            }
+            Some(row)
+        })
+        .collect()
+}
+
 /// One waiting terminal card, as the desktop card would show it: the command,
 /// why it asks, and only the buttons that card offers.
 fn phone_approval(call: &TerminalCall) -> Value {
@@ -409,6 +556,10 @@ pub fn messages(
             let cards = activity.cards(message);
             if !cards.is_empty() {
                 row["activity_cards"] = cards.into();
+            }
+            let media = media_items_for_phone(message);
+            if !media.is_empty() {
+                row["media_items"] = media.into();
             }
             if let Some(speaker) = &message.speaker {
                 row["speaker"] = json!({"name": speaker.name, "role": speaker.role});
@@ -1291,5 +1442,124 @@ mod tests {
         let value = skills(&[off, on]);
         assert_eq!(value["skills"].as_array().unwrap().len(), 1);
         assert_eq!(value["skills"][0]["name"], "on");
+    }
+
+    #[test]
+    fn media_query_validates_and_matches_wire_fixtures() {
+        let req_fixture: Value =
+            serde_json::from_str(include_str!("fixtures/media-request.json")).unwrap();
+        let query: DataQuery =
+            serde_json::from_value(req_fixture["operation"]["query"].clone()).unwrap();
+        query.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            req_fixture["operation"]["query"]
+        );
+
+        let resp_fixture: Value =
+            serde_json::from_str(include_str!("fixtures/media-response.json")).unwrap();
+        assert_eq!(resp_fixture["source_kind"], "recording");
+        assert_eq!(resp_fixture["media_kind"], "audio");
+        assert_eq!(resp_fixture["mime"], "audio/wav");
+
+        for bad in [
+            json!({"kind":"media","source_kind":"recording","id":"x","offset":0}),
+            json!({"kind":"media","source_kind":"project_source","scope_id":"../bad","id":"s","offset":0}),
+            json!({"kind":"media","source_kind":"attachment","id":"a","offset":0}),
+            json!({"kind":"media","source_kind":"disk","id":"/etc/passwd","offset":0}),
+            json!({"kind":"media","source_kind":"artifact","id":"","offset":0}),
+        ] {
+            assert!(
+                serde_json::from_value::<DataQuery>(bad)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn messages_include_media_items_for_inline_and_saved_artifacts() {
+        let mut message = ChatMessage {
+            id: "msg-1".into(),
+            role: MessageRole::Assistant,
+            author: "Sovra".into(),
+            timestamp: "18:00".into(),
+            text: "Here is your recording and quarterly report.".into(),
+            source: None,
+            occurred_at: Some(Timestamp(1_798_220_000_000)),
+            widgets: vec![
+                crate::agui::AgUiWidget::MediaItem(crate::chat_media::ChatMediaItem {
+                    id: "rec-1".into(),
+                    title: "Computer audio · 2026-12-25 · 17:59:58".into(),
+                    file_name: "2026-12-25T17-59-58.000 UTC - Computer audio.wav".into(),
+                    mime_type: "audio/wav".into(),
+                    media_kind: crate::chat_media::ChatMediaKind::Audio,
+                    size_bytes: Some(125_952),
+                    duration_ms: Some(42_000),
+                    language: None,
+                    preview_text: None,
+                    source: crate::chat_media::ChatMediaSource::Recording {
+                        project_id: "kitchen".into(),
+                        name: "2026-12-25T17-59-58.000 UTC - Computer audio.wav".into(),
+                        recorded_at_ms: 1_798_219_998_000,
+                    },
+                }),
+                crate::agui::AgUiWidget::ArtifactSaved {
+                    artifact_id: "art-1".into(),
+                    title: "Quarterly Report".into(),
+                    artifact_kind: crate::artifacts::ArtifactKind::Document,
+                },
+            ],
+            attachments: vec![],
+            model: None,
+            thinking: String::new(),
+            thinking_ms: None,
+            speaker: None,
+        };
+        let thread = ChatThread {
+            id: "chat-42".into(),
+            title: "Kitchen planning".into(),
+            kind: ConversationKind::Chat,
+            schedule_id: None,
+            pinned: false,
+            created_at: Timestamp(1),
+            updated_at: Timestamp(1_798_220_000_000),
+            last_message_preview: String::new(),
+            messages: vec![message.clone()],
+            deleted_at: None,
+            room: crate::teams::TeamRoom::default(),
+        };
+        let rendered = messages(&thread, None, None, &[]);
+        let items = rendered["messages"][0]["media_items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["media_kind"], "audio");
+        assert_eq!(items[0]["source"]["type"], "recording");
+        assert_eq!(items[1]["media_kind"], "document");
+        assert_eq!(items[1]["source"]["type"], "artifact");
+
+        // Messages without media omit the field to stay backwards-compatible.
+        message.widgets.clear();
+        let plain = ChatThread {
+            messages: vec![message],
+            ..thread
+        };
+        assert!(
+            messages(&plain, None, None, &[])["messages"][0]
+                .get("media_items")
+                .is_none()
+        );
+
+        // Fixtures parse cleanly.
+        assert!(
+            serde_json::from_str::<Value>(include_str!("fixtures/chat-media-inspect.json"))
+                .unwrap()
+                .is_object()
+        );
+        assert!(
+            serde_json::from_str::<Value>(include_str!("fixtures/messages-media-response.json"))
+                .unwrap()
+                .is_object()
+        );
     }
 }

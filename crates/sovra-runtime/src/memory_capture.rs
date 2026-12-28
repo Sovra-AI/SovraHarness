@@ -200,6 +200,8 @@ pub(crate) fn tap(
                     | Event::AgUiSurface { .. }
                     | Event::AgentError { .. }
                     | Event::ChatTitleGenerated { .. }
+                    | Event::MediaPlayback(_)
+                    | Event::MediaPreviewLoaded { .. }
                     | Event::Stopped
                     | Event::AgentCompleted { .. } => Ok(None),
                 }

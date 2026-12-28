@@ -1798,6 +1798,8 @@ impl Actor {
             | Event::Group(_)
             | Event::ChatHistoryLoaded { .. }
             | Event::ChatHistoryNotice { .. }
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. }
             | Event::Ready { .. }
             | Event::Pong
             | Event::RouteEvaluated { .. }

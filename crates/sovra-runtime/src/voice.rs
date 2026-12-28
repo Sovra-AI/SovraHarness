@@ -37,6 +37,7 @@ impl std::fmt::Debug for VoiceConfig {
 
 pub(crate) struct VoiceRuntime {
     commands: Sender<VoiceCommand>,
+    stop_speaking: Sender<()>,
     task: JoinHandle<()>,
 }
 
@@ -48,14 +49,24 @@ impl VoiceRuntime {
     ) -> Self {
         // A Stop must never be dropped behind progress or repeated button presses.
         let (commands, receiver) = async_channel::unbounded();
-        let task = handle.spawn(serve(config, receiver, events));
-        Self { commands, task }
+        let (stop_speaking, stop_rx) = async_channel::bounded(1);
+        let task = handle.spawn(serve(config, receiver, stop_rx, events));
+        Self {
+            commands,
+            stop_speaking,
+            task,
+        }
     }
     pub(crate) fn send(&self, command: VoiceCommand) {
         let _ = self.commands.try_send(command);
     }
+    /// Stops only active TTS playback (never cancels microphone capture or downloads).
+    pub(crate) fn stop_speaking(&self) {
+        let _ = self.stop_speaking.try_send(());
+    }
     pub(crate) async fn stop(self) {
         self.commands.close();
+        self.stop_speaking.close();
         let _ = self.task.await;
     }
 }
@@ -140,6 +151,7 @@ struct Worker {
 async fn serve(
     config: Option<VoiceConfig>,
     commands: Receiver<VoiceCommand>,
+    stop_speaking: Receiver<()>,
     events: Sender<Event>,
 ) {
     let (updates, received) = async_channel::unbounded();
@@ -170,6 +182,15 @@ async fn serve(
                 let Ok(command) = command else { break; };
                 worker.command(command).await;
                 worker.publish().await;
+            }
+            stop = stop_speaking.recv() => {
+                if stop.is_ok() && matches!(
+                    worker.state.activity,
+                    VoiceActivity::Speaking | VoiceActivity::PreparingSpeech | VoiceActivity::Paused
+                ) {
+                    worker.stop().await;
+                    worker.publish().await;
+                }
             }
             update = received.recv() => {
                 if let Ok((generation, update)) = update && generation == worker.generation && worker.job.is_some() {
