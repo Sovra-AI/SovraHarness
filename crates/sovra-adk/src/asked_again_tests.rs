@@ -148,6 +148,7 @@ const TO_PLAN: Given = Given::OnlyWorkflows {
 };
 
 const TO_FILL: Given = Given::ToFillOne { empty: true };
+const TO_MAKE: Given = Given::ToMakeOne;
 
 #[test]
 fn a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown() {
@@ -165,6 +166,10 @@ fn a_reply_without_the_call_is_asked_for_it_once_more_and_never_shown() {
         // The person has said yes already.
         (TO_FILL, EDIT, says("Shall I build it now?")),
         (TO_FILL, EDIT, Reply::NotRead),
+        // The steps as text are no workflow.
+        (TO_MAKE, EDIT, says("1. Say hello\n\nShall I make it?")),
+        (TO_MAKE, EDIT, says("I made the workflow.")),
+        (TO_MAKE, EDIT, says("")),
     ] {
         let turn = Turn::new(given, vec![first, call(tool)]);
         assert_eq!(turn.next(person()), format!("call {tool}"));
@@ -193,6 +198,8 @@ fn what_needs_no_second_ask_is_left_as_it_is() {
             "Which folder holds your invoices?",
         ),
         (TO_FILL, call(EDIT), "call workflow_edit"),
+        (TO_MAKE, call(EDIT), "call workflow_edit"),
+        (TO_MAKE, says("What should it do?"), "What should it do?"),
         // It has steps already, and may have all of them.
         (
             Given::ToFillOne { empty: false },

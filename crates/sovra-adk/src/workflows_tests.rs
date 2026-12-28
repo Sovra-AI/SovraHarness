@@ -1682,6 +1682,75 @@ async fn a_plan_and_the_workflow_made_from_it_take_one_request_each() {
     }
 }
 
+/// The person asked for a workflow in their own message: there is no plan to show and
+/// nothing to press. The helper has what fills one, and one call makes it.
+#[tokio::test]
+async fn a_turn_that_makes_the_workflow_asked_for_shows_no_plan() {
+    let steps = json!({ "name": "Hello", "steps": [{ "do": "chat.say", "text": "Hello" }] });
+    for (script, asked, ends_with) in [
+        (vec![calls(EDIT, steps.clone())], 1, MADE),
+        // It wrote the steps out first.
+        (
+            vec![says("1. Say hello\n\nShall I?"), calls(EDIT, steps)],
+            2,
+            MADE,
+        ),
+        (vec![says("What should it say?")], 1, "What should it say?"),
+        (
+            vec![
+                says("I cannot do that."),
+                says("A workflow cannot do that."),
+            ],
+            2,
+            "Note: No workflow was made yet. Say more about what it should do, or start a new \
+             chat for something else.",
+        ),
+    ] {
+        let model: Arc<ScriptedModel> = Arc::default();
+        let builder: Arc<FakeBuilder> = Arc::default();
+        model.will(script);
+        let facts = TurnFacts {
+            plans: Some(PlanAsk::New),
+            request: Some("create a workflow that writes hello in the chat".into()),
+            guide: Some(easy_guide(&builtin_actions(), &pickable_actions(), None)),
+            ..TurnFacts::default()
+        };
+        let english = sovra_core::AgentConfig {
+            instruction: sovra_core::models::AgentSettings::default().compose_system_instruction(
+                &sovra_core::AgentConfig::default().instruction,
+                &UiLanguage::english(),
+            ),
+            ..sovra_core::AgentConfig::default()
+        };
+        let turn = crate::AdkHarness::with_llm_and_tools(
+            &english,
+            Arc::clone(&model) as Arc<dyn Llm>,
+            crate::native_ui::tools(),
+        )
+        .unwrap()
+        .with_workflow_builder(&(builder as Arc<dyn WorkflowBuilder>), &facts)
+        .unwrap();
+        let (events, heard) = async_channel::unbounded();
+        assert!(
+            with_everything_else(&turn)
+                .run_prompt("chat-1", "create a workflow", &events)
+                .await
+        );
+        let said: String = std::iter::from_fn(|| heard.try_recv().ok())
+            .filter_map(|event| match event {
+                sovra_core::Event::AgentChunk { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(said.ends_with(ends_with), "{said}");
+        let three: BTreeSet<String> = FILLING.map(str::to_owned).into();
+        assert_eq!(*model.offered.lock().unwrap(), vec![three; asked]);
+        let read = model.instructions.lock().unwrap()[0].clone();
+        assert!(read.contains("one call of workflow_edit"));
+        assert!(!read.contains("workflow_plan"), "{read}");
+    }
+}
+
 /// A message about the workflow that is open: it is in front of the helper, with what
 /// changes it. Nothing else is there, so nothing else can be done by mistake.
 #[tokio::test]

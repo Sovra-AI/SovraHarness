@@ -67,19 +67,19 @@ pub use easy::{
     easy_step_schema, edits_asked, is_one_step, left_out,
 };
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
-pub use needs::{AppNeed, NeedState, Needs, apps_said, without_it};
+pub use needs::{AppNeed, NeedState, Needs, apps_said, waits_for_an_app, without_it};
 pub use parse::{parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, BuildReply, CHANGE_THE_PLAN,
     ChangedAssumption, MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand,
-    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Told, TurnFacts,
-    within_bounds,
+    PlanEvent, PlanFace, PlanFact, PlanId, PlanStanding, Planning, PlansState, Request, Told,
+    TurnFacts, within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
     OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_in_plain_words,
-    asks_something, asks_the_person, is_only_words, note_without_a_plan, only_asks,
-    sounds_like_every_time, still_planning,
+    asks_something, asks_the_person, asks_to_make, is_only_words, note_without_a_plan,
+    note_without_a_workflow, only_asks, sounds_like_every_time, still_planning,
 };
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{

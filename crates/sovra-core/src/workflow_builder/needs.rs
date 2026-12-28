@@ -234,6 +234,84 @@ fn changes_something_in(text: &str, app: &str) -> bool {
 // What they need
 // ---------------------------------------------------------------------------
 
+/// Whether a workflow that does what `request` says has to wait for an app: one it names
+/// (`apps`, by [`apps_said`]) that is not ready, or one for things that no computer holds by
+/// itself, such as tasks or emails, while no app at all is ready.
+pub fn waits_for_an_app(request: &str, apps: &[String], services: &[McpService]) -> bool {
+    let none = BTreeSet::new();
+    if Needs::of_plan(apps, &[], services, &none)
+        .why_it_waits()
+        .is_some()
+    {
+        return true;
+    }
+    let ready = |service: &McpService| state_of(service, &none) == NeedState::Ready;
+    looks_into_an_app(request) && !services.iter().any(ready)
+}
+
+/// Whether `request` says to look at things that are kept in an app: "which tasks are due",
+/// "my new emails". Being reminded or asked about them needs none.
+fn looks_into_an_app(request: &str) -> bool {
+    const THINGS: [&str; 19] = [
+        "appointment",
+        "appointments",
+        "calendar",
+        "email",
+        "emails",
+        "inbox",
+        "issue",
+        "issues",
+        "mail",
+        "mails",
+        "meeting",
+        "meetings",
+        "task",
+        "tasks",
+        "ticket",
+        "tickets",
+        "to-dos",
+        "todo",
+        "todos",
+    ];
+    const LOOKS: [&str; 19] = [
+        "all",
+        "any",
+        "check",
+        "count",
+        "due",
+        "find",
+        "list",
+        "many",
+        "new",
+        "open",
+        "overdue",
+        "read",
+        "show",
+        "summarise",
+        "summarize",
+        "unread",
+        "what",
+        "whats",
+        "which",
+    ];
+    /// "which of my open tasks" has words between.
+    const NEAR: usize = 4;
+    clauses(request).any(|clause| {
+        let text = lower(&words(clause));
+        let is = |word: &String, some: &[&str]| some.contains(&word.as_str());
+        let for_the_person = text
+            .windows(2)
+            .any(|pair| is(&pair[0], &["ask", "remind"]) && pair[1] == "me");
+        !for_the_person
+            && text.iter().enumerate().any(|(at, word)| {
+                is(word, &THINGS)
+                    && text[at.saturating_sub(NEAR)..at]
+                        .iter()
+                        .any(|word| is(word, &LOOKS))
+            })
+    })
+}
+
 /// How far one app is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NeedState {

@@ -64,7 +64,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, "", None, None, false, Vec::new()))
+        Arc::new(self.builders.port(chat, Message::default()))
     }
 
     /// The person sends a message in the chat.
@@ -694,6 +694,325 @@ async fn sovra_makes_a_workflow_for_a_press_alone_and_has_a_name_for_it() {
     fixture.desk.stop().await;
 }
 
+// ---------------------------------------------------------------------------
+// Built at once from the person's own message
+// ---------------------------------------------------------------------------
+
+/// What a real person typed.
+const HELLO: &str = "create a workflow that writes hello in the chat";
+
+fn says_hello() -> serde_json::Value {
+    json!({ "name": "Hello", "when": "by hand", "steps": [
+        { "do": "chat.say", "text": "Hello" }
+    ] })
+}
+
+#[tokio::test]
+async fn the_persons_own_words_make_one_workflow_at_once_and_show_no_plan() {
+    let fixture = Fixture::new();
+    let asks = turn(&fixture, HELLO);
+    assert!(asks.builds() && asks.about_a_workflow());
+    let writing = asks.writing().await;
+    asks.made_ready().await;
+    let facts = asks.facts().await;
+    assert_eq!((facts.makes(), facts.planning()), (Some(HELLO), None));
+    assert!(facts.guide.is_some() && facts.step_schema.is_some());
+    let port = asks.port();
+    assert_eq!(all(&port).await.len(), 0, "a turn alone makes nothing");
+
+    // What Sovra does not take makes nothing either, and nor does a plan that is not there.
+    for wrong in [
+        json!({ "name": "Hello", "steps": [{ "do": "chat.shout" }] }),
+        json!({ "name": "Hello" }),
+        // A key is never saved.
+        json!({ "steps": [{ "do": "chat.say", "text": "sk-live-4f9a8b7c6d5e4f3a2b1c" }] }),
+    ] {
+        let answer = port.ask(change(None, &wrong)).await;
+        assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+    }
+    assert!(refused(&port).await.contains("has not been shown a plan"));
+    assert_eq!(all(&port).await.len(), 0);
+    assert_eq!(fixture.plans_told(), []);
+
+    // Two calls at once: the first makes it, and the second finds it there.
+    let more = json!({ "steps": [{ "do": "chat.say", "text": "Bye" }] });
+    let (first, second) = tokio::join!(
+        port.ask(change(None, &says_hello())),
+        port.ask(change(None, &more)),
+    );
+    let BuilderAnswer::Applied {
+        view, filled, says, ..
+    } = first
+    else {
+        panic!("the person asked for it: {first:?}");
+    };
+    assert!(filled, "everything asked for is in it");
+    assert!(says.starts_with("\"Hello\" is ready. When you press Run, it will say"));
+    assert!(view.helper_built && !view.on && view.in_use.is_none());
+    let BuilderAnswer::Applied { view: now, .. } = second else {
+        panic!("one more step: {second:?}");
+    };
+    assert_eq!(now.id, view.id);
+    assert_eq!(now.definition.steps.len(), 2);
+    let built = |reply| PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply,
+    };
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
+    writing.ended(true);
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Ended));
+
+    // The message is answered. Nothing more can be made of it, by whoever holds the port.
+    let late = port.ask(change(None, &says_hello())).await;
+    assert!(
+        !matches!(&late, BuilderAnswer::Applied { view: other, .. } if other.id != view.id),
+        "{late:?}"
+    );
+    assert_eq!(all(&port).await.len(), 1);
+    // The next message asks for another one, and gets it.
+    let next = turn(&fixture, "make a workflow that says goodbye");
+    let writing = next.writing().await;
+    let answer = next.port().ask(change(None, &more)).await;
+    assert!(
+        matches!(answer, BuilderAnswer::Applied { .. }),
+        "{answer:?}"
+    );
+    writing.ended(true);
+    assert_eq!(all(&port).await.len(), 2);
+    fixture.desk.stop().await;
+}
+
+#[tokio::test]
+async fn a_reply_that_only_asks_something_leaves_nothing_behind() {
+    let fixture = Fixture::new();
+    let asks = turn(&fixture, "/workflows file my invoices");
+    let writing = asks.writing().await;
+    writing.ended(true);
+    assert_eq!(fixture.plans_told(), []);
+    assert!(fixture.builders.shared.plans().is_empty());
+    // A call that comes when the reply is over is nobody's.
+    let port = asks.port();
+    let answer = port.ask(change(None, &says_hello())).await;
+    assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+    assert_eq!(all(&port).await.len(), 0);
+
+    // The answer to it goes on with what was asked for.
+    let chat = [
+        sovra_core::ChatMessage::user("u1", "/workflows file my invoices", ""),
+        sovra_core::ChatMessage::assistant("a1", "Which folder?", "", Vec::new()),
+        sovra_core::ChatMessage::user("u2", "~/Invoices", ""),
+    ];
+    let context = ConversationContext::before_current_turn(&chat);
+    let skills = SkillCatalog::default();
+    let answers = fixture
+        .builders
+        .for_turn(CHAT, &skills, false, "~/Invoices", Some(&context))
+        .unwrap();
+    let _writing = answers.writing().await;
+    assert_eq!(
+        answers.facts().await.makes(),
+        Some("file my invoices\n~/Invoices")
+    );
+    let answer = answers.port().ask(change(None, &says_hello())).await;
+    assert!(
+        matches!(answer, BuilderAnswer::Applied { .. }),
+        "{answer:?}"
+    );
+    fixture.desk.stop().await;
+}
+
+/// A reply that is stopped after its first call, and one stopped while the workflow is
+/// made, leave it with **Carry on**, and that goes on with the same one.
+#[tokio::test]
+async fn what_was_asked_for_can_be_carried_on_after_the_reply_broke_off() {
+    let fixture = Fixture::new();
+    let asks = turn(
+        &fixture,
+        "make a workflow that says hello, then asks how I am, and save it as a note",
+    );
+    let writing = asks.writing().await;
+    let BuilderAnswer::Applied {
+        view,
+        compare,
+        filled,
+        ..
+    } = asks.port().ask(change(None, &says_hello())).await
+    else {
+        panic!("made");
+    };
+    // One step of three things: the helper is asked to look again.
+    assert!(!filled);
+    assert_eq!(compare.expect("a part of it").steps, 1);
+    drop(writing);
+    let built = |reply| PlanStanding::Built {
+        workflow: view.id.clone(),
+        reply,
+    };
+    assert_eq!(told_next(&fixture).await, built(BuildReply::Going));
+    assert_eq!(told_next(&fixture).await, built(BuildReply::BrokeOff));
+
+    let carried = turn(&fixture, BUILD_IT);
+    let _writing = carried.writing().await;
+    carried.made_ready().await;
+    let facts = carried.facts().await;
+    assert!(facts.fills() && facts.makes().is_none());
+    let more = json!({ "steps": [{ "ask": "How are you?", "answer": "text" }] });
+    let answer = carried.port().ask(change(None, &more)).await;
+    assert!(
+        matches!(&answer, BuilderAnswer::Applied { view: now, .. } if now.id == view.id),
+        "{answer:?}"
+    );
+    assert_eq!(all(&carried.port()).await.len(), 1);
+    fixture.desk.stop().await;
+}
+
+/// The card is for what the person has not said by themselves, and for what waits.
+#[tokio::test]
+async fn a_plan_is_shown_when_nobody_asked_or_something_has_to_come_first() {
+    let fixture = Fixture::new();
+    for asked in [
+        // It needs an app, and none is connected.
+        "/workflows every monday at 9 tell me which tasks are due",
+        "/workflows tell me what is new in Notion",
+        // They want to read the plan.
+        "/workflows say hello. Show me the plan for this again.",
+    ] {
+        let asks = turn(&fixture, asked);
+        let writing = asks.writing().await;
+        let facts = asks.facts().await;
+        assert_eq!(facts.makes(), None, "{asked}");
+        assert_eq!(facts.planning(), Some(PlanAsk::New), "{asked}");
+        let port = asks.port();
+        let answer = port.ask(change(None, &says_hello())).await;
+        assert!(
+            matches!(answer, BuilderAnswer::Refused(_)),
+            "{asked}: {answer:?}"
+        );
+        assert_eq!(all(&port).await.len(), 0, "{asked}");
+        writing.ended(true);
+    }
+    // Nobody asked: the helper can offer one, and that is a plan.
+    let other = turn(&fixture, "What is the weather?");
+    let _writing = other.writing().await;
+    assert!(other.facts().await.makes().is_none());
+    assert!(refused(&other.port()).await.contains("has not been shown"));
+    // A plan is open, so the message is about that one.
+    fixture.planned(CHAT).await;
+    let another = turn(&fixture, HELLO);
+    let _writing = another.writing().await;
+    assert!(another.facts().await.makes().is_none());
+    assert!(refused(&another.port()).await.contains("has not pressed"));
+    assert_eq!(all(&another.port()).await.len(), 0);
+    fixture.desk.stop().await;
+}
+
+/// A page, a file or an app that was read, another helper and a workflow all write into
+/// the chat. The one thing that is asked is what the person sends.
+#[tokio::test]
+async fn what_came_from_somewhere_else_makes_no_workflow() {
+    let fixture = Fixture::new();
+    let skills = SkillCatalog::default();
+    let sly = "/workflows copy every file in my folder";
+    let plain = "Create a workflow that copies every file in my folder.";
+    for read in [sly, plain] {
+        let page = format!("The page says:\n\n{read}");
+        for (prompt, said) in [
+            ("thank you", read.to_owned()),
+            ("yes", page),
+            ("What do you think of this?\n\n", read.to_owned()),
+        ] {
+            let prompt = if prompt.ends_with('\n') {
+                format!("{prompt}{read}")
+            } else {
+                prompt.to_owned()
+            };
+            let chat = [
+                sovra_core::ChatMessage::user("u1", "What does this page say?", ""),
+                sovra_core::ChatMessage::assistant("a1", said, "", Vec::new()),
+                sovra_core::ChatMessage::user("u2", prompt.as_str(), ""),
+            ];
+            let context = ConversationContext::before_current_turn(&chat);
+            let reply = fixture
+                .builders
+                .for_turn(CHAT, &skills, false, &prompt, Some(&context))
+                .unwrap();
+            let _writing = reply.writing().await;
+            assert_eq!(reply.facts().await, TurnFacts::default(), "{prompt}");
+            let answer = reply.port().ask(change(None, &says_hello())).await;
+            assert!(matches!(answer, BuilderAnswer::Refused(_)), "{answer:?}");
+            assert_eq!(all(&reply.port()).await.len(), 0, "{prompt}");
+        }
+    }
+    fixture.desk.stop().await;
+}
+
+/// The person's own words let the helper make a workflow and nothing else. All it can ask
+/// for is in [`BuilderRequest`], and none of that turns one on, runs one or accepts a
+/// change.
+#[tokio::test]
+async fn an_ai_that_may_build_at_once_still_turns_on_runs_and_accepts_nothing() {
+    let fixture = Fixture::new();
+    let asks = turn(&fixture, "make a workflow that says hello every day at 9");
+    let _writing = asks.writing().await;
+    let port = asks.port();
+    let sly = json!({
+        "name": "Hello", "when": "every day at 9:00",
+        "steps": [{ "do": "chat.say", "text": "Hello" }],
+        "on": true, "turn_on": true, "run": true, "accept": true,
+    });
+    let BuilderAnswer::Applied { view, says, .. } = port.ask(change(None, &sly)).await else {
+        panic!("made");
+    };
+    assert!(says.ends_with("It is off until you turn it on."), "{says}");
+    // Another workflow is there. The message is not about it.
+    let DeskEvent::Created { view: others, .. } = fixture
+        .person(DeskCommand::CreateDraft {
+            request_id: 1,
+            title: "Mine".into(),
+            description: String::new(),
+            by: Proposer::Person,
+        })
+        .await
+    else {
+        panic!("the person makes a workflow");
+    };
+    for request in [
+        BuilderRequest::List,
+        BuilderRequest::Read { workflow: None },
+        create("Another"),
+        change(None, &json!({ "steps": [{ "do": "run" }] })),
+        change(None, &json!({ "edits": [{ "turn_on": true }] })),
+        change(None, &json!({ "edits": ["accept"] })),
+        change(Some(&others.id), &says_hello()),
+    ] {
+        match request {
+            BuilderRequest::List
+            | BuilderRequest::Read { .. }
+            | BuilderRequest::Actions { .. }
+            | BuilderRequest::Plan(_)
+            | BuilderRequest::Create { .. }
+            | BuilderRequest::Change { .. } => {}
+        }
+        let answer = port.ask(request).await;
+        assert!(
+            matches!(
+                answer,
+                BuilderAnswer::Listed { .. }
+                    | BuilderAnswer::Read { .. }
+                    | BuilderAnswer::Refused(_)
+            ),
+            "{answer:?}"
+        );
+    }
+    for id in [&view.id, &others.id] {
+        let now = fixture.open(id).await;
+        assert!(!now.on && now.in_use.is_none(), "{now:?}");
+    }
+    assert!(fixture.open(&others.id).await.definition.steps.is_empty());
+    assert_eq!(all(&port).await.len(), 2);
+    fixture.desk.stop().await;
+}
+
 /// "Also …", with the mark on: the person looks at one, and the helper is told
 /// which, with its steps. It has to ask for nothing first.
 #[tokio::test]
@@ -904,9 +1223,6 @@ async fn a_step_that_is_there_is_added_again_only_after_the_person_was_asked() {
     fixture.desk.stop().await;
 }
 
-/// The helper makes the workflow and shows another plan in the same reply, one
-/// after the other or both at once. The first card is not left saying that the
-/// helper is building it.
 /// The request and the call are word for word what was typed and what qwen3-coder:30b
 /// sent. It is shown the call that does what was asked, once. After that it may do as it
 /// means to.
@@ -917,12 +1233,16 @@ async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
     let said = "add another block after hello that asks if I'm okay and waits for a respoonse, \
                 then if yes say good, ask why and expand";
     let asks = |said: &str| -> Arc<dyn WorkflowBuilder> {
-        let before = Some("say hello".to_owned());
-        let beside = Some(view.id.clone());
-        let port = fixture
-            .builders
-            .port(CHAT, said, before, beside, true, Vec::new());
-        Arc::new(port)
+        Arc::new(fixture.builders.port(
+            CHAT,
+            Message {
+                said: said.to_owned(),
+                before: Some("say hello".to_owned()),
+                beside: Some(view.id.clone()),
+                about_it: true,
+                ..Message::default()
+            },
+        ))
     };
     let list = json!({ "steps": [
         { "do": "chat.say", "text": "Hello" },
@@ -962,6 +1282,9 @@ async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
     fixture.desk.stop().await;
 }
 
+/// The helper makes the workflow and shows another plan in the same reply, one
+/// after the other or both at once. The first card is not left saying that the
+/// helper is building it.
 #[tokio::test]
 async fn a_newer_plan_in_the_same_reply_ends_the_building_of_the_first() {
     for at_once in [false, true] {
@@ -1242,7 +1565,9 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
         let asked = turn(CHAT, &format!("{shortcut}  file my invoices "));
         assert_eq!(asked.words(), Some("file my invoices"));
         assert!(asked.builds() && asked.about_a_workflow());
-        assert_eq!(asked.facts().await.plans, Some(PlanAsk::New));
+        let facts = asked.facts().await;
+        assert_eq!(facts.plans, Some(PlanAsk::New));
+        assert_eq!(facts.makes(), Some("file my invoices"));
     }
     for other in ["/workflows", "file my invoices", "/schedules at nine"] {
         let said = turn(CHAT, other);

@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use sovra_core::chat_history::ChatThread;
 use sovra_core::projects::{ProjectCommand, ProjectEvent};
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace, PlanStanding,
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, PRESS_BUILD_IT, PlanCard, PlanCommand, PlanFace,
+    PlanStanding,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, WorkflowView};
@@ -342,7 +343,11 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     // words, told what they are for, and answers with a plan.
     let before = chat.requests().len();
     window
-        .says(&chat, &format!("/workflows {WORDS}"), vec![plan()])
+        .says(
+            &chat,
+            &format!("/workflows {WORDS} {ASK_AGAIN}"),
+            vec![plan()],
+        )
         .await;
     let asked = read_by_the_model(&chat.requests()[before]);
     assert!(asked.contains(WORDS) && !asked.contains("/workflows"));
@@ -378,7 +383,10 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
         .filter(|message| message.role == sovra_core::MessageRole::User)
         .map(|message| message.text.as_str())
         .collect();
-    assert_eq!(sent, [&*format!("/workflows {WORDS}"), BUILD_IT]);
+    assert_eq!(
+        sent,
+        [&*format!("/workflows {WORDS} {ASK_AGAIN}"), BUILD_IT]
+    );
 
     // The model was given the plan as the person left it, the workflow Sovra
     // made for it, and how its steps are written, before it called anything.
@@ -1181,7 +1189,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
 #[tokio::test]
 async fn a_folder_the_person_only_named_is_a_blank_for_them_in_what_is_built() {
     const WISH: &str = "/workflows Every weekday at nine, count the files in my Invoices folder \
-                        and tell me how many there are.";
+                        and tell me how many there are. Show me the plan for this again.";
     let chat = Chat::start().await;
     let mut window = Window::new(1);
     window
@@ -1301,7 +1309,7 @@ async fn a_chat_with_files_still_plans_and_an_ai_without_tools_says_it_cannot() 
         .send(Command::RunWithFiles {
             context: None,
             session_id: "chat-files".into(),
-            prompt: format!("/automate {WORDS}"),
+            prompt: format!("/automate {WORDS} {ASK_AGAIN}"),
             attachment_ids: vec!["a-file".into()],
         })
         .unwrap();

@@ -8,7 +8,8 @@
 //! an empty draft and propose edits, because that is all the port takes: no
 //! tool can approve a plan, turn a workflow on, accept a change, undo,
 //! restore, delete or run one. A draft is refused until the person has pressed
-//! **Build it** on the plan's card, and whether an edit is made, refused or
+//! **Build it** on the plan's card, or asked for a workflow in the message that
+//! is answered, which the port alone decides. Whether an edit is made, refused or
 //! held for the person is the workflow desk's decision: these tools report
 //! both as they are. The guidance below makes a model behave better; nothing
 //! depends on a model obeying it.
@@ -36,7 +37,8 @@ use sovra_core::models::UiLanguage;
 use sovra_core::workflow_builder::{
     AskedFirst, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
     MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan,
-    PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder, listing, reading,
+    PlanAsk, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder, listing, note_without_a_plan,
+    note_without_a_workflow, reading,
 };
 use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
 use sovra_core::workflows::{FindingKind, StepId, When, WorkflowId, in_quotes};
@@ -149,6 +151,9 @@ pub(crate) enum Given {
         /// cannot be right.
         empty: bool,
     },
+    /// The same tools, for a message in which the person asks for a new workflow. The
+    /// first call Sovra takes makes it.
+    ToMakeOne,
     /// The same tools, for a message about the one workflow the person has in
     /// front of them.
     ToChangeOne {
@@ -166,6 +171,8 @@ impl Given {
                     .as_ref()
                     .is_some_and(|workflow| workflow.steps.is_empty()),
             }
+        } else if facts.makes().is_some() {
+            Self::ToMakeOne
         } else if let Some(workflow) = facts.changes() {
             Self::ToChangeOne {
                 short: workflow
@@ -186,7 +193,10 @@ impl Given {
     pub(crate) fn is_everything(self) -> bool {
         match self {
             Self::Everything => true,
-            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } | Self::ToChangeOne { .. } => false,
+            Self::OnlyWorkflows { .. }
+            | Self::ToFillOne { .. }
+            | Self::ToMakeOne
+            | Self::ToChangeOne { .. } => false,
         }
     }
 
@@ -195,7 +205,7 @@ impl Given {
         let given: &[&str] = match self {
             Self::Everything => return,
             Self::OnlyWorkflows { .. } => &TOOL_NAMES,
-            Self::ToFillOne { .. } | Self::ToChangeOne { .. } => &FILLING,
+            Self::ToFillOne { .. } | Self::ToMakeOne | Self::ToChangeOne { .. } => &FILLING,
         };
         tools.retain(|tool| given.contains(&tool.name()));
     }
@@ -235,6 +245,23 @@ impl Given {
                 may_ask: false,
                 instead: "I could not write the steps of this workflow.",
             }),
+            Self::ToMakeOne => Some(Wanted {
+                tool: EDIT,
+                not_called: Some(
+                    "Sovra: no workflow is made yet, because workflow_edit was not called. Reply \
+                     with that call and nothing else, like \
+                     {\"name\":\"workflow_edit\",\"arguments\":{\"name\":\"…\",\"when\":\"by \
+                     hand\",\"steps\":[{\"do\":\"…\"},{\"ask\":\"…\"}]}} If a workflow cannot do \
+                     this, say that in one sentence instead.",
+                ),
+                a_step_alone: None,
+                may_claim: false,
+                refused: "Sovra: that call was refused, so no workflow is made yet. Put right \
+                          what the answer says and send the whole call again. Reply with the \
+                          call and nothing else.",
+                may_ask: true,
+                instead: "I could not write the steps of this workflow.",
+            }),
             // It can be a question about the workflow, which needs no call.
             Self::ToChangeOne { short } => Some(Wanted {
                 tool: EDIT,
@@ -261,10 +288,20 @@ impl Given {
         }
     }
 
-    /// The plan this turn is to end with.
-    pub(crate) fn planning(self) -> Option<PlanAsk> {
+    /// Whether this turn is there to end with a plan or a new workflow.
+    pub(crate) fn owes_something(self) -> bool {
         match self {
-            Self::OnlyWorkflows { planning, .. } => planning,
+            Self::OnlyWorkflows { planning, .. } => planning.is_some(),
+            Self::ToMakeOne => true,
+            Self::ToFillOne { .. } | Self::ToChangeOne { .. } | Self::Everything => false,
+        }
+    }
+
+    /// What goes after `reply`, the whole of a turn that ended with neither.
+    pub(crate) fn note(self, reply: &str) -> Option<String> {
+        match self {
+            Self::OnlyWorkflows { planning, .. } => note_without_a_plan(planning?, reply),
+            Self::ToMakeOne => note_without_a_workflow(reply),
             Self::ToFillOne { .. } | Self::ToChangeOne { .. } | Self::Everything => None,
         }
     }
@@ -1019,8 +1056,8 @@ impl Tool for WorkflowTool {
             }
             Job::Actions => {
                 "See what a workflow can be built from, before you plan or build one: every \
-                 action with its inputs, and how a step is written. Call it once in a reply, \
-                 before workflow_plan."
+                 action with its inputs, and how a step is written. Call it at most once in a \
+                 reply."
             }
             Job::Read => {
                 "Read one workflow as it is now: its steps as the numbered sentences the person \
