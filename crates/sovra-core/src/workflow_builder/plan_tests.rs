@@ -675,6 +675,16 @@ fn what_was_built_is_said_from_the_workflow_and_never_vouched_for() {
             format!("Sovra's helper made {name}. It has 2 steps. {run_it}"),
         ),
         (
+            &not_known,
+            WorkflowRow {
+                on: true,
+                ..by_hand(Some(2))
+            },
+            format!(
+                "Sovra's helper stopped before {name} was finished. It has 2 steps so far. {run_it}"
+            ),
+        ),
+        (
             &finished,
             by_hand(None),
             format!("Sovra's helper made {name}. {run_it}"),

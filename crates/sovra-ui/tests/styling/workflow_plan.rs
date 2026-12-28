@@ -26,7 +26,7 @@ use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskRecord, Proposer, ViewParts, WorkflowRow, WorkflowView,
     helper_request_id, view,
 };
-use sovra_core::workflows::{Definition, WorkflowId, builtin_actions};
+use sovra_core::workflows::{Definition, StartTime, When, WorkflowId, builtin_actions};
 use sovra_core::{AgUiWidget, Command, Event, LocalZone, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -1038,11 +1038,15 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
 }
 
 /// The workflow called "Count my invoices" as the list has it.
+/// One that starts by itself: only that kind is on or off.
 fn listed(on: bool, steps: Option<usize>) -> Event {
     Event::WorkflowDesk(DeskEvent::Listed {
         workflows: vec![WorkflowRow {
             on,
             steps,
+            when: Some(When::AtATime {
+                cadence: StartTime::Daily { hour: 9, minute: 0 },
+            }),
             ..WorkflowRow::of(&draft("w1"))
         }],
     })

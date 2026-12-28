@@ -1260,11 +1260,9 @@ impl PlanFace {
         let and_it = has
             .as_ref()
             .map_or_else(|| "It".to_owned(), |has| format!("{has}, and it"));
-        if row.on {
-            return format!("{opening} {and_it} is on. {NOT_COMPARED}.");
-        }
-        // Without **Carry on**: after Sovra was closed, or a newer plan.
-        let way_on = if matches!(self, Self::StoppedShort { known: false, .. }) {
+        // Without **Carry on**: after Sovra was closed, or a newer plan. A workflow that is
+        // in use was finished since.
+        let way_on = if !row.on && matches!(self, Self::StoppedShort { known: false, .. }) {
             GO_ON_THERE
         } else {
             ""
@@ -1275,6 +1273,9 @@ impl PlanFace {
             return format!(
                 "{opening} {has}{way_on}{NOT_COMPARED}, so read its steps before you run it."
             );
+        }
+        if row.on {
+            return format!("{opening} {and_it} is on. {NOT_COMPARED}.");
         }
         format!(
             "{opening} {and_it} is off. {way_on}{NOT_COMPARED}, so read its steps before you \

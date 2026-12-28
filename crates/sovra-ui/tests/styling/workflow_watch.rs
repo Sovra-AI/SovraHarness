@@ -422,7 +422,7 @@ fn the_pane_opens_when_build_it_is_pressed_and_draws_each_step_as_it_comes(
         build.desk.with(cx, |window, _| {
             assert_eq!(
                 label(window, "workflow-status"),
-                "It is off until you turn it on. One thing is left for you to choose.",
+                "One thing is left for you to choose.",
                 "{where_}"
             );
             assert_eq!(
