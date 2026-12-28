@@ -1,8 +1,7 @@
 use super::*;
 use crate::workflows::{
-    ActionName, DoStep, EndedEarly, FindingKind, Input, Place, SequenceRef, Severity, Slot,
-    StartTime, Step, TrialResult, TryEnd, Value, WaitFor, WaitStep, WhyEarly, WideningKind,
-    builtin_actions,
+    ActionName, DoStep, EndedEarly, FindingKind, Input, SequenceRef, Severity, Slot, StartTime,
+    Step, TrialResult, TryEnd, Value, WaitFor, WaitStep, WhyEarly, WideningKind, builtin_actions,
 };
 
 // ---------------------------------------------------------------------------
@@ -48,6 +47,14 @@ fn rename(title: &str) -> Edit {
     Edit::Rename {
         title: Some(title.to_owned()),
         description: None,
+    }
+}
+
+/// A change that is no part of what a workflow does.
+fn noted() -> Edit {
+    Edit::SetNote {
+        step: StepId::from("hello"),
+        note: "Ask Sam".into(),
     }
 }
 
@@ -223,9 +230,9 @@ fn only_the_helpers_change_to_what_starts_by_itself_and_reaches_outside_waits() 
             assert_eq!(got, expect, "{by:?} on: {on} {edits:?}");
         }
     }
-    // Where a box stands is no part of what it does.
-    let tidied = decide(&reaches, &[Edit::Tidy], helper, true, 0, &catalogue);
-    assert!(matches!(tidied, Decision::Apply(_)), "{tidied:?}");
+    // A note on a step is no part of what it does.
+    let noted = decide(&reaches, &[noted()], helper, true, 0, &catalogue);
+    assert!(matches!(noted, Decision::Apply(_)), "{noted:?}");
 }
 
 #[test]
@@ -310,13 +317,13 @@ fn an_empty_change_and_one_that_is_too_long_are_refused() {
             panic!("nothing to change is refused");
         };
         assert_eq!(refusal.reasons, ["There is nothing to change."]);
-        let many = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE + 1];
+        let many = vec![noted(); MAX_EDITS_PER_CHANGE + 1];
         let Decision::Refuse(refusal) = decide(&working, &many, by, false, 0, &catalogue) else {
             panic!("too many at once is refused");
         };
         assert!(refusal.words().contains("at most 200 together"));
     }
-    let most = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE];
+    let most = vec![noted(); MAX_EDITS_PER_CHANGE];
     assert!(matches!(
         decide(&working, &most, Proposer::Person, false, 0, &catalogue),
         Decision::Apply(_)
@@ -360,7 +367,7 @@ fn every_command() -> Vec<DeskCommand> {
         },
         DeskCommand::ApplyEdits {
             id: id.clone(),
-            edits: vec![Edit::Tidy],
+            edits: vec![noted()],
             by: Proposer::Person,
             from: PersonAt::ThisComputer,
         },
@@ -425,7 +432,7 @@ pub(super) fn every_helper_request() -> Vec<HelperRequest> {
         },
         HelperRequest::ApplyEdits {
             id: id(),
-            edits: vec![Edit::Tidy],
+            edits: vec![noted()],
         },
     ]
 }
@@ -1191,12 +1198,12 @@ fn turning_off_keeps_which_version_was_last_in_use() {
 #[test]
 fn suggestions_get_names_that_are_never_used_twice() {
     let mut record = DeskRecord::default();
-    let first = record.add_proposal(vec![Edit::Tidy], Timestamp(1));
+    let first = record.add_proposal(vec![noted()], Timestamp(1));
     let second = record.add_proposal(vec![rename("Other")], Timestamp(2));
     assert_ne!(first, second);
-    assert_eq!(record.take_proposal(first).unwrap().edits, [Edit::Tidy]);
+    assert_eq!(record.take_proposal(first).unwrap().edits, [noted()]);
     assert_eq!(record.take_proposal(first), None);
-    let third = record.add_proposal(vec![Edit::Tidy], Timestamp(3));
+    let third = record.add_proposal(vec![noted()], Timestamp(3));
     assert!(third != first && third != second);
     assert_eq!(record.proposals.len(), 2);
 }
@@ -1240,8 +1247,8 @@ fn a_saved_workflow_reads_back_the_same_with_the_same_hash() {
     let mut working = says_hello();
     working
         .editor
-        .places
-        .insert(StepId::from("hello"), Place { x: 2, y: -1 });
+        .notes
+        .insert(StepId::from("hello"), "Ask Sam".into());
     working
         .editor
         .labels
@@ -1321,13 +1328,13 @@ fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
     assert_eq!(same.in_use_reads, None, "it is the version in use");
     assert!(same.versions[0].in_use);
 
-    // Moving a box is not a change to what is in use.
-    let mut moved = turned_on.clone();
-    moved
+    // A label is not a change to what is in use.
+    let mut named = turned_on.clone();
+    named
         .editor
-        .places
-        .insert(StepId::from("hello"), Place { x: 1, y: 1 });
-    assert!(!view_of(&moved, &record, &versions).changes_not_in_use);
+        .labels
+        .insert(StepId::from("hello"), "Greet".into());
+    assert!(!view_of(&named, &record, &versions).changes_not_in_use);
 
     let wider = apply_edits(&turned_on, &[add(1, notify("tell"))], &catalogue)
         .unwrap()

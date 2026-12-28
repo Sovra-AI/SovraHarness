@@ -209,7 +209,10 @@ fn nothing_the_helper_may_ask_starts_stops_or_answers_a_run() {
         },
         HelperRequest::ApplyEdits {
             id: workflow(),
-            edits: vec![Edit::Tidy],
+            edits: vec![Edit::Rename {
+                title: Some("Other".into()),
+                description: None,
+            }],
         },
     ];
     for request in requests {

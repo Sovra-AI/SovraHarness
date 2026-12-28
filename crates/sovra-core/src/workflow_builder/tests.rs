@@ -94,7 +94,7 @@ fn every_kind_the_code_reads_has_an_example_and_nothing_else_does() {
     // The two the task names outright.
     let edits: Vec<&str> = guide.edits.iter().map(|kind| kind.kind.as_str()).collect();
     assert_eq!(edits.len(), edit_kinds().len());
-    assert!(edits.contains(&"add_step") && edits.contains(&"tidy"));
+    assert!(edits.contains(&"add_step") && edits.contains(&"set_note"));
     let steps: Vec<&str> = guide.steps.iter().map(|kind| kind.kind.as_str()).collect();
     assert_eq!(steps, ["do", "ask_me_first", "if", "wait", "stop"]);
     assert_eq!(step_kinds(), steps);
@@ -293,7 +293,7 @@ fn every_malformed_edit_is_explained_in_plain_words() {
     let unknown = refused(&json!([{"rename": {"title": "A"}}, {"turn_on": {}}]));
     assert_eq!(unknown.edit, Some(1));
     assert!(unknown.reasons[0].starts_with("Edit 2 asks for \"turn_on\", which is not a kind"));
-    assert!(unknown.reasons[0].contains("add_step") && unknown.reasons[0].contains("tidy"));
+    assert!(unknown.reasons[0].contains("add_step") && unknown.reasons[0].contains("set_note"));
     assert!(
         unknown
             .fix
@@ -301,7 +301,7 @@ fn every_malformed_edit_is_explained_in_plain_words() {
             .is_some_and(|fix| fix.contains("the person's to do"))
     );
 
-    let two = refused(&json!([{"rename": {"title": "A"}, "tidy": null}]));
+    let two = refused(&json!([{"rename": {"title": "A"}, "set_note": null}]));
     assert!(two.reasons[0].contains("must name exactly one kind of edit, and it names 2"));
 
     let number = refused(&json!([7]));
@@ -387,7 +387,7 @@ fn no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras() {
         // No such kind of edit, alone and beside another; no such part; and
         // no such kind of step.
         json!([{ HOSTILE: {} }]),
-        json!([{ HOSTILE: {}, "tidy": null }]),
+        json!([{ HOSTILE: {}, "rename": null }]),
         json!([{"remove_step": {"step": "a", HOSTILE: true}}]),
         json!([{"add_step": {"at": {"sequence": "top", "index": 0}, "step": {HOSTILE: {"id": "a"}}}}]),
     ] {
@@ -463,14 +463,14 @@ fn no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras() {
 
 #[test]
 fn a_change_is_bounded_in_number_and_in_size() {
-    let tidy = |count: usize| json!(vec!["tidy"; count]);
+    let nothing = |count: usize| json!(vec![json!({"rename": {}}); count]);
     assert_eq!(
-        parse_edits(&tidy(crate::workflow_desk::MAX_EDITS_PER_CHANGE))
+        parse_edits(&nothing(crate::workflow_desk::MAX_EDITS_PER_CHANGE))
             .expect("as many as the desk takes")
             .len(),
         crate::workflow_desk::MAX_EDITS_PER_CHANGE
     );
-    let too_many = refused(&tidy(crate::workflow_desk::MAX_EDITS_PER_CHANGE + 1));
+    let too_many = refused(&nothing(crate::workflow_desk::MAX_EDITS_PER_CHANGE + 1));
     assert!(too_many.reasons[0].starts_with("That is 201 edits at once"));
 
     let huge = refused(&json!([{"set_note": {"step": "a", "note": "x".repeat(MAX_EDITS_BYTES)}}]));
@@ -493,7 +493,12 @@ fn a_folder_that_is_not_a_full_location_is_refused_in_the_engines_own_words() {
 
     let Err(refused) = place_faults(
         &built(&[]),
-        &[Edit::Tidy, add(0, list_in(text("Invoices")))],
+        &[
+            Edit::ClearNote {
+                step: StepId::from("list"),
+            },
+            add(0, list_in(text("Invoices"))),
+        ],
         &catalogue,
     ) else {
         panic!("a bare name is refused");

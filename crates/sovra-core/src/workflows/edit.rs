@@ -11,7 +11,7 @@
 //!
 //! - **Every accepted edit has an exact way back.** [`Applied::reverse`] takes
 //!   the result back to a workflow equal to the one before in every part, the
-//!   editor's own places, labels and notes included, and with the same hash.
+//!   editor's own labels and notes included, and with the same hash.
 //!   The way back is tried on a copy before an edit is accepted, so this is
 //!   checked each time and not only promised.
 //! - **A draft may be unfinished, never unsafe.** A blank, a missing input or a
@@ -45,7 +45,7 @@ use super::check::{Finding, FindingKind, Report, check, place_noun};
 use super::definition::{
     AskKind, AskStep, Definition, DefinitionHash, DoStep, EditorOnly, Input, Limits,
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
-    Overlap, Place, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
+    Overlap, SCHEMA_VERSION, Step, StepId, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, PlaceKind};
 use super::shown::{in_quotes, on_one_line};
@@ -82,7 +82,7 @@ pub enum Edit {
         step: Step,
     },
     /// Takes a step out. An **If** takes the steps under it with it, and the
-    /// editor's places, labels and notes for all of them go too.
+    /// editor's labels and notes for all of them go too.
     RemoveStep {
         step: StepId,
     },
@@ -127,17 +127,6 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
     },
-    /// Remembers where a person put a step's box in the picture.
-    PlaceBox {
-        step: StepId,
-        place: Place,
-    },
-    /// Lets one box go back to its tidy place.
-    ClearPlace {
-        step: StepId,
-    },
-    /// Lets every box go back to its tidy place.
-    Tidy,
     /// Pins a label to a step.
     SetLabel {
         step: StepId,
@@ -154,8 +143,8 @@ pub enum Edit {
     ClearNote {
         step: StepId,
     },
-    /// Sets every place, label and note at once. Sovra writes this itself as
-    /// the way back from [`Edit::Tidy`] and from taking steps out.
+    /// Sets every label and note at once. Sovra writes this itself as the way
+    /// back from taking steps out.
     SetEditor {
         editor: EditorOnly,
     },
@@ -175,10 +164,7 @@ impl Edit {
             | Self::SetWhen { .. }
             | Self::SetLimits { .. }
             | Self::Rename { .. } => false,
-            Self::PlaceBox { .. }
-            | Self::ClearPlace { .. }
-            | Self::Tidy
-            | Self::SetLabel { .. }
+            Self::SetLabel { .. }
             | Self::ClearLabel { .. }
             | Self::SetNote { .. }
             | Self::ClearNote { .. }
@@ -199,9 +185,6 @@ impl Edit {
             | Self::SetWhen { .. }
             | Self::SetLimits { .. }
             | Self::Rename { .. }
-            | Self::PlaceBox { .. }
-            | Self::ClearPlace { .. }
-            | Self::Tidy
             | Self::SetLabel { .. }
             | Self::ClearLabel { .. }
             | Self::SetNote { .. }
@@ -815,36 +798,6 @@ fn change(definition: &mut Definition, edit: &Edit, mode: Mode) -> Result<Vec<Ed
             }
             old
         }
-        Edit::PlaceBox { step, place } => {
-            must_be_there(definition, step, mode)?;
-            match definition.editor.places.insert(step.clone(), *place) {
-                Some(old) => Edit::PlaceBox {
-                    step: step.clone(),
-                    place: old,
-                },
-                None => Edit::ClearPlace { step: step.clone() },
-            }
-        }
-        Edit::ClearPlace { step } => {
-            if let Some(old) = definition.editor.places.remove(step) {
-                Edit::PlaceBox {
-                    step: step.clone(),
-                    place: old,
-                }
-            } else {
-                must_be_there(definition, step, mode)?;
-                edit.clone()
-            }
-        }
-        Edit::Tidy => {
-            if definition.editor.places.is_empty() {
-                Edit::Tidy
-            } else {
-                let editor = definition.editor.clone();
-                definition.editor.places.clear();
-                Edit::SetEditor { editor }
-            }
-        }
         Edit::SetLabel { step, label } => {
             must_be_there(definition, step, mode)?;
             match definition.editor.labels.insert(step.clone(), label.clone()) {
@@ -972,7 +925,7 @@ fn inputs_of<'a>(
     }
 }
 
-/// A new place, label or note is pinned to a step that is there. A way back
+/// A new label or note is pinned to a step that is there. A way back
 /// may restore one for a name no step has, because a file can hold such a one.
 fn must_be_there(definition: &Definition, step: &StepId, mode: Mode) -> Result<(), Fault> {
     match mode {
@@ -1014,7 +967,6 @@ fn forget(definition: &mut Definition, gone: &Step) {
         .cloned()
         .collect();
     for name in &lost {
-        definition.editor.places.remove(name);
         definition.editor.labels.remove(name);
         definition.editor.notes.remove(name);
     }
@@ -1511,7 +1463,7 @@ impl Definition {
 
     /// A name for a new step that no step here has, made from `hint`:
     /// "Send the email" gives `send-the-email`, and `send-the-email-2` when
-    /// that is taken. A name the editor still keeps a place, label or note
+    /// that is taken. A name the editor still keeps a label or note
     /// for counts as taken, so a new step never picks up an old one's.
     pub fn new_step_id(&self, hint: &str) -> StepId {
         let base = short_name(hint, '-');
@@ -1524,7 +1476,6 @@ impl Definition {
         let editor = &self.editor;
         let taken = |name: &StepId| {
             steps.contains_key(name)
-                || editor.places.contains_key(name)
                 || editor.labels.contains_key(name)
                 || editor.notes.contains_key(name)
         };

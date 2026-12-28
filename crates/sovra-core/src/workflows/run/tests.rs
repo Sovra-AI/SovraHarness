@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::workflows::definition::{
-    FieldKind, FormField, MAX_READ_DEPTH, MAX_RESULT_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, Place,
-    Shape, When,
+    FieldKind, FormField, MAX_READ_DEPTH, MAX_RESULT_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, Shape,
+    When,
 };
 use crate::workflows::effects::{InputSpec, UndoSource};
 use crate::workflows::testing::{
@@ -1146,14 +1146,14 @@ fn a_run_keeps_to_the_version_it_started_with() {
         next_in(&state, &other, Timestamp(sim.now)),
         next(&state, &edited, Timestamp(sim.now))
     );
-    // Tidying the picture is not another version: the run carries on.
-    let mut tidied = sim.definition.clone();
-    tidied
+    // A note is not another version: the run carries on.
+    let mut noted = sim.definition.clone();
+    noted
         .editor
-        .places
-        .insert(StepId::from("read"), Place { x: 3, y: 1 });
+        .notes
+        .insert(StepId::from("read"), "Ask Sam".to_owned());
     assert_eq!(
-        next(&state, &tidied, Timestamp(sim.now)),
+        next(&state, &noted, Timestamp(sim.now)),
         next(&state, &sim.definition, Timestamp(sim.now))
     );
     // With its own version it still asks first, as that version says.

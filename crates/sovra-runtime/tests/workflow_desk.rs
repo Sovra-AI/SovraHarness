@@ -16,8 +16,8 @@ use sovra_core::workflow_desk::{
     HelperRequest, KeptWhy, MAX_PROPOSALS, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
-    StartTime, Step, StepId, Value, When, WideningKind, WorkflowId,
+    ActionName, Definition, DoStep, Edit, Input, Limits, RefusalKind, SequenceRef, Slot, StartTime,
+    Step, StepId, Value, When, WideningKind, WorkflowId,
 };
 use sovra_core::{
     ChatThread, Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim,
@@ -1291,9 +1291,9 @@ fn helper_asks(id: &WorkflowId, round: &str) -> Vec<HelperRequest> {
         },
         HelperRequest::ApplyEdits {
             id: id.clone(),
-            edits: vec![Edit::PlaceBox {
+            edits: vec![Edit::SetNote {
                 step: StepId::from("hello"),
-                place: Place { x: 4, y: 2 },
+                note: "The helper's note".into(),
             }],
         },
         HelperRequest::ApplyEdits {
@@ -1541,9 +1541,9 @@ fn every_change_is_on_disk_before_its_event_and_reads_back_with_the_same_hash() 
 
     let edits = [
         vec![add(0, say("hello", "Hello"))],
-        vec![Edit::PlaceBox {
+        vec![Edit::SetNote {
             step: StepId::from("hello"),
-            place: Place { x: 3, y: -1 },
+            note: "Ask Sam".into(),
         }],
         vec![add(1, moves("tell")), rename("Say hello and tell me")],
     ];
@@ -1569,7 +1569,7 @@ fn every_change_is_on_disk_before_its_event_and_reads_back_with_the_same_hash() 
         last = view;
     }
     assert_eq!(step_names(&last), ["hello", "tell"]);
-    assert_eq!(last.definition.editor.places.len(), 1);
+    assert_eq!(last.definition.editor.notes.len(), 1);
     stop(&client, &events);
 }
 
