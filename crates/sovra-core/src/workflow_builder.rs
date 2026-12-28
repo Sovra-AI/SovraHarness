@@ -53,6 +53,7 @@ mod reading;
 mod talk;
 mod unasked;
 mod watching;
+mod ways;
 
 #[cfg(test)]
 mod testing;

@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json, json};
 
 use super::apps::as_part;
-use super::read::{Known, Reader};
+use super::read::{Known, PATHS, Reader, is_a_fork, name_of_paths, own_answer};
 use super::words::{braced, length_words, name_of, plain, start_words};
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -56,13 +56,24 @@ fn found<'a>(steps: &'a [Json], id: &str) -> Option<&'a Json> {
             Some(Json::Object(parts)) if inside.len() == 1 => parts,
             Some(_) | None => inside,
         };
-        if parts.get("id").and_then(Json::as_str) == Some(id) {
+        if parts.get("id").and_then(Json::as_str) == Some(id) || is_named_by_its_paths(parts, id) {
             return Some(step);
         }
-        ["then", "otherwise"]
+        ["then", "otherwise", "yes", "no"]
             .iter()
             .find_map(|branch| found(parts.get(*branch)?.as_array()?, id))
     })
+}
+
+/// Whether `id` is the **If** of the question `parts`, which is written as one with it.
+fn is_named_by_its_paths(parts: &Map<String, Json>, id: &str) -> bool {
+    let is_a_fork = parts.contains_key("yes") || parts.contains_key("no");
+    let named = |name: &str| parts.get(name).and_then(Json::as_str);
+    is_a_fork
+        && named(PATHS).map_or_else(
+            || named("id").is_some_and(|asks| name_of_paths(&asks.into()).as_str() == id),
+            |paths| paths == id,
+        )
 }
 
 /// The steps of `definition`, in order.
@@ -91,14 +102,73 @@ pub(super) fn easy_start(when: When) -> Json {
 }
 
 fn all(steps: &[Step], reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> Vec<Json> {
-    steps
-        .iter()
-        .map(|step| {
-            let written = one(step, reader, catalogue);
-            reader.before.extend(Known::of(step, catalogue));
-            written
-        })
-        .collect()
+    let mut written = Vec::with_capacity(steps.len());
+    let mut left = steps;
+    while let Some((step, rest)) = left.split_first() {
+        left = rest;
+        let fork = rest
+            .split_first()
+            .and_then(|(way, after)| Some((fork(step, way, reader, catalogue)?, after)));
+        if let Some((fork, after)) = fork {
+            written.push(fork);
+            left = after;
+        } else {
+            written.push(one(step, reader, catalogue));
+        }
+        reader.before.extend(Known::of(step, catalogue));
+    }
+    written
+}
+
+/// A question and the **If** right after it as the one step they are, with what comes after
+/// a yes under "yes" and what comes after a no under "no".
+pub(super) fn easy_fork(
+    asks: &Step,
+    way: &Step,
+    before: Vec<Known>,
+    catalogue: &ActionCatalogue,
+) -> Option<Json> {
+    let empty = Definition::draft(String::new().as_str().into(), "");
+    let mut reader = Reader::new(catalogue, &empty);
+    reader.before = before;
+    fork(asks, way, &mut reader, catalogue)
+}
+
+fn fork(
+    asks: &Step,
+    way: &Step,
+    reader: &mut Reader<'_>,
+    catalogue: &ActionCatalogue,
+) -> Option<Json> {
+    let Step::If(paths) = way else {
+        return None;
+    };
+    if !is_a_fork(asks, way) {
+        return None;
+    }
+    let before = reader.before.clone();
+    let mut said = in_words(asks, reader, catalogue)?;
+    said.remove("choices");
+    if paths.id != name_of_paths(asks.id()) {
+        said.insert(PATHS.to_owned(), json!(paths.id));
+    }
+    reader.before.extend(Known::of(asks, catalogue));
+    for (word, steps) in [("yes", &paths.then), ("no", &paths.otherwise)] {
+        let kept = reader.before.clone();
+        let steps = all(steps, reader, catalogue);
+        reader.before = kept;
+        if !steps.is_empty() {
+            said.insert(word.to_owned(), Json::Array(steps));
+        }
+    }
+    reader.before = before;
+    let written = Json::Object(said);
+    let mut again = reader.clone();
+    again.called.clear();
+    let read = again.steps(std::slice::from_ref(&written), &|_| String::new(), 0);
+    (again.wrong.is_empty()
+        && matches!(read.as_slice(), [one, other] if one == asks && other == way))
+    .then_some(written)
 }
 
 fn one(step: &Step, reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> Json {
@@ -195,6 +265,12 @@ fn in_words(
             match &step.answer {
                 AskKind::Approval => {}
                 AskKind::Choice { options } => say("choices", json!(options)),
+                AskKind::Form { fields } if *fields == [own_answer(FieldKind::Text)] => {
+                    say("answer", json!("text"));
+                }
+                AskKind::Form { fields } if *fields == [own_answer(FieldKind::Number)] => {
+                    say("answer", json!("number"));
+                }
                 AskKind::Form { fields } => {
                     let fields: Vec<Json> = fields
                         .iter()

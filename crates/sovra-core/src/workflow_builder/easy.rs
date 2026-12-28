@@ -30,6 +30,7 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::parse::parse_edits;
+use super::ways::{WaysSaid, wants_words};
 use super::{MAX_EDITS_BYTES, MAX_NAME_CHARS, Refused};
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -53,9 +54,11 @@ pub use write::EasyWorkflow;
 
 use places::Told;
 pub(super) use places::without_examples;
-use read::{KINDS, Known, Reader, listed, opened};
+use read::{Fork, KINDS, Known, Reader, Ways, is_a_fork, listed, opened};
 use write::easy_steps;
 
+/// The parts that say how a question is answered. It has one of them at most.
+const ANSWERED_WITH: [&str; 3] = ["choices", "details", "answer"];
 /// How many mistakes one refusal tells. A model puts right what it is shown,
 /// and a long list hides the first of them.
 const MAX_WRONG: usize = 2;
@@ -156,6 +159,24 @@ pub struct EditsAsked {
 /// A question that a step cannot do without is put before it here, and the answer says
 /// so. Nothing else is ever added.
 pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<EditsAsked, Refused> {
+    let asked_for = on.told.is_some_and(|told| WaysSaid::in_words(told).any());
+    let ways = if asked_for {
+        Ways::AskedFor
+    } else {
+        Ways::AsWritten
+    };
+    let read = edits_read(asked, on, ways)?;
+    // One question is enough before a step that always needs one.
+    if !read.asked_first.is_empty()
+        && let Ok(once) = edits_read(asked, on, Ways::GoAhead)
+        && once.asked_first.len() < read.asked_first.len()
+    {
+        return Ok(once);
+    }
+    Ok(read)
+}
+
+fn edits_read(asked: &ChangeAsked, on: &On<'_>, ways: Ways) -> Result<EditsAsked, Refused> {
     let parts = [
         &asked.name,
         &asked.when,
@@ -197,6 +218,7 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<EditsAsked, Refus
                 on.workflow.canonical_json()
             ),
         ),
+        ways,
     };
     // A name or a start that the workflow has already says nothing.
     let name = asked.name.as_str().map(str::trim);
@@ -267,6 +289,20 @@ fn slot_of(steps: &[Step], sequence: &SequenceRef, id: &StepId) -> Option<Slot> 
         let of = inner.id.clone();
         slot_of(&inner.then, &SequenceRef::Then { of: of.clone() }, id)
             .or_else(|| slot_of(&inner.otherwise, &SequenceRef::Otherwise { of }, id))
+    })
+}
+
+/// The **If** that belongs to the question `asks`: right after it, with what comes after
+/// its yes and its no. The two are one step in the easy form.
+fn paths_of<'a>(steps: &'a [Step], asks: &StepId) -> Option<&'a Step> {
+    steps.iter().enumerate().find_map(|(index, step)| {
+        if step.id() == asks {
+            return steps.get(index + 1).filter(|way| is_a_fork(step, way));
+        }
+        let Step::If(inner) = step else {
+            return None;
+        };
+        paths_of(&inner.then, asks).or_else(|| paths_of(&inner.otherwise, asks))
     })
 }
 
@@ -344,6 +380,7 @@ struct Work<'a> {
     /// Whether the call holds steps of the workflow, beside its edits.
     steps_were_sent: bool,
     told: Told,
+    ways: Ways,
 }
 
 impl Work<'_> {
@@ -492,14 +529,14 @@ impl Work<'_> {
         if is(after, &["start", "beginning"]) || is(before, &["first"]) {
             return Some(Slot::new(SequenceRef::Top, 0));
         }
-        let (named, further) = if nothing(after) {
-            (before, 0)
-        } else {
-            (after, 1)
-        };
-        let id = self.step_named(named, at)?;
+        let is_after = !nothing(after);
+        let id = self.step_named(if is_after { after } else { before }, at)?;
         let mut slot = slot_of(&self.now.steps, &SequenceRef::Top, &id)?;
-        slot.index += further;
+        if is_after {
+            // Never between a question and what comes after its answers.
+            let paths = paths_of(&self.now.steps, &id);
+            slot.index += 1 + usize::from(paths.is_some());
+        }
         Some(slot)
     }
 
@@ -559,10 +596,16 @@ impl Work<'_> {
     /// Makes the steps of the workflow what `items` say, with an edit for each
     /// that is new, different, somewhere else or gone.
     fn write_again(&mut self, items: &[Json]) {
-        let named = |step: &&Step| {
-            let id = json!(step.id());
-            items.iter().any(|item| item.get("id") == Some(&id))
-        };
+        let mut names: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item.get("id").and_then(Json::as_str))
+            .collect();
+        for asks in names.clone() {
+            // Written as one with its question.
+            let paths = paths_of(&self.now.steps, &asks.into());
+            names.extend(paths.map(|way| way.id().as_str()));
+        }
+        let named = |step: &&Step| names.contains(&step.id().as_str());
         if !self.on.steps_are_all
             && !self.now.steps.iter().all(|step| named(&step))
             && let Some(copied) = self.now.steps.iter().find(named)
@@ -639,6 +682,22 @@ impl Work<'_> {
         self.read_into(&now, self.reader_at(slot), items, at)
     }
 
+    /// What reads steps that go into `workflow`, after the ones that gave `before`.
+    fn reader<'r>(&'r self, workflow: &'r Definition, before: Vec<Known>) -> Reader<'r> {
+        let mut reader = Reader::new(self.on.catalogue, workflow);
+        reader.before = before;
+        reader.told = self.told.clone();
+        reader.ways = self.ways;
+        for row in self.on.workflow.outline() {
+            let id = row.step.id();
+            reader.there.insert(id.clone());
+            if let Some(way) = paths_of(&self.on.workflow.steps, id) {
+                reader.paths.insert(id.clone(), way.id().clone());
+            }
+        }
+        reader
+    }
+
     /// Reads steps that go into `workflow`, after the ones that gave `before`.
     fn read_into(
         &mut self,
@@ -647,9 +706,7 @@ impl Work<'_> {
         items: &[Json],
         at: &dyn Fn(usize) -> String,
     ) -> Vec<Step> {
-        let mut reader = Reader::new(self.on.catalogue, workflow);
-        reader.before = before;
-        reader.told = self.told.clone();
+        let mut reader = self.reader(workflow, before);
         let read = reader.steps(items, at, 0);
         let Reader {
             wrong,
@@ -701,7 +758,11 @@ impl Work<'_> {
             if self.only(&parts, &["remove"], at)
                 && let Some(step) = self.step_named(named, at)
             {
-                self.make(at, Edit::RemoveStep { step });
+                let paths = paths_of(&self.now.steps, &step).map(|way| way.id().clone());
+                // The last first, so that it does not lose what it looks at before it goes.
+                for step in paths.into_iter().chain([step]) {
+                    self.make(at, Edit::RemoveStep { step });
+                }
             }
         } else if let Some(named) = parts.get("move") {
             if !self.only(&parts, &["move", "after", "before"], at) {
@@ -713,7 +774,20 @@ impl Work<'_> {
             } else if let Some(step) = self.step_named(named, at)
                 && let Some(to) = self.gap(&after, &before, at)
             {
-                self.make(at, Edit::MoveStep { step, to });
+                let paths = paths_of(&self.now.steps, &step).map(|way| way.id().clone());
+                self.make(
+                    at,
+                    Edit::MoveStep {
+                        step: step.clone(),
+                        to,
+                    },
+                );
+                if let Some(paths) = paths
+                    && let Some(mut to) = slot_of(&self.now.steps, &SequenceRef::Top, &step)
+                {
+                    to.index += 1;
+                    self.make(at, Edit::MoveStep { step: paths, to });
+                }
             }
         } else if KINDS
             .iter()
@@ -781,7 +855,12 @@ impl Work<'_> {
             return;
         }
         let before = self.reader_at(&slot);
-        let written = write::easy_step(&step, before.clone(), self.on.catalogue);
+        let paths = paths_of(&self.now.steps, &id).cloned();
+        let fork = paths
+            .as_ref()
+            .and_then(|way| write::easy_fork(&step, way, before.clone(), self.on.catalogue));
+        let written =
+            fork.unwrap_or_else(|| write::easy_step(&step, before.clone(), self.on.catalogue));
         let Json::Object(mut whole) = written else {
             return;
         };
@@ -804,11 +883,8 @@ impl Work<'_> {
         if tests.iter().any(|test| parts.contains_key(*test)) {
             whole.retain(|name, _| !tests.contains(&name.as_str()));
         }
-        if parts.contains_key("choices") {
-            whole.remove("details");
-        }
-        if parts.contains_key("details") {
-            whole.remove("choices");
+        if ANSWERED_WITH.iter().any(|with| parts.contains_key(*with)) {
+            whole.retain(|name, _| !ANSWERED_WITH.contains(&name.as_str()));
         }
         let another = parts
             .get("do")
@@ -825,14 +901,22 @@ impl Work<'_> {
         }
         // Read as the step it becomes, in a workflow without the one it was.
         let mut without = self.now.clone();
-        if let Ok(next) = as_edited(&without, &[Edit::RemoveStep { step: id.clone() }]) {
+        let gone: Vec<Edit> = paths
+            .iter()
+            .map(Step::id)
+            .chain([&id])
+            .map(|step| Edit::RemoveStep { step: step.clone() })
+            .collect();
+        if let Ok(next) = as_edited(&without, &gone) {
             without = next;
         }
-        let mut reader = Reader::new(self.on.catalogue, &without);
-        reader.before = before;
-        reader.told = self.told.clone();
+        let whole = Json::Object(whole);
+        let mut reader = self.reader(&without, before);
         reader.was = Some(&step);
-        let read = reader.step(&Json::Object(whole), at, 0);
+        let read = match Fork::of(&whole) {
+            Some(fork) => reader.fork(fork, at, 0, false),
+            None => reader.step(&whole, at, 0).into_iter().collect(),
+        };
         let (wrong, starts) = (reader.wrong, reader.starts);
         self.places.push((id.clone(), at.to_owned()));
         self.starts.extend(starts);
@@ -846,9 +930,68 @@ impl Work<'_> {
             }
             return;
         }
-        let Some(read) = read else { return };
-        for edit in narrow(&step, read) {
+        let mut read = read.into_iter();
+        let Some(now) = read.next() else { return };
+        let way = read.next();
+        // The If goes before its question changes, and comes after it.
+        if let Some(paths) = paths.as_ref().filter(|_| way.is_none()) {
+            let step = paths.id().clone();
+            self.make(at, Edit::RemoveStep { step });
+        }
+        for edit in narrow(&step, now) {
             self.make(at, edit);
+        }
+        match (paths, way) {
+            (Some(paths), Some(way)) if paths.id() == way.id() => {
+                for edit in narrow(&paths, way) {
+                    self.make(at, edit);
+                }
+            }
+            (_, Some(way)) => self.add_paths(&step, way, slot, at),
+            (_, None) => {}
+        }
+    }
+
+    /// Gives the question `asks`, which stands at `slot`, the **If** with what comes after
+    /// its answers. A no ended the workflow before, so what came after the question came
+    /// after a yes, and it stays there unless the call says itself what does.
+    fn add_paths(&mut self, asks: &Step, way: Step, mut slot: Slot, at: &str) {
+        let ended = matches!(asks, Step::AskMeFirst(asks) if asks.answer == AskKind::Approval);
+        let says_nothing = matches!(&way, Step::If(way) if way.then.is_empty());
+        let of = way.id().clone();
+        self.places.push((of.clone(), at.to_owned()));
+        let after: Vec<StepId> = self
+            .beside(&slot)
+            .iter()
+            .skip(slot.index + 1)
+            .map(|step| step.id().clone())
+            .collect();
+        slot.index += 1;
+        self.make(
+            at,
+            Edit::AddStep {
+                at: slot,
+                step: way,
+            },
+        );
+        if ended && says_nothing {
+            for (index, step) in after.into_iter().enumerate() {
+                let to = Slot::new(SequenceRef::Then { of: of.clone() }, index);
+                self.make(at, Edit::MoveStep { step, to });
+            }
+        }
+    }
+
+    /// The list that `slot` is a place in.
+    fn beside(&self, slot: &Slot) -> &[Step] {
+        let inside = |of: &StepId| match self.now.find(of) {
+            Some(Step::If(way)) => Some(way),
+            _ => None,
+        };
+        match &slot.sequence {
+            SequenceRef::Top => &self.now.steps,
+            SequenceRef::Then { of } => inside(of).map_or(&[], |way| &way.then),
+            SequenceRef::Otherwise { of } => inside(of).map_or(&[], |way| &way.otherwise),
         }
     }
 
@@ -905,10 +1048,14 @@ impl Work<'_> {
                         .find_map(|step| self.with_choices(step))
                 {
                     let at = self.place(&ask).unwrap_or_else(|| "This change".to_owned());
-                    let why = "can only be answered with yes or no, and a later step uses the \
-                               answer. Write the answers there are to choose from. To let the \
-                               person type one, send \"details\":[\"what to type\"] in place of \
-                               \"choices\".";
+                    let why = if write.get("choices").is_some() {
+                        "can only be answered with yes or no, and a later step uses the answer. \
+                         Write the answers there are to choose from. To let the person type one, \
+                         send \"answer\":\"text\" in place of \"choices\"."
+                    } else {
+                        "can only be answered with yes or no, and a later step uses the answer. \
+                         With \"answer\":\"text\" the person types one."
+                    };
                     self.no(&at, why, Some(write));
                     return;
                 }
@@ -958,7 +1105,11 @@ impl Work<'_> {
         )?;
         let mut write = write::easy_step(ask, self.reader_at(&slot), self.on.catalogue);
         write.as_object_mut()?.remove("within");
-        write["choices"] = json!(["…", "…"]);
+        if write["ask"].as_str().is_some_and(wants_words) {
+            write["answer"] = json!("text");
+        } else {
+            write["choices"] = json!(["…", "…"]);
+        }
         Some((ask.id().clone(), write))
     }
 
@@ -1146,5 +1297,7 @@ pub fn is_one_step(reply: &str) -> bool {
 
 #[cfg(test)]
 mod apps_tests;
+#[cfg(test)]
+mod fork_tests;
 #[cfg(test)]
 mod tests;

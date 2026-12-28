@@ -1,0 +1,190 @@
+//! What the person's own words say of the questions in a workflow: that something is to
+//! come after a yes or after a no, and which question no yes or no can answer.
+//!
+//! A small AI makes a straight list out of "ask if I'm okay, then if yes say good, ask why":
+//! three things after each other, and "Why?" to be answered with yes or no. What the words
+//! say is certain enough to look at the list once more, and never enough to write it.
+
+/// What is said to come after an answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct WaysSaid {
+    pub(super) yes: bool,
+    pub(super) no: bool,
+}
+
+impl WaysSaid {
+    /// "if yes say good", "if I say no, stop", "otherwise tell me".
+    pub(super) fn in_words(said: &str) -> Self {
+        const WHEN: [&str; 4] = ["if", "when", "on", "after"];
+        // What may stand between them: "if the answer is yes", "when I press no".
+        const BETWEEN: [&str; 32] = [
+            "a", "an", "and", "answer", "answered", "answers", "choose", "click", "get", "he", "i",
+            "is", "it", "its", "it's", "my", "person", "pick", "press", "reply", "respond",
+            "response", "s", "said", "say", "says", "she", "tap", "the", "they", "was", "we",
+        ];
+        let words = words_of(said);
+        let mut found = Self::default();
+        for (at, word) in words.iter().enumerate() {
+            let next = words.get(at + 1).map(String::as_str);
+            match word.as_str() {
+                "otherwise" => found.no = true,
+                "or" if next == Some("else") => found.no = true,
+                "if" if next == Some("so") => found.yes = true,
+                "if" if next == Some("not") => found.no = true,
+                _ => {}
+            }
+            if !WHEN.contains(&word.as_str()) {
+                continue;
+            }
+            let answer = words[at + 1..]
+                .iter()
+                .take(6)
+                .find(|word| !BETWEEN.contains(&word.as_str()) && *word != "you");
+            match answer.map(String::as_str) {
+                Some("yes" | "yeah" | "yep") => found.yes = true,
+                Some("no" | "nope") => found.no = true,
+                _ => {}
+            }
+        }
+        found
+    }
+
+    pub(super) const fn any(self) -> bool {
+        self.yes || self.no
+    }
+}
+
+/// Whether only words of the person's own answer `question`: "Why?", "What did you eat?".
+/// It is the last thing asked that counts: "What now? Shall I go on?" takes a yes.
+pub(super) fn wants_words(question: &str) -> bool {
+    /// They begin a question with whatever comes next.
+    const ASKS: [&str; 7] = ["why", "what", "how", "which", "who", "whom", "whose"];
+    /// They begin one only before one of [`DOES`]: "When I am done, shall I go on?"
+    const ASKS_BEFORE: [&str; 2] = ["when", "where"];
+    const DOES: [&str; 18] = [
+        "are", "can", "could", "did", "do", "does", "had", "has", "have", "is", "s", "shall",
+        "should", "was", "were", "will", "would", "to",
+    ];
+    /// "Tell me what you ate."
+    const TELLS: [&str; 5] = ["tell", "describe", "explain", "share", "write"];
+    /// What may come first: "Okay, and why?"
+    const FIRST: [&str; 14] = [
+        "and", "but", "good", "great", "hello", "hey", "hi", "nice", "oh", "ok", "okay", "please",
+        "so", "then",
+    ];
+    /// These ask for a yes: "What about a copy?", "Why not?"
+    const OFFERS: [(&str, &str); 5] = [
+        ("how", "about"),
+        ("what", "about"),
+        ("what", "if"),
+        ("why", "not"),
+        ("why", "don't"),
+    ];
+    let asked = question
+        .split_inclusive(['.', '?', '!', '\n'])
+        .rfind(|part| part.contains('?'))
+        .unwrap_or(question);
+    let words: Vec<String> = words_of(asked)
+        .into_iter()
+        .skip_while(|word| FIRST.contains(&word.as_str()))
+        .collect();
+    let Some(first) = words.first().map(String::as_str) else {
+        return false;
+    };
+    let second = words.get(1).map_or("", String::as_str);
+    if OFFERS.contains(&(first, second)) {
+        return false;
+    }
+    // "What's", "how's".
+    let begins = first.split('\'').next().unwrap_or(first);
+    ASKS.contains(&begins)
+        || TELLS.contains(&first)
+        || (ASKS_BEFORE.contains(&begins) && (begins != first || DOES.contains(&second)))
+}
+
+/// The words of a text in small letters, with nothing around them.
+fn words_of(text: &str) -> Vec<String> {
+    text.replace('’', "'")
+        .to_lowercase()
+        .split(|letter: char| !letter.is_alphanumeric() && letter != '\'')
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ways(said: &str) -> (bool, bool) {
+        let said = WaysSaid::in_words(said);
+        (said.yes, said.no)
+    }
+
+    #[test]
+    fn what_comes_after_an_answer_is_read_in_the_ways_it_is_said() {
+        for said in [
+            "ask if I'm okay and waits for a respoonse, then if yes say good, ask why and expand",
+            "If I say yes, say good.",
+            "when the answer is yes save it",
+            "Ask me, and if so copy it.",
+            "on yes: save a note",
+        ] {
+            assert_eq!(ways(said), (true, false), "{said}");
+        }
+        for said in [
+            "ask if it is right, if no stop",
+            "copy it, otherwise tell me",
+            "ask me first. If not, stop.",
+            "if they answered no, say sorry",
+            "say hello or else stop",
+        ] {
+            assert_eq!(ways(said), (false, true), "{said}");
+        }
+        assert_eq!(
+            ways("If yes, save a note, and if no, say goodbye"),
+            (true, true)
+        );
+        for said in [
+            "ask me whether the number is right, and then show me a notification",
+            "add a question that asks if I'm okay",
+            "if there are no files, tell me",
+            "tell me if the file contains yes-men",
+            "say yes in the chat",
+        ] {
+            assert_eq!(ways(said), (false, false), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_question_that_no_yes_or_no_answers_is_known() {
+        for asks in [
+            "Why?",
+            "Okay, and why?",
+            "What did you have for lunch?",
+            "What's on your mind?",
+            "How are you feeling today?",
+            "Good! Why is that?",
+            "Where are you?",
+            "When did it start?",
+            "Please tell me why",
+            "There are 3 files. Which one is it?",
+        ] {
+            assert!(wants_words(asks), "{asks}");
+        }
+        for asks in [
+            "Are you okay?",
+            "Is that right?",
+            "Shall I copy what is in there?",
+            "What about a copy?",
+            "Why not?",
+            "When I am done, shall I go on?",
+            "What now? Shall I go on?",
+            "Do you know why?",
+            "",
+        ] {
+            assert!(!wants_words(asks), "{asks}");
+        }
+    }
+}

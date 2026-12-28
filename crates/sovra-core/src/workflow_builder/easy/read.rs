@@ -32,6 +32,23 @@ const TESTS: [(&str, &[&str]); 5] = [
     ),
     ("is_one_of", &["one_of"]),
 ];
+/// The answers of a question that goes one way after a yes and another after a no, in
+/// this order. The picture of a workflow draws such a question and the **If** right after
+/// it as one, so nothing else may stand here.
+const YES_AND_NO: [&str; 2] = ["Yes", "No"];
+/// The steps after each answer, with other words for the same.
+const WAYS: [(&str, &[&str]); 2] = [
+    ("yes", &["if_yes", "on_yes", "then"]),
+    ("no", &["if_no", "on_no", "otherwise", "else"]),
+];
+/// The name of the **If** of such a question, where it is not made from the question's.
+pub(super) const PATHS: &str = "paths";
+/// What a yes and a choice are saved under, and what every question gives back.
+const APPROVED: &str = "approved";
+const CHOICE: &str = "choice";
+const ANSWERED: &str = "answered";
+/// What the person's own words are saved under, and what stands beside their box.
+const IN_WORDS: (&str, &str) = ("answer", "Your answer");
 /// How long a question waits when nothing is said about it.
 pub(super) const ASKED_FOR_MS: u64 = 3_600_000;
 /// What a **Stop** says that was given nothing to say.
@@ -91,6 +108,8 @@ pub(super) struct Known {
     gives: Shape,
     /// The folder it looks in, when that is written out.
     folder: Option<String>,
+    /// The answers there are to choose from.
+    options: Vec<String>,
 }
 
 impl Known {
@@ -108,26 +127,36 @@ impl Known {
             Step::AskMeFirst(step) => (None, step.answer.result_shape(), None),
             Step::If(_) | Step::Wait(_) | Step::Stop(_) => return None,
         };
+        let options = match step {
+            Step::AskMeFirst(AskStep {
+                answer: AskKind::Choice { options },
+                ..
+            }) => options.clone(),
+            Step::AskMeFirst(_) | Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => {
+                Vec::new()
+            }
+        };
         Some(Self {
             id: step.id().clone(),
             action,
             gives,
             folder,
+            options,
         })
     }
 
-    /// The one field that is the answer to a question: a yes or a choice, or what an app
-    /// answered when it gives nothing else.
-    fn answer(&self) -> Option<&'static str> {
+    /// The one field that is the answer to a question: a yes, a choice or the one thing the
+    /// person fills in, or what an app answered when it gives nothing else.
+    fn answer(&self) -> Option<&str> {
         let Shape::Record(fields) = &self.gives else {
             return None;
         };
         if self.action.is_some() {
             return (fields.len() == 1 && fields.contains_key(ANSWER)).then_some(ANSWER);
         }
-        ["approved", "choice"]
-            .into_iter()
-            .find(|name| fields.contains_key(*name))
+        let mut given = fields.keys().filter(|name| *name != ANSWERED);
+        let one = given.next()?;
+        given.next().is_none().then_some(one.as_str())
     }
 }
 
@@ -170,6 +199,62 @@ pub(super) struct Reader<'a> {
     /// The folders that were to come out of the answer to a question: the step, its
     /// input, and the question.
     asked_where: Vec<(StepId, String, StepId)>,
+    /// How a question is read that a yes comes after.
+    pub(super) ways: Ways,
+    /// The steps of the workflow before this call.
+    pub(super) there: BTreeSet<StepId>,
+    /// The **If** of each question there that has a way for a yes and for a no.
+    pub(super) paths: BTreeMap<StepId, StepId>,
+}
+
+/// How a question is read when steps are to be done after a yes to it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Ways {
+    /// As it is written. An **If** of its own that only asks for the yes once more is
+    /// left out, since a no ends the workflow by itself.
+    #[default]
+    AsWritten,
+    /// The person said what comes after a yes or a no, so that **If** is one they meant.
+    AskedFor,
+    /// A question that only lets the workflow go on is one that a no ends.
+    GoAhead,
+}
+
+/// The question and the **If** right after it that together go one way after a yes and
+/// another after a no.
+pub(super) fn is_a_fork(asks: &Step, way: &Step) -> bool {
+    let (Step::AskMeFirst(asks), Step::If(way)) = (asks, way) else {
+        return false;
+    };
+    let AskKind::Choice { options } = &asks.answer else {
+        return false;
+    };
+    *options == YES_AND_NO
+        && way.left == Reference::new(asks.id.as_str(), [CHOICE])
+        && way.test == is_a_yes()
+}
+
+/// What such an **If** asks of the answer.
+fn is_a_yes() -> Comparison {
+    Comparison::Equals {
+        value: Input::Value(Value::text(YES_AND_NO[0])),
+    }
+}
+
+/// What the **If** of the question `asks` is called when nobody named it.
+pub(super) fn name_of_paths(asks: &StepId) -> StepId {
+    as_name(&format!("{}-paths", asks.as_str()))
+}
+
+/// The one box of a question that is answered in the person's own words, or with a
+/// number.
+pub(super) fn own_answer(kind: FieldKind) -> FormField {
+    let (name, label) = IN_WORDS;
+    FormField {
+        name: name.to_owned(),
+        label: label.to_owned(),
+        kind,
+    }
 }
 
 /// JSON that was sent as a text.
@@ -303,7 +388,7 @@ fn flat(parts: Map<String, Json>) -> Map<String, Json> {
 }
 
 /// The steps of a list, with an "otherwise" that stands alone put into the "if"
-/// right before it.
+/// right before it, and a "no" into the question.
 fn with_its_otherwise(items: &[Json]) -> Vec<Json> {
     let mut read: Vec<Json> = Vec::with_capacity(items.len());
     for item in items {
@@ -311,19 +396,113 @@ fn with_its_otherwise(items: &[Json]) -> Vec<Json> {
         let alone = item
             .as_object()
             .filter(|parts| parts.len() == 1)
-            .and_then(|parts| parts.get("otherwise").or_else(|| parts.get("else")));
+            .and_then(|parts| {
+                ["otherwise", "else", "no"]
+                    .iter()
+                    .find_map(|word| parts.get(*word))
+            });
         if let Some(steps) = alone
             && let Some(Json::Object(before)) = read.last_mut()
-            && before.contains_key("if")
-            && !before.contains_key("otherwise")
-            && !before.contains_key("else")
+            && let Some(word) = the_other_way(before)
         {
-            before.insert("otherwise".to_owned(), steps.clone());
+            before.insert(word.to_owned(), steps.clone());
             continue;
         }
         read.push(item);
     }
     read
+}
+
+/// The word under which `parts` is still to say what is done otherwise, when it is a step
+/// that says only what is done when it is so.
+fn the_other_way(parts: &Map<String, Json>) -> Option<&'static str> {
+    let has = |word: &str| parts.contains_key(word);
+    if ["otherwise", "else", "no"].into_iter().any(has) {
+        return None;
+    }
+    if has("if") {
+        return Some("otherwise");
+    }
+    (has("ask") && ["yes", "then"].into_iter().any(has)).then_some("no")
+}
+
+/// A question that says beside itself what comes after a yes and after a no.
+#[derive(Debug, Clone)]
+pub(super) struct Fork {
+    /// The question alone.
+    asks: Map<String, Json>,
+    yes: Vec<Json>,
+    no: Vec<Json>,
+    /// The name of the **If** it is saved with.
+    paths: Option<Json>,
+}
+
+impl Fork {
+    /// A question that says nothing of what comes after. `None` for every other step.
+    fn alone(item: &Json) -> Option<Self> {
+        let Json::Object(parts) = opened(item) else {
+            return None;
+        };
+        if saved(&parts).is_some() {
+            return None;
+        }
+        let asks = flat(parts);
+        let kinds = KINDS.iter().filter(|kind| asks.contains_key(**kind));
+        (asks.contains_key("ask") && kinds.count() == 1).then(|| Self {
+            asks,
+            yes: Vec::new(),
+            no: Vec::new(),
+            paths: None,
+        })
+    }
+
+    /// `None` for every step that is no question with a way for a yes or a no.
+    pub(super) fn of(item: &Json) -> Option<Self> {
+        let mut asks = Self::alone(item)?.asks;
+        let [yes, no] = WAYS.map(|(word, others)| {
+            let named = asks
+                .keys()
+                .find(|name| {
+                    let name = name.to_lowercase();
+                    name == word || others.contains(&name.as_str())
+                })
+                .cloned()?;
+            asks.remove(&named)
+        });
+        if yes.is_none() && no.is_none() {
+            return None;
+        }
+        let steps = |way: Option<Json>| way.as_ref().map(listed).unwrap_or_default();
+        let paths = asks.remove(PATHS);
+        Some(Self {
+            asks,
+            yes: steps(yes),
+            no: steps(no),
+            paths,
+        })
+    }
+
+    fn written(self) -> Json {
+        let mut parts = self.asks;
+        for ((word, _), steps) in WAYS.iter().zip([self.yes, self.no]) {
+            if !steps.is_empty() {
+                parts.insert((*word).to_owned(), Json::Array(steps));
+            }
+        }
+        if let Some(paths) = self.paths {
+            parts.insert(PATHS.to_owned(), paths);
+        }
+        Json::Object(parts)
+    }
+}
+
+/// Whether every one of these steps only ends the workflow, which a no does by itself.
+fn only_end_it(steps: &[Json]) -> bool {
+    steps.iter().all(ends_it)
+}
+
+fn ends_it(step: &Json) -> bool {
+    opened(step).get("stop").is_some()
 }
 
 /// Whether an **If** only asks for the yes of the question right before it. A no ends
@@ -464,6 +643,9 @@ impl<'a> Reader<'a> {
             told: Told::default(),
             was: None,
             asked_where: Vec::new(),
+            ways: Ways::default(),
+            there: BTreeSet::new(),
+            paths: BTreeMap::new(),
         }
     }
 
@@ -486,32 +668,57 @@ impl<'a> Reader<'a> {
     ) -> Vec<Step> {
         let items = with_its_otherwise(items);
         for item in &items {
-            if let Some(id) = item.get("id").and_then(Json::as_str) {
-                self.written.insert(as_name(id).as_str().to_owned());
+            for name in ["id", PATHS] {
+                if let Some(id) = item.get(name).and_then(Json::as_str) {
+                    self.written.insert(as_name(id).as_str().to_owned());
+                }
             }
         }
         let mut read = Vec::new();
         // The If that was left out just before, because it only asked for a yes.
         let mut yes = None;
+        // How many steps are read already, with the question before them.
+        let mut taken = 0;
         for (index, item) in items.iter().enumerate() {
+            if taken > 0 {
+                taken -= 1;
+                continue;
+            }
             if yes.take().is_some_and(|yes| never_comes(yes, item)) {
                 continue;
             }
             let mistakes = self.wrong.len();
-            let Some(step) = self.step(item, &at(index + 1), depth) else {
+            let place = at(index + 1);
+            let together = self.together(&items[index..], &place, depth);
+            let fork = together.map_or_else(
+                || Fork::of(item),
+                |(fork, further)| {
+                    taken = further;
+                    Some(fork)
+                },
+            );
+            let steps = match fork {
+                Some(fork) => {
+                    let is_last = index + taken + 1 == items.len();
+                    self.fork(fork, &place, depth, is_last)
+                }
+                None => self.step(item, &place, depth).into_iter().collect(),
+            };
+            if steps.is_empty() {
                 if let Some(id) = item.get("id").and_then(Json::as_str)
                     && self.wrong.len() > mistakes
                 {
                     self.not_read.insert(as_name(id));
                 }
                 continue;
-            };
-            let steps = match step {
-                Step::If(asks) if goes_on_after(read.last(), &asks, item) => {
+            }
+            let steps = match <[Step; 1]>::try_from(steps) {
+                Ok([Step::If(asks)]) if goes_on_after(read.last(), &asks, item) => {
                     yes = Some(item);
                     asks.then
                 }
-                step => vec![step],
+                Ok([step]) => vec![step],
+                Err(steps) => steps,
             };
             for step in steps {
                 self.before.extend(Known::of(&step, self.catalogue));
@@ -520,6 +727,208 @@ impl<'a> Reader<'a> {
         }
         self.ask_on_the_blank(&mut read);
         read
+    }
+
+    /// The question that `items` begin with and what is done after its yes and its no, when
+    /// the next steps are **If** steps that ask for them, with how many those are. `None`
+    /// when a no does nothing but end the workflow, unless the person said what comes
+    /// after an answer.
+    ///
+    /// Only what those steps look at is read here, and not what is in them.
+    fn together(&self, items: &[Json], at: &str, depth: usize) -> Option<(Fork, usize)> {
+        let opens = |item: &Json| {
+            let parts = flat(opened(item).as_object()?.clone());
+            parts.contains_key("if").then_some(parts)
+        };
+        let (first, next) = items.split_first()?;
+        // Most steps are no question before an If.
+        next.first().and_then(opens)?;
+        let one = Fork::of(first);
+        let is_one = one.is_some();
+        let mut fork = one.or_else(|| Fork::alone(first))?;
+        let mut trial = self.clone();
+        let question = trial.step(&Json::Object(fork.asks.clone()), at, depth)?;
+        let is_yes_or_no =
+            matches!(&question, Step::AskMeFirst(asks) if asks.answer == AskKind::Approval);
+        if !is_yes_or_no {
+            return None;
+        }
+        trial.before.extend(Known::of(&question, self.catalogue));
+        let approved = Reference::new(question.id().as_str(), [APPROVED]);
+        // Whether an If asks for the yes, or for the no.
+        let asks_for = |parts: &Map<String, Json>| {
+            let mut parts = parts.clone();
+            parts.retain(|name, _| !["then", "otherwise", "id"].contains(&name.as_str()));
+            parts.insert("then".to_owned(), json!([{ "stop": NOTHING_MORE }]));
+            let Step::If(way) = trial.clone().step(&Json::Object(parts), at, depth)? else {
+                return None;
+            };
+            match way.test {
+                Comparison::Equals {
+                    value: Input::Value(Value::YesNo(yes)),
+                } if way.left == approved => Some(yes),
+                _ => None,
+            }
+        };
+        let mut taken = 0;
+        // One for the yes, and perhaps another for the no.
+        while taken < 2
+            && let Some(mut look) = next.get(taken).and_then(opens)
+            && let Some(for_yes) = asks_for(&look)
+        {
+            let steps = |word: &str| look.get(word).map(listed).unwrap_or_default();
+            let (mut yes, mut no) = (steps("then"), steps("otherwise"));
+            if !for_yes {
+                std::mem::swap(&mut yes, &mut no);
+            }
+            let is_said = |now: &[Json], more: &[Json]| !now.is_empty() && !more.is_empty();
+            if is_said(&fork.yes, &yes) || is_said(&fork.no, &no) {
+                break;
+            }
+            if let Some(name) = look.remove("id") {
+                // One that has a name may be in the workflow already, as it is.
+                let is_there = name
+                    .as_str()
+                    .is_some_and(|name| self.there.contains(&as_name(name)));
+                if is_there || self.ways != Ways::AskedFor {
+                    break;
+                }
+                fork.paths.get_or_insert(name);
+            }
+            fork.yes.append(&mut yes);
+            fork.no.append(&mut no);
+            taken += 1;
+        }
+        let goes_on = !is_one && !fork.yes.is_empty() && only_end_it(&fork.no);
+        if taken == 0 || (goes_on && self.ways != Ways::AskedFor) {
+            return None;
+        }
+        // What comes after a no that ends it is what comes after the yes.
+        if fork.yes.is_empty() && fork.no.last().is_some_and(ends_it) {
+            fork.yes = next[taken..].to_vec();
+            taken = next.len();
+        }
+        fork.asks.insert("id".to_owned(), json!(question.id()));
+        Some((fork, taken))
+    }
+
+    /// Reads a question that has a way for a yes and one for a no, as the two steps it is
+    /// saved as. None when something is wrong with it. `is_last` is whether nothing comes
+    /// after it.
+    pub(super) fn fork(&mut self, fork: Fork, at: &str, depth: usize, is_last: bool) -> Vec<Step> {
+        let mistakes = self.wrong.len();
+        let Some(asked) = self.step(&Json::Object(fork.asks.clone()), at, depth) else {
+            // What is wrong is told with the whole step to copy.
+            for wrong in &mut self.wrong[mistakes..] {
+                if let Some(Json::Object(asks)) = &wrong.write
+                    && asks.contains_key("ask")
+                {
+                    let asks = asks.clone();
+                    wrong.write = Some(
+                        Fork {
+                            asks,
+                            ..fork.clone()
+                        }
+                        .written(),
+                    );
+                }
+            }
+            return Vec::new();
+        };
+        let Step::AskMeFirst(mut asks) = asked else {
+            return vec![asked];
+        };
+        if fork.yes.is_empty() && fork.no.is_empty() {
+            return vec![Step::AskMeFirst(asks)];
+        }
+        if asks.answer != AskKind::Approval {
+            let mut parts = fork.asks;
+            for part in ["choices", "details", "answer"] {
+                parts.remove(part);
+            }
+            let write = Fork {
+                asks: parts,
+                ..fork
+            }
+            .written();
+            self.no(
+                at,
+                "has steps for a yes and a no, and is not answered with yes or no. Leave the \
+                 other answers out, or ask with them and look at the answer with an \"if\".",
+                Some(write),
+            );
+            return Vec::new();
+        }
+        let goes_on = self.ways == Ways::GoAhead && is_last && only_end_it(&fork.no);
+        if !goes_on || fork.yes.is_empty() {
+            asks.answer = AskKind::Choice {
+                options: YES_AND_NO.map(str::to_owned).to_vec(),
+            };
+        }
+        let asks = Step::AskMeFirst(asks);
+        let kept = self.before.clone();
+        self.before.extend(Known::of(&asks, self.catalogue));
+        let mut way = |word: &str, items: &[Json]| {
+            let kept = self.before.clone();
+            let place = |number: usize| format!("Step {number} under \"{word}\" of {}", lower(at));
+            let steps = self.steps(items, &place, depth + 1);
+            self.before = kept;
+            steps
+        };
+        let (then, otherwise) = (way("yes", &fork.yes), way("no", &fork.no));
+        self.before = kept;
+        if self.wrong.len() > mistakes {
+            return Vec::new();
+        }
+        if goes_on && !then.is_empty() {
+            return std::iter::once(asks).chain(then).collect();
+        }
+        let Some(id) = self.name_of_the_paths(asks.id(), fork.paths.as_ref(), at) else {
+            return Vec::new();
+        };
+        let way = Step::If(IfStep {
+            id,
+            left: Reference::new(asks.id().as_str(), [CHOICE]),
+            test: is_a_yes(),
+            then,
+            otherwise,
+        });
+        vec![asks, way]
+    }
+
+    /// What the **If** of the question `asks` is called: as it is written, as it is in the
+    /// workflow, or after the question.
+    fn name_of_the_paths(
+        &mut self,
+        asks: &StepId,
+        given: Option<&Json>,
+        at: &str,
+    ) -> Option<StepId> {
+        if let Some(given) = given.and_then(Json::as_str) {
+            let id = as_name(given);
+            return self.takes(id.clone(), at, None).then_some(id);
+        }
+        let is = self.paths.get(asks).cloned();
+        let id = is
+            .filter(|id| self.is_free(id))
+            .or_else(|| self.free_name(&name_of_paths(asks)))?;
+        self.called.insert(id.clone());
+        self.places.insert(id.clone(), at.to_owned());
+        Some(id)
+    }
+
+    fn is_free(&self, id: &StepId) -> bool {
+        !self.called.contains(id)
+            && !self.written.contains(id.as_str())
+            && self.now.find(id).is_none()
+    }
+
+    /// `base`, or with a number after it when that is taken.
+    fn free_name(&self, base: &StepId) -> Option<StepId> {
+        std::iter::once(base.clone())
+            // More than a workflow can have steps.
+            .chain((2..1_000).map(|count| StepId::new(format!("{}-{count}", base.as_str()))))
+            .find(|id| self.is_free(id))
     }
 
     /// A question that was only there to be told a folder becomes the words of the blank
@@ -722,16 +1131,7 @@ impl<'a> Reader<'a> {
             "if" => "check",
             other => other,
         };
-        let base = as_name(hint);
-        let free = |id: &StepId| {
-            !self.called.contains(id)
-                && !self.written.contains(id.as_str())
-                && self.now.find(id).is_none()
-        };
-        let id = std::iter::once(base.clone())
-            // More than a workflow can have steps.
-            .chain((2..1_000).map(|count| StepId::new(format!("{}-{count}", base.as_str()))))
-            .find(free)?;
+        let id = self.free_name(&as_name(hint))?;
         self.called.insert(id.clone());
         self.places.insert(id.clone(), at.to_owned());
         Some(id)
@@ -1484,6 +1884,8 @@ impl<'a> Reader<'a> {
             ("options", "choices"),
             ("answers", "choices"),
             ("fields", "details"),
+            ("type", "answer"),
+            ("kind", "answer"),
         ] {
             if !parts.contains_key(word)
                 && let Some(value) = parts.remove(other)
@@ -1495,6 +1897,7 @@ impl<'a> Reader<'a> {
             &parts,
             &[
                 "ask",
+                "answer",
                 "choices",
                 "details",
                 "within",
@@ -1517,11 +1920,16 @@ impl<'a> Reader<'a> {
                 return None;
             }
         };
-        let answer = match answers(parts.get("choices"), parts.get("details")) {
+        let answer = match answers(&parts) {
             Ok(answer) => answer,
             Err(why) => {
                 parts.remove("details");
-                parts.insert("choices".to_owned(), json!(["Home", "Office"]));
+                if parts.remove("answer").is_some() {
+                    parts.remove("choices");
+                    parts.insert("answer".to_owned(), json!("text"));
+                } else {
+                    parts.insert("choices".to_owned(), json!(["Home", "Office"]));
+                }
                 self.no(at, why, Some(Json::Object(parts)));
                 return None;
             }
@@ -1771,6 +2179,7 @@ impl<'a> Reader<'a> {
                 return None;
             }
         };
+        let test = self.with_the_answer(&left, test);
         let mut branch = |word: &str| {
             let items = parts.get(word).map(listed).unwrap_or_default();
             let kept = self.before.clone();
@@ -1796,11 +2205,39 @@ impl<'a> Reader<'a> {
         }))
     }
 
+    /// `test` with the answer to a question as the person is offered it: "yes" is not
+    /// "Yes" when a workflow runs.
+    fn with_the_answer(&self, left: &Reference, test: Comparison) -> Comparison {
+        let known = self.before.iter().rev().find(|known| known.id == left.step);
+        let Some(known) = known.filter(|_| left.field == [CHOICE]) else {
+            return test;
+        };
+        let offered = |value: Value| match value {
+            Value::Text(text) => {
+                let mut options = known.options.iter();
+                let is = |option: &&String| option.trim().eq_ignore_ascii_case(text.trim());
+                Value::Text(options.find(is).cloned().unwrap_or(text))
+            }
+            other => other,
+        };
+        match test {
+            Comparison::Equals {
+                value: Input::Value(value),
+            } => Comparison::Equals {
+                value: Input::Value(offered(value)),
+            },
+            Comparison::IsOneOf { values } => Comparison::IsOneOf {
+                values: values.into_iter().map(offered).collect(),
+            },
+            other => other,
+        }
+    }
+
     /// The answer of the yes-or-no question that is the last thing before this step
     /// that gave anything.
     fn yes_or_no_before(&self) -> Option<Reference> {
         let known = self.before.last()?;
-        (known.answer()? == "approved").then(|| Reference::new(known.id.as_str(), ["approved"]))
+        (known.answer()? == APPROVED).then(|| Reference::new(known.id.as_str(), [APPROVED]))
     }
 
     /// The step that reads a file and this **If** after it, when it looks for
@@ -2054,10 +2491,60 @@ fn in_words(rest: &str) -> Option<(&'static str, Json)> {
     }
 }
 
-/// The kind of answer a question takes.
-fn answers(choices: Option<&Json>, details: Option<&Json>) -> Result<AskKind, String> {
-    let given = |value: Option<&Json>| value.map(listed).filter(|items| !items.is_empty());
-    match (given(choices), given(details)) {
+/// How the person answers, by the word a question has for it: `None` for a yes or a no.
+fn answered_with(word: &str) -> Result<Option<FieldKind>, String> {
+    const WITH: [(&[&str], Option<FieldKind>); 3] = [
+        (
+            &[
+                "text", "words", "word", "string", "open", "typed", "free", "own", "long",
+            ],
+            Some(FieldKind::Text),
+        ),
+        (&["number", "integer", "amount"], Some(FieldKind::Number)),
+        (&["yes", "no", "approval", "boolean"], None),
+    ];
+    let said = word.to_lowercase();
+    let mut words = said.split(|letter: char| !letter.is_alphanumeric());
+    words
+        .find_map(|word| WITH.iter().find(|(names, _)| names.contains(&word)))
+        .map(|(_, kind)| *kind)
+        .ok_or_else(|| {
+            "has an \"answer\" that is not \"text\". Write \"answer\":\"text\" when the \
+             person types it, and leave it out for a yes or no."
+                .to_owned()
+        })
+}
+
+/// The kind of answer the question `parts` takes.
+fn answers(parts: &Map<String, Json>) -> Result<AskKind, String> {
+    let given = |name: &str| {
+        let items = parts.get(name).map(listed);
+        items.filter(|items| !items.is_empty())
+    };
+    let (mut choices, details) = (given("choices"), given("details"));
+    if let Some(answer) = parts.get("answer").filter(|answer| !answer.is_null()) {
+        match opened(answer) {
+            // Its choices, under another name.
+            Json::Array(items) if choices.is_none() && !items.is_empty() => choices = Some(items),
+            Json::String(word) if choices.is_none() && details.is_none() => {
+                return Ok(
+                    answered_with(&word)?.map_or(AskKind::Approval, |kind| AskKind::Form {
+                        fields: vec![own_answer(kind)],
+                    }),
+                );
+            }
+            // What is written out says it better than one word.
+            Json::String(_) => {}
+            other => {
+                return Err(format!(
+                    "has {} for its \"answer\". Write \"answer\":\"text\" when the person types \
+                     it.",
+                    shown(&other)
+                ));
+            }
+        }
+    }
+    match (choices, details) {
         (None, None) => Ok(AskKind::Approval),
         (Some(_), Some(_)) => {
             Err("has both \"choices\" and \"details\". A question takes one of them.".to_owned())

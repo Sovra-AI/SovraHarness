@@ -454,8 +454,8 @@ fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
     };
     assert_eq!(
         kinds(&approved(&json!([say]))),
-        ["do", "ask", "do", "if"],
-        "one that does something stays, to be put right"
+        ["do", "ask", "if"],
+        "one that does something makes two ways of them"
     );
     // Anything that says more than that stays an If, and so does one that has a name,
     // because it may be there already.
@@ -604,6 +604,14 @@ fn a_question_whose_answer_is_used_is_shown_with_answers_to_choose_from() {
     assert_eq!(
         refused.write,
         Some(json!({ "id": "ask", "ask": "At home or in the office?", "choices": ["…", "…"] }))
+    );
+    let refused = wrong(&json!([
+        { "ask": "Why is that?" },
+        { "do": "note.save", "text": "{ask.answer}", "title": "Why" },
+    ]));
+    assert_eq!(
+        refused.write,
+        Some(json!({ "id": "ask", "ask": "Why is that?", "answer": "text" }))
     );
     let read = steps(&json!([
         { "ask": "At home or in the office?", "details": ["Where you are"] },
@@ -2101,7 +2109,8 @@ fn the_examples_are_steps_and_edits_sovra_reads() {
     let guide = easy_guide(&builtin_actions(), &pickable_actions(), None);
     // Everything there is, one after the other, is a workflow.
     let made = changed(&empty(), &json!({ "steps": examples(&guide.steps) }));
-    assert_eq!(made.steps.len(), guide.steps.len());
+    // A question with two ways is saved as two steps.
+    assert_eq!(made.steps.len(), guide.steps.len() + 1);
     let of_each: Vec<&str> = made
         .outline()
         .iter()
