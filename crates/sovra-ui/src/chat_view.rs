@@ -26,7 +26,8 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
-use sovra_core::workflow_chat::{RunByName, is_workflow_line};
+use sovra_core::workflow_chat::{RunByName, is_workflow_line, own_answer_in};
+use sovra_core::workflows::OwnAnswer;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -107,8 +108,10 @@ enum Row {
     Terminal {
         index: usize,
     },
-    /// The apps the person's message needs, under everything else.
+    /// The apps the person's message needs, under everything that was said.
     Apps,
+    /// What a workflow asks the person, as the next thing that is said.
+    Questions,
 }
 
 pub(crate) struct ChatPresentation {
@@ -135,6 +138,8 @@ pub(crate) struct ChatPresentation {
         HashMap<sovra_core::workflow_builder::PlanId, crate::workflow_plan_card::PlanEdits>,
     /// How far the apps are that this chat needs.
     pub(crate) apps: crate::workflow_needs::AppsOnScreen,
+    /// Whose questions stand at its end.
+    asks: Option<crate::workflow_panel::questions::AsksInChat>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
@@ -372,6 +377,7 @@ impl ChatPresentation {
             plan_to_show: None,
             plan_edits: HashMap::new(),
             apps: crate::workflow_needs::AppsOnScreen::new(cx),
+            asks: None,
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
@@ -514,8 +520,9 @@ impl ChatPresentation {
             }
             let segments = match message.role {
                 MessageRole::User => 1,
+                MessageRole::Assistant if own_answer_in(message).is_some() => 1,
                 MessageRole::Assistant if RunByName::of(message).is_some() => 1,
-                // It stands over the message box, with its answers.
+                // It stands at the end of the chat, with its answers.
                 MessageRole::Assistant if is_being_asked(state, message) => 0,
                 MessageRole::Assistant => self
                     .markdown
@@ -549,6 +556,9 @@ impl ChatPresentation {
         }
         if self.apps.shown.is_some() {
             rows.push(Row::Apps);
+        }
+        if self.asks.is_some() {
+            rows.push(Row::Questions);
         }
         if rows != self.rows {
             let kept = self
@@ -750,6 +760,7 @@ impl Render for Transcript {
         };
         let (transcript, again) = shell.update(cx, |shell, cx| {
             shell.follow_apps_in_chat(cx);
+            shell.chat.asks = shell.asks_in_chat(cx);
             let Shell { chat, state, .. } = shell;
             chat.sync(state, cx);
             let again = chat.move_to_the_plan();
@@ -810,6 +821,10 @@ pub(crate) fn render_chat_column(
     let Shell {
         state, transcript, ..
     } = shell;
+    // It also changes with what stands beside the chat, which the conversation is not
+    // told of.
+    let asks = shell.asks_in_chat(cx);
+    let asks_anew = asks != shell.chat.asks;
     let t = design::tokens(cx);
     let help = shell
         .skill_menu
@@ -824,6 +839,7 @@ pub(crate) fn render_chat_column(
             .any(|m| m.session_id == state.session_id)
         && state.terminal.calls_for(&state.session_id).next().is_none()
         && state.messages.is_empty()
+        && asks.is_none()
         && shell.composer_input.read(cx).value().is_empty()
         && !state.is_generating
         && state
@@ -852,37 +868,10 @@ pub(crate) fn render_chat_column(
             }),
         )
         .children(welcome.then(|| render_welcome(state, cx)))
-        .children(
-            help.is_none()
-                .then(|| crate::shell::drawn_when_told(transcript, area, shell.read_aloud)),
-        )
-        // A question a workflow waits on stands over the message box of the
-        // chat its run talks in. A long one scrolls, so the box is never pushed
-        // out. In a short window it waits until the box's own question is
-        // answered.
-        .children(
-            shell
-                .chat_questions(cx)
-                .filter(|_| !shell.box_asks_alone())
-                .map(|questions| {
-                    let scroll = questions.read(cx).chat_scroll().clone();
-                    h_flex()
-                        .id("chat-workflow-questions")
-                        .test_support()
-                        .role(Role::ScrollView)
-                        .aria_label("Questions from this workflow")
-                        .w_full()
-                        .flex_shrink_1()
-                        .min_h(t.layout.compact_control_height)
-                        .max_h(relative(0.6))
-                        .overflow_y_scroll()
-                        .items_start()
-                        .justify_center()
-                        .py(t.space.compact)
-                        .child(column(cx).child(questions))
-                        .map(|area| design::follows_keyboard(&scroll, area))
-                }),
-        )
+        .children(help.is_none().then(|| {
+            let anew = shell.read_aloud || asks_anew;
+            crate::shell::drawn_when_told(transcript, area, anew)
+        }))
         .children(crate::project_prep::render(shell, cx).map(|card| {
             h_flex()
                 .w_full()
@@ -1123,6 +1112,11 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                 message_gap,
                 message_gap,
             ),
+            Some(msg) if let Some(answer) = own_answer_in(msg) => (
+                render_own_answer(shell, &answer, message, cx).into_any_element(),
+                message_gap,
+                message_gap,
+            ),
             Some(msg) => {
                 let streaming = state.is_generating && message + 1 == state.messages.len();
                 let answer = chat.markdown.get(&message).map(|markdown| &markdown.answer);
@@ -1187,6 +1181,19 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
         Some(Row::Apps) => (
             crate::workflow_needs::render_in_chat(shell, cx)
                 .unwrap_or_else(|| div().into_any_element()),
+            message_gap,
+            message_gap,
+        ),
+        Some(Row::Questions) => (
+            div()
+                .id("chat-workflow-questions")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Questions from this workflow")
+                .w_full()
+                .min_w_0()
+                .child(shell.workflow_questions.clone())
+                .into_any_element(),
             message_gap,
             message_gap,
         ),
@@ -1274,21 +1281,7 @@ fn render_user_message(
                 .map(design::in_sight),
         )
         .child(
-            div()
-                .id(("user-bubble", index))
-                .test_support()
-                .max_w(relative(0.74))
-                .min_w_0()
-                .px(t.space.medium)
-                .py(t.space.small)
-                .bg(chat.user_bubble)
-                .rounded_tl(chat.user_bubble_radius)
-                .rounded_tr(chat.user_bubble_radius)
-                .rounded_bl(chat.user_bubble_radius)
-                .rounded_br(chat.user_bubble_tail_radius)
-                .shadow(vec![chat.user_bubble_shadow.clone()])
-                .sovra_text(TextRole::Body, cx)
-                .text_color(chat.user_bubble_foreground)
+            own_bubble(index, cx)
                 .child(v_flex().min_w_0().max_w_full().gap(t.space.small).children(
                     msg.attachments.iter().map(|file| {
                         v_flex()
@@ -1346,18 +1339,90 @@ fn render_user_message(
                         })),
                 ),
         )
+        .child(own_avatar(shell, cx))
+}
+
+/// The bubble of the person's own words.
+fn own_bubble(
+    index: usize,
+    cx: &gpui_kit::App,
+) -> impl gpui_kit::ParentElement + IntoElement + use<> {
+    let t = design::tokens(cx);
+    let chat = &t.chat;
+    div()
+        .id(("user-bubble", index))
+        .test_support()
+        .max_w(relative(0.74))
+        .min_w_0()
+        .px(t.space.medium)
+        .py(t.space.small)
+        .bg(chat.user_bubble)
+        .rounded_tl(chat.user_bubble_radius)
+        .rounded_tr(chat.user_bubble_radius)
+        .rounded_bl(chat.user_bubble_radius)
+        .rounded_br(chat.user_bubble_tail_radius)
+        .shadow(vec![chat.user_bubble_shadow.clone()])
+        .sovra_text(TextRole::Body, cx)
+        .text_color(chat.user_bubble_foreground)
+}
+
+fn own_avatar(shell: &Shell, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    h_flex()
+        .size(t.chat.avatar)
+        .mt(t.space.compact)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(t.nav_active_background)
+        .sovra_text(TextRole::Caption, cx)
+        .child(shell.state.user.initials.clone())
+}
+
+/// What the person answered a workflow, as their own words. It is plain text: nothing
+/// they typed there is taken for Markdown, and it is no message to an AI.
+fn render_own_answer(
+    shell: &Shell,
+    answer: &OwnAnswer,
+    index: usize,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let from = answer
+        .from
+        .as_ref()
+        .map_or_else(String::new, |from| format!(" {from}"));
+    let read_out = format!("You answered{from}: {}", answer.words);
+    h_flex()
+        .id(("user-msg", index))
+        .w_full()
+        .justify_end()
+        .items_start()
+        .gap(t.chat.row_gap)
         .child(
-            h_flex()
-                .size(chat.avatar)
-                .mt(t.space.compact)
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(t.nav_active_background)
-                .sovra_text(TextRole::Caption, cx)
-                .child(shell.state.user.initials.clone()),
+            own_bubble(index, cx).child(
+                v_flex()
+                    .id(("user-text", index))
+                    .test_support()
+                    .role(Role::Comment)
+                    .aria_label(crate::workflow_panel::words::visible(&read_out).into_owned())
+                    .min_w_0()
+                    .max_w_full()
+                    .children(
+                        sovra_core::shown_words::visible_lines(&answer.words)
+                            .into_iter()
+                            .map(|line| {
+                                div()
+                                    .min_w_0()
+                                    .min_h(t.space.medium)
+                                    .whitespace_normal()
+                                    .child(line)
+                            }),
+                    ),
+            ),
         )
+        .child(own_avatar(shell, cx))
 }
 
 /// The Sovra logo; a ring marks the reply that is still being written. The ring is
@@ -1648,7 +1713,9 @@ fn render_assistant_segment(
         }
         // The work log replaces the initial thinking pill.
         for widget in &msg.widgets {
-            if let AgUiWidget::WorkLog(work) = widget {
+            if let AgUiWidget::WorkLog(work) = widget
+                && !work.only_about_a_workflow()
+            {
                 content = content.child(crate::work_log::render(
                     work,
                     index,
@@ -1824,7 +1891,9 @@ fn render_assistant_segment(
         if streaming {
             let empty = !answering
                 && markdown.thinking.is_none()
-                && msg.widgets.is_empty()
+                && msg.widgets.iter().all(|widget| {
+                    matches!(widget, AgUiWidget::WorkLog(work) if work.only_about_a_workflow())
+                })
                 && msg.speaker.is_none();
             if state.is_reconnecting || empty {
                 content = content.child(waiting_pill(state, chat, cx));
@@ -2016,12 +2085,12 @@ fn render_assistant_segment(
         .child(content)
 }
 
-/// Who wrote a line: a member of a team, or a workflow by its own name.
+/// Which workflow says a line. What the person answered it, they say themselves.
 fn writer(message: &ChatMessage) -> Option<&str> {
     message
         .speaker
         .as_ref()
-        .filter(|_| is_workflow_line(message))
+        .filter(|_| is_workflow_line(message) && own_answer_in(message).is_none())
         .map(|speaker| speaker.member_id.as_str())
 }
 

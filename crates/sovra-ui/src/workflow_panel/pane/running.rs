@@ -548,6 +548,12 @@ impl WorkflowPane {
             Version::OnScreen(read) => (read, true),
             Version::AsSaved(read) => (read, false),
         };
+        if on_screen {
+            // What the run says and asks comes at the end of the chat beside it.
+            self.shell
+                .update(cx, |shell, _| shell.chat.follow_latest())
+                .ok();
+        }
         let editing = on_screen && self.editor.read(cx).subject().is_some();
         let saving = editing || (on_screen && !self.in_flight.is_empty());
         let name = self.running.name_a_press(start);
@@ -1244,6 +1250,8 @@ impl Shell {
         self.workflow_questions
             .update(cx, |questions, cx| questions.run_event(event, runs, cx));
         self.workflows.run_event(event);
+        // The questions are a line of the chat.
+        self.refresh_transcript(cx);
         cx.notify();
     }
 

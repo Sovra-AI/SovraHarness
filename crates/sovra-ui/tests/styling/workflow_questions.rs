@@ -14,7 +14,7 @@ use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
 use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
 use sovra_core::notifications::{Derived, Deriver, Inbox, NotificationEvent};
-use sovra_core::workflow_chat::workflow_chat_thread;
+use sovra_core::workflow_chat::{workflow_chat_line, workflow_chat_thread, workflow_line_events};
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
     CoveredRow, DecisionChoice, LatestRun, QuestionKind, QuestionRow, RunRow, StartAnswer, WhyNot,
@@ -129,6 +129,9 @@ fn is_off(window: &Window, name: &str) -> bool {
 
 /// What scrolls the questions in a window where the workflow covers its chat.
 const OVER_THE_BOARD: &str = "workflow-notices";
+/// What they are in, where they are a line of a chat, and what scrolls that.
+const IN_THE_CHAT: &str = "chat-workflow-questions";
+const THE_CHAT: &str = "chat-scroll-area";
 
 /// Turns the wheel to where the question starts, then down it a little
 /// at a time until its end is in sight.
@@ -175,7 +178,7 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
     ask(&desk, cx, std::slice::from_ref(&asks));
     desk.with(cx, |window, _| {
         // Beside a chat that is in sight, the chat is where Sovra asks.
-        assert!(there(window, "chat-workflow-questions"));
+        assert!(there(window, IN_THE_CHAT));
         let card = window.find(("workflow-question", 0usize));
         assert_eq!(card.role(), Some(Role::Group));
         assert_eq!(
@@ -401,7 +404,7 @@ fn what_was_read_in_one_place_counts_in_the_other_until_the_question_changes(
     });
     // The same card, now in the chat.
     desk.with(cx, |window, _| {
-        assert!(there(window, "chat-workflow-questions"));
+        assert!(there(window, IN_THE_CHAT));
         assert!(!is_off(window, "yes"));
         assert!(!there(window, part(0, "read-first")));
     });
@@ -414,16 +417,16 @@ fn what_was_read_in_one_place_counts_in_the_other_until_the_question_changes(
     desk.with(cx, |window, cx| {
         assert!(is_off(window, "yes"));
         assert_eq!(says(window, 0, "read-first"), "Read to the end first");
-        read_through(window, 0, "chat-workflow-questions", cx);
+        read_through(window, 0, THE_CHAT, cx);
         assert!(!is_off(window, "yes"));
-        reveal(window, "chat-workflow-questions", part(0, "show"), cx);
+        reveal(window, THE_CHAT, part(0, "show"), cx);
         window.click(part(0, "show"), cx);
     });
     // And back in the pane.
     asked(&desk);
     desk.tell(cx, model.opened());
     desk.with(cx, |window, cx| {
-        assert!(!there(window, "chat-workflow-questions"));
+        assert!(!there(window, IN_THE_CHAT));
         assert!(!is_off(window, "yes"));
         press(window, part(0, "yes"), cx);
     });
@@ -998,7 +1001,7 @@ fn a_question_that_goes_by_itself_says_so_in_the_chat(cx: &mut TestAppContext) {
         window.click("workflow-answered-close", cx);
     });
     desk.with(cx, |window, _| {
-        assert!(!there(window, "chat-workflow-questions"));
+        assert!(!there(window, IN_THE_CHAT));
     });
 }
 
@@ -1234,7 +1237,7 @@ fn the_chat_shows_the_card_when_the_pane_does_not_and_the_bell_opens_it(cx: &mut
         });
     });
     desk.with(cx, |window, _| {
-        assert!(there(window, "chat-workflow-questions"));
+        assert!(there(window, IN_THE_CHAT));
         assert!(there(window, "chat-composer-input"));
         assert_eq!(says(window, 0, "show"), "Show the run");
     });
@@ -1264,7 +1267,7 @@ fn the_chat_shows_the_card_when_the_pane_does_not_and_the_bell_opens_it(cx: &mut
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-board"));
         assert!(
-            there(window, "chat-workflow-questions"),
+            there(window, IN_THE_CHAT),
             "the chat is in sight, so it is asked there"
         );
         assert!(!there(window, part(0, "show")), "that run is on screen");
@@ -1392,8 +1395,8 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     card.size.width <= widest.to_pixels(window.rem_size()) + px(1.),
                     "{where_}: {card:?}"
                 );
-                let around = if there(window, "chat-workflow-questions") {
-                    "chat-workflow-questions"
+                let around = if there(window, IN_THE_CHAT) {
+                    THE_CHAT
                 } else {
                     OVER_THE_BOARD
                 };
@@ -1428,17 +1431,17 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
             ask(&desk, cx, std::slice::from_ref(&asks));
             desk.with(cx, |window, cx| press(window, "workflow-close", cx));
             desk.with(cx, |window, cx| {
-                let card = window.find("chat-workflow-questions").bounds();
+                let chat = window.find(THE_CHAT).bounds();
                 let input = window.find("chat-composer-input").bounds();
                 assert!(
-                    card.bottom() <= input.top() + px(1.) && input.bottom() <= px(size.1) + px(1.),
-                    "{where_}: {card:?} {input:?}"
+                    chat.bottom() <= input.top() + px(1.) && input.bottom() <= px(size.1) + px(1.),
+                    "{where_}: {chat:?} {input:?}"
                 );
-                reveal(window, "chat-workflow-questions", part(0, "no"), cx);
+                reveal(window, THE_CHAT, part(0, "no"), cx);
                 let no = window.find(part(0, "no")).bounds();
                 assert!(
-                    no.top() >= card.top() - px(1.) && no.bottom() <= card.bottom() + px(1.),
-                    "{where_}: {no:?} in {card:?}"
+                    no.top() >= chat.top() - px(1.) && no.bottom() <= chat.bottom() + px(1.),
+                    "{where_}: {no:?} in {chat:?}"
                 );
                 window.remove_window();
             });
@@ -1448,7 +1451,7 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
 }
 
 /// The question a workflow waits on, and the one about a message that was typed and not
-/// sent, can stand over the same message box. Each keeps its own keys.
+/// sent, can be in one window. Each keeps its own keys.
 #[gpui_kit::test]
 fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppContext) {
     const MINE: &str = "Dear Sam, about Friday";
@@ -1494,19 +1497,9 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
                 });
             };
             offer(cx);
-            // Twice the text in the smallest window has no room for both.
-            let one_by_one = size.2 == 200;
             desk.with(cx, |window, _| {
-                assert_eq!(
-                    there(window, "chat-workflow-questions"),
-                    !one_by_one,
-                    "{where_}"
-                );
-                let mut above = if one_by_one {
-                    px(0.)
-                } else {
-                    window.find("chat-workflow-questions").bounds().bottom()
-                };
+                // The card is a line of the chat, which scrolls over the box.
+                let mut above = window.find(THE_CHAT).bounds().bottom();
                 let question = window.find("composer-unsent").bounds();
                 let input = window.find(BOX).bounds();
                 for (part, at) in [("question", question), ("box", input)] {
@@ -1551,7 +1544,7 @@ fn the_card_and_the_question_about_a_message_share_the_window(cx: &mut TestAppCo
                 assert!(there(window, ("workflow-question", 0_usize)), "{where_}");
                 assert_eq!(window.find_by_label(NAMED).value(), Some(MINE), "{where_}");
                 // The card is read and answered all the same.
-                reveal(window, "chat-workflow-questions", part(0, "no"), cx);
+                reveal(window, THE_CHAT, part(0, "no"), cx);
             });
             // Enter on Keep my message goes to the area around the box. A second Enter
             // neither sends the message nor presses anything of the card's, and the
@@ -1649,4 +1642,104 @@ fn words_for_the_box_are_seen_where_a_workflow_covers_the_chat(cx: &mut TestAppC
             cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
         }
     }
+}
+
+/// Seen in the real window: in a short chat the question stood over the message box,
+/// far below what was said last. It is the next thing that is said.
+#[gpui_kit::test]
+fn a_question_stands_right_under_what_was_said_last(cx: &mut TestAppContext) {
+    for (size, mode) in [
+        ((1500., 940., 100), ThemeMode::Dark),
+        ((2560., 1400., 100), ThemeMode::Light),
+        ((2560., 1400., 200), ThemeMode::Dark),
+    ] {
+        let where_ = format!("{size:?} {mode:?}");
+        let desk = desk(cx, size, mode);
+        let model = morning();
+        let thread = workflow_chat_thread(&model.id(), "Morning summary", Timestamp(1));
+        chat_alone(&desk, cx, &model);
+        let hello = workflow_chat_line(&model.id(), "hello", "Hello", Timestamp(2));
+        for event in workflow_line_events(thread.clone(), &hello, None) {
+            desk.events.send_blocking(event).unwrap();
+        }
+        let asks = QuestionRow {
+            chat: Some(thread.id.clone()),
+            ..short(&model, "r1", "sure")
+        };
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let said = window.find(("assistant-answer", 0_usize)).bounds();
+            let name = window.find(part(0, "title")).bounds();
+            let gap = design::tokens(cx)
+                .chat
+                .message_padding
+                .to_pixels(window.rem_size());
+            assert!(
+                name.top() >= said.bottom() && name.top() <= said.bottom() + gap * 3.,
+                "{where_}: {name:?} under {said:?}"
+            );
+            let input = window.find("chat-composer-input").bounds();
+            let card = window.find(IN_THE_CHAT).bounds();
+            assert!(card.bottom() <= input.top(), "{where_}");
+        });
+        // What is said meanwhile stands over it, and it stays the next thing to answer.
+        let more = workflow_chat_line(&model.id(), "more", "One more thing", Timestamp(3));
+        for event in workflow_line_events(thread, &more, None) {
+            desk.events.send_blocking(event).unwrap();
+        }
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let said = window.find(("assistant-answer", 1_usize)).bounds();
+            let name = window.find(part(0, "title")).bounds();
+            assert!(name.top() >= said.bottom(), "{where_}");
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+/// A long one is read from its start, though a chat keeps to its end.
+#[gpui_kit::test]
+fn a_long_question_in_a_chat_begins_at_its_start(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1500., 640., 100), ThemeMode::Light);
+    let model = morning();
+    chat_alone(&desk, cx, &model);
+    ask(&desk, cx, &[long(&model, QuestionKind::YesOrNo)]);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        frames(window, cx);
+        let chat = window.find(THE_CHAT).bounds();
+        for named in ["title", "read"] {
+            let top = window.find(part(0, named)).bounds().top();
+            assert!(
+                top >= chat.top() - px(1.) && top < chat.center().y,
+                "{named} at {top:?} in {chat:?}"
+            );
+        }
+        assert!(is_off(window, "yes"), "it was not read to its end");
+        // The arrow keys and the page keys read on in it.
+        window.press("tab", cx);
+    });
+    desk.with(cx, |window, cx| read_through(window, 0, THE_CHAT, cx));
+    desk.with(cx, |window, _| assert!(!is_off(window, "yes")));
+}
+
+/// Two workflows can have one name. The list tells them apart, and so does what one of
+/// them asks.
+#[gpui_kit::test]
+fn a_question_has_the_name_its_workflow_has_in_the_list(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1500., 940., 100), ThemeMode::Dark);
+    let model = morning();
+    let mut listed = model.row();
+    "Morning summary (2)".clone_into(&mut listed.shown_as);
+    desk.list(cx, vec![listed]);
+    chat_alone(&desk, cx, &model);
+    ask(&desk, cx, &[short(&model, "r1", "sure")]);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            says(window, 0, "title"),
+            "\u{201c}Morning summary (2)\u{201d} asks you"
+        );
+    });
 }

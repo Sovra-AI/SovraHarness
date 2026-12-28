@@ -1,8 +1,8 @@
 //! The questions a workflow waits on, each as one card.
 //!
-//! There is one view. It is shown in the chat the question stands in, and in the
-//! Workflow pane where that covers the chat, so a question is never on screen
-//! twice: the line that asks it in the chat waits until it is answered.
+//! There is one view. It is the last line of the chat the question stands in, and
+//! in the Workflow pane where that covers the chat, so a question is never on
+//! screen twice: the line that asks it in the chat waits until it is answered.
 //! Everything on a card comes from the question's row
 //! (`sovra_core::workflow_runs::QuestionRow`): nothing is looked up elsewhere,
 //! and nothing is worded here that the row says itself.
@@ -35,9 +35,9 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, h_flex, v_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListState, ParentElement as _, Pixels,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::group::ContentHash;
@@ -117,6 +117,14 @@ pub(crate) enum Place<'a> {
     },
 }
 
+/// What the questions in a chat are drawn for: they are drawn again when it
+/// changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AsksInChat {
+    about: Option<WorkflowId>,
+    run: Option<RunId>,
+}
+
 /// The last question that was answered here or went by itself. A line stands
 /// where its card was and says what was answered and what happens now, unless
 /// the workflow says it in the chat.
@@ -129,6 +137,44 @@ struct Settled {
     beside: Option<RunId>,
     /// `false` while the answer is on its way.
     done: bool,
+}
+
+/// What the cards are read in, wherever they are now.
+#[derive(Clone)]
+enum Around {
+    /// The pane, which has an area for them.
+    Pane(ScrollHandle),
+    /// The chat, where they are its last line.
+    Chat(ListState),
+}
+
+impl Around {
+    /// Moves what is read by `down`: a positive one shows what is above.
+    fn scroll_by(&self, down: Pixels) {
+        match self {
+            Self::Pane(scroll) => {
+                design::scroll_by(scroll, down);
+            }
+            Self::Chat(list) => list.scroll_by(-down),
+        }
+    }
+
+    /// The arrow keys and the page keys. Says whether `key` is one of them.
+    fn scroll_by_key(&self, key: &str, line: Pixels) -> bool {
+        let list = match self {
+            Self::Pane(scroll) => return design::scroll_by_key(key, line, scroll),
+            Self::Chat(list) => list,
+        };
+        let page = list.viewport_bounds().size.height - line;
+        list.scroll_by(match key {
+            "up" => -line,
+            "down" => line,
+            "pageup" => -page,
+            "pagedown" => page,
+            _ => return false,
+        });
+        true
+    }
 }
 
 /// How a question was settled.
@@ -239,6 +285,8 @@ struct Kept {
     content: ContentHash,
     /// `None` until it was drawn once.
     read: Option<Reading>,
+    /// It has not been on screen yet.
+    is_new: bool,
     text: FocusHandle,
     /// The keyboard is on the text, to read on in it.
     reads_on: bool,
@@ -271,10 +319,10 @@ pub(crate) struct Questions {
     beside: Option<RunId>,
     /// What was read of each question, and the keyboard's places on its card.
     kept: HashMap<String, Kept>,
-    /// Scrolls the cards in the workflow's chat.
-    chat_scroll: ScrollHandle,
+    /// The chat, which the cards are a line of.
+    chat: ListState,
     /// Scrolls the cards where they are now: the pane, or the chat.
-    around: ScrollHandle,
+    around: Around,
     /// The end of a question to bring into view when it is next drawn.
     go_to: Option<(String, End)>,
     /// The question whose answers get the keyboard when it is next drawn.
@@ -314,7 +362,7 @@ const fn show_words(trial: bool) -> &'static str {
 }
 
 impl Questions {
-    pub(crate) fn new(shell: WeakEntity<Shell>, cx: &Context<Self>) -> Self {
+    pub(crate) fn new(shell: WeakEntity<Shell>, chat: ListState, cx: &Context<Self>) -> Self {
         Self {
             shell,
             drafts: HashMap::new(),
@@ -324,8 +372,8 @@ impl Questions {
             settled: None,
             beside: None,
             kept: HashMap::new(),
-            chat_scroll: ScrollHandle::new(),
-            around: ScrollHandle::new(),
+            around: Around::Chat(chat.clone()),
+            chat,
             go_to: None,
             take_keyboard: None,
             _tick: cx.spawn(async move |this, cx| {
@@ -346,11 +394,6 @@ impl Questions {
                 }
             }),
         }
-    }
-
-    /// What the chat scrolls its cards with.
-    pub(crate) fn chat_scroll(&self) -> &ScrollHandle {
-        &self.chat_scroll
     }
 
     /// Lets go of everything typed. For when the person signs out.
@@ -670,6 +713,7 @@ impl Questions {
                 of: Of::question(question),
                 content: question.content,
                 read: None,
+                is_new: true,
                 text: cx.focus_handle().tab_stop(true),
                 reads_on: false,
                 answers: cx.focus_handle().tab_stop(false),
@@ -690,7 +734,7 @@ impl Questions {
         let view = cx.weak_entity();
         design::sight_probe(move |sight, window, cx| {
             let again = view
-                .update(cx, |view, cx| view.drawn(&key, sight, cx))
+                .update(cx, |view, cx| view.drawn(&key, sight, window, cx))
                 .unwrap_or(false);
             if again {
                 // A notify while drawing marks the view and asks for no frame.
@@ -703,20 +747,35 @@ impl Questions {
 
     /// Takes in where the text of a card was painted. Says whether it has to be
     /// drawn again.
-    fn drawn(&mut self, key: &str, sight: Sight, cx: &mut Context<Self>) -> bool {
+    fn drawn(&mut self, key: &str, sight: Sight, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(kept) = self.kept.get_mut(key) else {
             return false;
         };
         let reading = kept.read.unwrap_or_default().and(sight);
         let mut again = kept.read != Some(reading);
         kept.read = Some(reading);
+        // A chat that keeps to its end shows the end of what is new, and a long question
+        // is read from its start. It is asked here and not while the chat lays its lines
+        // out, when nothing else can look at its list.
+        if std::mem::take(&mut kept.is_new)
+            && let Around::Chat(chat) = &self.around
+            && chat.is_following_tail()
+        {
+            self.go_to.get_or_insert((key.to_owned(), End::First));
+        }
         if let Some((_, end)) = self.go_to.take_if(|(at, _)| at == key) {
             let move_by = match end {
                 End::First => sight.to_start(),
                 End::Last => sight.to_end(),
             };
             if move_by != Pixels::ZERO {
-                design::scroll_by(&self.around, move_by);
+                // With the name of who asks over it.
+                let over = match (&self.around, end) {
+                    (Around::Chat(_), End::First) => design::tokens(cx).board.wire_height,
+                    (Around::Chat(_), End::Last) | (Around::Pane(_), _) => gpui_kit::Rems::ZERO,
+                };
+                self.around
+                    .scroll_by(move_by + over.to_pixels(window.rem_size()));
                 again = true;
             }
         }
@@ -742,7 +801,7 @@ impl Questions {
             "end" => self.go_to = Some((key.to_owned(), End::Last)),
             pressed => {
                 let line = design::tokens(cx).space.medium.to_pixels(window.rem_size());
-                if !design::scroll_by_key(pressed, line, &self.around) {
+                if !self.around.scroll_by_key(pressed, line) {
                     return;
                 }
             }
@@ -802,11 +861,11 @@ impl Questions {
         question: &Rc<QuestionRow>,
         kept: &Kept,
         run_is_shown: bool,
-        zone: &sovra_core::LocalZone,
+        (called, zone): (&str, &sovra_core::LocalZone),
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let title = visible(&question.title);
+        let title = visible(called);
         let heading = if question.trial {
             format!("Trying \u{201c}{title}\u{201d}")
         } else {
@@ -821,7 +880,7 @@ impl Questions {
         };
         // Like the name over any line in a chat. Who only hears it is told
         // that it asks, too.
-        let called = SharedString::from(title.into_owned());
+        let name = SharedString::from(title.into_owned());
         let key = question.key();
         let waiting = self.sent.contains_key(&key);
         let mine = question.who.contains(&Who::Me);
@@ -851,7 +910,7 @@ impl Questions {
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(t.text_secondary)
                             .child(
-                                design::paragraph(called)
+                                design::paragraph(name)
                                     .id(id_of(at, "title"))
                                     .test_support()
                                     .role(Role::Heading)
@@ -1588,7 +1647,10 @@ impl Render for Questions {
             },
         };
         let in_pane = pane.is_some();
-        let around = pane.map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
+        let around = pane.map_or_else(
+            || Around::Chat(self.chat.clone()),
+            |pane| Around::Pane(pane.scroll().clone()),
+        );
         let zone = shell.workspace().local_zone_or_utc();
         let mut questions: Vec<Rc<QuestionRow>> =
             shell.questions_in(place).cloned().map(Rc::new).collect();
@@ -1606,6 +1668,14 @@ impl Render for Questions {
             .map(|not_taken| not_taken.why.clone());
         // The run on screen comes first.
         questions.sort_by_key(|question| Some(&question.run) != on_screen.as_ref());
+        // Two workflows can have one name. The list tells them apart, and so does this.
+        let names: Vec<String> = questions
+            .iter()
+            .map(|question| {
+                let listed = shell.workspace().workflow_desk.row(&question.workflow);
+                listed.map_or_else(|| question.title.clone(), |row| row.shown_as.clone())
+            })
+            .collect();
         self.around = around;
         self.beside.clone_from(&on_screen);
         self.keep(&questions, window, cx);
@@ -1646,11 +1716,13 @@ impl Render for Questions {
                 parts::said("workflow-answer-refused", why, Role::Alert, Tone::Plain, cx)
             }))
             .children(line)
-            .children(questions.iter().enumerate().filter_map(|(at, question)| {
-                let shown = on_screen.as_ref() == Some(&question.run);
-                let kept = this.kept.get(&question.key())?;
-                Some(this.card(at, question, kept, shown, &zone, cx))
-            }))
+            .children(questions.iter().zip(&names).enumerate().filter_map(
+                |(at, (question, called))| {
+                    let shown = on_screen.as_ref() == Some(&question.run);
+                    let kept = this.kept.get(&question.key())?;
+                    Some(this.card(at, question, kept, shown, (called, &zone), cx))
+                },
+            ))
             .into_any_element()
     }
 }
@@ -1780,8 +1852,12 @@ impl Shell {
         if self.asks_in_another_chat(&question) {
             self.open_question(&question, cx);
         }
+        // The questions are the chat's last line, whatever part of it is read.
+        self.chat.follow_latest();
+        self.refresh_transcript(cx);
         self.workflow_questions.update(cx, |questions, cx| {
             questions.take_keyboard = Some(question.key());
+            questions.go_to = Some((question.key(), End::First));
             cx.notify();
         });
     }
@@ -1805,9 +1881,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// The questions that stand in the chat on screen, over the message box,
-    /// while no pane covers it.
-    pub(crate) fn chat_questions(&self, cx: &App) -> Option<Entity<Questions>> {
+    /// Whose questions stand in the chat on screen, as its last line, while no
+    /// pane covers it. `None` when there are none.
+    pub(crate) fn asks_in_chat(&self, cx: &App) -> Option<AsksInChat> {
         if self.pane_that_asks(cx).is_some() {
             return None;
         }
@@ -1815,7 +1891,11 @@ impl Shell {
         let place = Place::Chat {
             about: about.as_ref(),
         };
-        self.questions_for(place, cx)
+        self.questions_for(place, cx)?;
+        Some(AsksInChat {
+            about,
+            run: self.workflow_run_on_screen(cx),
+        })
     }
 
     /// The cards of the questions in `place`, when there is anything to show.

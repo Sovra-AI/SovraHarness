@@ -29,7 +29,9 @@ use sovra_core::models::{
 };
 use sovra_core::skills::{SkillEvent, builtin_skills};
 use sovra_core::workflow_builder::{BuildReply, Plan, PlanCard, PlanEvent, PlanId, PlanStanding};
-use sovra_core::workflow_chat::{workflow_chat_line, workflow_chat_thread, workflow_line_events};
+use sovra_core::workflow_chat::{
+    answer_line_id, workflow_chat_line, workflow_chat_thread, workflow_line_events,
+};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskRecord, KeptWhy, PersonAt, Proposer, ViewParts, WorkflowRow,
     WorkflowView, evaluate_proposal, helper_request_id, saved_text, view, widened_words,
@@ -39,13 +41,18 @@ use sovra_core::workflow_runs::{
     WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, FieldKind, FormField, NO,
+    ActedFrom, ActionCatalogue, BuiltinAction, Definition, Edit, FieldKind, FormField, Gave, NO,
     Occurrence, RunId, SequenceRef, StartTime, StartedBy, StepState, WaitAbout, WaitId, When,
     WhenExpired, Who, WorkflowId, YES, apply_edits, check,
 };
 use sovra_core::{AgUiWidget, ChatMessage, Command, Event, LocalZone, Timestamp};
 use sovra_ui::workflow_panel::WorkflowApps;
 
+/// What an AI answers with, which is more than has room on a card.
+const LONG_RESULT: &str = "The workshop takes the longest. Its date is a month away, and it needs \
+                           a room, a list of who comes and something to eat, which three people \
+                           have to agree on. The invoice is written and only has to be sent. The \
+                           train is booked in a few minutes, once you know the day.";
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 
@@ -528,17 +535,27 @@ impl Window {
     /// What the run said and was told, in the chat beside the workflow.
     fn talks(&self, cx: &mut HeadlessAppContext) -> Drawn<()> {
         let of = &self.kept[0].definition;
+        let asks = question(of);
+        let answered = |step: &str| {
+            let wait = WaitId {
+                step: id(step),
+                ..asks.wait.clone()
+            };
+            answer_line_id(&asks.run, &wait)
+        };
         for (id, words) in [
-            ("t1", "Good morning. This is your weekly check-in."),
             (
-                "t2",
-                "Do you want me to look for tasks that are due this week?",
+                "t1".to_owned(),
+                "Good morning. This is your weekly check-in.",
             ),
-            ("t3", "You said yes."),
+            ("t2".to_owned(), asks.words.as_str()),
+            (answered("ask"), "You said yes."),
+            ("t4".to_owned(), "What do you want to know about them?"),
             (
-                "t4",
-                "Here is what is due this week: Send the invoice, Book the train.",
+                answered("why"),
+                "You said \"Which of them takes the longest, and why.\".",
             ),
+            ("t5".to_owned(), LONG_RESULT),
         ] {
             let line = workflow_chat_line(&of.id, id, words, Timestamp(NOW));
             let known = workflow_chat_thread(&of.id, &of.title, Timestamp(NOW - DAY));
@@ -848,7 +865,23 @@ fn draw(cx: &mut HeadlessAppContext, window: &Window, scene: &str) -> Drawn<()> 
         "talk" => {
             window.runs(cx, &WAITS, true)?;
             window.talks(cx)?;
-            window.runs(cx, &DONE, false)
+            window.runs(cx, &DONE, false)?;
+            let mut said = watched(&window.kept[0].definition, &DONE, false);
+            for ran in &mut said.steps {
+                if ran.step == id("tell") {
+                    ran.gave = Some(Gave::Words {
+                        text: LONG_RESULT.to_owned(),
+                        cut: false,
+                    });
+                }
+            }
+            window.tell(
+                cx,
+                Event::Workflow(WorkflowEvent::Run {
+                    run: Box::new(said),
+                    made_from: None,
+                }),
+            )
         }
         "done" => {
             window.runs(cx, &WAITS, true)?;

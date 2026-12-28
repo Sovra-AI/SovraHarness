@@ -17,8 +17,8 @@ mod places;
 pub use by_name::RunByName;
 pub(crate) use by_name::line_of_a_press;
 pub use places::{
-    WorkflowLine, answer_line_id, chat_to_talk_in, is_open_to_workflows, places_to_talk_in,
-    question_line_id,
+    WorkflowLine, answer_line_id, chat_to_talk_in, is_open_to_workflows, own_answer_in,
+    places_to_talk_in, question_line_id,
 };
 
 use crate::chat_history::{ChatThread, ConversationKind};

@@ -182,11 +182,6 @@ impl Shell {
             .filter(|offered| offered.conversation == self.state.session_id)
     }
 
-    /// Whether the box asks and the window has no room for another question over it.
-    pub(crate) fn box_asks_alone(&self) -> bool {
-        self.short_window && self.offered_here().is_some()
-    }
-
     /// The question over the box, for the chat that is open.
     pub(crate) fn unsent_question(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let offered = self.offered_here()?;

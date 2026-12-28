@@ -17,8 +17,8 @@ use sovra_core::group::ContentHash;
 use sovra_core::projects::{Project, ProjectBook, ProjectCommand, ProjectEvent};
 use sovra_core::workflow_builder::{BuildReply, PlanId, PlanStanding};
 use sovra_core::workflow_chat::{
-    answer_line_id, is_workflow_chat, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
-    workflow_line_events,
+    answer_line_id, is_workflow_chat, is_workflow_line, workflow_chat_id, workflow_chat_line,
+    workflow_chat_thread, workflow_line_events,
 };
 use sovra_core::workflow_desk::{DeskEvent, PersonAt};
 use sovra_core::workflow_runs::{
@@ -323,7 +323,8 @@ fn a_pane_left_in_a_project_is_not_drawn_on_its_other_pages(cx: &mut TestAppCont
 fn conversation(desk: &Desk, cx: &mut TestAppContext) -> Vec<String> {
     desk.with(cx, |window, _| {
         let mut lines: Vec<_> = (0..12usize)
-            .filter_map(|at| window.try_find(("assistant-answer", at)))
+            .flat_map(|at| [("assistant-answer", at), ("user-text", at)])
+            .filter_map(|line| window.try_find(line))
             .map(|line| {
                 (
                     line.bounds().top(),
@@ -526,8 +527,44 @@ fn a_run_talks_in_the_projects_chat_it_was_started_from(cx: &mut TestAppContext)
     let said = conversation(&build.desk, cx);
     assert_eq!(
         said[said.len() - 4..],
-        ["Hello", "Shall I go on?", "You said yes.", "All done"],
+        ["Hello", "Shall I go on?", "You answered: Yes", "All done"],
         "{said:?}"
+    );
+    // It looks like the person's own words, at the right, and what the workflow says
+    // after it has its name again. Underneath it is a line of the workflow: no AI is
+    // sent it as a message.
+    build.desk.with(cx, |window, _| {
+        let at = |words: &str| {
+            (0..12usize)
+                .find(|at| {
+                    window
+                        .try_find(("user-text", *at))
+                        .is_some_and(|line| line.label() == Some(words))
+                })
+                .expect("it is in the chat")
+        };
+        let answer = at("You answered: Yes");
+        let bubble = window.find(("user-bubble", answer)).bounds();
+        let said = window.find(("assistant-answer", answer + 1)).bounds();
+        assert!(bubble.left() > said.center().x, "{bubble:?} {said:?}");
+        assert!(there(window, ("team-speaker", answer + 1)));
+        assert!(!there(window, ("copy-user-message", answer)));
+    });
+    let kept = {
+        let shell = build.desk.shell.clone();
+        cx.update(|cx| shell.read(cx).workspace().messages.clone())
+    };
+    let kept = kept
+        .iter()
+        .find(|line| line.text == "You said yes.")
+        .unwrap();
+    assert!(is_workflow_line(kept), "{kept:?}");
+    assert!(
+        !build
+            .desk
+            .sent()
+            .iter()
+            .any(|command| matches!(command, Command::RunPrompt { .. }))
     );
     build.desk.with(cx, |window, _| {
         assert!(!there(window, yes.clone()));
