@@ -43,6 +43,7 @@ impl Sim {
             StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         )
         .unwrap();
@@ -2163,6 +2164,7 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         started_by: StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
         started_at: Timestamp(0),
         deadline: Timestamp(1),
@@ -2391,6 +2393,7 @@ fn a_start_by_hand_waits_for_a_stopped_run_and_one_by_itself_keeps_to_the_settin
     let by_hand = StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,
+        chat: None,
     };
     let by_itself = StartedBy::AtATime {
         due_at: Timestamp(0),
@@ -2473,6 +2476,7 @@ fn a_second_run_skips_queues_or_is_kept_for_the_person() {
             &StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         );
         assert_eq!(by_itself, by_hand);
@@ -3250,6 +3254,7 @@ fn unchecked(definition: Definition) -> Sim {
         started_by: StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
         run_time_ms: definition.limits.run_time_ms,
         actions: definition
@@ -3852,6 +3857,7 @@ fn a_workflow_with_a_blank_never_starts_and_a_blank_is_never_handed_to_an_action
         StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
     );
     assert_eq!(
@@ -4126,6 +4132,7 @@ fn what_a_run_is_started_with_is_bounded() {
             StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         )
     };
@@ -4202,7 +4209,8 @@ fn what_a_run_is_started_with_is_bounded() {
             BTreeMap::new(),
             StartedBy::ByHand {
                 by: Who::Me,
-                from: ActedFrom::ThisComputer
+                from: ActedFrom::ThisComputer,
+                chat: None,
             },
         ),
         Err(WorkflowError::EntryTooLarge)

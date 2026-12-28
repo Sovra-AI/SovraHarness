@@ -103,6 +103,7 @@ fn a_history_written_before_this_reads_the_same_under_the_same_hashes() {
         Some(&StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         })
     );
     let mut today = Trial::new(one_step("notify.show"));
@@ -317,6 +318,7 @@ fn a_run_and_a_trial_remember_where_they_were_started_from() {
     let by = StartedBy::ByHand {
         by: Who::Me,
         from: sams_phone(),
+        chat: None,
     };
     let definition = one_step("notify.show");
     let real = start(
@@ -409,8 +411,39 @@ fn the_saved_form_of_where_a_person_was_is_pinned() {
         serde_json::to_value(StartedBy::ByHand {
             by: Who::Me,
             from: sams_phone(),
+            chat: None,
         })
         .unwrap(),
         json!({"by_hand": {"by": "me", "from": phone}})
+    );
+}
+
+/// The chat a run was started from is written into its first line, and a run
+/// started from none is written as one always was.
+#[test]
+fn a_history_says_which_chat_a_run_was_started_from_and_only_then() {
+    let started_from = |chat: Option<&str>| StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+        chat: chat.map(str::to_owned),
+    };
+    let saved = |chat| serde_json::to_string(&started_from(chat)).unwrap();
+    assert_eq!(saved(None), r#"{"by_hand":{"by":"me"}}"#);
+    assert_eq!(
+        saved(Some("chat-1")),
+        r#"{"by_hand":{"by":"me","chat":"chat-1"}}"#
+    );
+    let back: StartedBy = serde_json::from_str(&saved(Some("chat-1"))).unwrap();
+    assert_eq!(back.chat(), Some("chat-1"));
+    let long = "c".repeat(300);
+    for odd in ["", "chat\n1", long.as_str()] {
+        assert_eq!(started_from(Some(odd)).chat(), None, "{odd:?}");
+    }
+    assert_eq!(
+        StartedBy::AtATime {
+            due_at: Timestamp(1)
+        }
+        .chat(),
+        None
     );
 }

@@ -11,9 +11,11 @@
 use std::fmt::Write as _;
 
 mod by_name;
+mod places;
 
 pub use by_name::RunByName;
 pub(crate) use by_name::line_of_a_press;
+pub use places::{WorkflowLine, answer_line_id, chat_to_talk_in, question_line_id};
 
 use crate::chat_history::{ChatThread, ConversationKind};
 use crate::workflows::WorkflowId;

@@ -47,6 +47,7 @@ fn refused(press: &str, run: Option<RunId>, reason: &str) -> WorkflowEvent {
         press: Some(press.to_owned()),
         reason: reason.to_owned(),
         to_fix: Vec::new(),
+        new_to_agree: None,
     })
 }
 
@@ -470,4 +471,66 @@ fn a_workflows_own_chat_keeps_the_newest_words_of_the_line() {
         ["Found 3", "Started \"Morning summary\". It finished."],
         "{chat}"
     );
+}
+
+/// A line a workflow wrote, as it is sent to a window.
+fn writes(state: &mut WorkspaceState, chat: &str, id: &str, text: &str) {
+    let line = crate::workflow_chat::workflow_chat_line(&workflow(), id, text, Timestamp(5));
+    let written = WorkflowLine {
+        chat: chat.to_owned(),
+        line,
+    };
+    assert_eq!(
+        state.apply_event(&Event::WorkflowLine(Box::new(written))),
+        None
+    );
+}
+
+#[test]
+fn a_workflow_talks_in_an_ordinary_chat_without_ending_the_reply_there() {
+    let mut state = WorkspaceState::new(1);
+    let chat = state.session_id.clone();
+    assert!(state.submit_prompt("Tell me a story").is_some());
+    // The next one waits behind the reply.
+    assert!(state.submit_prompt("And another").is_none());
+    let says = |state: &mut WorkspaceState, text: &str| {
+        let _ = state.apply_event(&Event::AgentChunk {
+            session_id: chat.clone(),
+            text: text.to_owned(),
+        });
+    };
+    says(&mut state, "Once upon");
+    writes(&mut state, &chat, "l1", "Hello");
+    assert!(state.is_generating, "the reply goes on");
+    assert_eq!(state.queued_prompts.len(), 1, "nothing waiting was sent");
+    says(&mut state, " a time");
+    assert_eq!(
+        on_screen(&state)
+            .into_iter()
+            .filter(|line| !line.starts_with("you: "))
+            .collect::<Vec<_>>(),
+        ["workflow: Hello", "sovra: Once upon a time"]
+    );
+    // The same line sent twice is there once.
+    writes(&mut state, &chat, "l1", "Hello");
+    assert_eq!(said_in(&state, &chat), ["Hello"]);
+}
+
+#[test]
+fn a_line_reaches_a_chat_that_is_not_on_screen_and_none_that_is_not_there() {
+    let mut state = WorkspaceState::new(1);
+    let first = state.session_id.clone();
+    assert!(state.submit_prompt("Hello").is_some());
+    let _ = state.apply_event(&Event::AgentCompleted {
+        session_id: first.clone(),
+    });
+    state.start_new_chat();
+    let open = state.session_id.clone();
+    assert_ne!(open, first);
+    writes(&mut state, &first, "l1", "Done");
+    assert_eq!(said_in(&state, &first), ["Done"]);
+    assert_eq!(on_screen(&state), [""; 0], "not in the one on screen");
+    let chats = state.threads.len();
+    writes(&mut state, "chat-that-is-gone", "l2", "Done");
+    assert_eq!(state.threads.len(), chats, "no chat is made for a line");
 }

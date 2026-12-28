@@ -249,18 +249,39 @@ pub enum StartedBy {
         /// Where they pressed it. Left out of the saved form at this computer.
         #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
         from: ActedFrom,
+        /// The chat they pressed it in, which is where the run talks. Left out
+        /// of the saved form when there is none, so a run started before this
+        /// was written down keeps the hash it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
     },
     AtATime {
         due_at: Timestamp,
     },
 }
 
+/// The longest name a chat a run is started from may have.
+const MAX_CHAT_NAME_BYTES: usize = 256;
+
 impl StartedBy {
+    /// The chat the run was started from. A name that no chat of Sovra's could
+    /// have is read as none, whatever wrote it down.
+    pub fn chat(&self) -> Option<&str> {
+        match self {
+            Self::ByHand { chat, .. } => chat.as_deref().filter(|chat| {
+                !chat.is_empty()
+                    && chat.len() <= MAX_CHAT_NAME_BYTES
+                    && !chat.chars().any(char::is_control)
+            }),
+            Self::AtATime { .. } => None,
+        }
+    }
+
     /// Who or what started the run, and from where, in a sentence on one
     /// line: `You started it, from "Sam's phone".`
     pub fn words(&self) -> String {
         let said = match self {
-            Self::ByHand { by, from } => {
+            Self::ByHand { by, from, .. } => {
                 let from = from
                     .words()
                     .map_or_else(String::new, |from| format!(", {from}"));
@@ -1859,6 +1880,11 @@ impl RunState {
         self.head.as_ref().map(|head| &head.started_by)
     }
 
+    /// The chat the run was started from, when it was started from one.
+    pub fn chat(&self) -> Option<&str> {
+        self.started_by().and_then(StartedBy::chat)
+    }
+
     pub fn started_at(&self) -> Option<Timestamp> {
         self.head.as_ref().map(|head| head.started_at)
     }
@@ -3330,7 +3356,11 @@ pub fn start_trial(
         run,
         TriggerEventId::trying(press),
         input,
-        StartedBy::ByHand { by, from },
+        StartedBy::ByHand {
+            by,
+            from,
+            chat: None,
+        },
         Some(TrialFacts::of(definition, catalogue)),
     )
 }

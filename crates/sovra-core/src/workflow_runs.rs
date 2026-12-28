@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::time_zone::LocalZone;
-use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding, waits_for_a_yes};
+use crate::workflow_desk::{
+    DeskFailure, NewToAgree, PersonAt, StaysOff, WorkflowStanding, waits_for_a_yes,
+};
 use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
@@ -81,9 +83,16 @@ pub enum WorkflowCommand {
     /// Run a workflow now.
     RunNow {
         workflow: WorkflowId,
-        /// The version the person is looking at. The run is refused unless it
-        /// is the version in use.
+        /// The workflow the person is looking at, which is what runs. It is
+        /// put to use first when it is not in use already
+        /// ([`DeskCommand::PutToUse`](crate::workflow_desk::DeskCommand::PutToUse)).
         seen: DefinitionHash,
+        /// The person was shown what is new in it
+        /// ([`RunRefusal::new_to_agree`]) and said yes.
+        agreed: bool,
+        /// The chat they pressed it in. The run talks there. `None` for a press
+        /// on a page or a phone: it then talks where the workflow last did.
+        chat: Option<String>,
         /// Made up once where **Run** is pressed, and carried unchanged, so
         /// one press delivered twice is still one run.
         press: String,
@@ -296,6 +305,7 @@ impl WorkflowCommand {
             press,
             reason: reason.into(),
             to_fix: Vec::new(),
+            new_to_agree: None,
         }
     }
 
@@ -325,6 +335,9 @@ pub struct RunRefusal {
     /// What to put right first, one sentence each, when the refusal is for
     /// something the person can fix. Empty otherwise.
     pub to_fix: Vec<String>,
+    /// Set when all that is missing is the person's yes to what is new. The
+    /// button asks with it, and sends the same press again with `agreed`.
+    pub new_to_agree: Option<NewToAgree>,
 }
 
 // ---------------------------------------------------------------------------
@@ -930,6 +943,10 @@ pub struct QuestionRow {
     /// ("Trying <title>"): the answer counts only for the try, and nothing
     /// is changed whatever it is.
     pub trial: bool,
+    /// The chat its run talks in, where the question stands as a line
+    /// ([`question_line_id`](crate::workflow_chat::question_line_id)). `None`
+    /// when it stands in no chat, as in a try started from a page.
+    pub chat: Option<String>,
 }
 
 /// What helps a person decide about a step that went wrong. It stands under
@@ -1011,7 +1028,15 @@ impl QuestionRow {
             asked_next: Vec::new(),
             content: open.wait.content,
             trial,
+            chat: None,
         }
+    }
+
+    /// Says which chat its run talks in.
+    #[must_use]
+    pub fn asked_in(mut self, chat: Option<String>) -> Self {
+        self.chat = chat;
+        self
     }
 
     /// Says who the workflow asks next when nobody answers this in time.

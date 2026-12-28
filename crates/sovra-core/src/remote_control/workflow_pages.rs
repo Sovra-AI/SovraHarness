@@ -499,6 +499,8 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
             definition: view.definition.clone(),
         }),
         turned_off: view.turned_off.clone(),
+        on_since: None,
+        home_chat: None,
     };
     let mut run = may(may_run_now(&standing, view.hash, true)
         .map(|_| ())

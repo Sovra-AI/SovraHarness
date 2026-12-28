@@ -56,6 +56,8 @@ fn press(workflow: &WorkflowSkill, n: usize, by: PersonAt) -> WorkflowCommand {
         press: named("run", n),
         by,
         scheduled_too: workflow.by_itself,
+        agreed: false,
+        chat: None,
     }
 }
 

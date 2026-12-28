@@ -178,6 +178,8 @@ fn a_workflow_that_is_turned_on_has_a_name_and_keeps_it_over_a_restart() {
                 press: press.into(),
                 by: PersonAt::ThisComputer,
                 scheduled_too: false,
+                agreed: false,
+                chat: None,
             }))
             .unwrap();
     }

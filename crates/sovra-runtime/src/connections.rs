@@ -1795,6 +1795,7 @@ impl Actor {
             | Event::WorkflowDesk(_)
             | Event::WorkflowPlan(_)
             | Event::Workflow(_)
+            | Event::WorkflowLine(_)
             | Event::Code(_)
             | Event::Training(_)
             | Event::Group(_)

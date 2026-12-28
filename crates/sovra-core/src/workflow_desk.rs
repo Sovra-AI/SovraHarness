@@ -22,6 +22,7 @@
 //!
 //! Pure: every function is given the time and the time zone it needs.
 
+mod agreed;
 mod first_try;
 
 use std::collections::BTreeMap;
@@ -33,12 +34,14 @@ use crate::artifacts::ArtifactVersion;
 use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly, FindingKind,
-    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime, StepId,
-    TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check,
+    ActionCatalogue, ActionName, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly,
+    FindingKind, MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime,
+    Step, StepId, TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check,
     date_findings, sentences, that_fit, try_end, widenings,
 };
 
+use agreed::{Agreed, new_to_agree};
+pub use agreed::{NewToAgree, starts_by_itself};
 pub use first_try::{MAX_FOLDERS_KNOWN, waits_for_a_yes};
 
 /// The kind the desk's own record is saved under, beside company records.
@@ -143,6 +146,9 @@ pub enum DeskCommand {
         title: String,
         description: String,
         by: Proposer,
+        /// The chat it is made from, which is where it talks until it is run
+        /// from another one ([`DeskRecord::home_chat`]).
+        chat: Option<String>,
     },
     /// Make these edits as one change: all of them or none.
     ApplyEdits {
@@ -184,12 +190,34 @@ pub enum DeskCommand {
         id: WorkflowId,
         version: u32,
     },
-    /// Put the workflow as it is now into use.
+    /// Put the workflow as it is now into use, and let it start by itself.
     TurnOn {
         id: WorkflowId,
         /// The workflow the person was looking at. Turning on is refused when
         /// it has changed since, so nobody turns on what they have not seen.
         seen: DefinitionHash,
+        /// The person was shown what is new in it ([`NewToAgree`]) and said
+        /// yes.
+        agreed: bool,
+        by: PersonAt,
+    },
+    /// Put the workflow as it is now to use, so that a run can start with it.
+    /// It is what **Run** does before it runs, and what **Make it live** does.
+    /// It never lets a workflow start by itself that did not before, and it
+    /// never moves the times of one that does.
+    ///
+    /// Refused with [`DeskRefusal::new_to_agree`] while something in it is new
+    /// to the person and they have not said yes.
+    PutToUse {
+        id: WorkflowId,
+        /// The workflow the person was looking at.
+        seen: DefinitionHash,
+        /// The person was shown what is new in it ([`NewToAgree`]) and said
+        /// yes.
+        agreed: bool,
+        /// The chat they pressed it in, which is where it talks from now on.
+        /// `None` leaves that as it is.
+        chat: Option<String>,
         by: PersonAt,
     },
     TurnOff {
@@ -239,6 +267,7 @@ impl DeskCommand {
             | Self::KeepVersion { .. }
             | Self::RestoreVersion { .. }
             | Self::TurnOn { .. }
+            | Self::PutToUse { .. }
             | Self::TurnOff { .. }
             | Self::LetTryRead { .. }
             | Self::Delete { .. }
@@ -272,8 +301,8 @@ pub const fn is_helper_request(request_id: u64) -> bool {
 ///
 /// Code that acts for the helper holds one of these and turns it into a
 /// command with [`Self::into_command`]. There is no kind here for turning a
-/// workflow on, accepting a suggestion, restoring or deleting, so no helper
-/// can ask for one: the type has no way to say it.
+/// workflow on, putting one to use, accepting a suggestion, restoring or
+/// deleting, so no helper can ask for one: the type has no way to say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HelperRequest {
     List,
@@ -286,6 +315,9 @@ pub enum HelperRequest {
         request_id: u64,
         title: String,
         description: String,
+        /// The chat the helper builds it in. Sovra fills this in: it is
+        /// nothing a model says.
+        chat: Option<String>,
     },
     ApplyEdits {
         id: WorkflowId,
@@ -304,11 +336,13 @@ impl HelperRequest {
                 request_id,
                 title,
                 description,
+                chat,
             } => DeskCommand::CreateDraft {
                 request_id: helper_request_id(request_id),
                 title,
                 description,
                 by: Proposer::Helper,
+                chat,
             },
             Self::ApplyEdits { id, edits } => DeskCommand::ApplyEdits {
                 id,
@@ -336,6 +370,7 @@ pub enum Asked {
     KeepVersion,
     RestoreVersion,
     TurnOn,
+    PutToUse,
     LetTryRead,
     Delete,
 }
@@ -358,6 +393,9 @@ pub struct DeskRefusal {
     pub edit: Option<usize>,
     /// The checker's own kind, when the refusal is its.
     pub kind: Option<RefusalKind>,
+    /// Set when all that is missing is the person's yes to what is new. A
+    /// screen asks with it, and sends the same again with `agreed`.
+    pub new_to_agree: Option<NewToAgree>,
 }
 
 /// Why a step the person added or changed could not be saved under the name
@@ -376,6 +414,16 @@ impl DeskRefusal {
             steps: Vec::new(),
             edit: None,
             kind: None,
+            new_to_agree: None,
+        }
+    }
+
+    /// The refusal that asks the person to say yes to `new` first.
+    pub fn until_agreed(asked: Asked, new: NewToAgree) -> Self {
+        let words = new.words();
+        Self {
+            new_to_agree: Some(new),
+            ..Self::plain(asked, Proposer::Person, words)
         }
     }
 
@@ -412,6 +460,7 @@ impl DeskRefusal {
             steps: refusal.steps,
             edit: refusal.edit,
             kind: Some(refusal.kind),
+            new_to_agree: None,
         }
     }
 
@@ -916,10 +965,20 @@ pub struct DeskRecord {
     /// Whether the workflow is on. It is off until a person turns it on.
     #[serde(default)]
     pub on: bool,
-    /// The version last turned on. It stays after turning off, so a screen
-    /// can still say what has changed since.
+    /// Since when it starts by itself, while it is on. The times it starts at
+    /// are counted from here, and not from [`InUse::at`]: a person who runs it
+    /// by hand puts a version to use, and that moves no time. `None` for a
+    /// record from before this was written down ([`Self::starts_since`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_since: Option<Timestamp>,
+    /// The version a person last agreed to. It stays after turning off, so a
+    /// screen can still say what has changed since.
     #[serde(default)]
     pub in_use: Option<InUse>,
+    /// The chat it was built in or last run from. It talks there when a run
+    /// was started from no chat of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_chat: Option<String>,
     /// Where it was turned off, while it is off. `None` for a workflow that
     /// was never on, and for one turned off before this was written down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -957,6 +1016,15 @@ pub struct DeskRecord {
 }
 
 impl DeskRecord {
+    /// The record of a workflow that is made now, from this chat when it is
+    /// made in one.
+    pub fn made_in(chat: Option<String>) -> Self {
+        Self {
+            home_chat: chat,
+            ..Self::default()
+        }
+    }
+
     /// Notes a try that ended. Returns whether that is news.
     ///
     /// Two tries of one workflow may go at once, and are heard of in any
@@ -1076,9 +1144,18 @@ impl DeskRecord {
         self.start_afresh();
     }
 
+    /// Since when it starts by itself, while it is on. A record from before
+    /// that had a place of its own has the moment its version was put to use.
+    pub fn starts_since(&self) -> Option<Timestamp> {
+        self.on
+            .then(|| self.on_since.or_else(|| Some(self.in_use.as_ref()?.at)))
+            .flatten()
+    }
+
     /// Puts kept version `version` into use.
     pub fn turn_on(&mut self, hash: DefinitionHash, version: u32, by: PersonAt, at: Timestamp) {
         self.on = true;
+        self.on_since = Some(at);
         self.turned_off = None;
         self.in_use = Some(InUse {
             hash,
@@ -1090,6 +1167,7 @@ impl DeskRecord {
 
     pub fn turn_off(&mut self, by: PersonAt, at: Timestamp) {
         self.on = false;
+        self.on_since = None;
         self.turned_off = Some(TurnedOff { by, at });
     }
 
@@ -1182,6 +1260,8 @@ pub struct Proposal {
     pub before: Vec<Sentence>,
     /// The workflow in sentences as it would be.
     pub after: Vec<Sentence>,
+    /// The workflow as it would be, for the picture of it.
+    pub would_be: Definition,
     pub made_at: Timestamp,
 }
 
@@ -1200,6 +1280,7 @@ pub fn evaluate_proposal(
         widens: applied.widens,
         before: sentences(working, catalogue, zone),
         after: sentences(&applied.definition, catalogue, zone),
+        would_be: applied.definition,
         made_at: stored.made_at,
     })
 }
@@ -1241,9 +1322,26 @@ pub struct WorkflowView {
     pub report: Report,
     pub sentences: Vec<Sentence>,
     pub card: CanDoCard,
+    /// It starts by itself now. A workflow that is run by hand is never on,
+    /// and nothing calls it off.
     pub on: bool,
-    /// The version last turned on. Still there when the workflow is off.
+    /// As it is on the screen, a clock starts it. Only such a workflow has a
+    /// switch.
+    pub starts_by_itself: bool,
+    /// The version the person last agreed to. Still there when the workflow
+    /// is off, and `None` until it was put to use for the first time.
     pub in_use: Option<InUse>,
+    /// What **Run**, the switch and **Make it live** ask about first, when
+    /// there is anything in the workflow as it is now that the person has not
+    /// agreed to. With it here a screen can ask at once, and send `agreed`.
+    pub new_to_agree: Option<NewToAgree>,
+    /// It starts by itself, and a change to it waits for **Make it live**
+    /// ([`DeskCommand::PutToUse`]), because something in it is new. Until then
+    /// the version in use is what starts. A change with nothing new in it goes
+    /// live by itself.
+    pub waits_to_go_live: bool,
+    /// The chat it was built in or last run from.
+    pub home_chat: Option<String>,
     /// Where and when it was turned off, while it is off.
     pub turned_off: Option<TurnedOff>,
     /// On, and the working copy is not the version in use.
@@ -1331,6 +1429,13 @@ pub fn view_where(
         .map(|_| version_in_use(&definition.id, record, parts.versions));
     let mut widened_since_on = Vec::new();
     let mut in_use_reads = None;
+    let agreed = match (&record.in_use, &in_use) {
+        (None, _) => Agreed::Never,
+        (Some(_), Some(Err(_) | Ok(None))) => Agreed::NotKnown,
+        (Some(_), None) => Agreed::ToThis,
+        (Some(_), Some(Ok(Some(version)))) => Agreed::To(&version.definition),
+    };
+    let new_to_agree = new_to_agree(agreed, definition, record.on, catalogue, zone);
     match in_use {
         Some(Ok(Some(version))) => {
             widened_since_on = widenings(&version.definition, definition, catalogue);
@@ -1384,7 +1489,11 @@ pub fn view_where(
         card: can_do_card(definition, catalogue, zone),
         report,
         on: record.on,
+        starts_by_itself: starts_by_itself(definition),
         in_use: record.in_use.clone(),
+        waits_to_go_live: record.on && new_to_agree.is_some(),
+        new_to_agree,
+        home_chat: record.home_chat.clone(),
         turned_off: record.turned_off.clone(),
         changes_not_in_use: record.on
             && record
@@ -1409,6 +1518,12 @@ pub fn view_where(
 }
 
 impl WorkflowView {
+    /// Whether a person has ever put it to use, which is when its name works
+    /// in a chat.
+    pub const fn put_to_use(&self) -> bool {
+        self.in_use.is_some()
+    }
+
     /// The sentences of [`Self::turn_on_blockers`].
     pub fn turn_on_words(&self) -> Vec<&str> {
         self.turn_on_blockers
@@ -1419,6 +1534,10 @@ impl WorkflowView {
 }
 
 /// One workflow in the list.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing a row shows, and any of them can hold beside any other"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRow {
     pub id: WorkflowId,
@@ -1427,11 +1546,24 @@ pub struct WorkflowRow {
     /// one ("Morning summary (2)"), the older workflow coming first.
     pub shown_as: String,
     pub on: bool,
+    /// The workflow as it is now, which is what **Run** in a list is pressed
+    /// on. `None` for one that cannot be opened.
+    pub hash: Option<DefinitionHash>,
+    /// What starts it, as it is now. `None` for one that cannot be opened.
+    pub when: Option<When>,
+    /// Whether a person has ever put it to use.
+    pub put_to_use: bool,
     /// How many steps it has as it is now, in every list. `None` while its
     /// saved file has not been read, and for one that cannot be.
     pub steps: Option<usize>,
+    /// The kinds of its first steps in the order they stand, at most
+    /// [`GLANCE_STEPS`], for a small picture of it in a list.
+    pub glance: Vec<StepGlance>,
     /// On, and changed since it was turned on.
     pub changes_not_in_use: bool,
+    /// A change to it waits for **Make it live**
+    /// ([`WorkflowView::waits_to_go_live`]).
+    pub waits_to_go_live: bool,
     /// A suggestion of the helper's waits for an answer.
     pub proposal_waiting: bool,
     /// What is left to do before it is in use as it is now. `None` when it
@@ -1443,6 +1575,35 @@ pub struct WorkflowRow {
     pub problem: Option<String>,
 }
 
+/// How many steps a row in the list shows the kinds of.
+pub const GLANCE_STEPS: usize = 6;
+
+/// What kind of step one is, for a picture too small for words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepGlance {
+    Do(ActionName),
+    AskMeFirst,
+    If,
+    Wait,
+    Stop,
+}
+
+/// The kinds of the first steps of `definition`.
+fn glance(definition: &Definition) -> Vec<StepGlance> {
+    definition
+        .outline()
+        .into_iter()
+        .take(GLANCE_STEPS)
+        .map(|row| match row.step {
+            Step::Do(step) => StepGlance::Do(step.action.clone()),
+            Step::AskMeFirst(_) => StepGlance::AskMeFirst,
+            Step::If(_) => StepGlance::If,
+            Step::Wait(_) => StepGlance::Wait,
+            Step::Stop(_) => StepGlance::Stop,
+        })
+        .collect()
+}
+
 impl WorkflowRow {
     /// The row for a workflow as a screen sees it.
     pub fn of(view: &WorkflowView) -> Self {
@@ -1451,8 +1612,13 @@ impl WorkflowRow {
             title: view.definition.title.clone(),
             shown_as: view.definition.title.clone(),
             on: view.on,
+            hash: Some(view.hash),
+            when: Some(view.definition.when),
+            put_to_use: view.put_to_use(),
             steps: Some(view.definition.outline().len()),
+            glance: glance(&view.definition),
             changes_not_in_use: view.changes_not_in_use,
+            waits_to_go_live: view.waits_to_go_live,
             proposal_waiting: !view.proposals.is_empty(),
             next: view.next,
             created_at: view.created_at,
@@ -1565,6 +1731,11 @@ pub enum DeskEvent {
         view: Box<WorkflowView>,
     },
     TurnedOff {
+        view: Box<WorkflowView>,
+    },
+    /// The answer to [`DeskCommand::PutToUse`]: runs start with the workflow
+    /// as it is now. It is also sent when a change went live by itself.
+    PutToUse {
         view: Box<WorkflowView>,
     },
     /// A try of the workflow as it is now ended, and the desk noted it. The
@@ -1710,6 +1881,7 @@ impl DeskState {
             | DeskEvent::ProposalSettled { view, .. }
             | DeskEvent::TurnedOn { view }
             | DeskEvent::TurnedOff { view }
+            | DeskEvent::PutToUse { view }
             | DeskEvent::TryAllowed { view } => {
                 self.put(view);
                 self.follow(view);
@@ -1883,6 +2055,7 @@ impl HelperAnswer {
             DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::PutToUse { .. }
             | DeskEvent::Tried { .. }
             | DeskEvent::CheckedAgain { .. }
             | DeskEvent::TryAllowed { .. }
@@ -1913,10 +2086,14 @@ pub struct WorkflowStanding {
     /// The working copy's title, for a sentence about this workflow.
     pub title: String,
     pub on: bool,
+    /// Since when it starts by itself, while it is on.
+    pub on_since: Option<Timestamp>,
     /// Where it was turned off, while it is off.
     pub turned_off: Option<TurnedOff>,
-    /// The version last turned on. `None` when it never was.
+    /// The version a person last agreed to. `None` when there never was one.
     pub in_use: Option<InUseVersion>,
+    /// The chat it was built in or last run from.
+    pub home_chat: Option<String>,
 }
 
 impl WorkflowStanding {
@@ -1928,7 +2105,7 @@ impl WorkflowStanding {
             When::ByHand => None,
             When::AtATime { cadence } => Some(SetTime {
                 start: cadence,
-                since: version.in_use.at,
+                since: self.on_since.unwrap_or(version.in_use.at),
             }),
         }
     }

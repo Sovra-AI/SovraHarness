@@ -54,6 +54,7 @@ impl RuntimeStatus {
             | Event::WorkflowDesk(_)
             | Event::WorkflowPlan(_)
             | Event::Workflow(_)
+            | Event::WorkflowLine(_)
             | Event::Plugins(_)
             | Event::Voice(_)
             | Event::Group(_)

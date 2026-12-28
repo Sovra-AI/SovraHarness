@@ -508,6 +508,7 @@ pub(crate) fn create(client: &Client, events: &Events, title: &str) -> Box<Workf
             title: title.into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         },
     );
     match next_desk(events) {
@@ -658,6 +659,7 @@ pub(crate) fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> 
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         },
     );
     next_desk(events)
@@ -1270,6 +1272,7 @@ fn helper_asks(id: &WorkflowId, round: &str) -> Vec<HelperRequest> {
             request_id: 5,
             title: "The helper's own".into(),
             description: String::new(),
+            chat: None,
         },
     ]
 }
@@ -1365,6 +1368,7 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
             request_id: 8,
             title: "Morning note".into(),
             description: "Says good morning.".into(),
+            chat: None,
         }
         .into_command(),
     );
@@ -1595,6 +1599,7 @@ fn a_change_that_cannot_be_saved_is_not_made_and_says_so_plainly() {
             title: "Never made".into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         },
     );
     assert!(matches!(
@@ -1750,6 +1755,7 @@ fn text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk() {
                 title: title.into(),
                 description: description.into(),
                 by: Proposer::Helper,
+                chat: None,
             },
         );
         let DeskEvent::Refused {
@@ -2627,6 +2633,7 @@ fn turn_on_as_it_is(client: &Client, events: &Events, view: &WorkflowView) -> De
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         },
     );
     next_desk(events)

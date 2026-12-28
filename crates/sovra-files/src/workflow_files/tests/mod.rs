@@ -169,6 +169,7 @@ fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCal
         leaves_computer: false,
         trial: false,
         asked_about: None,
+        chat: None,
     }
 }
 

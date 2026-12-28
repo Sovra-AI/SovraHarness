@@ -214,6 +214,7 @@ fn first_entry(
         StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
     )
     .expect("the checker lets this workflow start");

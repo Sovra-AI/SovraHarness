@@ -1939,6 +1939,7 @@ async fn carry_out(
             press,
             scheduled_too,
             by,
+            ..
         } => {
             let told = run_now(
                 parts,
@@ -2108,6 +2109,7 @@ async fn run_now(
             press: press.to_owned(),
             by: Who::Me,
             from,
+            chat: None,
         },
         input: BTreeMap::new(),
     };

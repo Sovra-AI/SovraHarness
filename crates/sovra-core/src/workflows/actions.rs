@@ -66,6 +66,10 @@ pub struct ActionCall {
     /// ([`FilesSeen::refuses`], [`FilesSeen::refuses_replacing`]). `None` for
     /// a step no yes stands behind, and for one that works on no file.
     pub asked_about: Option<FilesSeen>,
+    /// The chat the run was started from, when it was started from one. What
+    /// the run says is written there, and otherwise where its workflow last
+    /// talked. Never part of what is sent anywhere.
+    pub chat: Option<String>,
 }
 
 impl ActionCall {
@@ -94,6 +98,7 @@ impl ActionCall {
             class: planned.class,
             leaves_computer: planned.leaves_computer,
             asked_about: state.asked_about(planned),
+            chat: state.chat().map(str::to_owned),
         })
     }
 
@@ -164,6 +169,7 @@ impl ActionCall {
             trial: false,
             // An undo knows its file by what the step itself gave back.
             asked_about: None,
+            chat: state.chat().map(str::to_owned),
         })
     }
 
@@ -648,6 +654,7 @@ mod tests {
                 leaves_computer: planned.leaves_computer,
                 trial: false,
                 asked_about: None,
+                chat: None,
             }
         );
         assert_eq!(call.action.as_str(), "message.send");
@@ -916,6 +923,7 @@ mod tests {
                 leaves_computer: true,
                 trial: false,
                 asked_about: None,
+                chat: None,
             }
         );
         assert!(call.connection.is_some());
@@ -1053,6 +1061,7 @@ mod tests {
             started_by: crate::workflows::run::StartedBy::ByHand {
                 by: crate::workflows::definition::Who::Me,
                 from: crate::workflows::acted_from::ActedFrom::ThisComputer,
+                chat: None,
             },
             run_time_ms: definition.limits.run_time_ms,
             // Only the actions its steps use, as a run started before undo

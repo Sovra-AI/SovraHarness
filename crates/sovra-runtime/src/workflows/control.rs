@@ -102,6 +102,7 @@ async fn keep_note(
             started_by: StartedBy::ByHand {
                 by: by.who,
                 from: by.from,
+                chat: None,
             },
             run_time_ms: MARKER_KEPT_MS,
             actions: BTreeMap::new(),
@@ -155,7 +156,7 @@ pub(super) async fn stop_in_force(
         let read = store.load(run).await.and_then(|stored| stored.state()).ok();
         let read = read.as_ref().and_then(|state| {
             let by = match state.started_by()? {
-                StartedBy::ByHand { by, from } => StoppedBy {
+                StartedBy::ByHand { by, from, .. } => StoppedBy {
                     who: by.clone(),
                     from: from.clone(),
                 },

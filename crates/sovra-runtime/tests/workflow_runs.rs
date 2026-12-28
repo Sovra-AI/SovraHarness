@@ -394,6 +394,7 @@ impl Screen {
             title: title.into(),
             description: String::new(),
             by: Proposer::Person,
+            chat: None,
         }) else {
             panic!("a workflow is made");
         };
@@ -516,6 +517,7 @@ impl Screen {
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }) {
             DeskEvent::TurnedOn { view } => view,
             other => panic!("turned on: {other:?}"),
@@ -543,6 +545,8 @@ impl Screen {
             press: press.into(),
             by: PersonAt::ThisComputer,
             scheduled_too,
+            agreed: false,
+            chat: None,
         });
     }
 
@@ -1088,6 +1092,8 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
             press,
             by,
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         });
     };
     // Shown once; after that the list follows by itself.
@@ -1775,6 +1781,8 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
             press: "press-1".into(),
             by: PersonAt::ThisComputer,
             scheduled_too: false,
+            agreed: false,
+            chat: None,
         },
         WorkflowCommand::StopRun {
             run: RunId::from("r"),
@@ -2030,6 +2038,7 @@ fn nothing_the_helper_can_send_starts_stops_or_answers_a_run() {
             request_id: 2,
             title: "The helper's own".into(),
             description: String::new(),
+            chat: None,
         },
     ];
     for request in requests {
@@ -2258,6 +2267,7 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
         title: "Nothing yet".into(),
         description: String::new(),
         by: Proposer::Person,
+        chat: None,
     }) else {
         panic!("a workflow is made");
     };
@@ -2709,6 +2719,7 @@ fn not_turned_on(screen: &mut Screen, view: &WorkflowView) -> Vec<String> {
             id: view.id.clone(),
             seen: view.hash,
             by: PersonAt::ThisComputer,
+            agreed: true,
         }))
         .expect("the runtime takes desk commands");
     loop {
@@ -3543,6 +3554,8 @@ fn a_row_and_an_opened_run_say_who_started_it_from_where_and_when_it_ended() {
             device: "Sam's phone".into(),
         },
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     });
     let StartAnswer::Started { run } = screen.start_answer() else {
         panic!("the run starts");
@@ -3969,6 +3982,8 @@ fn a_refusal_says_what_kind_it_is() {
         press: press.into(),
         by: PersonAt::ThisComputer,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     };
     // Another version than the one in use.
     let other = screen.build("Another", vec![say("only", "Hello")]);
@@ -3981,6 +3996,8 @@ fn a_refusal_says_what_kind_it_is() {
         press: "press-2".into(),
         by: PersonAt::ThisComputer,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     });
     assert_eq!(screen.refusal().kind, WhyNot::Off);
     // One that is not there.
@@ -3990,6 +4007,8 @@ fn a_refusal_says_what_kind_it_is() {
         press: "press-3".into(),
         by: PersonAt::ThisComputer,
         scheduled_too: false,
+        agreed: false,
+        chat: None,
     });
     assert_eq!(screen.refusal().kind, WhyNot::Gone);
     screen.send(WorkflowCommand::TryNow {

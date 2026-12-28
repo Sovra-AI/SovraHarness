@@ -74,6 +74,7 @@ fn unchecked_start(definition: &Definition, actions: &ActionCatalogue) -> RunEve
         started_by: StartedBy::ByHand {
             by: Who::Me,
             from: ActedFrom::ThisComputer,
+            chat: None,
         },
         run_time_ms: definition.limits.run_time_ms,
         actions: facts_to_record(definition, actions),
@@ -1696,7 +1697,8 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
         *started_by,
         StartedBy::ByHand {
             by: Who::Me,
-            from: ActedFrom::ThisComputer
+            from: ActedFrom::ThisComputer,
+            chat: None,
         }
     );
     assert!(trial.is_some());
@@ -1706,7 +1708,8 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
         scheduled.state().started_by(),
         Some(&StartedBy::ByHand {
             by: Who::Me,
-            from: ActedFrom::ThisComputer
+            from: ActedFrom::ThisComputer,
+            chat: None,
         })
     );
     // A workflow that may not be turned on cannot be tried either.
@@ -1743,7 +1746,8 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             BTreeMap::new(),
             StartedBy::ByHand {
                 by: Who::Me,
-                from: ActedFrom::ThisComputer
+                from: ActedFrom::ThisComputer,
+                chat: None,
             },
         ),
         Err(WorkflowError::NotATrialStart)
@@ -1800,6 +1804,7 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             StartedBy::ByHand {
                 by: Who::Me,
                 from: ActedFrom::ThisComputer,
+                chat: None,
             },
         )
         .unwrap(),
@@ -1833,6 +1838,7 @@ fn trials_never_count_towards_what_may_start() {
     let by_hand = StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,
+        chat: None,
     };
     assert_eq!(may_start(&limits, load, &by_hand), StartDecision::Start);
 
