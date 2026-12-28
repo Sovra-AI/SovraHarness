@@ -55,7 +55,7 @@ use super::apps::WorkflowApps;
 use super::fixes::{the_question, with_a_question};
 use super::step_words::{NewStep, SpanUnit, is_final_at, new_step};
 use super::words::has_hidden;
-use crate::design::Sight;
+use crate::design::{self, Sight};
 use chooser::Chooser;
 pub(super) use edits::typed_value;
 use parts::Owner;
@@ -550,6 +550,9 @@ pub struct StepEditor {
     notice: Option<SharedString>,
     picker: Option<Picker>,
     choosing_action: bool,
+    /// What a press just opened in place, by its id, until it was drawn and
+    /// brought into sight.
+    opened: Option<SharedString>,
     /// Where the person is in the list of what a step can do.
     chooser: Chooser,
     units: HashMap<Key, SpanUnit>,
@@ -631,6 +634,7 @@ impl StepEditor {
             notice: None,
             picker: None,
             choosing_action: false,
+            opened: None,
             chooser: Chooser::new(cx),
             units: HashMap::new(),
             more: false,
@@ -931,6 +935,40 @@ impl StepEditor {
             around.scroll_by(-far);
         }
         true
+    }
+
+    /// Goes into what a press opens in place, `id`, which can be longer than
+    /// what is left of the window under the button. It brings all of it into
+    /// sight once, or its start when it is higher than what it scrolls in:
+    /// `list`, or the board for `None`.
+    fn into_sight(
+        &self,
+        id: &str,
+        list: Option<&gpui_kit::ScrollHandle>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.opened.as_deref() != Some(id) {
+            return None;
+        }
+        let (editor, list) = (cx.weak_entity(), list.cloned());
+        let probe = design::sight_probe(move |sight, window, cx| {
+            let far = sight.into_view();
+            let around = editor.update(cx, |editor, _| {
+                editor.opened = None;
+                editor.around.clone()
+            });
+            match (list, around) {
+                (Some(list), _) => {
+                    design::scroll_by(&list, far);
+                }
+                (None, Ok(Some(board))) => board.scroll_by(-far),
+                (None, _) => {}
+            }
+            if far != Pixels::ZERO {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        });
+        Some(probe.into_any_element())
     }
 
     /// Makes the change that was refused, with the question it needs before it.
