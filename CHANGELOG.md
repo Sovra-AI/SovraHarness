@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.69.1] — 2026-12-28
+
+- **Keep the next Models setup action reachable in a narrow window.**
+  Recommendation cards use compact padding on narrow panes so their actions
+  remain visible beside the model details.
+
+- **Prepare and check a source version in one queue slot.** After previewing
+  the version, run `scripts/pr-ci prepare-version LEVEL` from your linked
+  worktree. The release skill installer now keeps the same client links as
+  the other PR skills.
+
 ## [0.69.0] — 2026-12-28
 
 - **Groups stay encrypted in the new group database.** Turning on local encryption seals each group record in `groups.db` and removes the plain copy. Turning it off writes the records back. If the database cannot be opened, Sovra keeps using the group files and encrypts those.
@@ -6040,7 +6051,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...HEAD
+[0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
 [0.69.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
