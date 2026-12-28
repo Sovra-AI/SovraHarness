@@ -1,15 +1,14 @@
 {
   "gone": null,
-  "view": "03a50b19e253d1ef",
+  "view": "f4101b065a80a117",
   "workflow": {
     "can_do": {
       "asks": [
-        "At step 2.1, it asks me: \"Is this invoice paid?\" If nobody answers within 30 minutes, the workflow stops."
+        "\"Is this invoice paid?\" waits up to 30 minutes"
       ],
       "changes": [
         "Files in a folder: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
-        "Files in a folder: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet",
-        "Notifications on this computer. This cannot be put back"
+        "Files in a folder: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet"
       ],
       "reads": [
         "Files in a folder: \"/home/sam/Invoices\""

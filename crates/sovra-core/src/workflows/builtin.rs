@@ -1950,19 +1950,21 @@ mod tests {
             })
             .collect();
         let card = can_do_card(&workflow(steps), &builtin_actions(), &LocalZone::utc());
-        assert_eq!(card.sends, ["The AI you chose for your chats"]);
+        assert_eq!(
+            card.sends,
+            [
+                "The AI you chose for your chats. What goes there: question and text to read. \
+                 That AI may be on this computer or somewhere else"
+            ]
+        );
+        assert_eq!(card.looks_up, Vec::<String>::new());
         // Every folder is listed in full, under what is done there. A copy
         // reads the folder it copies from and changes the one it copies into.
         let at = |name: &str| format!("Files in a folder: \"{}\"", place(name));
-        assert_eq!(
-            card.reads,
-            [at("Inbox"), "What you give the AI to read".to_owned()]
-        );
+        assert_eq!(card.reads, [at("Inbox")]);
         assert_eq!(
             card.changes,
             [
-                "Notifications on this computer. This cannot be put back".to_owned(),
-                "This workflow's chat. This cannot be put back".to_owned(),
                 "Notes in your Artifacts. There is a way back, but Sovra cannot do it for you yet"
                     .to_owned(),
                 format!(

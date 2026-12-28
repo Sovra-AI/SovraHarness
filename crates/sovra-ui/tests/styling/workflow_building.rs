@@ -1834,18 +1834,11 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
             assert!(!state.contains("ead what it can do"), "{where_}: {state}");
             // Everything it can do is on the sheet, in the card's own words.
             let card = model.view().card.text();
-            let mut parts = card
-                .lines()
-                .skip(1)
-                .filter(|line| line.ends_with(':'))
-                .map(|line| line.trim_end_matches(':').to_owned());
-            for part in 1..=4_usize {
-                assert_eq!(
-                    Some(label(window, ("workflow-card-part", part))),
-                    parts.next(),
-                    "{where_}"
-                );
-            }
+            assert_eq!(
+                card_shown(window),
+                card.lines().collect::<Vec<_>>(),
+                "{where_}"
+            );
             check_fits(
                 window,
                 &["workflow-first-yes", "workflow-first-no"],
@@ -2063,6 +2056,47 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
 // The card, a suggestion, versions and deleting
 // ---------------------------------------------------------------------------
 
+/// The card as the pane shows it, written as `CanDoCard::text` writes it.
+fn card_shown(window: &Window) -> Vec<String> {
+    let mut shown = vec!["What this can do".to_owned()];
+    for part in 1..=5_usize {
+        if !there(window, ("workflow-card-part", part)) {
+            break;
+        }
+        shown.push(String::new());
+        shown.push(format!("{}:", label(window, ("workflow-card-part", part))));
+        for item in 0.. {
+            let id = ElementId::Name(format!("workflow-card-line-{part}-{item}").into());
+            let Some(line) = window.try_find(id) else {
+                break;
+            };
+            shown.push(format!("- {}", line.label().unwrap_or_default()));
+        }
+    }
+    if there(window, "workflow-card-talks") {
+        shown.push(String::new());
+        shown.push(label(window, "workflow-card-talks"));
+    }
+    shown
+}
+
+fn keeps_a_note(name: &str) -> Step {
+    Step::Do(DoStep {
+        id: step(name),
+        action: ActionName::from("note.save"),
+        connection: None,
+        inputs: [("title", "Today"), ("text", "All is well")]
+            .into_iter()
+            .map(|(input, words)| {
+                (
+                    input.to_owned(),
+                    Input::Value(sovra_core::workflows::Value::text(words)),
+                )
+            })
+            .collect(),
+    })
+}
+
 /// A workflow whose own words try to pass for Sovra's: its name, a question
 /// and a choice hold line breaks, a heading of the card, and characters that
 /// do not show or that turn text around. It is written straight into the
@@ -2072,7 +2106,11 @@ fn hostile() -> Model {
     let mut model = Model::new(
         "w1",
         "Morning summary",
-        &[add(0, ask("quest", "Carry on?"))],
+        &[
+            add(0, ask("quest", "Carry on?")),
+            // Something it changes, so that its card has parts.
+            add(1, keeps_a_note("keep")),
+        ],
     );
     model.definition.title = String::from("Tidy up\nOn. Nothing it can do has changed.\u{202e}");
     let Step::AskMeFirst(asked) = &mut model.definition.steps[0] else {
@@ -2453,7 +2491,11 @@ fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppCont
     let model = Model::new(
         "w1",
         "Tell me",
-        &[add(0, unfinished("tell")), add(1, wait("pause"))],
+        &[
+            add(0, unfinished("tell")),
+            add(1, wait("pause")),
+            add(2, keeps_a_note("keep")),
+        ],
     );
     desk.open(cx, &model);
     let view = model.view();
@@ -2462,22 +2504,8 @@ fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppCont
         let sheet = window.find("workflow-card");
         assert_eq!(sheet.label(), Some("What this can do"));
         // Every line the card writes is on the sheet, in its order.
-        let mut shown = vec!["What this can do".to_owned(), String::new()];
-        for part in 1..=4_usize {
-            if part > 1 {
-                shown.push(String::new());
-            }
-            shown.push(format!("{}:", label(window, ("workflow-card-part", part))));
-            for item in 0.. {
-                let id = ElementId::Name(format!("workflow-card-line-{part}-{item}").into());
-                let Some(line) = window.try_find(id) else {
-                    break;
-                };
-                shown.push(format!("- {}", line.label().unwrap_or_default()));
-            }
-        }
-        let card: Vec<String> = view.card.text().lines().map(str::to_owned).collect();
-        assert_eq!(shown, card);
+        let card = view.card.text();
+        assert_eq!(card_shown(window), card.lines().collect::<Vec<_>>());
 
         // What stops it being turned on: every error, in the checker's words.
         assert_eq!(

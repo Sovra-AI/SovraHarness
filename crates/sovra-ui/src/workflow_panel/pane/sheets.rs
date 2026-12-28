@@ -15,9 +15,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{
-    CanDoCard, Definition, DefinitionHash, Finding, FindingKind, Severity,
-};
+use sovra_core::workflows::{Definition, DefinitionHash, Finding, FindingKind, Severity};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -145,49 +143,38 @@ impl WorkflowPane {
         let being_built = self.is_being_built();
         let t = design::tokens(cx);
         let mut card = v_flex().w_full().min_w_0().gap(t.space.small);
-        // The four headings are written here and nowhere else, and each entry
-        // is one line under its own. An entry can hold a question's own
+        // Each entry is one line under its heading. An entry can hold a question's own
         // words, so what it says never decides how it is drawn.
-        let CanDoCard {
-            reads,
-            changes,
-            sends,
-            asks,
-        } = &view.card;
-        for (part, (heading, entries, none)) in [
-            ("It reads", reads, "Nothing"),
-            ("It can change", changes, "Nothing"),
-            ("It can send to", sends, "Nowhere"),
-            ("It will ask", asks, "Never"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (part, shown) in view.card.parts().into_iter().enumerate() {
             let part = part + 1;
             card = card.child(parts::words(
                 ("workflow-card-part", part),
-                heading,
+                shown.heading,
                 Role::Heading,
                 TextRole::Body,
                 Tone::Quiet,
                 cx,
             ));
-            let nothing = [none.to_owned()];
-            let entries = if entries.is_empty() {
-                &nothing[..]
-            } else {
-                entries
-            };
-            for (item, entry) in entries.iter().enumerate() {
+            for (item, entry) in shown.lines.into_iter().enumerate() {
                 card = card.child(div().pl(t.space.medium).child(parts::words(
                     named(format!("workflow-card-line-{part}-{item}")),
-                    entry.clone(),
+                    entry,
                     Role::ListItem,
                     TextRole::Body,
                     Tone::Plain,
                     cx,
                 )));
             }
+        }
+        if let Some(talks) = view.card.talks {
+            card = card.child(parts::words(
+                "workflow-card-talks",
+                talks,
+                Role::Note,
+                TextRole::Body,
+                Tone::Plain,
+                cx,
+            ));
         }
         card = card.child(parts::heading(
             "workflow-card-errors-title",
