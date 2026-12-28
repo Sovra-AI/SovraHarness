@@ -23,7 +23,7 @@ use crate::shell::wall_time;
 use crate::workflow_panel::EditorSubject;
 use crate::workflow_panel::fixes::{Clock, Fix, asks_the_app, the_question};
 use crate::workflow_panel::look::{self, Face, TileSize};
-use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::parts::{self, Sign, Tone, pressed_once};
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
 
@@ -399,9 +399,9 @@ impl WorkflowPane {
                 .children(ways.into_iter().enumerate().map(|(at, fix)| {
                     let words = fix.words();
                     wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
-                        .on_click(cx.listener(move |pane, _, window, cx| {
+                        .on_click(pressed_once(cx.listener(move |pane, _, window, cx| {
                             pane.put_right(fix.clone(), window, cx);
-                        }))
+                        })))
                         .map(design::in_sight)
                 }))
                 .into_any_element(),

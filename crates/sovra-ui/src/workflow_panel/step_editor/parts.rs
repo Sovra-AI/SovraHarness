@@ -23,7 +23,7 @@ use sovra_core::workflows::{
 };
 
 use super::super::look::{self, Face, TileSize};
-use super::super::parts::shown;
+use super::super::parts::{pressed_once, shown};
 use super::{FieldId, Picker, StepEditor, TextBox, written};
 use crate::design::{self, SovraStyled as _, TextRole};
 
@@ -517,11 +517,11 @@ impl StepEditor {
                         cx,
                     )
                     .toggled(open)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(pressed_once(cx.listener(move |this, _, _, cx| {
                         this.picker =
                             (this.picker.as_ref() != Some(&toggles)).then(|| toggles.clone());
                         cx.notify();
-                    }))
+                    })))
                     .map(design::in_sight),
                 )
                 .children(open.then(|| self.source_list(&gives, window, cx)))
@@ -655,9 +655,9 @@ impl StepEditor {
                                 .py(t.space.hair)
                                 .px(t.space.small),
                         )
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(pressed_once(cx.listener(move |this, _, window, cx| {
                             this.source_picked(&picked, window, cx);
-                        }))
+                        })))
                         .map(design::in_sight)
                         .into_any_element()
                     })
