@@ -91,6 +91,30 @@ fn roots_load_compatibility_folders_first_and_opencode_last() {
 }
 
 #[test]
+fn parse_skill_uri_accepts_valid_uris_and_rejects_traversal() {
+    use super::parse_skill_uri;
+    assert_eq!(parse_skill_uri("skill://deploy"), Some(("deploy", None)));
+    assert_eq!(
+        parse_skill_uri("skill://deploy/scripts/check.sh"),
+        Some(("deploy", Some("scripts/check.sh")))
+    );
+    for bad in [
+        "src/lib.rs",
+        "skill://",
+        "skill://.",
+        "skill://..",
+        "skill://deploy/",
+        "skill://deploy//a.md",
+        "skill://deploy/../secret",
+        "skill://deploy/./a.md",
+        "skill://deploy/a\\b",
+        "skill://deploy/\0",
+    ] {
+        assert_eq!(parse_skill_uri(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
 fn later_skills_replace_earlier_ones_and_the_total_is_bounded() {
     let mut project = skill("release", Some("project copy"));
     project.path = "/repo/.opencode/skills/release/SKILL.md".to_owned();

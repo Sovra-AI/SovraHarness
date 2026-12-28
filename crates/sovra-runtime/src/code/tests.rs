@@ -1425,12 +1425,23 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     assert!(
         matches!(next(&client).await, CodeEvent::FileOpened { text, .. } if text == "fn main() { /* saved */ }\n")
     );
-    // Finding ignores case and matches anywhere in the path; a blank query finds nothing.
+    // Finding ignores case and ranks fuzzy matches; a blank query finds nothing.
     send(
         &client,
         CodeCommand::FindFiles {
             session_id: id.clone(),
             query: "MAIN".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FilesFound { paths, .. } if paths == ["src/main.rs"]
+    ));
+    send(
+        &client,
+        CodeCommand::FindFiles {
+            session_id: id.clone(),
+            query: "smr".into(),
         },
     );
     assert!(matches!(

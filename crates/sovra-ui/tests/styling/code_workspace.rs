@@ -2263,6 +2263,12 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
                 .all(|command| matches!(command, Command::Code(CodeCommand::SaveDraft { .. }))),
             "/help sends nothing"
         );
+        typed("/sessions", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-agents").visible());
+        })
+        .unwrap();
     }
 }
 

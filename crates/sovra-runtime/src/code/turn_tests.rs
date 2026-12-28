@@ -2297,3 +2297,79 @@ fn switching_to_auto_answers_a_card_sovra_cannot_judge() {
     assert_eq!(shared.set_mode(PermissionMode::Auto), 1);
     assert_eq!(answer.try_recv(), Ok(CodeAnswer::Allow));
 }
+
+#[tokio::test]
+async fn read_file_loads_skill_body_and_subfiles_under_skill_permissions() {
+    let (access, memory, _events) = setup(PermissionMode::Manual);
+    memory.seed("scripts/check.sh", "echo ok\n");
+    *access.skills.lock().unwrap_or_else(PoisonError::into_inner) =
+        vec![sovra_core::code::skills::CodeSkill {
+            id: "deploy".to_owned(),
+            name: "Deploy".to_owned(),
+            description: Some("Deploy the app".to_owned()),
+            autoinvoke: None,
+            path: "/skills/deploy/SKILL.md".to_owned(),
+            content: "Step one\nStep two\n".to_owned(),
+        }];
+    let body = access
+        .call(
+            "skill-body",
+            CodeToolRequest::Read {
+                path: "skill://deploy".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(
+        matches!(&body, CodeToolOutcome::Done(text) if text.contains("1\tStep one") && text.contains("2\tStep two")),
+        "{body:?}"
+    );
+    let subfile = access
+        .call(
+            "skill-subfile",
+            CodeToolRequest::Read {
+                path: "skill://deploy/scripts/check.sh".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(
+        matches!(&subfile, CodeToolOutcome::Done(text) if text.contains("echo ok")),
+        "{subfile:?}"
+    );
+    let missing = access
+        .call(
+            "skill-missing",
+            CodeToolRequest::Read {
+                path: "skill://unknown".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(matches!(missing, CodeToolOutcome::Failed(_)), "{missing:?}");
+
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Tool {
+                action: "skill".to_owned(),
+                pattern: "deploy".to_owned(),
+            },
+        }],
+        None,
+    );
+    let denied = access
+        .call(
+            "skill-denied",
+            CodeToolRequest::Read {
+                path: "skill://deploy".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(matches!(denied, CodeToolOutcome::Refused(_)), "{denied:?}");
+}

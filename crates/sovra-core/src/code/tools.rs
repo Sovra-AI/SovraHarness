@@ -170,9 +170,18 @@ impl CodeToolRequest {
     /// starting folder (see [`Self::actions`]) and filter every result with [`readable`].
     pub fn action(&self, root: &str) -> Option<ToolAction> {
         match self {
-            Self::Read { path, .. } | Self::List { path } => {
-                Some(ToolAction::Read(resolve(root, path)))
+            Self::Read { path, .. } => {
+                if let Some((id, _)) = super::skills::parse_skill_uri(path) {
+                    Some(ToolAction::Tool {
+                        action: "skill".to_owned(),
+                        resource: id.to_owned(),
+                        read_only: true,
+                    })
+                } else {
+                    Some(ToolAction::Read(resolve(root, path)))
+                }
             }
+            Self::List { path } => Some(ToolAction::Read(resolve(root, path))),
             Self::Glob { pattern, .. } => Some(ToolAction::Tool {
                 action: "glob".into(),
                 resource: pattern.clone(),

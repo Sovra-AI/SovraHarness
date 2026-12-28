@@ -91,7 +91,7 @@ pub use git::{
     configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
     valid_commit_message, valid_review_base, valid_worktree_root, worktree_folder,
 };
-pub use glob::PathPattern;
+pub use glob::{PathPattern, fuzzy_file_score};
 pub use headless::{
     HEADLESS_FLAG, HEADLESS_USAGE, HeadlessRequest, HeadlessStep, MAX_ATTACHED_FILE_BYTES,
     attach_files, continue_session, event_session, headless_line, headless_step,

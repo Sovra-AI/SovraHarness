@@ -56,7 +56,7 @@ helper and gives a group no access to the folder.
    A change to several files at once (OpenCode's `patch` tool) comes as one card listing
    each file's diff: approve it and every file changes, or none does.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
-   in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
+   in **Find a file…** (⌘P) to jump to one by name or fuzzy letters across its path. Files the helper changed are listed
    at the top under **Changed by the helper**; open one to see the change, and **File** for
    the whole file. The conversation has the page to itself until you open a file. On a
    wide window the file then sits beside it; on a narrow one **Chat** brings the
@@ -575,6 +575,7 @@ same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes it
 | `/undo` | Puts back the files the last request changed (same as **Undo changes**) |
 | `/compact` (`/summarize`) | Summarises the conversation now to make room |
 | `/new` (`/clear`) | Starts a new project |
+| `/sessions` (`/resume`, `/continue`) | Opens the **Sessions** view |
 | `/rename` | Renames the session; with no name it opens the name field |
 | `/models` | Opens **More** on the model |
 | `/agents` | Opens **More → Advanced → Helper style** to choose the helper’s role |

@@ -1308,6 +1308,28 @@ impl Access {
                 offset,
                 limit,
             } => {
+                if let Some((id, subpath)) = skills::parse_skill_uri(&path) {
+                    let skill = lock(&self.skills)
+                        .iter()
+                        .find(|skill| skill.id == id)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("Unable to load skill {id}: no skill has that id.")
+                        })?;
+                    let Some(rel) = subpath else {
+                        return Ok(number_lines(&skill.content, offset, limit));
+                    };
+                    let dir = Path::new(&skill.path)
+                        .parent()
+                        .ok_or_else(|| format!("Skill {id} has no directory."))?
+                        .to_string_lossy()
+                        .into_owned();
+                    let rel = rel.to_owned();
+                    let text = blocking_typed(move || files.read_text(&dir, &rel))
+                        .await?
+                        .map_err(|error| error.to_string())?;
+                    return Ok(number_lines(&text, offset, limit));
+                }
                 if let Some((output_root, output_name)) = self
                     .output
                     .as_ref()
