@@ -163,7 +163,7 @@ pub(super) fn length_words(ms: u64) -> String {
 // What starts a workflow
 // ---------------------------------------------------------------------------
 
-const BY_HAND: &str = "by hand";
+pub(super) const BY_HAND: &str = "by hand";
 /// How a start is written, for a call that wrote it another way.
 pub(super) const STARTS_LIKE: &str = "Write it like \"every weekday at 9:00\", \"every Monday at \
      17:30\", \"every 2 hours\" or \"by hand\".";

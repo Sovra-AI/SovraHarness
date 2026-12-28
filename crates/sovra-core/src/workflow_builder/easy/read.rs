@@ -257,15 +257,24 @@ pub(super) fn own_answer(kind: FieldKind) -> FormField {
     }
 }
 
-/// JSON that was sent as a text.
+/// JSON that was sent as a text. A bracket too many at its end changes nothing of what is
+/// in it: qwen3-coder:30b closed a list of steps twice, and sent it so four times over.
 pub(super) fn opened(value: &Json) -> Json {
-    if let Json::String(text) = value
-        && text.trim_start().starts_with(['[', '{'])
-        && let Ok(inner @ (Json::Array(_) | Json::Object(_))) = serde_json::from_str(text)
-    {
-        return inner;
+    let Json::String(text) = value else {
+        return value.clone();
+    };
+    if !text.trim_start().starts_with(['[', '{']) {
+        return value.clone();
     }
-    value.clone()
+    let mut read = serde_json::Deserializer::from_str(text).into_iter::<Json>();
+    let inner = read.next().and_then(Result::ok);
+    let rest = text.get(read.byte_offset()..).unwrap_or_default();
+    let is_all = rest
+        .chars()
+        .all(|letter| letter.is_whitespace() || matches!(letter, ']' | '}'));
+    inner
+        .filter(|inner| is_all && (inner.is_array() || inner.is_object()))
+        .unwrap_or_else(|| value.clone())
 }
 
 /// One thing where a list of them was meant.

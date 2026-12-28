@@ -41,6 +41,7 @@ use crate::workflows::{
 
 mod apps;
 mod ask_first;
+mod clock;
 mod guide;
 mod left_out;
 mod places;
@@ -471,6 +472,10 @@ impl Work<'_> {
                 }
             }
         }
+        let meant = match self.on.told {
+            Some(told) => meant.map(|when| clock::as_told(when, told)),
+            None => meant,
+        };
         if let Some(when) = meant.filter(|when| *when != self.now.when) {
             self.make("\"when\"", Edit::SetWhen { when });
         }

@@ -1,4 +1,5 @@
-//! What a call leaves out of the person's words about a question, said once.
+//! What a call leaves out of the person's words about a question, and a time it made up,
+//! said once.
 //!
 //! "Ask if I'm okay, then if yes say good, ask why" comes back from a small AI as a straight
 //! list, with "Why?" to be answered with yes or no. Every step of it is right by itself, so
@@ -11,21 +12,27 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value as Json, json};
 
+use super::clock::may_say_when;
 use super::read::{Fork, listed, opened};
+use super::words::BY_HAND;
 use super::{ANSWERED_WITH, ChangeAsked, EditsAsked, On, Refused, Wrong, edits_asked};
 use crate::workflow_builder::ways::{WaysSaid, wants_words};
-use crate::workflows::{AskKind, AskStep, Definition, Part, Step, StepId, apply_edits, in_quotes};
+use crate::workflows::{
+    AskKind, AskStep, Definition, Part, Step, StepId, When, apply_edits, in_quotes,
+};
 
 /// How much of the person's words is said back to the helper.
 const MAX_SAID_CHARS: usize = 300;
 
-/// One thing a call can leave out.
+/// One thing a call can get wrong that the checker has nothing to say of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LeftOut {
     /// A question that only words answer takes a yes or a no.
     OwnWords,
     /// The person said what comes after a yes or a no, and nothing depends on an answer.
     Ways,
+    /// It starts by itself, and the person said nothing of a time.
+    ByHand,
 }
 
 /// Why `made`, which is what Sovra read out of `asked`, is not taken yet: what it leaves out
@@ -39,8 +46,13 @@ pub fn left_out(
     told: &BTreeSet<LeftOut>,
 ) -> Option<(BTreeSet<LeftOut>, Refused)> {
     let ways = WaysSaid::in_words(said);
+    // Without all of the chat nobody knows that they said nothing of it.
+    let says_when = may_say_when(said) || on.told.is_none_or(may_say_when);
     let now = after(made, on)?;
     let mut lacks = lacking(on.workflow, &now, made, ways);
+    if on.workflow.when == When::ByHand && now.when != When::ByHand && !says_when {
+        lacks.insert(LeftOut::ByHand);
+    }
     lacks.retain(|one| !told.contains(one));
     while !lacks.is_empty() {
         let call = put_right(asked, on.workflow, &now, ways, &lacks);
@@ -50,11 +62,12 @@ pub fn left_out(
             // One question more than before is no better than what it has.
             && taken.asked_first.len() <= made.asked_first.len()
             && lacking(on.workflow, &then, &taken, ways).is_disjoint(&lacks)
+            && (then.when == When::ByHand || !lacks.contains(&LeftOut::ByHand))
         {
             let refused = refused(&lacks, on, &now, &then, said, &call);
             return Some((lacks, refused));
         }
-        // The other thing alone may still be put right.
+        // The other things alone may still be put right.
         lacks.pop_last();
     }
     None
@@ -138,6 +151,9 @@ fn put_right(
     }
     if lacks.contains(&LeftOut::Ways) {
         call.steps = with_ways(&call.steps, before, ways);
+    }
+    if lacks.contains(&LeftOut::ByHand) {
+        call.when = json!(BY_HAND);
     }
     call
 }
@@ -263,6 +279,13 @@ fn refused(
             in_quotes(&said)
         ));
     }
+    if lacks.contains(&LeftOut::ByHand) {
+        refused.reasons.push(
+            "The person said nothing of when it starts. With \"when\":\"by hand\" it runs when \
+             they press Run."
+                .to_owned(),
+        );
+    }
     let write: Map<String, Json> = ChangeAsked::PARTS
         .iter()
         .zip([
@@ -379,6 +402,41 @@ mod tests {
               "replace": true },
         ]);
         assert!(of(&sent, "ask me, and if yes move a.txt to Out", &[]).is_none());
+    }
+
+    /// "create a workflow that writes hello in the chat" was made to start at eight each day.
+    #[test]
+    fn a_time_nobody_named_is_shown_once_as_a_start_by_hand() {
+        let workflow = Definition::draft(WorkflowId::from("w"), "New workflow");
+        let catalogue = builtin_actions();
+        let zone = LocalZone::utc();
+        let of = |said: &str, told: &[LeftOut]| {
+            let on = On {
+                workflow: &workflow,
+                catalogue: &catalogue,
+                now: Timestamp(1),
+                zone: &zone,
+                steps_are_all: false,
+                told: Some(said),
+            };
+            let asked = ChangeAsked {
+                name: json!("Hello"),
+                when: json!("every day at 8:00"),
+                steps: json!([say("Hello")]),
+                ..ChangeAsked::default()
+            };
+            let made = edits_asked(&asked, &on).expect("the call is read");
+            left_out(&asked, &made, &on, said, &told.iter().copied().collect())
+        };
+        let said = "create a workflow that writes hello in the chat";
+        let (lacks, refused) = of(said, &[]).expect("nobody said eight");
+        assert_eq!(lacks, BTreeSet::from([LeftOut::ByHand]));
+        assert_eq!(
+            write(&refused),
+            &json!({ "name": "Hello", "when": "by hand", "steps": [say("Hello")] })
+        );
+        assert!(of(said, &[LeftOut::ByHand]).is_none());
+        assert!(of("say hello every morning at 8", &[]).is_none());
     }
 
     #[test]

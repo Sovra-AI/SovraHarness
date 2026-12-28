@@ -251,6 +251,8 @@ fn the_same_step_written_in_other_ways_is_the_same_step() {
         // Sent as a text.
         json!(r#"[{"do":"notify.show","title":"Hello","text":"Good morning"}]"#),
         json!([r#"{"do":"notify.show","title":"Hello","text":"Good morning"}"#]),
+        // With one bracket too many, as qwen3-coder:30b sent it.
+        json!("[{\"do\":\"notify.show\",\"title\":\"Hello\",\"text\":\"Good morning\"}]\n]"),
         json!([{ "action": "notify.show", "title": "Hello", "text": "Good morning" }]),
         json!([{ "do": "notify.show", "inputs": { "title": "Hello", "text": "Good morning" } }]),
         json!([{ "step": { "do": "notify.show", "title": "Hello", "text": "Good morning" } }]),

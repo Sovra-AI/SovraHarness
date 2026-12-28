@@ -85,7 +85,7 @@ fn other_steps() -> Vec<EasyLine> {
             Some("A no ends the workflow. To show an earlier result, put it in the question."),
         ),
         EasyLine::new(
-            "Ask the person, and do one thing after a yes and another after a no",
+            "Ask the person, and do other things after a yes than after a no",
             json!({
                 "ask": "Are you okay?",
                 "yes": [
@@ -95,11 +95,11 @@ fn other_steps() -> Vec<EasyLine> {
                       "text": "{why.answer}" },
                     { "do": "chat.say", "text": "{more.answer}" },
                 ],
-                "no": [{ "stop": "Rest well." }],
             }),
             Some(
                 "With \"answer\":\"text\" they answer in their own words, as for any why, what \
-                 or how.",
+                 or how. \"no\" takes steps as \"yes\" does: write it only when they said what a \
+                 no does.",
             ),
         ),
         EasyLine::new(
