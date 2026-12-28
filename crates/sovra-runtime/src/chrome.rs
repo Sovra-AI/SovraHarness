@@ -3,16 +3,305 @@
 //! the connection, and loads the helper. The person does not finish that setup.
 
 use std::path::{Path, PathBuf};
-#[cfg(not(unix))]
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
 use sha2::{Digest, Sha256};
-#[cfg(not(unix))]
-use sovra_core::chrome_helper::{ChromeAction, ChromeControl, ChromeFuture};
-use sovra_core::chrome_helper::{ChromeStatus, next_setup_step, screens_for};
+use sovra_core::chrome_helper::{
+    ChromeAction, ChromeControl, ChromeFuture, ChromeStatus, next_setup_step, screens_for,
+};
 
 mod load;
+
+#[cfg(unix)]
+use bridge::Chrome;
+
+pub(crate) const MAX_SCREENSHOT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_SCREENSHOT_BASE64_CHARS: usize = 1_400_000;
+pub(crate) const MAX_SCREENSHOTS_PER_TURN: usize = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChromeScreenshot {
+    pub(crate) mime_type: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) title: String,
+    pub(crate) url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChromeStepOutput {
+    pub(crate) page_json: String,
+    pub(crate) screenshot: Option<ChromeScreenshot>,
+}
+
+/// Remove `"screenshot"` from the extension's JSON reply so base64 image data
+/// never enters LLM tool results, returning the validated bytes separately.
+pub(crate) fn extract_screenshot(raw_json: String) -> ChromeStepOutput {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&raw_json) else {
+        return ChromeStepOutput {
+            page_json: raw_json,
+            screenshot: None,
+        };
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return ChromeStepOutput {
+            page_json: raw_json,
+            screenshot: None,
+        };
+    };
+    let raw_shot = obj.remove("screenshot");
+    let title = obj
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .chars()
+        .take(160)
+        .collect::<String>();
+    let url = obj
+        .get("url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .chars()
+        .take(2000)
+        .collect::<String>();
+    let page_json = serde_json::to_string(&value).unwrap_or(raw_json);
+    let screenshot = raw_shot
+        .as_ref()
+        .and_then(|shot| validate_screenshot(shot, title, url));
+    ChromeStepOutput {
+        page_json,
+        screenshot,
+    }
+}
+
+fn validate_screenshot(
+    shot: &serde_json::Value,
+    title: String,
+    url: String,
+) -> Option<ChromeScreenshot> {
+    let mime = shot.get("mime").and_then(serde_json::Value::as_str)?;
+    if !matches!(mime, "image/jpeg" | "image/png") {
+        return None;
+    }
+    let data = shot.get("data").and_then(serde_json::Value::as_str)?;
+    if data.is_empty() || data.len() > MAX_SCREENSHOT_BASE64_CHARS {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > MAX_SCREENSHOT_BYTES {
+        return None;
+    }
+    let magic_ok = match mime {
+        "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        _ => false,
+    };
+    if !magic_ok {
+        return None;
+    }
+    Some(ChromeScreenshot {
+        mime_type: mime.to_owned(),
+        bytes,
+        title,
+        url,
+    })
+}
+
+pub(crate) fn screenshot_title(action: &ChromeAction, title: &str, url: &str) -> String {
+    let page_label = page_label(title, url);
+    match action {
+        ChromeAction::Open(_) | ChromeAction::Snapshot => format!("Chrome · {page_label}"),
+        ChromeAction::Click(_) => format!("Clicked · {page_label}"),
+        ChromeAction::Fill { .. } => format!("Typed · {page_label}"),
+        ChromeAction::Scroll(dir) if dir == "up" || dir == "down" => {
+            format!("Scrolled {dir} · {page_label}")
+        }
+        ChromeAction::Scroll(_) => format!("Scrolled · {page_label}"),
+        ChromeAction::Stop => "Chrome".to_owned(),
+    }
+}
+
+fn page_label(title: &str, url: &str) -> String {
+    let trimmed = title.trim();
+    if !trimmed.is_empty() {
+        let mut chars = trimmed.chars();
+        let taken: String = chars.by_ref().take(60).collect();
+        return if chars.next().is_some() {
+            format!("{taken}…")
+        } else {
+            taken
+        };
+    }
+    let host = url
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| url.trim().strip_prefix("http://"))
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .map(|h| h.strip_prefix("www.").unwrap_or(h))
+        .unwrap_or_default()
+        .trim();
+    if !host.is_empty() {
+        return host.chars().take(60).collect();
+    }
+    "Chrome".to_owned()
+}
+
+#[derive(Default)]
+struct ScreenshotRunState {
+    count: usize,
+    last_digest: Option<[u8; 32]>,
+}
+
+fn next_screenshot_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("chrome-{ms}-{seq}")
+}
+
+/// Turn-scoped wrapper around [`Chrome`] that persists captured screenshots as
+/// managed chat attachments and emits inline `AgUiWidget::MediaItem` cards.
+pub(crate) struct SessionChromeControl {
+    chrome: Arc<Chrome>,
+    session_id: String,
+    events: async_channel::Sender<sovra_core::Event>,
+    files: Option<Arc<dyn sovra_core::files::FileStore>>,
+    live_attachments: crate::chat_media::LiveChatAttachments,
+    emitted: Arc<std::sync::Mutex<ScreenshotRunState>>,
+}
+
+impl std::fmt::Debug for SessionChromeControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionChromeControl")
+            .field("session_id", &self.session_id)
+            .field("has_files", &self.files.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SessionChromeControl {
+    pub(crate) fn new(
+        chrome: Arc<Chrome>,
+        session_id: String,
+        events: async_channel::Sender<sovra_core::Event>,
+        files: Option<Arc<dyn sovra_core::files::FileStore>>,
+        live_attachments: crate::chat_media::LiveChatAttachments,
+    ) -> Self {
+        Self {
+            chrome,
+            session_id,
+            events,
+            files,
+            live_attachments,
+            emitted: Arc::new(std::sync::Mutex::new(ScreenshotRunState::default())),
+        }
+    }
+
+    pub(crate) async fn emit_screenshot(&self, action: &ChromeAction, shot: ChromeScreenshot) {
+        if *action == ChromeAction::Stop {
+            return;
+        }
+        let Some(store) = self.files.clone() else {
+            return;
+        };
+        let digest: [u8; 32] = Sha256::digest(&shot.bytes).into();
+        let step_num = {
+            let mut state = self
+                .emitted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.count >= MAX_SCREENSHOTS_PER_TURN || state.last_digest == Some(digest) {
+                return;
+            }
+            state.count += 1;
+            state.last_digest = Some(digest);
+            state.count
+        };
+        let att_id = next_screenshot_id();
+        let ext = if shot.mime_type == "image/png" {
+            "png"
+        } else {
+            "jpg"
+        };
+        let file_name = format!("chrome-step-{step_num}.{ext}");
+        let bytes = shot.bytes;
+        let save_id = att_id.clone();
+        let save_name = file_name.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            store.prepare_pasted_image(&save_id, &save_name, &bytes)
+        })
+        .await;
+        let attachment = match saved {
+            Ok(Ok(attachment)) => attachment,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not store Chrome screenshot");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Chrome screenshot storage task failed");
+                return;
+            }
+        };
+        self.live_attachments
+            .insert(&self.session_id, attachment.clone());
+        let item = sovra_core::chat_media::ChatMediaItem {
+            id: format!("attachment-{}-{}", self.session_id, attachment.id),
+            title: screenshot_title(action, &shot.title, &shot.url),
+            file_name: attachment.name,
+            mime_type: attachment.mime_type,
+            media_kind: sovra_core::chat_media::ChatMediaKind::Image,
+            size_bytes: Some(attachment.size_bytes),
+            duration_ms: None,
+            language: None,
+            preview_text: (!shot.url.is_empty())
+                .then(|| sovra_core::chat_media::ChatMediaItem::truncate_preview(&shot.url)),
+            source: sovra_core::chat_media::ChatMediaSource::Attachment {
+                chat_id: self.session_id.clone(),
+                attachment_id: attachment.id,
+            },
+        };
+        let _ = self
+            .events
+            .send(sovra_core::Event::AgUiSurface {
+                session_id: self.session_id.clone(),
+                widget: sovra_core::AgUiWidget::MediaItem(item),
+            })
+            .await;
+    }
+}
+
+impl ChromeControl for SessionChromeControl {
+    fn perform(&self, action: ChromeAction) -> ChromeFuture {
+        let chrome = Arc::clone(&self.chrome);
+        let session_id = self.session_id.clone();
+        let events = self.events.clone();
+        let files = self.files.clone();
+        let live_attachments = self.live_attachments.clone();
+        let emitted = Arc::clone(&self.emitted);
+        Box::pin(async move {
+            let output = chrome.run_with_screenshot(action.clone()).await?;
+            if let Some(shot) = output.screenshot {
+                let emitter = Self {
+                    chrome,
+                    session_id,
+                    events,
+                    files,
+                    live_attachments,
+                    emitted,
+                };
+                emitter.emit_screenshot(&action, shot).await;
+            }
+            Ok(output.page_json)
+        })
+    }
+}
 
 const MANIFEST: &str = include_str!("../assets/chrome/extension/manifest.json");
 const WORKER: &str = "extension/worker.js";
@@ -426,6 +715,14 @@ impl Chrome {
             .await
             .unwrap_or_else(|_| ChromeStatus::from_step(next_setup_step(false, false, false)))
     }
+
+    pub(crate) async fn run_with_screenshot(
+        &self,
+        _action: ChromeAction,
+    ) -> Result<ChromeStepOutput, String> {
+        let message = observe(&platform_paths(&user_home())).guide;
+        Err(message)
+    }
 }
 
 #[cfg(not(unix))]
@@ -637,5 +934,251 @@ mod tests {
         assert!(!args.contains("--load-extension"));
         assert!(!args.contains("--enable-unsafe-extension-debugging"));
         load::close_window(&profile);
+    }
+
+    const TINY_PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240,
+        31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    fn tiny_jpeg() -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10];
+        bytes.extend_from_slice(b"JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9");
+        bytes
+    }
+
+    #[test]
+    fn extract_screenshot_strips_base64_and_validates_magic_bytes() {
+        let valid_b64 = base64::engine::general_purpose::STANDARD.encode(TINY_PNG);
+        let raw = serde_json::json!({
+            "title": "Example Docs",
+            "url": "https://example.com/docs",
+            "text": "Hello world",
+            "screenshot": { "mime": "image/png", "data": valid_b64 }
+        })
+        .to_string();
+        let out = extract_screenshot(raw);
+        assert!(!out.page_json.contains("screenshot"));
+        assert!(!out.page_json.contains(&valid_b64));
+        let shot = out.screenshot.expect("valid png screenshot");
+        assert_eq!(shot.mime_type, "image/png");
+        assert_eq!(shot.bytes, TINY_PNG);
+        assert_eq!(shot.title, "Example Docs");
+        assert_eq!(shot.url, "https://example.com/docs");
+
+        // Wrong magic bytes are rejected, yet `"screenshot"` is still stripped.
+        let fake_b64 = base64::engine::general_purpose::STANDARD.encode(b"not an image");
+        let bad = serde_json::json!({
+            "title": "Bad",
+            "url": "https://example.com",
+            "screenshot": { "mime": "image/jpeg", "data": fake_b64 }
+        })
+        .to_string();
+        let out_bad = extract_screenshot(bad);
+        assert!(!out_bad.page_json.contains("screenshot"));
+        assert!(!out_bad.page_json.contains(&fake_b64));
+        assert!(out_bad.screenshot.is_none());
+
+        // Oversized base64 is rejected and stripped.
+        let huge = "A".repeat(MAX_SCREENSHOT_BASE64_CHARS + 1);
+        let oversized = serde_json::json!({
+            "title": "Huge",
+            "screenshot": { "mime": "image/jpeg", "data": huge }
+        })
+        .to_string();
+        let out_big = extract_screenshot(oversized);
+        assert!(!out_big.page_json.contains("screenshot"));
+        assert!(out_big.screenshot.is_none());
+
+        // Valid JPEG passes magic check.
+        let jpeg = tiny_jpeg();
+        let jpeg_b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+        let jpeg_raw = serde_json::json!({
+            "title": "Shop",
+            "url": "https://shop.example/",
+            "screenshot": { "mime": "image/jpeg", "data": jpeg_b64 }
+        })
+        .to_string();
+        let out_jpeg = extract_screenshot(jpeg_raw);
+        assert!(!out_jpeg.page_json.contains("screenshot"));
+        assert_eq!(out_jpeg.screenshot.expect("valid jpeg").bytes, jpeg);
+    }
+
+    #[test]
+    fn screenshot_title_names_action_and_page_or_host() {
+        assert_eq!(
+            screenshot_title(
+                &ChromeAction::Open("https://example.com".into()),
+                "Example Domain",
+                "https://example.com"
+            ),
+            "Chrome · Example Domain"
+        );
+        assert_eq!(
+            screenshot_title(
+                &ChromeAction::Click("a-1".into()),
+                "",
+                "https://www.books.toscrape.com/catalogue"
+            ),
+            "Clicked · books.toscrape.com"
+        );
+        assert_eq!(
+            screenshot_title(
+                &ChromeAction::Fill {
+                    field: "a-2".into(),
+                    text: "tea".into(),
+                    submit: true,
+                },
+                "Search",
+                "https://example.com"
+            ),
+            "Typed · Search"
+        );
+        assert_eq!(
+            screenshot_title(
+                &ChromeAction::Scroll("down".into()),
+                "Library",
+                "https://library.example"
+            ),
+            "Scrolled down · Library"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_chrome_control_saves_deduplicates_and_caps_screenshots() {
+        use sovra_core::files::{Attachment, FileContent, FileError, FileStore, ModelPurpose};
+
+        struct MemoryImageStore {
+            fail: bool,
+            saved: std::sync::Mutex<Vec<(String, String, Vec<u8>)>>,
+        }
+
+        impl FileStore for MemoryImageStore {
+            fn prepare_pasted_image(
+                &self,
+                id: &str,
+                name: &str,
+                image: &[u8],
+            ) -> Result<Attachment, FileError> {
+                if self.fail {
+                    return Err(FileError("disk full".into()));
+                }
+                self.saved.lock().expect("saved").push((
+                    id.to_owned(),
+                    name.to_owned(),
+                    image.to_vec(),
+                ));
+                Ok(Attachment {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    mime_type: "image/png".into(),
+                    size_bytes: image.len() as u64,
+                    purpose: ModelPurpose::Images,
+                    sections: 1,
+                    note: None,
+                    thumbnail: image.to_vec(),
+                })
+            }
+            fn prepare(&self, _: &str, _: &Path) -> Result<Attachment, FileError> {
+                Err(FileError("unused".into()))
+            }
+            fn load(&self, _: &str) -> Result<FileContent, FileError> {
+                Err(FileError("unused".into()))
+            }
+            fn discard(&self, _: &str) -> Result<(), FileError> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("temp");
+        let chrome = start(&tokio::runtime::Handle::current());
+        let (tx, rx) = async_channel::unbounded();
+        let store = Arc::new(MemoryImageStore {
+            fail: false,
+            saved: std::sync::Mutex::new(Vec::new()),
+        });
+        let live = crate::chat_media::LiveChatAttachments::default();
+        let ctrl = SessionChromeControl::new(
+            Arc::clone(&chrome),
+            "chat-chrome".into(),
+            tx.clone(),
+            Some(store.clone()),
+            live.clone(),
+        );
+
+        let shot = |marker: u8| {
+            let mut bytes = TINY_PNG.to_vec();
+            bytes.push(marker);
+            ChromeScreenshot {
+                mime_type: "image/png".into(),
+                bytes,
+                title: format!("Page {marker}"),
+                url: format!("https://example.com/{marker}"),
+            }
+        };
+
+        // First screenshot emits a MediaItem and records it in LiveChatAttachments.
+        ctrl.emit_screenshot(&ChromeAction::Open("https://example.com/1".into()), shot(1))
+            .await;
+        // Identical consecutive screenshot is deduplicated.
+        ctrl.emit_screenshot(&ChromeAction::Snapshot, shot(1)).await;
+        // Stop never emits a screenshot.
+        ctrl.emit_screenshot(&ChromeAction::Stop, shot(2)).await;
+
+        let mut emitted = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            emitted.push(ev);
+        }
+        assert_eq!(emitted.len(), 1);
+        let sovra_core::Event::AgUiSurface {
+            session_id,
+            widget: sovra_core::AgUiWidget::MediaItem(item),
+        } = &emitted[0]
+        else {
+            panic!("expected MediaItem surface");
+        };
+        assert_eq!(session_id, "chat-chrome");
+        assert_eq!(
+            item.media_kind,
+            sovra_core::chat_media::ChatMediaKind::Image
+        );
+        assert_eq!(item.title, "Chrome · Page 1");
+        assert_eq!(item.preview_text.as_deref(), Some("https://example.com/1"));
+        let sovra_core::chat_media::ChatMediaSource::Attachment {
+            chat_id,
+            attachment_id,
+        } = &item.source
+        else {
+            panic!("expected Attachment source");
+        };
+        assert_eq!(chat_id, "chat-chrome");
+        assert!(live.get("chat-chrome", attachment_id).is_some());
+
+        // Cap at MAX_SCREENSHOTS_PER_TURN.
+        for i in 2..=u8::try_from(MAX_SCREENSHOTS_PER_TURN + 5).unwrap() {
+            ctrl.emit_screenshot(&ChromeAction::Click("a-1".into()), shot(i))
+                .await;
+        }
+        assert_eq!(
+            store.saved.lock().expect("saved").len(),
+            MAX_SCREENSHOTS_PER_TURN
+        );
+
+        // Storage errors stay non-fatal.
+        let failing = SessionChromeControl::new(
+            chrome,
+            "chat-fail".into(),
+            tx,
+            Some(Arc::new(MemoryImageStore {
+                fail: true,
+                saved: std::sync::Mutex::new(Vec::new()),
+            })),
+            live,
+        );
+        failing
+            .emit_screenshot(&ChromeAction::Open("https://example.com".into()), shot(99))
+            .await;
+        let _ = dir;
     }
 }

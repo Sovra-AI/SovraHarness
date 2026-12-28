@@ -612,6 +612,11 @@ pub(crate) fn execute(
                                     )
                                     .into();
                             }
+                            let media_items =
+                                sovra_core::remote_control::data::media_items_for_phone(message);
+                            if !media_items.is_empty() {
+                                element["media_items"] = media_items.into();
+                            }
                             let cards = activity.cards(message);
                             if !cards.is_empty() {
                                 element["activity_cards"] = cards.into();

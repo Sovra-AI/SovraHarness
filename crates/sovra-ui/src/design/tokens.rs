@@ -317,9 +317,25 @@ impl SovraTokens {
     }
 }
 
+/// Inline chat media cards and the full-screen preview overlay.
+#[derive(Debug, Clone, Copy)]
+pub struct MediaTokens {
+    pub card_max_width: Rems,
+    pub inline_image_max_height: Rems,
+    pub inline_preview_max_height: Rems,
+    pub audio_bar_height: Rems,
+    pub lightbox_header_height: Rems,
+    pub lightbox_max_width: Rems,
+    pub table_col_min_width: Rems,
+    pub table_col_max_width: Rems,
+    pub lightbox_scrim: Hsla,
+    pub lightbox_surface: Hsla,
+}
+
 #[derive(Debug, Clone)]
 pub struct SovraTokens {
     pub diff: DiffTokens,
+    pub media: MediaTokens,
     pub accent: AccentTokens,
     pub tiles: TileTokens,
     pub space: SpaceTokens,
@@ -432,6 +448,22 @@ fn build_tokens(cx: &App) -> SovraTokens {
             max_height: rem(360.),
             drawing_max_height: rem(640.),
             picker_width: rem(208.),
+        },
+        media: MediaTokens {
+            card_max_width: rem(560.),
+            inline_image_max_height: rem(320.),
+            inline_preview_max_height: rem(220.),
+            audio_bar_height: rem(6.),
+            lightbox_header_height: rem(52.),
+            lightbox_max_width: rem(1080.),
+            table_col_min_width: rem(96.),
+            table_col_max_width: rem(220.),
+            lightbox_scrim: colour(BLACK).alpha(if dark { 0.80 } else { 0.62 }),
+            lightbox_surface: if dark {
+                colour(p.surface)
+            } else {
+                colour(WHITE)
+            },
         },
         accent: AccentTokens {
             violet: colour(VIOLET),

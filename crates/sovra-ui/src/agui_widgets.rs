@@ -35,13 +35,24 @@ pub(crate) fn spoken_markdown(text: &str) -> String {
     text.replace(['*', '`'], "")
 }
 
+/// Borrowed media playback state and preview caches passed to inline chat widgets.
+pub(crate) struct MediaRenderContext<'a> {
+    pub(crate) playback: &'a sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) preview_cache:
+        &'a std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) inline_images:
+        &'a std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
+}
+
 pub(crate) fn render_agui_widget(
     widget: &AgUiWidget,
     index: usize,
-    deployments: &std::collections::BTreeMap<String, String>,
+    artifacts: &sovra_core::artifacts::ArtifactLibrary,
+    media: &MediaRenderContext<'_>,
     pi: &crate::raspberry_pi_gpio_view::PiChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let deployments = &artifacts.deployments;
     match widget {
         AgUiWidget::GpioDiagram { board_id } => {
             crate::raspberry_pi_gpio_view::render_chat_diagram(board_id, index, pi, cx)
@@ -86,9 +97,28 @@ pub(crate) fn render_agui_widget(
             artifact_kind,
         } => {
             let running = deployments.get(artifact_id).map(String::as_str);
-            render_artifact_saved(artifact_id, title, *artifact_kind, running, index, cx)
-                .into_any_element()
+            let saved = artifacts.get(artifact_id);
+            let cached = media.preview_cache.get(artifact_id);
+            render_artifact_saved(
+                artifact_id,
+                title,
+                *artifact_kind,
+                running,
+                saved,
+                cached,
+                index,
+                cx,
+            )
+            .into_any_element()
         }
+        AgUiWidget::MediaItem(item) => crate::widgets::media_card::render_media_card(
+            item,
+            index,
+            media.playback,
+            media.preview_cache.get(&item.id),
+            media.inline_images.get(&item.id).cloned(),
+            cx,
+        ),
         AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),
         AgUiWidget::CodeOffer(offer) => render_code_offer(offer, index, cx).into_any_element(),
         // Drawn by the chat, which holds what has been chosen so far.
@@ -1067,17 +1097,97 @@ pub(crate) fn render_memory_recall_card(
         }))
 }
 
-/// An agent saved something with `save_artifact`: a card to open it.
+/// An agent saved something with `save_artifact`: a card to open or expand it.
+#[allow(clippy::too_many_arguments)]
 fn render_artifact_saved(
     artifact_id: &str,
     title: &str,
     kind: sovra_core::artifacts::ArtifactKind,
     running: Option<&str>,
+    saved: Option<&sovra_core::artifacts::Artifact>,
+    cached_preview: Option<&sovra_core::media_playback::LoadedMediaPreview>,
     index: usize,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = artifact_id.to_owned();
+    let media_item = saved.map_or_else(
+        || {
+            sovra_core::chat_media::ChatMediaItem::from_artifact_saved(
+                artifact_id.to_owned(),
+                title.to_owned(),
+                kind,
+            )
+        },
+        crate::widgets::media_card::item_from_artifact,
+    );
+    let preview_text = cached_preview
+        .and_then(|p| p.text.as_deref())
+        .or(media_item.preview_text.as_deref());
+    let inline_preview = preview_text
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| {
+            use sovra_core::chat_media::ChatMediaKind;
+            match media_item.media_kind {
+                ChatMediaKind::Table => {
+                    if let Some((headers, rows)) =
+                        crate::widgets::media_card::parse_table_data(text, 5, 6)
+                    {
+                        crate::widgets::media_card::render_table_grid(
+                            &headers,
+                            &rows,
+                            &format!("artifact-saved-table-{index}"),
+                            cx,
+                        )
+                    } else {
+                        div()
+                            .w_full()
+                            .max_h(t.media.inline_preview_max_height)
+                            .overflow_hidden()
+                            .child(crate::artifacts_view::coloured_source("csv", text, cx))
+                            .into_any_element()
+                    }
+                }
+                ChatMediaKind::Code | ChatMediaKind::Webpage | ChatMediaKind::Diagram => {
+                    let lang =
+                        media_item
+                            .language
+                            .as_deref()
+                            .unwrap_or(match media_item.media_kind {
+                                ChatMediaKind::Webpage => "html",
+                                ChatMediaKind::Diagram => "mermaid",
+                                _ => "",
+                            });
+                    div()
+                        .w_full()
+                        .max_h(t.media.inline_preview_max_height)
+                        .overflow_hidden()
+                        .child(crate::artifacts_view::coloured_source(lang, text, cx))
+                        .into_any_element()
+                }
+                ChatMediaKind::Document | ChatMediaKind::Pdf => {
+                    let clipped = sovra_core::chat_media::ChatMediaItem::truncate_preview(text);
+                    div()
+                        .w_full()
+                        .max_h(t.media.inline_preview_max_height)
+                        .overflow_hidden()
+                        .p(t.space.small)
+                        .rounded(t.radius.small)
+                        .bg(t.code_background)
+                        .child(crate::widgets::media_card::safe_markdown(
+                            ("artifact-saved-md", index),
+                            &clipped,
+                            cx,
+                        ))
+                        .into_any_element()
+                }
+                _ => div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(text.to_owned())
+                    .into_any_element(),
+            }
+        });
     // Shown once the page is open, so the person sees where it is even when the
     // browser opened behind other windows.
     let address = running.map(|url| {
@@ -1107,76 +1217,112 @@ fn render_artifact_saved(
                     }),
             )
     });
-    h_flex()
+    let expand_item = media_item.clone();
+    let expand_button = (kind != sovra_core::artifacts::ArtifactKind::Screen).then(|| {
+        design::button(("artifact-saved-expand", index), "Expand", cx)
+            .small()
+            .ghost()
+            .icon(Icon::new(IconName::Maximize2))
+            .accessibility_label(format!("Expand {title}"))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_media_lightbox(expand_item.clone(), window, cx);
+            }))
+    });
+    v_flex()
         .id(("artifact-saved", index))
         .test_support()
         .w_full()
-        .max_w(t.layout.card_max_width)
-        .flex_wrap()
-        .items_center()
+        .max_w(t.media.card_max_width)
+        .min_w_0()
         .gap(t.space.small)
         .p(t.space.small)
         .sovra_surface(Surface::Subtle, cx)
-        .child(Icon::new(crate::artifacts_view::kind_icon(kind)).text_color(cx.theme().primary))
         .child(
-            v_flex()
-                .flex_1()
+            h_flex()
+                .w_full()
                 .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
                 .child(
-                    div()
-                        .sovra_text(TextRole::Body, cx)
-                        .text_ellipsis()
-                        .child(title.to_owned()),
+                    Icon::new(crate::artifacts_view::kind_icon(kind))
+                        .text_color(cx.theme().primary),
                 )
                 .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(if kind == sovra_core::artifacts::ArtifactKind::Screen {
-                            "A screen made for you".to_owned()
-                        } else {
-                            format!("{} saved to Artifacts", kind.label())
-                        }),
-                )
-                .children(address),
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .sovra_text(TextRole::Body, cx)
+                                .text_ellipsis()
+                                .child(title.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(if kind == sovra_core::artifacts::ArtifactKind::Screen {
+                                    "A screen made for you".to_owned()
+                                } else {
+                                    format!("{} saved to Artifacts", kind.label())
+                                }),
+                        )
+                        .children(address),
+                ),
         )
-        .child(if kind.info().opens_in_browser {
-            // A web page is meant to be seen in the browser, so that is the main button.
-            let open_id = id.clone();
+        .children(inline_preview)
+        .child(
             h_flex()
                 .flex_wrap()
                 .gap(t.space.compact)
-                .child(
-                    design::primary_button(
-                        ("artifact-saved-browser", index),
-                        "Open in browser",
-                        cx,
-                    )
-                    .small()
-                    .icon(Icon::new(IconName::ExternalLink))
-                    .on_click(move |_, _, cx| {
-                        let _ = cx.global::<crate::RuntimeClient>().0.send(
-                            sovra_core::Command::Artifacts(
-                                sovra_core::artifacts::ArtifactCommand::Open {
-                                    id: open_id.clone(),
-                                },
-                            ),
-                        );
-                    }),
-                )
-                .child(
-                    design::button(("artifact-saved-open", index), "See in Artifacts", cx)
+                .child(if kind.info().opens_in_browser {
+                    // A web page is meant to be seen in the browser, so that is the main button.
+                    let open_id = id.clone();
+                    h_flex()
+                        .flex_wrap()
+                        .gap(t.space.compact)
+                        .child(
+                            design::primary_button(
+                                ("artifact-saved-browser", index),
+                                "Open in browser",
+                                cx,
+                            )
+                            .small()
+                            .icon(Icon::new(IconName::ExternalLink))
+                            .on_click(move |_, _, cx| {
+                                if crate::remote_control_view::decline_phone_action(
+                                    "Open webpages directly on your computer.",
+                                    cx,
+                                ) {
+                                    return;
+                                }
+                                let _ = cx.global::<crate::RuntimeClient>().0.send(
+                                    sovra_core::Command::Artifacts(
+                                        sovra_core::artifacts::ArtifactCommand::Open {
+                                            id: open_id.clone(),
+                                        },
+                                    ),
+                                );
+                            }),
+                        )
+                        .child(
+                            design::button(("artifact-saved-open", index), "See in Artifacts", cx)
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.open_artifact(&id, cx);
+                                })),
+                        )
+                        .into_any_element()
+                } else {
+                    design::button(("artifact-saved-open", index), "Open", cx)
                         .small()
-                        .ghost()
-                        .on_click(cx.listener(move |shell, _, _, cx| shell.open_artifact(&id, cx))),
-                )
-                .into_any_element()
-        } else {
-            design::button(("artifact-saved-open", index), "Open", cx)
-                .small()
-                .on_click(cx.listener(move |shell, _, _, cx| shell.open_artifact(&id, cx)))
-                .into_any_element()
-        })
+                        .on_click(cx.listener(move |shell, _, _, cx| shell.open_artifact(&id, cx)))
+                        .into_any_element()
+                })
+                .children(expand_button),
+        )
 }
 
 fn render_build_progress(

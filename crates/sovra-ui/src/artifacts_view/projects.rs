@@ -527,15 +527,24 @@ pub(super) fn card(
     let title = entry.title.into_owned();
     let open = library_control(("library-open", index), "Open", cx)
         .accessibility_label(format!("Open {title} in {}", project.name));
-    let (icon, description, action) = match entry.destination {
+    let (icon, description, action, chat_item) = match entry.destination {
         Destination::Saved(_) => unreachable!("saved work uses its original card"),
-        Destination::Source(kind, _, path) => {
+        Destination::Source(kind, source_index, path) => {
             let path = path.to_owned();
             let (icon, label) = match kind {
                 SourceKind::Note => (IconName::StickyNote, "Project note"),
                 SourceKind::Folder => (IconName::FolderOpen, "Folder"),
                 SourceKind::File => (IconName::FileText, "Document"),
             };
+            let media_item = project.sources.get(source_index).map(|src| {
+                crate::widgets::media_card::item_from_project_source(
+                    &project.id,
+                    project.revision,
+                    source_index,
+                    src,
+                    project.updated_at.0,
+                )
+            });
             (
                 icon,
                 label.to_owned(),
@@ -547,6 +556,7 @@ pub(super) fn card(
                         });
                     }
                 })),
+                media_item,
             )
         }
         Destination::Meeting(meeting) => {
@@ -561,6 +571,7 @@ pub(super) fn card(
                         });
                     }
                 })),
+                None,
             )
         }
         Destination::Recording(recording) => {
@@ -570,6 +581,10 @@ pub(super) fn card(
                 RecordingSource::System => IconName::Music,
             };
             let name = recording.name.clone();
+            let media_item = Some(crate::widgets::media_card::item_from_recording(
+                recording,
+                &sovra_core::LocalZone::utc(),
+            ));
             (
                 icon,
                 format!("{} · On this computer", recording.size_label()),
@@ -585,10 +600,24 @@ pub(super) fn card(
                             cx,
                         );
                     })),
+                media_item,
             )
         }
     };
     let project_id = project.id.clone();
+    let show_in_chat_button = chat_item.map(|item| {
+        let item_title = item.title.clone();
+        library_control(("library-show-in-chat", index), "Show in chat", cx)
+            .ghost()
+            .accessibility_label(format!("Show {item_title} in chat"))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if let Some(shell) = view.shell.upgrade() {
+                    shell.update(cx, |shell, cx| {
+                        shell.present_media_in_chat(item.clone(), cx);
+                    });
+                }
+            }))
+    });
     v_flex()
         .id(("library-item", index))
         .test_support()
@@ -628,6 +657,7 @@ pub(super) fn card(
                 .flex_wrap()
                 .gap(t.space.compact)
                 .child(action)
+                .children(show_in_chat_button)
                 .child(
                     library_control(("library-project-open", index), "View project", cx)
                         .ghost()
