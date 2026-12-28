@@ -1380,6 +1380,7 @@ One question:
 | `about.leaves_this_computer` | "Leaves this computer" |
 | `simulated` | A try asks it. Head it "Test run". The answer counts only for the try and changes nothing |
 | `you_may_answer` | When false, show `who_may_answer` and no buttons |
+| `who_may_answer` | Who answers. When a choice or what is written in a box is given to an app, it ends with where it goes: `You can answer. Your answer goes to Notion.`, or `What you write in "Topic" goes to Notion.` when there are more boxes. So show it above the choices or the boxes also when `you_may_answer` is true. In a try it names only the apps in which something is looked up. That the AI or a file step gets the answer is not said here |
 | `expires_at_ms`, `then` | When it runs out of time, by the computer's clock, so show the day and time and do not count down. What happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too: it also says who is asked next. Both are null for a step that went wrong, which waits as long as it takes |
 
 **Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
@@ -1510,9 +1511,9 @@ text, with a point and no separators. A text is at most 4,000 characters.
 **What the person was looking at goes with the press.** `seen` is the `hash` of the
 workflow on screen, `content` the hash of the question, `stop` the stop, and `plan`
 the plan. When that is no longer what is there, nothing is done and the refusal has
-the kind `changed`. Read it again, show it, and let the person decide anew. Never put
-the newer hash in and send it for them. Stopping and turning off carry no hash: they
-are never refused because something changed.
+the kind `changed`, also when the press has `confirmed`. Read it again, show it, and let
+the person decide anew. Never put the newer hash in and send it for them. Stopping and
+turning off carry no hash: they are never refused because something changed.
 
 **One press is done once.** `press` is 32 hexadecimal digits in lower case: 16 random
 bytes, made when the person presses.
@@ -1922,18 +1923,20 @@ has no other. This is what the desktop reports.
 | Full size and close | `Button` | `Make it fill the window`, then `Show the chat beside it`; `Close this workflow`, or `Back to chat` where it covers the chat |
 | While Sovra's helper builds it | `Button`, `List` | `Stop building. What was made is kept` is the chat's own Stop. `Your plan` lists the lines that were approved, until there is a step. `Carry on building this workflow` is there when the helper ended first |
 | The question under Run | `Dialog`, `Heading`, `ListItem`, `Button` | What is new, such as `The first time it runs, this will:` with one item for each thing, or `This workflow starts by itself at its time. Do you want to run it now as well?`. `Not now`, and `Run it: it may do this from now on`, `Run it now, and at its time as well`, or for the switch `Switch it on: it may do this by itself from now on` |
-| A test run that would really do something new | `Dialog`, `ListItem`, `Button` | `May the test run read this folder?` or `May the test run read these folders?`, one item for each thing it would do with its folder in full, and `Yes, start the test run` |
+| A test run that would really do something new | `Dialog`, `Heading`, `ListItem`, `Button` | Under Run as well: `This test run will:`, with one item for each thing it would really read, look up or give to the AI, and every folder in full. `Not now`, and `Yes, start the test run` |
+| A sentence that is too long there | `Button` | Under it, in either of the two: `Read all of it in its step`. It closes the question and opens that card. Press Run or Test run again after reading |
 | Changes that do not count yet | `Group`, `ListItem`, `Button` | `Your changes are not live yet`, what is new, and `Make it live: it does this from now on when it starts by itself` |
 | A change Sovra's helper suggests | `Group`, `ListItem`, `Button` | `Sovra changed this. Keep it?` while the changed picture is shown, or `Sovra has a change for this. Close the card to see it`; each thing it can do more, with `Keep this change` and `Undo this change` |
 | A change Sovra has made | `Status`, `Button` | `Sovra changed this.` with `Undo`, for a few seconds |
 | The picture | `ListBox`, `ListBoxOption` | `The steps of this workflow`. The first option is what starts it, and each card is its title, what it does, `To fill in: <what>` and, in a run, how it went. Pressing a card opens it where it is |
-| A way of a card | `Label` | `Yes: <the next card>`, `No: <the next card>` |
+| A way of a card | `Label` | Named for what comes next in it: `Yes: <the next card>`, `No: <the next card>`, or `No: nothing yet` for an empty one |
 | Add a step | `Button`, `Dialog`, `Group` | `Add a step <where>` names the + and what it opens, with `What a step can do` in it |
 | An open card | `ListBoxOption`, `Group`, `Button` | The card's first line stays an option of the list and is `expanded`. Its fields are a `Group`, with `Close`. `More` or `Limits` shows the rest of the fields. `Take this step out of the workflow` removes it |
 | Leaving words that are not saved | `Alert`, `Button` | `Keep editing` and `Leave it. What you typed is not saved` |
 | A folder | `Button`, `Alert`, `TextInput` | `Choose a folder…`. Pressed from a phone it opens no window on the computer: the alert `The folder window opens on the computer itself, where a phone cannot see it. Type where the folder is instead.` appears with a `TextInput` named `Where the folder is` |
 | What a step gave | `List`, `Table`, `Button` | On its card after a run: `What came back`, or `What came back: <n> rows` for a table |
-| A question | `Group`, `Heading`, `Blockquote`, `Note`, `Button` | `“<name>” asks you`, `“<name>” needs you` or `Trying “<name>”`, over the message box of the chat the run talks in, and on the picture. `In the workflow's words: <question>` is not Sovra's; the notes under it are. One button for each answer, or a form with `Send this as your answer`. `Show the run` or `Show the test run` opens the picture on it. A test run has `See what happens if nobody answers`. What has to be read is the `Group` named `What you are asked`. Until its start and its end have both been in sight on the computer, every answer that lets the run go on is `disabled` and the note under the buttons is `Read to the end first`, or `Read it from the start first` when only the end was. `No` and what only stops the run are never `disabled` for this |
+| A question | `Group`, `Heading`, `Blockquote`, `Note`, `Button` | `“<name>” asks you`, `“<name>” needs you` or `Trying “<name>”`. The name is the one in the list of workflows, so the second of the same name has `(2)` after it. It is the last line of the chat the run talks in, in the `Group` named `Questions from this workflow`, and scrolls with the chat. It is on the picture too. Where the answer goes, such as `Your answer goes to Notion.`, stands above the choices or the boxes. `In the workflow's words: <question>` is not Sovra's; the notes under it are. One button for each answer, or a form with `Send this as your answer`. `Show the run` or `Show the test run` opens the picture on it. A test run has `See what happens if nobody answers`. What has to be read is the `Group` named `What you are asked`. Until its start and its end have both been in sight on the computer, every answer that lets the run go on is `disabled` and the note under the buttons is `Read to the end first`, or `Read it from the start first` when only the end was. `No` and what only stops the run are never `disabled` for this |
+| An answer that was given | `Comment` | In the chat, under its question and at the right like the person's own messages: `You answered: <the answer>`, or `You answered from "<phone>": <the answer>`. No AI is sent it as something the person asks |
 | A run that is shown | `Group`, `Button` | `This run` or `This test run`, and `Back to now: the workflow as it is, to work on` |
 | Everything is stopped | `Note`, `Button` | Who stopped them, and `Let workflows run again` |
 | Why a press did nothing | `Alert` | The reason and the fix, in the desk's words |
