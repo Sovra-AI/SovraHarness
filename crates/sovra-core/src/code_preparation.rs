@@ -3,7 +3,10 @@
 //! web query. A search result may inform a request but never authorizes one.
 
 use crate::code::entry::{CodeEntry, EARLIER_MESSAGES, NewProject, code_entry};
-use crate::coding::{MAX_PROJECT_FOLDER_NAME, is_project_folder_name, project_folder_name};
+use crate::coding::{
+    MAX_PROJECT_FOLDER_NAME, is_for_workflows, is_project_folder_name, normalize_request,
+    project_folder_name,
+};
 use crate::{RankedSearch, SearchHit};
 
 /// Work to finish before asking whether to create `folder_name` under `folder`.
@@ -23,7 +26,10 @@ pub fn project_entry(
     earlier: &[&str],
     coding_enabled: bool,
 ) -> Option<(NewProject, Preparation)> {
-    if !coding_enabled || prompt.trim_start().starts_with('/') {
+    if !coding_enabled
+        || prompt.trim_start().starts_with('/')
+        || is_for_workflows(&normalize_request(prompt))
+    {
         return None;
     }
     let (steps, work) = steps(prompt)?;

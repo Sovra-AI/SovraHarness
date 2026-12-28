@@ -77,7 +77,7 @@ pub fn opens_code_workspace(prompt: &str, coding_enabled: bool) -> bool {
 /// Build or change versus explain, from the words alone.
 pub fn classify_coding_request(text: &str) -> CodingRequest {
     let text = normalize_request(text);
-    if text.is_empty() {
+    if text.is_empty() || is_for_workflows(&text) {
         return CodingRequest::Chat;
     }
     if is_howto(&text) && !has_build_request(&text) {
@@ -478,7 +478,73 @@ fn has_action(text: &str) -> bool {
     ACTIONS.iter().any(|action| has_word(text, action))
 }
 
+/// Whether the words ask for one of Sovra's workflows, or for something to be done again
+/// and again, which is what one does: "Make a workflow that looks in my notes for pages
+/// about tea", "Every Friday add my hours to the team page". The pages in such words are
+/// the person's own, and no software is to be written.
+///
+/// A workflow of GitHub's or another builder's is a file with code in it.
+pub(crate) fn is_for_workflows(text: &str) -> bool {
+    const MAKES: &[&str] = &["make", "create", "build", "add", "set", "want", "need"];
+    /// "a", "me a new" and "up a simple" may stand before what is made.
+    const NEAR: usize = 5;
+    /// What is made was named before these: "an app with a workflow editor".
+    const OVER: &[&str] = &[
+        "with", "that", "which", "for", "to", "in", "on", "of", "and",
+    ];
+    const OF_CODE: &[&str] = &[
+        "github",
+        "gitlab",
+        "ci",
+        "cd",
+        "yaml",
+        "yml",
+        "jenkins",
+        "repo",
+        "repository",
+    ];
+    if words(text).any(|word| OF_CODE.contains(&word)) {
+        return false;
+    }
+    let said: Vec<&str> = words(text).collect();
+    let makes_one = said.iter().enumerate().any(|(at, word)| {
+        MAKES.contains(word)
+            && said[at + 1..]
+                .iter()
+                .take(NEAR)
+                .take_while(|word| !OVER.contains(word))
+                .any(|word| matches!(*word, "workflow" | "workflows"))
+    });
+    let again_and_again = said
+        .first()
+        .is_some_and(|first| matches!(*first, "every" | "each" | "whenever"));
+    makes_one || (again_and_again && !names_software(text))
+}
+
 fn has_deliverable(text: &str) -> bool {
+    if names_software(text) {
+        return true;
+    }
+    (has_word(text, "page") || has_word(text, "pages"))
+        && !words(text).any(|word| {
+            matches!(
+                word,
+                "letter"
+                    | "book"
+                    | "document"
+                    | "recipe"
+                    | "pdf"
+                    | "chapter"
+                    | "novel"
+                    | "magazine"
+                    | "newspaper"
+            )
+        })
+}
+
+/// Whether the words name a thing that is software and nothing else. A page can be one of
+/// a book or of somebody's notes.
+fn names_software(text: &str) -> bool {
     const PHRASES: &[&str] = &[
         "web page",
         "web site",
@@ -509,26 +575,8 @@ fn has_deliverable(text: &str) -> bool {
         "stylesheet",
         "site",
     ];
-    if PHRASES.iter().any(|phrase| text.contains(phrase))
+    PHRASES.iter().any(|phrase| text.contains(phrase))
         || WORDS.iter().any(|word| has_word(text, word))
-    {
-        return true;
-    }
-    (has_word(text, "page") || has_word(text, "pages"))
-        && !words(text).any(|word| {
-            matches!(
-                word,
-                "letter"
-                    | "book"
-                    | "document"
-                    | "recipe"
-                    | "pdf"
-                    | "chapter"
-                    | "novel"
-                    | "magazine"
-                    | "newspaper"
-            )
-        })
 }
 
 /// One saved piece of a coding run.
@@ -851,6 +899,11 @@ mod tests {
             "Generate a landing page for the bake sale",
             "Update the script so it shows the meeting time",
             "Can you build a page and explain the code?",
+            // A workflow that is a file with code in it, and a page that shows one.
+            "Add a GitHub workflow that builds the app",
+            "Make a page that shows the club's workflow",
+            "Build an app with a workflow editor",
+            "Every visitor should see the date, so add a script for that",
         ];
         for phrase in build {
             assert_eq!(
@@ -897,6 +950,13 @@ mod tests {
             "What page is the recipe on?",
             "Fix the leaky tap in the kitchen",
             "How do I bake a cake?",
+            // One of Sovra's workflows, whatever it works with.
+            "make a workflow that looks in my Team notes for pages about tea and tells me which ones there are",
+            "Can you create me a new workflow that adds a line to my Notion page?",
+            "I want a workflow to check the club's website every morning",
+            "I want you to make a workflow that reads a page to me",
+            "Set up a simple workflow that asks me which page I read",
+            "Every Friday add my hours to the team page",
             "",
         ];
         for phrase in chat {
