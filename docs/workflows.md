@@ -110,13 +110,17 @@ Below the list every folder is written in full. Press **Run it**, or **Not now**
 sentence about the AI is there even when your AI runs on this computer, because you can
 choose another one later.
 
-After that, Run does not ask again. When the workflow can do something new, it says
-**This will now also** and lists only that. A workflow that only talks to you, asks you
-things or saves notes in Sovra never asks.
+After that, Run does not ask again until something in it is new. Then it says **This will
+now also** and lists only that. A workflow that only talks to you, asks you things or
+saves notes in Sovra never asks.
 
-Sovra asks about new things, not about new words. When only the words change, such as
-the text of a message or what is looked for in an app, Run does not ask again. You see
-the words on the card.
+**Other words count as new when they leave Sovra**, such as what is looked for in an app,
+or the text of a page an app is given. Words you typed into a card yourself need no
+question, if you had said yes to that step before. Neither do words that stay in Sovra,
+such as a line in a chat or a note.
+
+A very long text is shortened in the list, and the list says how many letters are missing.
+Open the card to read all of it.
 
 ### While it runs
 
@@ -145,7 +149,8 @@ or Telegram, and one in a project you share with other people.
 **⋯** then **Test run, nothing changes** shows what each step would do. It changes nothing
 in your files or your apps, and writes in no chat. It does really look: it reads the files,
 gives your AI what the workflow gives it, and looks things up in your apps where you allow
-that. If Sovra's helper chose a folder, you are asked before the test run reads it.
+that. So Sovra first lists what of that is new to you, and you press **Test run** or
+**Not now**. Your yes allows test runs only: **Run** asks its own question.
 
 A test run asks you the questions too. Your answers count for that test run only. When it
 worked, nothing went wrong in it. That does not mean the workflow does what you want:
