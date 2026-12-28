@@ -8,8 +8,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, SharedString, StatefulInteractiveElement as _,
-    Styled, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px, relative, rems,
+    IntoElement, ParentElement as _, Pixels, Rems, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 
 use super::tokens;
@@ -268,7 +269,7 @@ pub fn round_icon_button(id: impl Into<ElementId>, size: Rems) -> Button {
 /// pressed. `fill` and `ink` are its colours otherwise.
 ///
 /// The library gives a button with colours of our own one colour for its sign in every
-/// state, and grey on that purple cannot be read. So the sign listens for itself.
+/// state, and grey on that purple cannot be read. So this has a [`sign`] of its own.
 pub(crate) fn filling_button(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -279,7 +280,6 @@ pub(crate) fn filling_button(
     let b = &tokens(cx).board;
     let id = id.into();
     let group = SharedString::from(format!("{id}-sign"));
-    let lit = b.action_ink;
     round_icon_button(id, size)
         .custom(
             ButtonCustomVariant::new(cx)
@@ -291,14 +291,30 @@ pub(crate) fn filling_button(
         .flex_shrink_0()
         .bg(fill)
         .group(group.clone())
-        .child(
-            div()
-                .id("sign")
-                .flex_shrink_0()
-                .group_hover(group.clone(), |sign| sign.text_color(lit))
-                .group_active(group, |sign| sign.text_color(lit))
-                .child(Icon::new(icon).size(b.icon)),
-        )
+        .child(sign(icon, b.icon, (ink, b.action_ink), group))
+}
+
+/// The sign in a part that fills: `ink` as long as the part is quiet, and `lit` while
+/// `group`, which is that part, is under the mouse or pressed.
+///
+/// An `Icon` cannot do this. It takes the colour of the words around it while the window is
+/// laid out, and what is under the mouse is only known when it is painted. The fill was right
+/// and the sign was not, for one frame, or until the mouse moved where the board had moved
+/// under a mouse that rested. This one takes its colour when it is painted, like the fill.
+pub(crate) fn sign(
+    icon: IconName,
+    size: Rems,
+    (ink, lit): (Hsla, Hsla),
+    group: SharedString,
+) -> Stateful<Svg> {
+    svg()
+        .path(icon.path())
+        .id("sign")
+        .flex_shrink_0()
+        .size(size)
+        .text_color(ink)
+        .group_hover(group.clone(), |sign| sign.text_color(lit))
+        .group_active(group, |sign| sign.text_color(lit))
 }
 
 /// The corners of the buttons in a workflow, which follow the text size. The

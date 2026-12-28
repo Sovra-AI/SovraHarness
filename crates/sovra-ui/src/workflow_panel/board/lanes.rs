@@ -7,7 +7,7 @@
 //! the room it has itself.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -199,6 +199,12 @@ impl BoardView {
             "Add a step"
         };
         let group = SharedString::from(format!("workflow-plus-{place}"));
+        let quiet = if open || on {
+            b.action_ink
+        } else {
+            t.text_secondary
+        };
+        let inks = (quiet, b.action_ink);
         let name = SharedString::from(format!("Add a step {}", self.board.place_words(slot)));
         let pressed = slot.clone();
         Some(
@@ -232,8 +238,6 @@ impl BoardView {
                         .when(open || on, |halo| halo.bg(b.accent_glow))
                         .group_hover(group.clone(), |halo| halo.bg(b.accent_glow))
                         .child(
-                            // Its id is what makes it and the sign in it hear of the mouse.
-                            // Without one the circle filled and the sign stayed grey.
                             div()
                                 .id("circle")
                                 .relative()
@@ -245,31 +249,19 @@ impl BoardView {
                                 .border_1()
                                 .map(|circle| {
                                     if open || on {
-                                        circle
-                                            .border_color(b.accent_fill)
-                                            .bg(b.accent_fill)
-                                            .text_color(b.action_ink)
+                                        circle.border_color(b.accent_fill).bg(b.accent_fill)
                                     } else {
-                                        circle
-                                            .border_color(b.wire_ink)
-                                            .bg(b.surface)
-                                            .text_color(t.text_secondary)
+                                        circle.border_color(b.wire_ink).bg(b.surface)
                                     }
                                 })
                                 .group_hover(group.clone(), |circle| {
-                                    circle
-                                        .border_color(b.accent_fill)
-                                        .bg(b.accent_fill)
-                                        .text_color(b.action_ink)
+                                    circle.border_color(b.accent_fill).bg(b.accent_fill)
                                 })
-                                .group_active(group, |circle| {
-                                    circle
-                                        .border_color(b.accent_deep)
-                                        .bg(b.accent_deep)
-                                        .text_color(b.action_ink)
+                                .group_active(group.clone(), |circle| {
+                                    circle.border_color(b.accent_deep).bg(b.accent_deep)
                                 })
                                 .children(open.then(|| self.pressed.probe()))
-                                .child(Icon::new(IconName::Plus).size(b.icon_small)),
+                                .child(design::sign(IconName::Plus, b.icon_small, inks, group)),
                         ),
                 )
                 .into_any_element(),
@@ -302,8 +294,13 @@ impl BoardView {
         };
         let name = SharedString::from(format!("{does} {}", self.board.place_words(slot)));
         let pressed = slot.clone();
+        let shown = open || lit || on;
+        let words_ink = cx.theme().foreground;
+        let inks = (if shown { words_ink } else { t.text_secondary }, words_ink);
+        let group = SharedString::from(format!("workflow-ghost-{place}"));
         Some(
             h_flex()
+                .group(group.clone())
                 .id(SharedString::from(format!("{id}-{place}")))
                 .test_support()
                 .role(Role::Button)
@@ -326,7 +323,7 @@ impl BoardView {
                 .cursor_pointer()
                 .sovra_text(TextRole::Detail, cx)
                 .map(|ghost| {
-                    if open || lit || on {
+                    if shown {
                         ghost
                             .border_color(b.accent)
                             .text_color(cx.theme().foreground)
@@ -352,7 +349,7 @@ impl BoardView {
                 .children(open.then(|| self.pressed.probe()))
                 .children(self.comes_into_sight(&Stop::Place(slot.clone()), cx))
                 .children(self.keyboard_mark(&Stop::Place(slot.clone())))
-                .child(Icon::new(IconName::Plus).size(b.icon_small).flex_shrink_0())
+                .child(design::sign(IconName::Plus, b.icon_small, inks, group))
                 .child(div().min_w_0().truncate().child(words))
                 .into_any_element(),
         )

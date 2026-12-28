@@ -26,10 +26,11 @@ use gpui_kit::{
     Point, Quad, Rgba, ScaledPixels, Scene, SharedString, Size, TestAppContext, TileId, point, px,
 };
 use sovra_core::models::InterfaceScale;
+use sovra_core::workflows::Edit;
 use sovra_ui::design;
 
 use super::workflow_board::{check_in, into_the_board, key, marked};
-use super::workflow_building::{Desk, MODES, Model, SIZES, add, desk, notify, there, wait};
+use super::workflow_building::{Desk, MODES, Model, SIZES, add, desk, notify, step, there, wait};
 use super::workflow_sample::note;
 
 const WIDE: (f32, f32, u16) = (1500., 940., 100);
@@ -376,6 +377,42 @@ fn the_plus_can_be_read_whatever_is_done_with_it() {
             ],
             "{mode:?}"
         );
+        eye.closed(&desk);
+    }
+}
+
+/// The mouse rests, and the board changes under it: the helper added a step, or a question
+/// came over the board. Nothing told the **+** of the mouse, and it is under it all the same.
+#[test]
+fn a_plus_that_comes_under_a_resting_mouse_can_be_read() {
+    for mode in MODES {
+        let mut eye = Eye::opened();
+        let desk = desk(&mut eye.cx, WIDE, mode);
+        let steps = [add(0, notify("tell")), add(1, wait("pause"))];
+        let mut model = Model::new("w1", "Morning summary", &steps);
+        desk.open(&mut eye.cx, &model);
+        let id = plus("top-1");
+        let there_later = desk.with(&mut eye.cx, |window, _| {
+            window.find(id.clone()).bounds().center()
+        });
+        let nothing = ["tell", "pause"].map(|name| Edit::RemoveStep { step: step(name) });
+        desk.tell(&mut eye.cx, model.edit(&nothing));
+        desk.with(&mut eye.cx, |window, cx| {
+            assert!(!there(window, id.clone()), "{mode:?}: the + went");
+            window.pointer_move(there_later, None, cx);
+        });
+        desk.tell(&mut eye.cx, model.edit(&steps));
+        desk.with(&mut eye.cx, |window, _| {
+            let plus = window.find(id.clone()).bounds();
+            assert!(
+                plus.contains(&there_later),
+                "{mode:?}: it is back: {plus:?}"
+            );
+        });
+        let lit = desk.with(&mut eye.cx, |_, cx| design::tokens(cx).board.accent_fill);
+        let seen = eye.sees(&desk, &id);
+        assert_eq!(seen.ground, lit, "{mode:?}: it is under the mouse");
+        seen.reads_well(&format!("{mode:?}: + that came under the mouse"));
         eye.closed(&desk);
     }
 }

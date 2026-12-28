@@ -273,9 +273,9 @@ theme and the shared tokens.
 - **A sign on purple is white, whatever is done with it.** The **+**, **Run** beside a workflow in the
   list and the arrow down long words are quiet until they are pointed at. Under the mouse they fill
   with `accent_fill` and while they are pressed with `accent_deep`, and the sign is `action_ink` on
-  both. A round button like that is a `design::filling_button`. An icon takes its colour while its
-  parent is laid out, so whatever recolours it under the mouse needs an id of its own: without one
-  GPUI fills the circle and leaves the sign as it was. Purple words, and a purple sign on
+  both. A round button like that is a `design::filling_button`, and the sign in anything else that
+  fills is a `design::sign`. An `Icon` does not do: it takes its colour while the window is laid out,
+  and what lies under the mouse is only known when it is painted. Purple words, and a purple sign on
   `accent_soft`, are `theme.link`. `accent` is for lines and rings.
 - **A double click is one press.** What opens something and what lies where that opens takes only
   the first press of a double click (`parts::pressed_once`), and a press outside of a popup closes it

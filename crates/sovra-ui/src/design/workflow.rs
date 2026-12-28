@@ -679,6 +679,7 @@ mod tests {
                 ("purple words on the list", link, t.raise),
                 ("Add a step at rest", quiet, t.canvas),
                 ("Add a step while it is lit", words, soft(t.canvas)),
+                ("its words before the mouse moved", quiet, soft(t.canvas)),
             ] {
                 let ratio = contrast(ink, ground);
                 assert!(ratio >= 4.5, "{mode:?}: {name} is {ratio}");
