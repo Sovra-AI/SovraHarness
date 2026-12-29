@@ -1,0 +1,1 @@
+- **Updated `qrcode` to `0.15.0`.**
