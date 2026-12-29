@@ -39,12 +39,28 @@ pub enum Command {
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
     KnowledgeMap(crate::knowledge_map::MapRequest),
+    /// Fetch OpenStreetMap raster tiles for a places map (cached on disk).
+    FetchMapTiles {
+        tiles: Vec<crate::map::TileCoord>,
+    },
     Explore(crate::knowledge_analysis::ExploreRequest),
     FileIndex(crate::file_index::IndexCommand),
     Skills(crate::skills::SkillCommand),
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
+    /// Local desktop inline audio playback (never triggered by remote phones).
+    MediaPlayback(crate::media_playback::MediaPlaybackCommand),
+    /// Load bounded preview bytes/text for the desktop full-screen media lightbox.
+    LoadMediaPreview {
+        request_id: String,
+        source: crate::chat_media::ChatMediaSource,
+    },
+    /// Append a validated rich media card to the active conversation thread.
+    PresentInChat {
+        session_id: String,
+        item: crate::chat_media::ChatMediaItem,
+    },
     /// Screens an AI made for this person: open, allow, answer, keep.
     Screens(crate::screens::ScreenCommand),
     Connections(crate::connections::ConnectionCommand),
@@ -150,6 +166,11 @@ pub enum Event {
         request_id: u64,
         result: Result<std::sync::Arc<crate::knowledge_map::MapPage>, String>,
     },
+    /// One OpenStreetMap tile PNG from disk cache or network (`None` when unavailable).
+    MapTileLoaded {
+        coord: crate::map::TileCoord,
+        png: Option<Vec<u8>>,
+    },
     Explored {
         request_id: u64,
         result: Result<crate::knowledge_analysis::Exploration, String>,
@@ -159,6 +180,11 @@ pub enum Event {
     Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
     Artifacts(crate::artifacts::ArtifactEvent),
+    MediaPlayback(crate::media_playback::MediaPlaybackEvent),
+    MediaPreviewLoaded {
+        request_id: String,
+        result: Result<crate::media_playback::LoadedMediaPreview, String>,
+    },
     Screens(crate::screens::ScreenEvent),
     Connections(crate::connections::ConnectionEvent),
     Google(crate::google::GoogleEvent),
@@ -274,6 +300,7 @@ impl Event {
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }
+            | Self::MapTileLoaded { .. }
             | Self::ProjectPrepared(_)
             | Self::Explored { .. }
             | Self::FileIndex(_)
@@ -282,6 +309,8 @@ impl Event {
             | Self::Voice(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
+            | Self::MediaPlayback(_)
+            | Self::MediaPreviewLoaded { .. }
             | Self::Screens(_)
             | Self::Connections(_)
             | Self::Google(_)

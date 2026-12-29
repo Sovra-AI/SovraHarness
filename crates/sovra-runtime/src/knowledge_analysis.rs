@@ -167,19 +167,7 @@ impl Sources {
         tokio::task::spawn_blocking(move || {
             let mut sources = Vec::new();
             let mut complete_tables = std::collections::BTreeSet::new();
-            let (hits, notices) = if let Some(report) = report {
-                // Retain language-aware word matching alongside the shared chat search.
-                let words = store.search_language(&query, language)?;
-                (
-                    sovra_core::file_index::semantic::fuse_passages(
-                        vec![report.passages, words],
-                        query.limit,
-                    ),
-                    report.notices,
-                )
-            } else {
-                (store.search_language(&query, language)?, vec![])
-            };
+            let (hits, notices) = folder_hits(store.as_ref(), &query, language, report)?;
             let references: Vec<_> = hits.into_iter().map(|hit| hit.reference).collect();
             let roots = if book.all().is_empty() {
                 None
@@ -353,6 +341,32 @@ impl Sources {
 fn iso_time(at: sovra_core::Timestamp) -> String {
     crate::user_zone().rfc3339(at)
 }
+fn folder_hits(
+    store: &dyn FileIndex,
+    query: &IndexQuery,
+    language: Language,
+    report: Option<sovra_core::file_index::semantic::SearchReport>,
+) -> Result<(Vec<IndexPassage>, Vec<String>), IndexError> {
+    if let Some(report) = report {
+        if language == Language::English {
+            // `search_report` already fuses English word matching with meaning search.
+            Ok((report.passages, report.notices))
+        } else {
+            // Retain language-aware word matching alongside the shared chat search.
+            let words = store.search_language(query, language)?;
+            Ok((
+                sovra_core::file_index::semantic::fuse_passages(
+                    vec![report.passages, words],
+                    query.limit,
+                ),
+                report.notices,
+            ))
+        }
+    } else {
+        Ok((store.search_language(query, language)?, vec![]))
+    }
+}
+
 fn file_excerpt(hit: IndexPassage) -> Excerpt {
     let wording = sovra_core::file_index::passage_wording(&hit.text);
     Excerpt {
@@ -370,5 +384,146 @@ fn file_excerpt(hit: IndexPassage) -> Excerpt {
         ),
         wording: wording.into(),
         first_line: hit.start_line,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::file_index::{
+        CatalogPage, CatalogQuery, FileHistory, FileHistoryQuery, HistoricalPassage,
+        HistoryPassageRef, IndexChanges, IndexWatch, IndexedRoot, PassageRef, ScanObserver,
+        ScanOptions, semantic::SearchReport,
+    };
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct CountingStore {
+        lexical_calls: AtomicUsize,
+        lexical_hit: IndexPassage,
+    }
+
+    impl FileIndex for CountingStore {
+        fn list(&self) -> Result<Vec<IndexedRoot>, IndexError> {
+            Ok(vec![])
+        }
+        fn recover(&self) -> Result<(), IndexError> {
+            Ok(())
+        }
+        fn add_root(&self, _: &Path) -> Result<IndexedRoot, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn set_auto_refresh(&self, _: &str, _: bool) -> Result<(), IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn set_scan_options(&self, _: &str, _: ScanOptions) -> Result<(), IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn set_train_ok(&self, _: &str, _: bool) -> Result<(), IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn watch(
+            &self,
+            _: &IndexedRoot,
+            _: Arc<dyn IndexChanges>,
+        ) -> Result<Box<dyn IndexWatch>, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn remove(&self, _: &str) -> Result<(), IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn scan(&self, _: &str, _: &dyn ScanObserver) -> Result<IndexedRoot, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn search(&self, _: &IndexQuery) -> Result<Vec<IndexPassage>, IndexError> {
+            Ok(vec![])
+        }
+        fn search_language(
+            &self,
+            _: &IndexQuery,
+            _: Language,
+        ) -> Result<Vec<IndexPassage>, IndexError> {
+            self.lexical_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![self.lexical_hit.clone()])
+        }
+        fn read(&self, _: &PassageRef) -> Result<IndexPassage, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn read_distinct(&self, _: &[PassageRef]) -> Result<Vec<IndexPassage>, IndexError> {
+            Ok(vec![])
+        }
+        fn catalogue(&self, _: &CatalogQuery) -> Result<CatalogPage, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn history(&self, _: &FileHistoryQuery) -> Result<FileHistory, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+        fn read_history(&self, _: &HistoryPassageRef) -> Result<HistoricalPassage, IndexError> {
+            Err(IndexError("unused in test".into()))
+        }
+    }
+
+    fn passage(id: &str) -> IndexPassage {
+        IndexPassage {
+            reference: PassageRef {
+                root_id: "root".into(),
+                file_id: id.into(),
+                version_id: "v1".into(),
+                ordinal: 0,
+            },
+            path: format!("{id}.txt"),
+            text: id.into(),
+            start_line: 1,
+            end_line: 1,
+            mime_type: "text/plain".into(),
+            note: None,
+            observed_at: 1,
+            modified_at: None,
+        }
+    }
+
+    #[test]
+    fn english_folder_search_uses_search_report_without_double_counting_lexical() {
+        let store = CountingStore {
+            lexical_calls: AtomicUsize::new(0),
+            lexical_hit: passage("lexical"),
+        };
+        let query = IndexQuery {
+            text: "my CV".into(),
+            roots: vec![],
+            path_prefix: None,
+            limit: 6,
+        };
+        let report = SearchReport {
+            passages: vec![passage("semantic")],
+            notices: vec!["notice".into()],
+        };
+        let (hits, notices) = folder_hits(&store, &query, Language::English, Some(report)).unwrap();
+        assert_eq!(store.lexical_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "semantic.txt");
+        assert_eq!(notices, vec!["notice".to_owned()]);
+    }
+
+    #[test]
+    fn non_english_folder_search_still_fuses_language_word_matching() {
+        let store = CountingStore {
+            lexical_calls: AtomicUsize::new(0),
+            lexical_hit: passage("french"),
+        };
+        let query = IndexQuery {
+            text: "facture".into(),
+            roots: vec![],
+            path_prefix: None,
+            limit: 6,
+        };
+        let report = SearchReport {
+            passages: vec![passage("semantic")],
+            notices: vec![],
+        };
+        let (hits, _) = folder_hits(&store, &query, Language::French, Some(report)).unwrap();
+        assert_eq!(store.lexical_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(hits.len(), 2);
     }
 }

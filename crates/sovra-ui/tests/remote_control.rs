@@ -1604,3 +1604,65 @@ fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut Test
     assert_eq!(error.code, ErrorCode::InvalidRequest);
     assert!(error.message.contains("attachments"));
 }
+
+#[gpui_kit::test]
+fn inspect_exposes_places_for_paired_phones(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    pair(cx, &events);
+    let session_id = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id,
+            widget: sovra_core::AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![sovra_core::UiComponent::Places {
+                    places: vec![
+                        sovra_core::MapPlace {
+                            name: "The Warehouse Gym – Jumeirah Park".into(),
+                            area: "Jumeirah Park".into(),
+                            description: "Pavilion branch, about 10–15 minutes from JBR.".into(),
+                            latitude_micro: sovra_core::latitude_micro(25.0422),
+                            longitude_micro: sovra_core::longitude_micro(55.1494),
+                        },
+                        sovra_core::MapPlace {
+                            name: "Boat Avenue".into(),
+                            area: "Cherngtalay".into(),
+                            description: "Local shops and cafés.".into(),
+                            latitude_micro: None,
+                            longitude_micro: None,
+                        },
+                    ],
+                }],
+            },
+        })
+        .expect("surface event");
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let observed = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let row = observed["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|element| element["places"].is_array())
+        .expect("message element carries places for phones");
+    let places = row["places"].as_array().unwrap();
+    assert_eq!(places.len(), 2);
+    assert_eq!(places[0]["name"], "The Warehouse Gym – Jumeirah Park");
+    assert_eq!(places[0]["area"], "Jumeirah Park");
+    assert_eq!(places[0]["latitude"], 25.0422);
+    assert_eq!(places[0]["longitude"], 55.1494);
+    assert_eq!(places[1]["name"], "Boat Avenue");
+    assert!(places[1].get("latitude").is_none());
+    assert!(places[1].get("longitude").is_none());
+}

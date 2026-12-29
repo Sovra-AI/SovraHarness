@@ -368,17 +368,17 @@ fn route(message: &Value, remembers: bool) -> Asked {
     }
 }
 
-struct Request {
-    method: String,
-    path: String,
-    host_ok: bool,
+pub(super) struct Request {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) host_ok: bool,
     /// The secret it gave, if any.
     bearer: Option<String>,
     body: Vec<u8>,
 }
 
 /// Reads one request: its headers, then exactly the body they announce.
-async fn read_request(
+pub(super) async fn read_request(
     stream: &mut TcpStream,
     address: SocketAddr,
 ) -> std::io::Result<Option<Request>> {

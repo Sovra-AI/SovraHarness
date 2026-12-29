@@ -17,7 +17,8 @@ pub(super) fn codex_parents(db: &Connection) -> BTreeMap<String, Option<String>>
     // The spawn edges also work on versions without attached side chats.
     for sql in [
         "SELECT id,attached_thread_parent_id FROM threads WHERE archived=0 AND
-        (thread_source='subagent' OR attached_thread_parent_id IS NOT NULL) LIMIT 4096",
+        (thread_source='subagent' OR attached_thread_parent_id IS NOT NULL)
+        ORDER BY updated_at DESC LIMIT 4096",
         "SELECT child_thread_id,parent_thread_id FROM thread_spawn_edges LIMIT 4096",
     ] {
         let Ok(mut stmt) = db.prepare(sql) else {
@@ -39,6 +40,21 @@ pub(super) fn codex_parents(db: &Connection) -> BTreeMap<String, Option<String>>
             }
         }
     }
+    if let Ok(mut stmt) = db.prepare(
+        "SELECT id, json_extract(source, '$.subagent.thread_spawn.parent_thread_id')
+         FROM threads WHERE archived=0 AND json_extract(source, '$.subagent.thread_spawn.parent_thread_id') IS NOT NULL
+         ORDER BY updated_at DESC LIMIT 4096",
+    ) && let Ok(mut rows) = stmt.query([])
+    {
+        while let Ok(Some(row)) = rows.next() {
+            let (Ok(id), Ok(parent)) = (row.get::<_, String>(0), row.get::<_, String>(1)) else {
+                continue;
+            };
+            if identifier(&id) && identifier(&parent) && parent != id {
+                links.entry(id).or_insert(Some(parent));
+            }
+        }
+    }
     links
 }
 
@@ -55,25 +71,37 @@ pub(super) fn claude_id(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub(super) fn verify_child(head: &[u8], id: &str, parent: &str, folder: &str) -> bool {
+pub(super) fn verify_child_in_project(
+    head: &[u8],
+    id: &str,
+    parent: &str,
+    folder: &str,
+    projects: &[String],
+) -> bool {
     head.split(|b| *b == b'\n')
         .take(24)
         .find_map(|line| serde_json::from_slice::<Child>(line).ok())
         .is_some_and(|r| {
-            r.agent_id == id && r.session_id == parent && r.is_sidechain && r.cwd == folder
+            r.agent_id == id
+                && r.session_id == parent
+                && r.is_sidechain
+                && (r.cwd == folder || super::in_project(&r.cwd, projects))
         })
 }
 
-pub(super) fn claude_helpers(path: &Path, row: &Agent, budget: &mut usize, out: &mut Vec<Agent>) {
-    let Some(parent) = row.session_id.as_deref() else {
-        return;
-    };
-    let dir = path.with_extension("");
-    let children = dir.join("subagents");
-    if !owned(&dir, true) || !owned(&children, true) {
+fn scan_claude_subagent_dir(
+    children: &Path,
+    row: &Agent,
+    parent: &str,
+    projects: &[String],
+    active_subagents: &BTreeMap<String, Option<String>>,
+    budget: &mut usize,
+    out: &mut Vec<Agent>,
+) {
+    if !owned(children, true) {
         return;
     }
-    for entry in fs::read_dir(&children)
+    for entry in fs::read_dir(children)
         .into_iter()
         .flatten()
         .take(1024)
@@ -104,22 +132,143 @@ pub(super) fn claude_helpers(path: &Path, row: &Agent, budget: &mut usize, out: 
             .map(|t| t.as_secs());
         let mut head = Vec::new();
         if f.take(32768).read_to_end(&mut head).is_err()
-            || !verify_child(&head, id, parent, &row.folder)
+            || !verify_child_in_project(&head, id, parent, &row.folder, projects)
         {
             continue;
         }
         child.parent_session_id = Some(parent.to_owned());
         child.is_subagent = true;
-        child.title = read_json::<Label>(&entry.path().with_extension("meta.json"), 8192)
-            .and_then(|m| m.description);
-        child.summary = Some("Helper session".into());
+        let meta = read_json::<Label>(&entry.path().with_extension("meta.json"), 8192);
+        child.title = meta
+            .as_ref()
+            .and_then(|m| m.description.clone())
+            .filter(|t| super::clean_title(t))
+            .or_else(|| active_subagents.get(id).cloned().flatten());
+        if let Some(branch) = meta.and_then(|m| m.worktree_branch) {
+            child.branch = Some(branch);
+        }
+        if active_subagents.contains_key(id) {
+            child.saved = false;
+            child.pid = 0;
+            child.activity = Some("Working".into());
+            child.summary = Some("Working on helper task".into());
+        } else {
+            child.summary = Some("Helper session".into());
+        }
         out.push(child);
     }
 }
 
+pub(super) fn claude_helpers(
+    path: &Path,
+    row: &Agent,
+    projects: &[String],
+    active_subagents: &BTreeMap<String, Option<String>>,
+    budget: &mut usize,
+    out: &mut Vec<Agent>,
+) {
+    let Some(parent) = row.session_id.as_deref() else {
+        return;
+    };
+    let dir = path.with_extension("");
+    let children = dir.join("subagents");
+    if !owned(&dir, true) || !owned(&children, true) {
+        return;
+    }
+    scan_claude_subagent_dir(
+        &children,
+        row,
+        parent,
+        projects,
+        active_subagents,
+        budget,
+        out,
+    );
+    let workflows = children.join("workflows");
+    if owned(&workflows, true) {
+        for wf in fs::read_dir(&workflows)
+            .into_iter()
+            .flatten()
+            .take(64)
+            .flatten()
+        {
+            if *budget == 0 {
+                return;
+            }
+            if wf.file_type().is_ok_and(|t| t.is_dir()) {
+                scan_claude_subagent_dir(
+                    &wf.path(),
+                    row,
+                    parent,
+                    projects,
+                    active_subagents,
+                    budget,
+                    out,
+                );
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Label {
     description: Option<String>,
+    worktree_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GrokSubagentMeta {
+    parent_session_id: String,
+    child_session_id: String,
+    description: Option<String>,
+    status: Option<String>,
+}
+
+pub(super) struct GrokChildMeta {
+    pub(super) parent: String,
+    pub(super) description: Option<String>,
+    pub(super) running: bool,
+}
+
+pub(super) fn grok_subagent_meta(
+    parent_dir: &Path,
+    parent_id: &str,
+    out: &mut BTreeMap<String, GrokChildMeta>,
+) -> bool {
+    let children = parent_dir.join("subagents");
+    if !owned(&children, true) {
+        return false;
+    }
+    let mut any_running = false;
+    for entry in fs::read_dir(&children)
+        .into_iter()
+        .flatten()
+        .take(1024)
+        .flatten()
+    {
+        let meta_path = entry.path().join("meta.json");
+        let Some(meta): Option<GrokSubagentMeta> = read_json(&meta_path, 65536) else {
+            continue;
+        };
+        if meta.parent_session_id != parent_id
+            || !identifier(&meta.child_session_id)
+            || meta.child_session_id == parent_id
+        {
+            continue;
+        }
+        let running = meta.status.as_deref() == Some("running");
+        any_running |= running;
+        out.insert(
+            meta.child_session_id,
+            GrokChildMeta {
+                parent: parent_id.to_owned(),
+                description: meta.description.filter(|d| super::clean_title(d)),
+                running,
+            },
+        );
+    }
+    any_running
 }
 
 // The Grok spawn update is in the parent's feed, which may be many MB.
@@ -163,7 +312,7 @@ impl Feeds {
         let Ok(mut index) = INDEX.try_lock() else {
             return;
         };
-        if index.len() >= 512 && !index.contains_key(&path) {
+        if index.len() >= 1024 && !index.contains_key(&path) {
             return;
         }
         let cursor = index.entry(path).or_default();
@@ -177,7 +326,7 @@ impl Feeds {
             self.links.insert(child.clone(), parent.into());
         }
         if cursor.offset == info.len()
-            || self.bytes >= 16 * 1024 * 1024
+            || self.bytes >= 64 * 1024 * 1024
             || cursor.children.len() >= 1024
         {
             return;
@@ -186,7 +335,7 @@ impl Feeds {
             return;
         };
         let mut buf = Vec::new();
-        if f.take(1024 * 1024).read_to_end(&mut buf).is_err() {
+        if f.take(8 * 1024 * 1024).read_to_end(&mut buf).is_err() {
             return;
         }
         self.bytes += buf.len();

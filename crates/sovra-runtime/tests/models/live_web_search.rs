@@ -43,6 +43,7 @@ async fn live_chat_turn_searches_the_web_through_the_runtime() {
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(OllamaProvider)],

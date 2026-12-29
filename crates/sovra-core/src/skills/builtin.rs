@@ -31,6 +31,7 @@ impl Skill {
             "project-git" => "Review and merge project branches",
             "coding-sessions" => "See all your coding sessions",
             "code-terminal" => "Type commands in your project yourself",
+            "see-it-running" => "See your app or website while it runs",
             "new-session" => "Start another coding session",
             "tell-sessions" => "Message several coding sessions",
             "code-fork" => "Try another idea in a copy",
@@ -168,8 +169,9 @@ impl Skill {
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
             "code-agent" => ("Let the careful reviewer my project describes do the work on my garden club website.".into(), "/code-agent".into()),
             "project-git" => ("Show me who is working on each branch and help me review a merge.".into(), "/project-git".into()),
-            "coding-sessions" => ("Show me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.".into(), "/coding-sessions".into()),
+            "coding-sessions" => ("Show my coding sessions by provider so I can check the subagents working on the garden club site and answer requests.".into(), "/coding-sessions".into()),
             "code-terminal" => ("Open a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.".into(), "/code-terminal".into()),
+            "see-it-running" => ("Show me my garden club website while it runs, next to our conversation, so I can see each change.".into(), "/see-it-running".into()),
             "new-session" => ("Have another helper make my garden club website easier to read on phones while the first one adds the photo page.".into(), "/new-session Make my garden club website easier to read on phones.".into()),
             "tell-sessions" => ("Tell all the helpers working on my garden club website that the opening times moved to their own page, so none of them changes the old one.".into(), "/tell-sessions The opening times moved to their own page. Please don't change the old one.".into()),
             "code-fork" => ("Copy this conversation so I can try a bolder design for my garden club website without losing the first one.".into(), "/code-fork".into()),
@@ -705,14 +707,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "project-git",
             "Review and merge project branches",
-            "See the branches, worktrees and helpers in your project. Check what will change, give a helper instructions, merge finished work or pull updates. You decide when to apply changes.",
+            "See which sessions use each branch or folder. Explore recent commits and changed files. Review a merge or pull updates, with a chance to check the destination before anything changes.",
             SkillAction::CodeGit,
             &["code-git"],
         ),
         action(
             "coding-sessions",
             "See all your coding sessions",
-            "Open your coding sessions, see which helpers are working together, read recent messages and reply where supported. Switch projects or review a request from the bell.",
+            "Choose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Give any session your own name so you can find it again. Search across providers or follow a request from the bell.",
             SkillAction::CodeAgents,
             &[
                 "all-sessions",
@@ -725,9 +727,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code-terminal",
             "Open a terminal in your project",
-            "Open Code's Terminal: your own command line, already in the project folder of the session you have open. Run the tests, start the website on your computer or look at a log without leaving Sovra. It shows colours, keeps earlier output to scroll back through, and a session can have up to four.",
+            "Open your computer’s terminal in a project folder or a session’s own copy. In a session it opens at the bottom, under the conversation. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.",
             SkillAction::CodeTerminal,
             &["project-terminal", "code-shell"],
+        ),
+        action(
+            "see-it-running",
+            "See your project running",
+            "Opens a pane beside the conversation where your app or website shows while it runs. It says exactly what will be started, and nothing starts until you press Start. Try it as wide as a phone, open it in your browser, or stop it there.",
+            SkillAction::CodeLive,
+            &["live-output", "run-project", "preview-project"],
         ),
         action(
             "new-session",

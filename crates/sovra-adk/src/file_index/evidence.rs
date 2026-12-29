@@ -99,6 +99,7 @@ impl Llm for EvidenceModel {
             // instructions and history was ignored. Next to the question it is
             // read. Anthropic and Gemini lift every system entry wherever it sits.
             let at = question_index(&request).unwrap_or(0);
+            crate::admission::mark_file_evidence(&mut request, at)?;
             request.contents.insert(
                 at,
                 Content::new("system")

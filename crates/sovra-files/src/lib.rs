@@ -267,6 +267,61 @@ impl LocalFileStore {
         Ok((directory, manifest))
     }
 
+    /// Read up to `max_bytes` of a managed attachment (or its saved thumbnail PNG).
+    pub fn attachment_chunk_sized(
+        &self,
+        id: &str,
+        offset: usize,
+        max_bytes: usize,
+        thumbnail: bool,
+    ) -> Result<(String, Vec<u8>, bool), FileError> {
+        let max_bytes = max_bytes.max(1);
+        let (dir, manifest) = self.manifest(id)?;
+        if thumbnail {
+            let thumb = manifest.attachment.thumbnail;
+            if thumb.is_empty() || thumb.len() > 256 * 1024 || offset > thumb.len() {
+                return Err(FileError("Invalid attachment range.".into()));
+            }
+            let end = offset.saturating_add(max_bytes).min(thumb.len());
+            return Ok((
+                "preview.png".to_owned(),
+                thumb[offset..end].to_vec(),
+                end < thumb.len(),
+            ));
+        }
+        let mut name = manifest.attachment.name;
+        let file_name = if manifest.has_raw {
+            "source.bin"
+        } else if manifest.has_pages {
+            "original.pdf"
+        } else if dir.join("original.bin").is_file() {
+            "original.bin"
+        } else if let Some(mime) = manifest.media_types.first() {
+            if mime == "image/png" {
+                name = Path::new(&name)
+                    .with_extension("png")
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            "media-0"
+        } else {
+            name.push_str(".txt");
+            "text.txt"
+        };
+        let bytes = self.read_attachment_file(&dir, id, file_name, MAX_FILE_BYTES)?;
+        if offset > bytes.len() {
+            return Err(FileError("Invalid attachment range.".into()));
+        }
+        let end = offset.saturating_add(max_bytes).min(bytes.len());
+        let more = end < bytes.len();
+        Ok((name, bytes[offset..end].to_vec(), more))
+    }
+
+    /// Inspect WAV duration in milliseconds from header metadata without reading samples.
+    pub fn wav_duration_ms(bytes: &[u8]) -> Option<u64> {
+        media_duration::milliseconds("audio/wav", bytes)
+    }
+
     /// The kept original of a text-layer PDF, opened for page rendering.
     fn pdf_pages(&self, id: &str) -> Result<xberg::pdf::PdfRenderSession, FileError> {
         let (directory, manifest) = self.manifest(id)?;
@@ -363,34 +418,7 @@ impl FileStore for LocalFileStore {
         id: &str,
         offset: usize,
     ) -> Result<(String, Vec<u8>, bool), FileError> {
-        let (dir, manifest) = self.manifest(id)?;
-        let mut name = manifest.attachment.name;
-        let file_name = if manifest.has_raw {
-            "source.bin"
-        } else if manifest.has_pages {
-            "original.pdf"
-        } else if dir.join("original.bin").is_file() {
-            "original.bin"
-        } else if let Some(mime) = manifest.media_types.first() {
-            if mime == "image/png" {
-                name = Path::new(&name)
-                    .with_extension("png")
-                    .to_string_lossy()
-                    .into_owned();
-            }
-            "media-0"
-        } else {
-            name.push_str(".txt");
-            "text.txt"
-        };
-        let all = self.read_attachment_file(&dir, id, file_name, MAX_FILE_BYTES)?;
-        if offset > all.len() {
-            return Err(FileError("Invalid attachment range.".into()));
-        }
-        let end = offset.saturating_add(48 * 1024).min(all.len());
-        let bytes = all[offset..end].to_vec();
-        let more = end < all.len();
-        Ok((name, bytes, more))
+        self.attachment_chunk_sized(id, offset, 48 * 1024, false)
     }
 
     fn load(&self, id: &str) -> Result<FileContent, FileError> {
@@ -1194,6 +1222,42 @@ mod tests {
         first.extend(last);
         assert_eq!(first, bytes);
         assert!(store.attachment_chunk(&file.id, bytes.len() + 1).is_err());
+
+        // Larger chunk reads return the full file in one call.
+        let (name, full, more) = store
+            .attachment_chunk_sized(&file.id, 0, 512 * 1024, false)
+            .unwrap();
+        assert_eq!(name, "custom.unknown");
+        assert!(!more);
+        assert_eq!(full, bytes);
+        assert!(
+            store
+                .attachment_chunk_sized(&file.id, 0, 512 * 1024, true)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn sized_chunk_serves_png_thumbnail_within_bounds() {
+        let root = tempfile::tempdir().unwrap();
+        let store = LocalFileStore::new(root.path().join("managed"));
+        let mut jpeg = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(24, 24)
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let attachment = store.prepare_photo("thumb-1", jpeg.get_ref()).unwrap();
+        assert_ne!(attachment.thumbnail, [] as [u8; 0]);
+        let (name, bytes, more) = store
+            .attachment_chunk_sized("thumb-1", 0, 256 * 1024, true)
+            .unwrap();
+        assert_eq!(name, "preview.png");
+        assert!(!more);
+        assert_eq!(bytes, attachment.thumbnail);
+        assert!(
+            store
+                .attachment_chunk_sized("thumb-1", attachment.thumbnail.len() + 1, 1024, true)
+                .is_err()
+        );
     }
 
     #[test]

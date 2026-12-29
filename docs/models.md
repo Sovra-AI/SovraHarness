@@ -45,8 +45,9 @@ chat** is the primary action.
 closes it without changing your selection. A choice stays pending until the runtime
 confirms it. Switching starts fresh provider history, explained beside the choice.
 Until a chat AI is ready, the same place shows the next setup step instead.
-In a narrow window, Models tightens the spacing around the setup steps to keep
-**Use this model** and **Go to chat** in view.
+In a narrow window, Models tightens the spacing in the setup steps and uses
+more compact recommendation cards to keep **Use this model** and **Go to chat**
+within reach.
 
 Under the chat AI are **How long your chat AI thinks** and **Choose an AI by how
 hard the question is** ([Your chat AI](#your-chat-ai)). While setup is unfinished
@@ -90,10 +91,12 @@ virtualized rather than rendering hundreds of rows at once.
 persists the choice. A missing credential opens its connection settings. Models
 advertised exclusively for images, video, embeddings, transcription or other
 non-chat outputs remain browsable but cannot be selected as the chat assistant.
-Batch-only variants (IDs ending in `:batch`) also remain browsable under **Other
-specialist tools**, but cannot be recommended or selected for live chat, file
-reading or summaries. A saved batch choice asks you to choose a model without
-`:batch`; Sovra does not silently switch to a differently priced model.
+Batch-only variants (IDs ending in `:batch`) and models whose advertised context
+window is under 2,048 tokens (such as tiny text-continuation models added from
+**Training**) also remain browsable under **Other specialist tools**, but cannot
+be recommended or selected for live chat, file reading or summaries. A saved
+batch choice asks you to choose a model without `:batch`; Sovra does not
+silently switch to a differently priced model.
 The catalog is not an image/video generation interface. Servers that do not
 advertise capabilities can be tried explicitly; the server ultimately determines
 what the model supports. Switching models starts fresh provider history.
@@ -290,15 +293,27 @@ reverse-proxy paths remain externally managed. Existing services stay running
 when Sovra quits; servers started by Sovra belong to its runtime.
 
 Discovery uses `/api/tags` and bounded
-`/api/show` requests for context, model family, parameter size, quantization and
-capabilities. Advertised maximum context can exceed the server's configured
-runtime context. A detail lookup failure does not hide an installed model.
+`/api/show` requests for context (including any Modelfile `num_ctx` limit), model
+family, parameter size, quantization and capabilities. Advertised maximum context
+can still exceed a server's runtime environment limit. A detail lookup failure
+does not hide an installed model, and capabilities already listed by `/api/tags`
+are kept if `/api/show` omits them.
 
-In the Ollama tab, select a server and enter an exact model tag to download.
-Downloads occur on that server and can be several GB. Progress streams into the
-Models view; successful completion refreshes its catalog. Cancel closes the
-download connection. Ollama may keep partial layers for a later retry. Editing
-or removing the destination also cancels its in-flight download.
+Direct Anthropic connections advertise tool calling alongside any capabilities
+returned by `/v1/models`. OpenAI-compatible discovery reads advertised context and
+output limits from common fields (`context_length`, `max_model_len`,
+`loaded_context_length`, `max_context_length`, `meta.n_ctx_train`,
+`max_output_tokens`, and `max_completion_tokens`).
+
+In the Ollama tab, select a server and click **Download a model** to browse the
+live [`ollama.com/library`](https://ollama.com/library) catalog filtered to your
+computer's memory and graphics memory (with **Refresh library** to update and a
+cached copy for offline use), or enter an exact model tag below. Sizes already
+installed on that server are marked **Installed**. Downloads occur on that
+server and can be several GB. Progress streams into the Models view; successful
+completion refreshes its catalog. Cancel closes the download connection. Ollama
+may keep partial layers for a later retry. Editing or removing the destination
+also cancels its in-flight download.
 
 ## Storage and implementation
 

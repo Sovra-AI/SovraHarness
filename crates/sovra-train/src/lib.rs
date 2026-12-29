@@ -36,6 +36,12 @@ mod writer;
 pub use device::{EngineChoice, GraphicsCard};
 pub use session::BurnTrainingEngine;
 
+/// Fast system hardware read (CPU, RAM, and sysfs VRAM on Linux) without
+/// initializing any GPU shader backend.
+pub fn probe_system_hardware() -> sovra_core::training::HardwareInfo {
+    hardware::probe(None)
+}
+
 pub use language::ByteLanguageModel;
 
 use burn::tensor::{Device, Tensor, TensorData};

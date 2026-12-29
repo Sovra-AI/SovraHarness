@@ -41,11 +41,14 @@ impl RuntimeStatus {
             | Event::Models(_)
             | Event::Skills(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. }
             | Event::Screens(_)
             | Event::Google(_)
             | Event::GitHub(_)

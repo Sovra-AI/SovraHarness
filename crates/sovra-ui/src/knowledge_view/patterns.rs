@@ -28,6 +28,7 @@ pub(crate) enum PatternPlace {
 
 impl Shell {
     pub(crate) fn look_for_patterns(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         self.pattern_added = None;
         self.dispatch_pattern(
             SkillCommand::Discover {
@@ -38,6 +39,7 @@ impl Shell {
     }
 
     pub(crate) fn confirm_offered_helper(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         // Skills Try and `/confirm-helper` arrive with no extra words. They add
         // the same helper the Knowledge button is showing.
         let typed = name.trim();
@@ -78,6 +80,7 @@ impl Shell {
     }
 
     fn dispatch_pattern(&mut self, command: SkillCommand, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         let sent = cx
             .global::<RuntimeClient>()
             .0

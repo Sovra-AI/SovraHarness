@@ -100,6 +100,15 @@ pub fn result_text(request: &SubagentRequest, report: &str) -> String {
     )
 }
 
+/// Remove only the envelope added by [`result_text`], before bounding output for the transcript.
+pub fn report_body(result: &str) -> &str {
+    result
+        .strip_prefix("<subagent_result ")
+        .and_then(|s| s.split_once(">\n"))
+        .and_then(|(_, body)| body.strip_suffix("\n</subagent_result>"))
+        .unwrap_or(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CodeAgent, SubagentRequest, result_text, subagents, tool_description};
@@ -139,5 +148,10 @@ mod tests {
             "<subagent_result agent=\"explore\" task=\"Find the router\">\nroutes are in src/app.rs:12\n</subagent_result>"
         );
         assert!(result_text(&request, "").contains("without a report"));
+        assert_eq!(
+            super::report_body(&result_text(&request, "One\nTwo")),
+            "One\nTwo"
+        );
+        assert_eq!(super::report_body("One"), "One");
     }
 }

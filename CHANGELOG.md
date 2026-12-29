@@ -13,6 +13,111 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.0] — 2026-12-29
+
+- **Better folder meaning search and a simpler Knowledge page.** Built-in
+  folder meaning search now returns the best match per document so one long file
+  cannot crowd out others, and Knowledge search avoids double-weighting English
+  word matches. The **Knowledge** page now leads with **Search your knowledge**
+  and **Files**, tucking **What has happened**, **Relationships & categories**,
+  **About you**, **People**, and **Guide** under **More in Knowledge** (closed
+  by default; **Overview** folds everything back up).
+
+## [0.74.0] — 2026-12-29
+
+- **Code tab OpenCode parity: `skill://` reads, fuzzy file finder, and `/sessions`.**
+  The Code helper's `read_file` tool now reads `skill://<id>` and
+  `skill://<id>/<path>` under the `skill` permission rule (blocking path
+  traversal), **Find a file…** (`⌘P`) now ranks fuzzy path matches (exact,
+  prefix, substring, boundary, and shorter path first), and `/sessions`
+  (`/resume`, `/continue`) opens the **Sessions** view.
+
+## [0.73.0] — 2026-12-29
+
+- **See your app or website while you build it.** Press **Run** in a web project on the Code page and it starts in a terminal and opens beside the conversation. Reload it, view it as wide as a phone or a tablet, give it the full window, open it in your browser or stop it. **Run** names the exact command first, because pressing it is your go-ahead. If it does not start, Sovra shows why and can put the details in a message for the helper. When a helper starts the project, its page comes up beside the conversation too, unless it would cover something you opened or you closed it before; then **See it running** opens it. The page stays on your computer, and links elsewhere open only when you say so. Also on the Skills page and as `/see-it-running`.
+
+- **Name your coding sessions.** Give a session a name when you start it, change it over the conversation or with the pencil in the list, for Claude Code, Codex and other tools' sessions too. The name stays after a restart.
+- **Terminal opens at the bottom of a session.** It no longer covers the conversation: files, messages and the message box stay in view above it. Drag its edge for more lines, or give it the whole page and come back.
+- **Drag the panes to the size you want.** Projects, files, the conversation and the terminal have edges you can drag, or move with the arrow keys. Sovra remembers the sizes and keeps room for the conversation in a small window.
+- **Projects lists only projects.** Sessions are on the Sessions page, which is now one press away at every window size. Searching for a session's name still finds the project it is in.
+- **Refresh says what it did.** Looking for sessions again shows that Sovra is looking, then how many it found and whether any are new.
+- **The Code page's buttons stay together.** At every window width, Run, Files, Review and More share a row instead of breaking wherever the room runs out, and a long project name is cut to fit. A long message scrolls inside its box, so the button that sends it stays above the terminal. Dragging the box's edge in a very short window no longer closes Sovra.
+
+- **Find a session by provider.** See which sessions need you, open the main conversation and follow its subagents. Search across providers to go straight to a task. Live detection reads Claude Code background `claude agents` workers, session status and job state (including active worktree subagents and blocked/rate-limited jobs), Grok Dashboard titles, `subagents/*/meta.json` links and tool-call history, Google Antigravity `agentview` / server daemons, `not_fully_idle` / `has_waiting_steps` states and archived annotations, and Codex `resume` links and long-running `inProgress` turns. Raw internal XML envelopes are filtered out, session messages render as Markdown, and the reply or status bar stays pinned at the bottom.
+- **See how branches fit together.** In Code → Git, open a worktree to see its sessions, changes and remote status. Follow recent commits in History and review the source and destination before a pull or merge. Check incoming commit titles and see when changes can extend beyond your project folder.
+- **Open Terminal beside Git.** Start your computer’s shell in the project or a session’s own copy. See the shell and starting folder, switch tabs and confirm before stopping a running terminal. Long lines above a simple prompt wrap to fit the window. Sovra discards unfinished input when you end a shell. If the shell exits on its own, you can still read its output and exit status.
+- **Smoother folder creation, worktree cleanup, and Development MCP typing.** Typing a missing folder path and clicking **Open folder** on the empty Code screen now asks before creating it. Finished worktree sessions reconcile against Git on every refresh so **Bring into project** clears after a merge even following a no-op turn. Development MCP gives UI actions 12 seconds (within a 15-second request limit) so longer `sovra_type` inputs don't expire mid-animation.
+
+## [0.72.1] — 2026-12-29
+
+- **Fixed extended-thinking errors on OpenRouter, Amazon Bedrock, and Anthropic tool calls.** Replayed assistant tool-call turns now preserve `reasoning_details` instead of turning thinking traces into plain message text, and follow-ups omit extended thinking when an assistant tool-call turn has no signed thinking block.
+
+## [0.72.0] — 2026-12-29
+
+- **Local models and Anthropic work cleanly out of the box.** Automatic folder passages and secondary/connected tools now trim cleanly to fit 32K, 8K, and 4K local models, and small-context models skip oversized optional prompt sections. Tiny models under 2,048 tokens (such as text-continuation models added from **Training**) are kept out of chat pickers under **Other specialist tools**, Ollama discovery reads `/api/tags` capabilities and Modelfile `num_ctx` limits, OpenAI-compatible discovery reads LM Studio and llama.cpp context/output limits, direct Anthropic models keep tool calling enabled, and input-budget, out-of-memory, missing-model, and upstream context errors appear in plain language without raw error prefixes.
+- **Dynamic PC-aware Ollama model browser.** **Models → On my computer → Download a model** (also linked from **Download a local model** on Models home) now fetches the live catalog from `ollama.com/library` with local caching, detects this computer's RAM and graphics memory (sysfs VRAM / `nvidia-smi` / Apple Silicon unified memory), filters by default to chat models that fit this PC, marks already-installed sizes, lets you download any size in one click or enter a custom tag manually, and shows PC fit labels on installed Ollama models.
+
+## [0.71.0] — 2026-12-29
+
+- **Interactive place maps on desktop and phones.** Replies that include
+  locations now render an interactive OpenStreetMap map with drag-to-pan,
+  scroll-wheel/pinch/double-click zoom anchored to the pointer, `+` / `−` and
+  **Fit** controls (appearing whenever zoomed or panned), numbered pins that
+  stay inside the frame, dark-mode styling, **Open in Maps** links, visible
+  `© OpenStreetMap contributors` attribution, and a 7-day local tile cache.
+  Places without valid coordinates remain listed without drawing an empty map
+  box. Paired Android and iOS apps now receive those places over the phone wire
+  and show native interactive maps (OpenStreetMap with drag pan and pinch zoom
+  on Android; inline MapKit pan and zoom on iOS).
+
+## [0.70.0] — 2026-12-28
+
+- **Inline media cards and full-screen viewer in chat.** Recordings, saved
+  artifacts, project documents, and chat attachments now appear inline in chat
+  messages styled by file type (audio, video, image, PDF, document, code, table,
+  webpage, diagram, screen, or file), with an **Expand** full-screen viewer
+  (**Escape** or **Close** returns) and **Show in chat** in desktop Artifacts
+  and Projects.
+- **Play and view on the device you are using.** On desktop, WAV audio plays
+  inline via streaming playback (`AudioPlaybackDevice`). On a paired phone,
+  playing a recording or opening a file fetches bounded 512 KiB chunks over the
+  authenticated, end-to-end encrypted Iroh QUIC connection (`DataQuery::Media`)
+  and plays or displays it locally on the phone without triggering the
+  computer's speakers, media players, or browser. `DataQuery::LibraryItem`
+  still refuses `"recording"` as a text-reader query, and recordings remain
+  excluded from search indexes, AI audio uploads/context, and group sharing.
+- **Agent tools for presenting authorized items.** Agents can use
+  `list_viewable_items` (exposing recording metadata only, never raw audio
+  bytes) and `show_in_chat` to present authorized recordings, artifacts,
+  project documents, and chat attachments as inline cards on both desktop and
+  paired phones.
+- **Hardened media serving and previews.** `DataQuery::Media` enforces
+  active-project membership before and after read, `SavedRecording::parse_name`,
+  `O_NOFOLLOW`, regular non-executable files with `nlink == 1`, container
+  magic-byte validation (`RIFF..WAVE..data` or EBML), optional `version_ms`,
+  `offset <= len`, bounded 512 KiB chunks, and soft-delete exclusion.
+  `render_image` rejects arbitrary local filesystem paths, HTML/SVG/Mermaid
+  remain source-only previews on desktop, and `ArtifactKind::Screen` stays
+  confined to the sealed plugin browser.
+- **Chrome browsing screenshots in chat.** When Sovra drives Chrome, the
+  extension captures bounded JPEG screenshots of each step (skipped when a
+  visible payment field or filled password field is on screen) and posts them
+  inline as maximizable `ChatMediaKind::Image` cards on desktop and paired
+  phones via `DataQuery::Media`. Screenshot bytes are stored locally as managed
+  chat attachments, stripped before tool results reach the model, and never
+  persisted as base64 in chat history.
+
+## [0.69.1] — 2026-12-28
+
+- **Keep the next Models setup action reachable in a narrow window.**
+  Recommendation cards use compact padding on narrow panes so their actions
+  remain visible beside the model details.
+
+- **Prepare and check a source version in one queue slot.** After previewing
+  the version, run `scripts/pr-ci prepare-version LEVEL` from your linked
+  worktree. The release skill installer now keeps the same client links as
+  the other PR skills.
+
 ## [0.69.0] — 2026-12-28
 
 - **Groups stay encrypted in the new group database.** Turning on local encryption seals each group record in `groups.db` and removes the plain copy. Turning it off writes the records back. If the database cannot be opened, Sovra keeps using the group files and encrypts those.
@@ -6040,7 +6145,15 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...HEAD
+[0.75.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...v0.75.0
+[0.74.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...v0.74.0
+[0.73.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...v0.73.0
+[0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
+[0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
+[0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
+[0.70.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...v0.70.0
+[0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
 [0.69.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
