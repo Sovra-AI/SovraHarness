@@ -95,6 +95,7 @@ pub enum SkillAction {
     Knowledge,
     ExploreKnowledge,
     Schedules,
+    Skills,
     /// Opens Models at **Your chat AI**: the chat AI, how long it thinks, and an AI
     /// per question difficulty.
     Agents,
@@ -491,14 +492,21 @@ impl SkillCatalog {
         }
         let mut skill = skill.clone();
         let mut arguments = arguments;
-        if skill.name == "groups"
-            && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
-            && let Some(page) = crate::group::GroupPage::ALL
+        if skill.name == "groups" && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
+        {
+            if let Some(page) = crate::group::GroupPage::ALL
                 .into_iter()
                 .find(|page| page.id().eq_ignore_ascii_case(arguments))
-        {
-            skill.kind = SkillKind::Action(SkillAction::Groups(page));
-            arguments = "";
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(page));
+                arguments = "";
+            } else if let Some(tab) = crate::group::GroupTab::ALL
+                .into_iter()
+                .find(|tab| tab.id().eq_ignore_ascii_case(arguments))
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(tab.default_page()));
+                arguments = "";
+            }
         }
         Ok(Some(SkillInvocation { skill, arguments }))
     }

@@ -20,14 +20,20 @@
 //! corroborated one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::dag::{self, DagNode};
+use super::files_and_projects::{
+    LiveProjectState, LwwStamp, ProjectSyncBody, SharedFile, SharedFileManifest,
+    check_file_manifest, manifest_wire_bytes,
+};
 use super::fold::GroupState;
-use super::keys::{DeviceId, GroupId, OpHash, PersonId, Signature, SignatureVerifier};
+use super::keys::{ContentHash, DeviceId, GroupId, OpHash, PersonId, Signature, SignatureVerifier};
 use super::lane_keys::{Bytes, LaneKey, MAX_GRANT_COPIES, MAX_KEY_GRANTS, MAX_SEALED_KEY_BYTES};
+use super::membership::MembershipOp;
 use super::shared_artifact::{MAX_ORIGIN_CHARS, SharedArtifact, check_artifact};
 use super::space::Space;
 use crate::Timestamp;
@@ -98,6 +104,122 @@ pub enum KnowledgeBody {
     },
     /// Any other operation, encrypted with lane key `key` (see `group::lane_keys`).
     Sealed { key: OpHash, ciphertext: Bytes },
+    /// Detached encrypted payload stored in content-addressed blob storage so DAG
+    /// headers stay tiny and redaction can physically erase the ciphertext.
+    Detached {
+        key: OpHash,
+        payload_hash: ContentHash,
+        size: u64,
+    },
+    /// A chunked shared file manifest whose encrypted chunks live in blob storage.
+    ShareFile {
+        manifest: SharedFileManifest,
+        caption: String,
+        replaces: Vec<OpHash>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        origin: String,
+    },
+    /// One causal LWW update to a live shared project.
+    ProjectOp {
+        project_uid: String,
+        change: ProjectSyncBody,
+    },
+}
+
+impl KnowledgeBody {
+    fn estimated_wire_bytes(&self) -> usize {
+        match self {
+            Self::Share {
+                text,
+                about,
+                valid_at,
+                replaces,
+            } => {
+                80 + text.len()
+                    + about.iter().map(|s| s.len() + 3).sum::<usize>()
+                    + if valid_at.is_some() { 16 } else { 0 }
+                    + replaces.len() * 67
+            }
+            Self::Corroborate { .. } | Self::Withdraw { .. } | Self::Redact { .. } => 96,
+            Self::ShareArtifact {
+                title,
+                language,
+                content,
+                replaces,
+                origin,
+                ..
+            } => {
+                96 + title.len()
+                    + language.len()
+                    + content.len()
+                    + replaces.len() * 67
+                    + if origin.is_empty() {
+                        0
+                    } else {
+                        12 + origin.len()
+                    }
+            }
+            Self::ShareTemplate { template, replaces } => {
+                let extra = match template {
+                    super::template::Template::Helper {
+                        name,
+                        icon,
+                        role,
+                        tagline,
+                        instructions,
+                        expertise,
+                        personality,
+                    } => {
+                        120 + name.len()
+                            + icon.len()
+                            + role.len()
+                            + tagline.len()
+                            + instructions.len()
+                            + expertise.iter().map(|s| s.len() + 3).sum::<usize>()
+                            + if personality.is_some() { 256 } else { 0 }
+                    }
+                    super::template::Template::Schedule {
+                        name,
+                        cadence,
+                        prompt,
+                    } => 80 + name.len() + cadence.len() + prompt.len(),
+                    super::template::Template::Skill {
+                        name,
+                        description,
+                        instructions,
+                    } => 80 + name.len() + description.len() + instructions.len(),
+                };
+                40 + extra + replaces.len() * 67
+            }
+            Self::KeyGrant { grants, .. } => {
+                100 + grants
+                    .iter()
+                    .map(|(_, sealed)| 74 + sealed.len() * 2)
+                    .sum::<usize>()
+            }
+            Self::Sealed { ciphertext, .. } => 112 + ciphertext.len() * 2,
+            Self::Detached { .. } => 210,
+            Self::ShareFile {
+                manifest,
+                caption,
+                replaces,
+                origin,
+            } => {
+                64 + manifest_wire_bytes(manifest)
+                    + caption.len()
+                    + replaces.len() * 67
+                    + if origin.is_empty() {
+                        0
+                    } else {
+                        12 + origin.len()
+                    }
+            }
+            Self::ProjectOp {
+                project_uid,
+                change,
+            } => 56 + project_uid.len() + change.estimated_wire_bytes(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +231,13 @@ pub struct UnsignedKnowledge {
     pub prev: Option<OpHash>,
     pub deps: Vec<OpHash>,
     pub at: Timestamp,
+    /// Membership DAG heads observed when this operation was authored, so receivers
+    /// evaluate write/admin/circle authority against the causal roster at authoring time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub membership_heads: Vec<OpHash>,
+    /// BLAKE3 hash of the encrypted payload (inline ciphertext or detached blob).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_hash: Option<ContentHash>,
     pub body: KnowledgeBody,
 }
 
@@ -121,11 +250,11 @@ pub struct KnowledgeOp {
     pub(super) unsigned: UnsignedKnowledge,
     pub(super) signature: Signature,
     #[serde(skip)]
-    hash: std::sync::OnceLock<OpHash>,
+    hash: OnceLock<OpHash>,
     /// Whether the signature checked out, remembered after the first fold. Each
     /// computer checks with one verifier (its own transport's), so the answer holds.
     #[serde(skip)]
-    signed: std::sync::OnceLock<bool>,
+    signed: OnceLock<bool>,
 }
 
 impl PartialEq for KnowledgeOp {
@@ -151,8 +280,8 @@ impl UnsignedKnowledge {
         KnowledgeOp {
             unsigned: self,
             signature,
-            hash: std::sync::OnceLock::new(),
-            signed: std::sync::OnceLock::new(),
+            hash: OnceLock::new(),
+            signed: OnceLock::new(),
         }
     }
 }
@@ -181,6 +310,20 @@ impl KnowledgeOp {
         &self.signature
     }
 
+    /// Constant-time estimate of this operation's JSON wire size without allocating.
+    pub fn estimated_wire_bytes(&self) -> usize {
+        let u = &self.unsigned;
+        let prev = if u.prev.is_some() { 62 } else { 0 };
+        let deps = u.deps.len() * 67;
+        let heads = if u.membership_heads.is_empty() {
+            0
+        } else {
+            22 + u.membership_heads.len() * 67
+        };
+        let payload_hash = if u.payload_hash.is_some() { 82 } else { 0 };
+        420 + prev + deps + heads + payload_hash + u.body.estimated_wire_bytes()
+    }
+
     fn node(&self) -> DagNode {
         DagNode {
             author: self.unsigned.author,
@@ -201,6 +344,8 @@ pub enum ShareError {
     TooLong,
     #[error("too many topics")]
     TooManyTopics,
+    #[error("that file or project update isn't valid")]
+    InvalidFile,
 }
 
 /// The rules a detail must meet, used by the sharer and by every receiver.
@@ -287,6 +432,40 @@ pub enum KnowledgeRejection {
     UnknownDetail,
 }
 
+/// Granular item counts inside a [`KnowledgeView`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SharedCounts {
+    pub details: usize,
+    pub artifacts: usize,
+    pub templates: usize,
+    pub files: usize,
+    pub live_projects: usize,
+}
+
+impl SharedCounts {
+    pub const fn total(self) -> usize {
+        self.details + self.artifacts + self.templates + self.files + self.live_projects
+    }
+}
+
+/// Cached tokenized search index built once per [`KnowledgeView`] for fast BM25 queries.
+#[derive(Debug, Clone, Default)]
+struct SearchCache(OnceLock<LaneSearchIndex>);
+
+impl PartialEq for SearchCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SearchCache {}
+
+#[derive(Debug, Clone, Default)]
+struct LaneSearchIndex {
+    details: Vec<(OpHash, Vec<String>)>,
+    artifacts: Vec<(OpHash, Vec<String>)>,
+}
+
 /// Everything shared in a lane, folded.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KnowledgeView {
@@ -295,9 +474,13 @@ pub struct KnowledgeView {
     pub artifacts: BTreeMap<OpHash, SharedArtifact>,
     /// Shared helpers and schedules, by id.
     pub templates: BTreeMap<OpHash, super::template::SharedTemplate>,
+    /// Shared chunked files, by id.
+    pub files: BTreeMap<OpHash, SharedFile>,
+    /// Live shared projects folded by causal LWW-element-set rules.
+    pub live_projects: BTreeMap<String, LiveProjectState>,
     /// Lane keys and which computers hold a copy.
     pub keys: BTreeMap<OpHash, LaneKey>,
-    /// Sealed operations this computer cannot open (yet): no key for them here.
+    /// Sealed or detached operations this computer cannot open (yet): no key/blob here.
     pub unreadable: BTreeSet<OpHash>,
     pub rejected: BTreeMap<OpHash, KnowledgeRejection>,
     pub pending: BTreeSet<OpHash>,
@@ -310,6 +493,7 @@ pub struct KnowledgeView {
     lane: Option<(GroupId, LaneId)>,
     /// Which space this lane is (the whole group unless folded with `fold_space`).
     pub space: Space,
+    search_cache: SearchCache,
 }
 
 /// Every device that has ever been in the roster, with its person and names.
@@ -351,7 +535,16 @@ pub fn fold_knowledge_opened<'a>(
     verifier: &dyn SignatureVerifier,
     opened: &BTreeMap<OpHash, KnowledgeBody>,
 ) -> KnowledgeView {
-    fold_lane(roster, lane, Space::Group, ops, verifier, opened)
+    fold_lane(
+        roster,
+        None,
+        lane,
+        Space::Group,
+        ops,
+        verifier,
+        opened,
+        false,
+    )
 }
 
 /// Folds one space's lane: only operations in that lane are read (others are not
@@ -366,21 +559,75 @@ pub fn fold_space<'a>(
     let lane = space.lane(&roster.group);
     fold_lane(
         roster,
+        None,
         lane,
         space,
         ops.into_iter().filter(|op| op.unsigned.lane == lane),
         verifier,
         opened,
+        false,
     )
 }
 
+/// Folds one space's lane evaluating author permissions against causal membership
+/// snapshots whenever an operation carries `membership_heads`.
+pub fn fold_space_with_membership<'a>(
+    roster: &GroupState,
+    membership: &[MembershipOp],
+    space: Space,
+    ops: impl IntoIterator<Item = &'a KnowledgeOp>,
+    verifier: &dyn SignatureVerifier,
+    opened: &BTreeMap<OpHash, KnowledgeBody>,
+) -> KnowledgeView {
+    let lane = space.lane(&roster.group);
+    fold_lane(
+        roster,
+        Some(membership),
+        lane,
+        space,
+        ops.into_iter().filter(|op| op.unsigned.lane == lane),
+        verifier,
+        opened,
+        false,
+    )
+}
+
+/// Strict wire fold: like [`fold_space_with_membership`], and rejects unsealed outer
+/// content operations (only `KeyGrant`, `Sealed`, and `Detached` are accepted).
+pub fn fold_space_sealed<'a>(
+    roster: &GroupState,
+    membership: &[MembershipOp],
+    space: Space,
+    ops: impl IntoIterator<Item = &'a KnowledgeOp>,
+    verifier: &dyn SignatureVerifier,
+    opened: &BTreeMap<OpHash, KnowledgeBody>,
+) -> KnowledgeView {
+    let lane = space.lane(&roster.group);
+    fold_lane(
+        roster,
+        Some(membership),
+        lane,
+        space,
+        ops.into_iter().filter(|op| op.unsigned.lane == lane),
+        verifier,
+        opened,
+        true,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal lane fold entry point unifying legacy, causal, and strict sealed modes"
+)]
 fn fold_lane<'a>(
     roster: &GroupState,
+    membership: Option<&[MembershipOp]>,
     lane: LaneId,
     space: Space,
     ops: impl IntoIterator<Item = &'a KnowledgeOp>,
     verifier: &dyn SignatureVerifier,
     opened: &BTreeMap<OpHash, KnowledgeBody>,
+    require_sealed: bool,
 ) -> KnowledgeView {
     let group = roster.group;
     let mut view = KnowledgeView {
@@ -413,6 +660,7 @@ fn fold_lane<'a>(
         .map(|(hash, op)| (*hash, op.node()))
         .collect();
     let order = dag::order(&nodes);
+    let ranks = order.ranks(&nodes);
     for (hash, reason) in &order.rejected {
         view.rejected.insert(
             *hash,
@@ -428,12 +676,18 @@ fn fold_lane<'a>(
     view.tips.clone_from(&order.tips);
 
     let current = device_directory(roster);
+    let mut snapshots =
+        membership.map(|ops| super::fold::RosterSnapshots::new(group, ops, verifier));
     let mut applied: BTreeSet<OpHash> = BTreeSet::new();
     let mut agreements: Vec<(OpHash, PersonId)> = Vec::new();
     let mut withdrawals: Vec<OpHash> = Vec::new();
     let mut redactions: Vec<OpHash> = Vec::new();
+    // Accepted project ops, folded into `view.live_projects` after withdrawals/redactions.
+    let mut project_ops: Vec<(OpHash, LwwStamp, PersonId, String, bool, &ProjectSyncBody)> =
+        Vec::new();
+    let mut project_op_owners: BTreeMap<OpHash, Option<PersonId>> = BTreeMap::new();
     // Which grant supplied the copy in `LaneKey::grants` for (key, computer), and
-    // whether its author could add at the time of folding.
+    // whether its author could add at the time of authoring/folding.
     let mut preferred: BTreeMap<(OpHash, DeviceId), (OpHash, bool)> = BTreeMap::new();
     // The accepted grants of each key, to tell whether a later grant's author saw one.
     let mut granted: BTreeMap<OpHash, Vec<OpHash>> = BTreeMap::new();
@@ -453,39 +707,156 @@ fn fold_lane<'a>(
                 }
             }
         };
-        if !space.includes(roster, &person) {
+        let has_membership_heads = !op.unsigned.membership_heads.is_empty();
+        // Resolve the causal roster snapshot once so authority checks evaluate who
+        // could write/admin/access the circle at authoring time rather than today.
+        let causal_role: Option<super::Role>;
+        let in_causal_department: bool;
+        let in_causal_space: bool;
+        if has_membership_heads {
+            if let Some(snaps) = snapshots.as_mut() {
+                let Some(snap) = snaps.at(&op.unsigned.membership_heads) else {
+                    view.rejected
+                        .insert(*hash, KnowledgeRejection::ParentRejected);
+                    continue;
+                };
+                let Some(member) = snap.owner_of(&author) else {
+                    view.rejected.insert(
+                        *hash,
+                        if former {
+                            KnowledgeRejection::NotAllowed
+                        } else {
+                            KnowledgeRejection::UnknownAuthor
+                        },
+                    );
+                    continue;
+                };
+                if member.person != person {
+                    view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
+                    continue;
+                }
+                causal_role = Some(member.role);
+                in_causal_department = space.includes_now(snap, &person);
+                in_causal_space = space.includes(snap, &person);
+            } else {
+                causal_role = roster.role_of(&author);
+                in_causal_department = space.includes_now(roster, &person);
+                in_causal_space = space.includes(roster, &person);
+            }
+        } else {
+            causal_role = roster.role_of(&author);
+            in_causal_department = space.includes_now(roster, &person);
+            in_causal_space = space.includes(roster, &person);
+        }
+        if !space.includes(roster, &person) && !in_causal_space {
+            view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
+            continue;
+        }
+        if require_sealed
+            && !matches!(
+                op.unsigned.body,
+                KnowledgeBody::KeyGrant { .. }
+                    | KnowledgeBody::Sealed { .. }
+                    | KnowledgeBody::Detached { .. }
+            )
+        {
             view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
             continue;
         }
         let body = match &op.unsigned.body {
-            KnowledgeBody::Sealed { .. } => match opened.get(hash) {
-                Some(KnowledgeBody::Sealed { .. } | KnowledgeBody::KeyGrant { .. }) => {
+            KnowledgeBody::Sealed { ciphertext, .. } => {
+                if op
+                    .unsigned
+                    .payload_hash
+                    .is_some_and(|expected| expected != ContentHash::of(&ciphertext.0))
+                {
                     view.rejected
                         .insert(*hash, KnowledgeRejection::InvalidDetail);
                     continue;
                 }
-                Some(inner) => inner,
-                None => {
-                    view.unreadable.insert(*hash);
-                    applied.insert(*hash);
+                match opened.get(hash) {
+                    Some(
+                        KnowledgeBody::Sealed { .. }
+                        | KnowledgeBody::Detached { .. }
+                        | KnowledgeBody::KeyGrant { .. },
+                    ) => {
+                        view.rejected
+                            .insert(*hash, KnowledgeRejection::InvalidDetail);
+                        continue;
+                    }
+                    Some(inner) => inner,
+                    None => {
+                        view.unreadable.insert(*hash);
+                        applied.insert(*hash);
+                        continue;
+                    }
+                }
+            }
+            KnowledgeBody::Detached { payload_hash, .. } => {
+                if op
+                    .unsigned
+                    .payload_hash
+                    .is_some_and(|expected| expected != *payload_hash)
+                {
+                    view.rejected
+                        .insert(*hash, KnowledgeRejection::InvalidDetail);
                     continue;
                 }
-            },
+                match opened.get(hash) {
+                    Some(
+                        KnowledgeBody::Sealed { .. }
+                        | KnowledgeBody::Detached { .. }
+                        | KnowledgeBody::KeyGrant { .. },
+                    ) => {
+                        view.rejected
+                            .insert(*hash, KnowledgeRejection::InvalidDetail);
+                        continue;
+                    }
+                    Some(inner) => inner,
+                    None => {
+                        view.unreadable.insert(*hash);
+                        applied.insert(*hash);
+                        continue;
+                    }
+                }
+            }
             plain => plain,
         };
-        // Viewers read but never add. Former members are judged by what they could do
-        // then, which nobody recorded, so their additions are kept (hidden) instead.
         let adds = matches!(
             body,
             KnowledgeBody::Share { .. }
                 | KnowledgeBody::ShareArtifact { .. }
                 | KnowledgeBody::ShareTemplate { .. }
+                | KnowledgeBody::ShareFile { .. }
+                | KnowledgeBody::ProjectOp { .. }
                 | KnowledgeBody::Corroborate { .. }
         );
-        if adds && !former && !roster.role_of(&author).is_some_and(super::Role::writes) {
-            view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
-            continue;
+        if adds {
+            let writes = if has_membership_heads && snapshots.is_some() {
+                causal_role.is_some_and(super::Role::writes)
+            } else {
+                former || roster.role_of(&author).is_some_and(super::Role::writes)
+            };
+            if !writes {
+                view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
+                continue;
+            }
+            if matches!(space, Space::Department { .. })
+                && ((has_membership_heads && snapshots.is_some() && !in_causal_department)
+                    || ((!has_membership_heads || snapshots.is_none())
+                        && !former
+                        && !space.includes_now(roster, &person)))
+            {
+                view.rejected.insert(*hash, KnowledgeRejection::NotAllowed);
+                continue;
+            }
         }
+        let author_trusted = if has_membership_heads && snapshots.is_some() {
+            causal_role.is_some_and(super::Role::writes)
+        } else {
+            current.contains_key(&author)
+                && roster.role_of(&author).is_some_and(super::Role::writes)
+        };
         let result = match body {
             // Kept even from someone who has since left: removing a person must not
             // make what the group already shared under their key unreadable. Their key
@@ -494,8 +865,12 @@ fn fold_lane<'a>(
                 // Whether the author may add right now: such a computer's copy is
                 // preferred over one from a viewer or from someone who has left.
                 let trusted = |device: &DeviceId| {
-                    current.contains_key(device)
-                        && roster.role_of(device).is_some_and(super::Role::writes)
+                    if *device == author {
+                        author_trusted
+                    } else {
+                        current.contains_key(device)
+                            && roster.role_of(device).is_some_and(super::Role::writes)
+                    }
                 };
                 let holds = view.keys.get(key).is_some_and(|entry| {
                     entry.granted_by.contains(&author) || entry.copies.contains_key(&author)
@@ -562,7 +937,63 @@ fn fold_lane<'a>(
                     Ok(())
                 }
             }
-            KnowledgeBody::Sealed { .. } => Err(KnowledgeRejection::InvalidDetail),
+            KnowledgeBody::Sealed { .. } | KnowledgeBody::Detached { .. } => {
+                Err(KnowledgeRejection::InvalidDetail)
+            }
+            KnowledgeBody::ShareFile {
+                manifest,
+                caption,
+                replaces,
+                origin,
+            } => {
+                if check_file_manifest(manifest, caption).is_err()
+                    || origin.chars().count() > MAX_ORIGIN_CHARS
+                {
+                    Err(KnowledgeRejection::InvalidDetail)
+                } else if replaces
+                    .iter()
+                    .any(|old| !view.files.contains_key(old) || !order.saw(hash, old))
+                {
+                    Err(KnowledgeRejection::UnknownDetail)
+                } else {
+                    view.files.insert(
+                        *hash,
+                        SharedFile {
+                            id: *hash,
+                            manifest: manifest.clone(),
+                            caption: caption.trim().to_owned(),
+                            author,
+                            person: Some(person),
+                            shared_by: shared_by.clone(),
+                            computer: computer.clone(),
+                            shared_at: op.unsigned.at,
+                            replaces: replaces.clone(),
+                            status: DetailStatus::Current,
+                            from_former_member: former,
+                            origin: origin.clone(),
+                            space,
+                        },
+                    );
+                    Ok(())
+                }
+            }
+            KnowledgeBody::ProjectOp {
+                project_uid,
+                change,
+            } => {
+                if project_uid != change.project_uid() || change.validate().is_err() {
+                    Err(KnowledgeRejection::InvalidDetail)
+                } else {
+                    let stamp = LwwStamp {
+                        rank: ranks.get(hash).copied().unwrap_or(0),
+                        at: op.unsigned.at,
+                        op: *hash,
+                    };
+                    project_op_owners.insert(*hash, Some(person));
+                    project_ops.push((*hash, stamp, person, shared_by.clone(), former, change));
+                    Ok(())
+                }
+            }
             KnowledgeBody::ShareTemplate { template, replaces } => {
                 if super::template::check_template(template).is_err() {
                     Err(KnowledgeRejection::InvalidDetail)
@@ -668,39 +1099,70 @@ fn fold_lane<'a>(
                     Ok(())
                 }
             }
-            KnowledgeBody::Corroborate { detail } => match view.details.get(detail) {
-                None => Err(KnowledgeRejection::UnknownDetail),
-                Some(target) if target.person == Some(person) => {
-                    Err(KnowledgeRejection::NotAllowed)
-                }
-                Some(_) => {
-                    if !former {
-                        agreements.push((*detail, person));
-                    }
-                    Ok(())
-                }
-            },
-            KnowledgeBody::Withdraw { detail } | KnowledgeBody::Redact { detail } => {
-                let admin = roster.role_of(&author).is_some_and(super::Role::manages);
-                let owner = view
-                    .details
-                    .get(detail)
-                    .map(|target| target.person)
-                    .or_else(|| view.artifacts.get(detail).map(|target| target.person))
-                    .or_else(|| view.templates.get(detail).map(|target| target.person));
-                match owner {
-                    None => Err(KnowledgeRejection::UnknownDetail),
-                    Some(owner) if owner != Some(person) && !admin => {
-                        Err(KnowledgeRejection::NotAllowed)
-                    }
-                    Some(_) => {
-                        if matches!(body, KnowledgeBody::Redact { .. }) {
-                            redactions.push(*detail);
-                        } else {
-                            withdrawals.push(*detail);
+            KnowledgeBody::Corroborate { detail } => {
+                if order.saw(hash, detail) {
+                    match view.details.get(detail) {
+                        None => Err(KnowledgeRejection::UnknownDetail),
+                        Some(target) if target.person == Some(person) => {
+                            Err(KnowledgeRejection::NotAllowed)
                         }
-                        Ok(())
+                        Some(_) => {
+                            if !former {
+                                agreements.push((*detail, person));
+                            }
+                            Ok(())
+                        }
                     }
+                } else {
+                    Err(KnowledgeRejection::UnknownDetail)
+                }
+            }
+            KnowledgeBody::Withdraw { detail } | KnowledgeBody::Redact { detail } => {
+                if order.saw(hash, detail) {
+                    let admin = if has_membership_heads && snapshots.is_some() {
+                        causal_role.is_some_and(super::Role::manages)
+                    } else {
+                        roster.role_of(&author).is_some_and(super::Role::manages)
+                    };
+                    // A removed device cannot withdraw or redact content authored
+                    // after its removal, even if it stamps stale membership_heads.
+                    let removed_before_target = former
+                        && candidates.get(detail).is_some_and(|target_op| {
+                            !target_op.unsigned.membership_heads.is_empty()
+                                && snapshots
+                                    .as_mut()
+                                    .and_then(|snaps| {
+                                        snaps.at(&target_op.unsigned.membership_heads)
+                                    })
+                                    .is_some_and(|target_roster| {
+                                        target_roster.owner_of(&author).is_none()
+                                    })
+                        });
+                    let owner = view
+                        .details
+                        .get(detail)
+                        .map(|target| target.person)
+                        .or_else(|| view.artifacts.get(detail).map(|target| target.person))
+                        .or_else(|| view.templates.get(detail).map(|target| target.person))
+                        .or_else(|| view.files.get(detail).map(|target| target.person))
+                        .or_else(|| project_op_owners.get(detail).copied());
+                    match owner {
+                        None => Err(KnowledgeRejection::UnknownDetail),
+                        Some(_) if removed_before_target => Err(KnowledgeRejection::NotAllowed),
+                        Some(owner) if owner != Some(person) && !admin => {
+                            Err(KnowledgeRejection::NotAllowed)
+                        }
+                        Some(_) => {
+                            if matches!(body, KnowledgeBody::Redact { .. }) {
+                                redactions.push(*detail);
+                            } else {
+                                withdrawals.push(*detail);
+                            }
+                            Ok(())
+                        }
+                    }
+                } else {
+                    Err(KnowledgeRejection::UnknownDetail)
                 }
             }
         };
@@ -714,55 +1176,119 @@ fn fold_lane<'a>(
         }
     }
 
-    view.disputes = settle_replacements(&mut view.details, &order);
-    settle_replacements(&mut view.artifacts, &order);
-    settle_replacements(&mut view.templates, &order);
+    // Apply withdrawals and redactions BEFORE settling replacements so withdrawing
+    // one side of a dispute clears `Disputed` on the survivor, while replacing a
+    // withdrawn item still marks the old item `Replaced`.
+    let mut inactive: BTreeSet<OpHash> = BTreeSet::new();
+    for id in &withdrawals {
+        inactive.insert(*id);
+        if let Some(target) = view.details.get_mut(id)
+            && !matches!(target.status, DetailStatus::Redacted)
+        {
+            target.status = DetailStatus::Withdrawn;
+        }
+        if let Some(target) = view.artifacts.get_mut(id)
+            && !matches!(target.status, DetailStatus::Redacted)
+        {
+            target.status = DetailStatus::Withdrawn;
+        }
+        if let Some(target) = view.templates.get_mut(id)
+            && !matches!(target.status, DetailStatus::Redacted)
+        {
+            target.status = DetailStatus::Withdrawn;
+        }
+        if let Some(target) = view.files.get_mut(id)
+            && !matches!(target.status, DetailStatus::Redacted)
+        {
+            target.status = DetailStatus::Withdrawn;
+        }
+    }
+    for id in &redactions {
+        inactive.insert(*id);
+        if let Some(target) = view.details.get_mut(id) {
+            target.text.clear();
+            target.about.clear();
+            target.status = DetailStatus::Redacted;
+        }
+        if let Some(target) = view.artifacts.get_mut(id) {
+            target.title.clear();
+            target.content = std::sync::Arc::from("");
+            target.status = DetailStatus::Redacted;
+        }
+        if let Some(target) = view.templates.get_mut(id) {
+            target.erase();
+            target.status = DetailStatus::Redacted;
+        }
+        if let Some(target) = view.files.get_mut(id) {
+            target.erase();
+            target.status = DetailStatus::Redacted;
+        }
+    }
+
+    view.disputes = settle_replacements(&mut view.details, &order, &inactive);
+    settle_replacements(&mut view.artifacts, &order, &inactive);
+    settle_replacements(&mut view.templates, &order, &inactive);
+    settle_replacements(&mut view.files, &order, &inactive);
     for (detail, person) in agreements {
         if let Some(target) = view.details.get_mut(&detail) {
             target.agreed_by.insert(person);
         }
     }
-    for id in withdrawals {
-        if let Some(target) = view.details.get_mut(&id)
-            && !matches!(target.status, DetailStatus::Redacted)
-        {
-            target.status = DetailStatus::Withdrawn;
+    let redacted_set: BTreeSet<OpHash> = redactions.iter().copied().collect();
+    let mut redacted_project_uids: BTreeSet<String> = BTreeSet::new();
+    for (op_hash, stamp, person, shared_by, former, change) in project_ops {
+        let uid = change.project_uid();
+        if redacted_set.contains(&op_hash) {
+            redacted_project_uids.insert(uid.to_owned());
+            let entry = view.live_projects.entry(uid.to_owned()).or_insert_with(|| {
+                LiveProjectState::new(
+                    uid.to_owned(),
+                    space,
+                    shared_by.clone(),
+                    Some(person),
+                    stamp,
+                    former,
+                )
+            });
+            entry.redact_item(stamp, change);
+            continue;
         }
-        if let Some(target) = view.artifacts.get_mut(&id)
-            && !matches!(target.status, DetailStatus::Redacted)
-        {
-            target.status = DetailStatus::Withdrawn;
+        if inactive.contains(&op_hash) {
+            continue;
         }
-        if let Some(target) = view.templates.get_mut(&id)
-            && !matches!(target.status, DetailStatus::Redacted)
-        {
-            target.status = DetailStatus::Withdrawn;
-        }
+        let entry = view.live_projects.entry(uid.to_owned()).or_insert_with(|| {
+            LiveProjectState::new(
+                uid.to_owned(),
+                space,
+                shared_by.clone(),
+                Some(person),
+                stamp,
+                former,
+            )
+        });
+        entry.apply_change(stamp, person, &shared_by, former, change);
     }
-    for id in redactions {
-        if let Some(target) = view.details.get_mut(&id) {
-            target.text.clear();
-            target.about.clear();
-            target.status = DetailStatus::Redacted;
-        }
-        if let Some(target) = view.artifacts.get_mut(&id) {
-            target.title.clear();
-            target.content = std::sync::Arc::from("");
-            target.status = DetailStatus::Redacted;
-        }
-        if let Some(target) = view.templates.get_mut(&id) {
-            target.erase();
-            target.status = DetailStatus::Redacted;
+    for uid in redacted_project_uids {
+        if let Some(project) = view.live_projects.get(&uid)
+            && project.name.is_empty()
+            && project.about.is_empty()
+            && project.cards.is_empty()
+            && project.notes.is_empty()
+            && project.meetings.is_empty()
+            && project.files.is_empty()
+        {
+            view.live_projects.remove(&uid);
         }
     }
     view.heads = order.heads(&nodes, &applied);
     view
 }
 
-/// Something shared that newer shares can replace: a detail or an artifact version.
+/// Something shared that newer shares can replace: a detail, artifact, template or file.
 trait Versioned {
     fn replaces(&self) -> &[OpHash];
     fn is_from_former_member(&self) -> bool;
+    fn status(&self) -> &DetailStatus;
     fn set_status(&mut self, status: DetailStatus);
     /// Two replacements that say the same thing agree rather than conflict.
     fn same_as(&self, other: &Self) -> bool;
@@ -776,6 +1302,9 @@ impl Versioned for SharedDetail {
     }
     fn is_from_former_member(&self) -> bool {
         self.from_former_member
+    }
+    fn status(&self) -> &DetailStatus {
+        &self.status
     }
     fn set_status(&mut self, status: DetailStatus) {
         self.status = status;
@@ -795,6 +1324,9 @@ impl Versioned for super::template::SharedTemplate {
     fn is_from_former_member(&self) -> bool {
         self.from_former_member
     }
+    fn status(&self) -> &DetailStatus {
+        &self.status
+    }
     fn set_status(&mut self, status: DetailStatus) {
         self.status = status;
     }
@@ -813,6 +1345,9 @@ impl Versioned for SharedArtifact {
     fn is_from_former_member(&self) -> bool {
         self.from_former_member
     }
+    fn status(&self) -> &DetailStatus {
+        &self.status
+    }
     fn set_status(&mut self, status: DetailStatus) {
         self.status = status;
     }
@@ -824,16 +1359,39 @@ impl Versioned for SharedArtifact {
     }
 }
 
+impl Versioned for SharedFile {
+    fn replaces(&self) -> &[OpHash] {
+        &self.replaces
+    }
+    fn is_from_former_member(&self) -> bool {
+        self.from_former_member
+    }
+    fn status(&self) -> &DetailStatus {
+        &self.status
+    }
+    fn set_status(&mut self, status: DetailStatus) {
+        self.status = status;
+    }
+    fn same_as(&self, other: &Self) -> bool {
+        self.manifest == other.manifest && self.caption == other.caption
+    }
+    fn preference(&self) -> (Option<Timestamp>, Timestamp) {
+        (None, self.shared_at)
+    }
+}
+
 /// Marks replaced items, and disputes where replacements did not see each other.
-/// Returns the groups of items in dispute, each sorted.
+/// Withdrawn and redacted items are excluded from active replacement/dispute sets,
+/// while a withdrawn target replaced by an active item becomes `Replaced`.
 fn settle_replacements<T: Versioned>(
     items: &mut BTreeMap<OpHash, T>,
     order: &dag::DagOrder,
+    inactive: &BTreeSet<OpHash>,
 ) -> Vec<Vec<OpHash>> {
-    // Which shares replace each old item.
+    // Which active shares replace each old item.
     let mut replaced_by: BTreeMap<OpHash, Vec<OpHash>> = BTreeMap::new();
     for (id, item) in items.iter() {
-        if !item.is_from_former_member() {
+        if !item.is_from_former_member() && !inactive.contains(id) {
             for old in item.replaces() {
                 replaced_by.entry(*old).or_default().push(*id);
             }
@@ -841,7 +1399,9 @@ fn settle_replacements<T: Versioned>(
     }
     let mut disputed: BTreeMap<OpHash, BTreeSet<OpHash>> = BTreeMap::new();
     for (old, replacements) in &replaced_by {
-        if let Some(target) = items.get_mut(old) {
+        if let Some(target) = items.get_mut(old)
+            && !matches!(target.status(), DetailStatus::Redacted)
+        {
             target.set_status(DetailStatus::Replaced {
                 by: replacements.clone(),
             });
@@ -959,7 +1519,7 @@ fn keys(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// BM25 (k1 1.2, b 0.75) of each document's words against the query terms.
-fn bm25(query: &BTreeSet<String>, docs: &[Vec<String>]) -> Vec<f32> {
+fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
     const K1: f32 = 1.2;
     const B: f32 = 0.75;
     if docs.is_empty() {
@@ -968,7 +1528,7 @@ fn bm25(query: &BTreeSet<String>, docs: &[Vec<String>]) -> Vec<f32> {
     #[expect(clippy::cast_precision_loss, reason = "document counts are small")]
     let total = docs.len() as f32;
     #[expect(clippy::cast_precision_loss, reason = "word counts are small")]
-    let average = docs.iter().map(Vec::len).sum::<usize>() as f32 / total;
+    let average = docs.iter().map(|words| words.len()).sum::<usize>() as f32 / total;
     // How rare each query term is depends only on the term, so it is worked out
     // once here. Inside the loop below it was a scan of every document for every
     // (document, term) pair: quadratic in the number of notes.
@@ -1068,7 +1628,8 @@ mod tests {
             vec!["wifi", "password", "absent", "car", "school"],
         ] {
             let query: BTreeSet<String> = words.into_iter().map(str::to_owned).collect();
-            let fast = bm25(&query, &docs);
+            let doc_slices: Vec<&[String]> = docs.iter().map(Vec::as_slice).collect();
+            let fast = bm25(&query, &doc_slices);
             let slow = bm25_reference(&query, &docs);
             assert_eq!(fast.len(), docs.len());
             for (a, b) in fast.iter().zip(&slow) {
@@ -1089,7 +1650,44 @@ pub struct SharedHit {
     pub score: f32,
 }
 
+/// One shared artifact ranked for a question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedArtifactHit {
+    pub artifact: SharedArtifact,
+    pub score: f32,
+}
+
 impl KnowledgeView {
+    fn search_index(&self) -> &LaneSearchIndex {
+        /// Long artifacts are ranked by their opening, which is what they are about.
+        const RANKED_CHARS: usize = 20_000;
+        self.search_cache.0.get_or_init(|| {
+            let details = self
+                .usable()
+                .map(|detail| {
+                    let mut words: Vec<String> = keys(&detail.text).collect();
+                    for topic in &detail.about {
+                        words.extend(keys(topic));
+                    }
+                    (detail.id, words)
+                })
+                .collect();
+            let artifacts = self
+                .artifacts
+                .values()
+                .filter(|artifact| artifact.is_latest())
+                .map(|artifact| {
+                    let opening: String = artifact.content.chars().take(RANKED_CHARS).collect();
+                    let mut words: Vec<String> = keys(&artifact.title).collect();
+                    words.extend(keys(&artifact.title));
+                    words.extend(keys(&opening));
+                    (artifact.id, words)
+                })
+                .collect();
+            LaneSearchIndex { details, artifacts }
+        })
+    }
+
     /// Details helpers may use, newest first.
     pub fn usable(&self) -> impl Iterator<Item = &SharedDetail> {
         let mut details: Vec<&SharedDetail> = self
@@ -1108,22 +1706,19 @@ impl KnowledgeView {
         if query.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let details: Vec<&SharedDetail> = self.usable().collect();
-        let docs: Vec<Vec<String>> = details
+        let index = self.search_index();
+        let docs: Vec<&[String]> = index
+            .details
             .iter()
-            .map(|detail| {
-                let mut words: Vec<String> = keys(&detail.text).collect();
-                for topic in &detail.about {
-                    words.extend(keys(topic));
-                }
-                words
-            })
+            .map(|(_, words)| words.as_slice())
             .collect();
-        let mut hits: Vec<SharedHit> = details
+        let mut hits: Vec<SharedHit> = index
+            .details
             .iter()
             .zip(bm25(&query, &docs))
             .filter(|(_, score)| *score > 0.0)
-            .map(|(detail, score)| {
+            .filter_map(|((id, _), score)| {
+                let detail = self.details.get(id)?;
                 #[expect(clippy::cast_precision_loss, reason = "agreement counts are small")]
                 let agreement = 1.0 + 0.25 * detail.agreed_by.len().min(4) as f32;
                 let dispute = match detail.status {
@@ -1131,10 +1726,10 @@ impl KnowledgeView {
                     DetailStatus::Disputed { chosen: false, .. } => 0.6,
                     _ => 1.0,
                 };
-                SharedHit {
-                    detail: (*detail).clone(),
+                Some(SharedHit {
+                    detail: detail.clone(),
                     score: score * agreement * dispute,
-                }
+                })
             })
             .collect();
         hits.sort_by(|a, b| {
@@ -1150,31 +1745,22 @@ impl KnowledgeView {
     /// Ranks the latest shared artifacts for `question` with the same BM25 as details,
     /// over the title (counted twice) and the start of the content. Best first.
     pub fn search_artifacts(&self, question: &str, limit: usize) -> Vec<&SharedArtifact> {
-        /// Long artifacts are ranked by their opening, which is what they are about.
-        const RANKED_CHARS: usize = 20_000;
         let query: BTreeSet<String> = keys(question).collect();
         if query.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let artifacts: Vec<&SharedArtifact> = self
+        let index = self.search_index();
+        let docs: Vec<&[String]> = index
             .artifacts
-            .values()
-            .filter(|artifact| artifact.is_latest())
-            .collect();
-        let docs: Vec<Vec<String>> = artifacts
             .iter()
-            .map(|artifact| {
-                let opening: String = artifact.content.chars().take(RANKED_CHARS).collect();
-                let mut words: Vec<String> = keys(&artifact.title).collect();
-                words.extend(keys(&artifact.title));
-                words.extend(keys(&opening));
-                words
-            })
+            .map(|(_, words)| words.as_slice())
             .collect();
-        let mut hits: Vec<(&SharedArtifact, f32)> = artifacts
-            .into_iter()
+        let mut hits: Vec<(&SharedArtifact, f32)> = index
+            .artifacts
+            .iter()
             .zip(bm25(&query, &docs))
             .filter(|(_, score)| *score > 0.0)
+            .filter_map(|((id, _), score)| self.artifacts.get(id).map(|a| (a, score)))
             .collect();
         hits.sort_by(|a, b| {
             b.1.total_cmp(&a.1)
@@ -1185,6 +1771,63 @@ impl KnowledgeView {
             .take(limit)
             .map(|(artifact, _)| artifact)
             .collect()
+    }
+
+    /// Ranks the latest shared artifacts for `question`, including BM25 scores.
+    pub fn search_artifacts_scored(&self, question: &str, limit: usize) -> Vec<SharedArtifactHit> {
+        let query: BTreeSet<String> = keys(question).collect();
+        if query.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let index = self.search_index();
+        let docs: Vec<&[String]> = index
+            .artifacts
+            .iter()
+            .map(|(_, words)| words.as_slice())
+            .collect();
+        let mut hits: Vec<SharedArtifactHit> = index
+            .artifacts
+            .iter()
+            .zip(bm25(&query, &docs))
+            .filter(|(_, score)| *score > 0.0)
+            .filter_map(|((id, _), score)| {
+                self.artifacts.get(id).map(|artifact| SharedArtifactHit {
+                    artifact: artifact.clone(),
+                    score,
+                })
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| b.artifact.shared_at.cmp(&a.artifact.shared_at))
+                .then_with(|| a.artifact.id.cmp(&b.artifact.id))
+        });
+        hits.truncate(limit);
+        hits
+    }
+
+    /// Shared chunked files, latest versions first, newest first.
+    pub fn shared_files(&self) -> Vec<SharedFile> {
+        let mut files: Vec<_> = self.files.values().cloned().collect();
+        files.sort_by(|a, b| {
+            b.is_latest()
+                .cmp(&a.is_latest())
+                .then(b.shared_at.cmp(&a.shared_at))
+                .then(b.id.cmp(&a.id))
+        });
+        files
+    }
+
+    /// Live shared projects, newest update first.
+    pub fn live_projects_list(&self) -> Vec<LiveProjectState> {
+        let mut projects: Vec<_> = self.live_projects.values().cloned().collect();
+        projects.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then(a.project_uid.cmp(&b.project_uid))
+        });
+        projects
     }
 
     /// Shared helpers and schedules, latest versions first, newest first.
@@ -1199,11 +1842,27 @@ impl KnowledgeView {
         templates
     }
 
-    /// How many shared details and shared artifact versions this view holds
-    /// (the second is what [`Self::shared_artifacts`]`.len()` would say), without
-    /// copying or sorting anything.
+    /// Granular counts across every shared item kind in this view.
+    pub fn shared_item_counts(&self) -> SharedCounts {
+        SharedCounts {
+            details: self.details.len(),
+            artifacts: self.artifacts.len(),
+            templates: self.templates.len(),
+            files: self.files.len(),
+            live_projects: self.live_projects.len(),
+        }
+    }
+
+    /// How many shared details and other shared items (artifacts, templates, files,
+    /// and live projects) this view holds, without copying or sorting anything.
     pub fn shared_counts(&self) -> (usize, usize) {
-        (self.details.len(), self.artifacts.len())
+        (
+            self.details.len(),
+            self.artifacts.len()
+                + self.templates.len()
+                + self.files.len()
+                + self.live_projects.len(),
+        )
     }
 
     /// Shared artifacts, newest first: the latest version of each (both, when two
@@ -1272,6 +1931,11 @@ impl KnowledgeView {
     }
 
     /// The next operation this computer should sign in this lane.
+    /// Returns `(seq, op_hash)` of `author`'s latest operation in this lane, if any.
+    pub fn author_tip(&self, author: &DeviceId) -> Option<(u64, OpHash)> {
+        self.tips.get(author).copied()
+    }
+
     pub fn draft(
         &self,
         author: DeviceId,
@@ -1297,6 +1961,8 @@ impl KnowledgeView {
             prev,
             deps,
             at,
+            membership_heads: Vec::new(),
+            payload_hash: None,
             body,
         })
     }

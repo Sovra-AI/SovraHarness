@@ -1,0 +1,46 @@
+{
+  "request": {
+    "version": 1,
+    "operation": {
+      "op": "data",
+      "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+      "session": "0303030303030303030303030303030303030303030303030303030303030303",
+      "sequence": 8,
+      "query": {
+        "kind": "groups_overview"
+      }
+    }
+  },
+  "response": {
+    "groups": [
+      {
+        "group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Family",
+        "people": 2,
+        "you": "Mum",
+        "role": "admin",
+        "can_share": true,
+        "shown": true,
+        "new": 1,
+        "online_peers": 1,
+        "total_peers": 1,
+        "circles": [
+          {
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "name": "Household"
+          }
+        ],
+        "others": [
+          {
+            "person": "2222222222222222222222222222222222222222222222222222222222222222",
+            "name": "Dad"
+          }
+        ]
+      }
+    ],
+    "reachability": "anywhere",
+    "reachability_title": "Works anywhere with internet",
+    "checked_label": "Last checked a moment ago.",
+    "unavailable": null
+  }
+}

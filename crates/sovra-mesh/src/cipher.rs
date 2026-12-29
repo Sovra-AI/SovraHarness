@@ -20,6 +20,112 @@ use sha2::{Digest as _, Sha256, Sha512};
 use sovra_core::group::{DeviceId, GroupCipher};
 
 const NONCE_BYTES: usize = 12;
+const CPACE_DOMAIN: &[u8] = b"sovra-cpace-v1";
+const CPACE_SECRET_DOMAIN: &[u8] = b"sovra-cpace-secret-v1";
+
+/// Maps `(code_digits, context)` onto a prime-order Curve25519 Montgomery point
+/// for `CPace` pairing so neither side exposes an offline code-guessing oracle.
+pub fn hash_to_montgomery(code_digits: &str, context: &[u8]) -> MontgomeryPoint {
+    let code_len = u64::try_from(code_digits.len()).unwrap_or(u64::MAX);
+    let ctx_len = u64::try_from(context.len()).unwrap_or(u64::MAX);
+    for counter in 0u32.. {
+        let mut hasher = Sha512::new();
+        hasher.update(CPACE_DOMAIN);
+        hasher.update(code_len.to_le_bytes());
+        hasher.update(code_digits.as_bytes());
+        hasher.update(ctx_len.to_le_bytes());
+        hasher.update(context);
+        hasher.update(counter.to_le_bytes());
+        let digest = hasher.finalize();
+        let mut candidate = [0u8; 32];
+        candidate.copy_from_slice(&digest[..32]);
+        if let Some(point) = CompressedEdwardsY(candidate).decompress() {
+            let prime = point.mul_by_cofactor();
+            let montgomery = prime.to_montgomery();
+            if montgomery.as_bytes() != &[0u8; 32] {
+                return montgomery;
+            }
+        }
+    }
+    unreachable!("try-and-increment succeeds with overwhelming probability")
+}
+
+/// Ephemeral Curve25519-CPace exchange state for password-authenticated pairing.
+///
+/// The ephemeral scalar stays inside this struct, is never printed in `Debug`,
+/// and is cleared when dropped.
+pub struct CpaceExchange {
+    secret: [u8; 32],
+    public_share: [u8; 32],
+    context: Vec<u8>,
+}
+
+impl std::fmt::Debug for CpaceExchange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CpaceExchange")
+            .field("public_share", &self.public_share)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for CpaceExchange {
+    fn drop(&mut self) {
+        self.secret.fill(0);
+        std::hint::black_box(&self.secret);
+    }
+}
+
+impl CpaceExchange {
+    /// Starts a fresh ephemeral `CPace` exchange for `code_digits` bound to `context`.
+    /// Returns `(public_share, secret_state)`.
+    pub fn start(code_digits: &str, context: &[u8]) -> Option<([u8; 32], Self)> {
+        let secret = random::<32>()?;
+        let state = Self::from_secret(code_digits, context, secret);
+        Some((state.public_share, state))
+    }
+
+    fn from_secret(code_digits: &str, context: &[u8], secret: [u8; 32]) -> Self {
+        let generator = hash_to_montgomery(code_digits, context);
+        let public_share = generator.mul_clamped(secret).to_bytes();
+        Self {
+            secret,
+            public_share,
+            context: context.to_vec(),
+        }
+    }
+
+    /// Returns this side's 32-byte ephemeral public share.
+    pub const fn public_share(&self) -> [u8; 32] {
+        self.public_share
+    }
+
+    /// Finishes the `CPace` exchange using the peer's 32-byte ephemeral share.
+    /// Returns `None` for all-zero outputs (low-order / invalid twist points)
+    /// or reflected shares (`peer_share == self.public_share`).
+    pub fn finish(self, peer_share: &[u8; 32]) -> Option<[u8; 32]> {
+        if peer_share == &[0u8; 32] || peer_share == &self.public_share {
+            return None;
+        }
+        let shared = MontgomeryPoint(*peer_share).mul_clamped(self.secret);
+        if shared.as_bytes() == &[0u8; 32] {
+            return None;
+        }
+        let (low, high) = if self.public_share <= *peer_share {
+            (&self.public_share, peer_share)
+        } else {
+            (peer_share, &self.public_share)
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(CPACE_SECRET_DOMAIN);
+        hasher.update(shared.as_bytes());
+        hasher.update(low);
+        hasher.update(high);
+        let ctx_len = u64::try_from(self.context.len()).unwrap_or(u64::MAX);
+        hasher.update(ctx_len.to_le_bytes());
+        hasher.update(&self.context);
+        Some(hasher.finalize().into())
+    }
+}
 
 /// This computer's half of lane encryption.
 pub(crate) struct MeshCipher {
@@ -155,6 +261,25 @@ impl GroupCipher for MeshCipher {
     fn random_key(&self) -> Option<[u8; 32]> {
         random::<32>()
     }
+
+    fn cpace_public_share(
+        &self,
+        code_digits: &str,
+        context: &[u8],
+        secret: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        Some(CpaceExchange::from_secret(code_digits, context, *secret).public_share())
+    }
+
+    fn cpace_finish(
+        &self,
+        code_digits: &str,
+        context: &[u8],
+        secret: &[u8; 32],
+        peer_share: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        CpaceExchange::from_secret(code_digits, context, *secret).finish(peer_share)
+    }
 }
 
 #[cfg(test)]
@@ -204,5 +329,63 @@ mod tests {
         assert_eq!(cipher.decrypt(&other, b"group/lane", &sealed), None);
         assert_eq!(cipher.decrypt(&key, b"other/lane", &sealed), None);
         assert_eq!(cipher.decrypt(&key, b"group/lane", &sealed[..5]), None);
+    }
+
+    #[test]
+    fn cpace_agrees_only_with_matching_code_and_context_and_rejects_low_order_points() {
+        let context = b"sovra-pair-context-v1";
+        let (alice_pub, alice) = CpaceExchange::start("482913", context).expect("alice starts");
+        let (bob_pub, bob) = CpaceExchange::start("482913", context).expect("bob starts");
+        assert_ne!(alice_pub, bob_pub);
+
+        let alice_secret = alice.finish(&bob_pub).expect("alice finishes");
+        let bob_secret = bob.finish(&alice_pub).expect("bob finishes");
+        assert_eq!(alice_secret, bob_secret);
+
+        // Wrong code produces mismatched secrets without leaking which code matched.
+        let (a_pub, a_state) = CpaceExchange::start("482913", context).expect("a starts");
+        let (b_pub, b_state) = CpaceExchange::start("482914", context).expect("b starts");
+        assert_ne!(a_state.finish(&b_pub), b_state.finish(&a_pub));
+
+        // Different context binds the generator and transcript.
+        let (c_pub, c_state) = CpaceExchange::start("482913", b"ctx-a").expect("c starts");
+        let (d_pub, d_state) = CpaceExchange::start("482913", b"ctx-b").expect("d starts");
+        assert_ne!(c_state.finish(&d_pub), d_state.finish(&c_pub));
+
+        // Known low-order Curve25519 Montgomery u-coordinates must all be rejected.
+        let low_order: [[u8; 32]; 5] = [
+            [0; 32],
+            {
+                let mut p = [0u8; 32];
+                p[0] = 1;
+                p
+            },
+            [
+                0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f,
+                0xc4, 0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16,
+                0x5f, 0x49, 0xb8, 0x00,
+            ],
+            [
+                0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24, 0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83,
+                0xef, 0x5b, 0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86, 0xd8, 0x22, 0x4e, 0xdd,
+                0xd0, 0x9f, 0x11, 0x57,
+            ],
+            [
+                0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0x7f,
+            ],
+        ];
+        for point in low_order {
+            let (_, state) = CpaceExchange::start("482913", context).expect("starts");
+            assert_eq!(state.finish(&point), None);
+        }
+
+        // Reflected share must be rejected.
+        let (self_pub, self_state) = CpaceExchange::start("482913", context).expect("starts");
+        assert_eq!(self_state.finish(&self_pub), None);
+
+        // Deterministic generator is never the identity point.
+        assert_ne!(hash_to_montgomery("000000", context).as_bytes(), &[0u8; 32]);
     }
 }

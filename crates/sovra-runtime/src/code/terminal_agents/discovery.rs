@@ -42,12 +42,12 @@ pub(super) fn antigravity_daemons() -> Vec<u32> {
     Vec::new()
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(target_os = "linux")]
 pub(super) fn is_codex_exe(exe: &Path) -> bool {
     native(exe) == Some(Provider::Codex)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(target_os = "linux")]
 pub(super) fn is_grok_exe(exe: &Path) -> bool {
     native(exe) == Some(Provider::Grok)
 }

@@ -204,6 +204,20 @@ impl DagOrder {
             .filter(|hash| keep.contains(hash) && !parents.contains(hash))
             .collect()
     }
+
+    /// Causal depth of every ordered node (0 for roots, 1 + max parent depth).
+    pub(crate) fn ranks(&self, nodes: &BTreeMap<OpHash, DagNode>) -> BTreeMap<OpHash, u64> {
+        let mut out = BTreeMap::new();
+        for hash in &self.order {
+            let depth = nodes[hash]
+                .parents()
+                .filter_map(|parent| out.get(&parent).copied())
+                .max()
+                .map_or(0, |parent| parent + 1);
+            out.insert(*hash, depth);
+        }
+        out
+    }
 }
 
 #[cfg(test)]

@@ -87,20 +87,22 @@ impl Page<'_> {
         let mut matched = results.items.into_iter().filter_map(|row| {
             let owner = row.projects.first().copied();
             let section_label = row.section().label();
-            let (kind, id, origin, detail) = match row.destination {
+            let (kind, id, origin, detail, recording) = match row.destination {
                 Destination::Saved(a) => (
                     "saved",
                     a.id.clone(),
                     owner.filter(|p| p.chats.contains(&a.source.session_id)),
                     a.kind.label(),
+                    None,
                 ),
                 Destination::Recording(r) => (
                     "recording",
                     format!("{}-{}", r.source.label(), r.recorded_at.0),
                     owner,
                     "",
+                    Some(r),
                 ),
-                Destination::Meeting(id) => ("meeting", id.to_owned(), owner, "Meeting"),
+                Destination::Meeting(id) => ("meeting", id.to_owned(), owner, "Meeting", None),
                 Destination::Source(kind, index, _) => {
                     let p = owner?;
                     let (wire_kind, detail) = match kind {
@@ -108,7 +110,7 @@ impl Page<'_> {
                         SourceKind::File => ("file", "File"),
                         SourceKind::Note => ("note", "Note"),
                     };
-                    (wire_kind, source_id(p.revision, index), owner, detail)
+                    (wire_kind, source_id(p.revision, index), owner, detail, None)
                 }
             };
             if self.filter.is_some_and(|k| k != kind) {
@@ -126,18 +128,26 @@ impl Page<'_> {
             {
                 return None;
             }
-            Some((row, kind, id, origin, detail_cow))
+            Some((row, kind, id, origin, detail_cow, recording))
         });
         let mut skipped = matched.by_ref().skip(self.offset);
         let items: Vec<_> = skipped
             .by_ref()
             .take(40)
-            .map(|(row, kind, id, origin, detail)| {
+            .map(|(row, kind, id, origin, detail, recording)| {
                 let ids: Vec<_> = row.projects.iter().map(|p| &p.id).collect();
-                json!({
+                let mut item = json!({
                     "kind":kind, "id":id, "title":row.title, "detail":detail,
                     "projects":ids, "origin":origin.map(|p| &p.id), "updated_at_ms":row.updated.0
-                })
+                });
+                if let Some(r) = recording {
+                    item["recording_name"] = json!(r.name);
+                    item["recorded_at_ms"] = json!(r.recorded_at.0);
+                    item["mime"] = json!(r.source.mime_type());
+                    item["media_kind"] = json!(r.source.media_kind());
+                    item["size_bytes"] = json!(r.bytes);
+                }
+                item
             })
             .collect();
         let next = skipped

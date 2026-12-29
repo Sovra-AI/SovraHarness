@@ -13,6 +13,86 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.72.1] — 2026-12-29
+
+- **Fixed extended-thinking errors on OpenRouter, Amazon Bedrock, and Anthropic tool calls.** Replayed assistant tool-call turns now preserve `reasoning_details` instead of turning thinking traces into plain message text, and follow-ups omit extended thinking when an assistant tool-call turn has no signed thinking block.
+
+## [0.72.0] — 2026-12-29
+
+- **Local models and Anthropic work cleanly out of the box.** Automatic folder passages and secondary/connected tools now trim cleanly to fit 32K, 8K, and 4K local models, and small-context models skip oversized optional prompt sections. Tiny models under 2,048 tokens (such as text-continuation models added from **Training**) are kept out of chat pickers under **Other specialist tools**, Ollama discovery reads `/api/tags` capabilities and Modelfile `num_ctx` limits, OpenAI-compatible discovery reads LM Studio and llama.cpp context/output limits, direct Anthropic models keep tool calling enabled, and input-budget, out-of-memory, missing-model, and upstream context errors appear in plain language without raw error prefixes.
+- **Dynamic PC-aware Ollama model browser.** **Models → On my computer → Download a model** (also linked from **Download a local model** on Models home) now fetches the live catalog from `ollama.com/library` with local caching, detects this computer's RAM and graphics memory (sysfs VRAM / `nvidia-smi` / Apple Silicon unified memory), filters by default to chat models that fit this PC, marks already-installed sizes, lets you download any size in one click or enter a custom tag manually, and shows PC fit labels on installed Ollama models.
+
+## [0.71.0] — 2026-12-29
+
+- **Interactive place maps on desktop and phones.** Replies that include
+  locations now render an interactive OpenStreetMap map with drag-to-pan,
+  scroll-wheel/pinch/double-click zoom anchored to the pointer, `+` / `−` and
+  **Fit** controls (appearing whenever zoomed or panned), numbered pins that
+  stay inside the frame, dark-mode styling, **Open in Maps** links, visible
+  `© OpenStreetMap contributors` attribution, and a 7-day local tile cache.
+  Places without valid coordinates remain listed without drawing an empty map
+  box. Paired Android and iOS apps now receive those places over the phone wire
+  and show native interactive maps (OpenStreetMap with drag pan and pinch zoom
+  on Android; inline MapKit pan and zoom on iOS).
+
+## [0.70.0] — 2026-12-28
+
+- **Inline media cards and full-screen viewer in chat.** Recordings, saved
+  artifacts, project documents, and chat attachments now appear inline in chat
+  messages styled by file type (audio, video, image, PDF, document, code, table,
+  webpage, diagram, screen, or file), with an **Expand** full-screen viewer
+  (**Escape** or **Close** returns) and **Show in chat** in desktop Artifacts
+  and Projects.
+- **Play and view on the device you are using.** On desktop, WAV audio plays
+  inline via streaming playback (`AudioPlaybackDevice`). On a paired phone,
+  playing a recording or opening a file fetches bounded 512 KiB chunks over the
+  authenticated, end-to-end encrypted Iroh QUIC connection (`DataQuery::Media`)
+  and plays or displays it locally on the phone without triggering the
+  computer's speakers, media players, or browser. `DataQuery::LibraryItem`
+  still refuses `"recording"` as a text-reader query, and recordings remain
+  excluded from search indexes, AI audio uploads/context, and group sharing.
+- **Agent tools for presenting authorized items.** Agents can use
+  `list_viewable_items` (exposing recording metadata only, never raw audio
+  bytes) and `show_in_chat` to present authorized recordings, artifacts,
+  project documents, and chat attachments as inline cards on both desktop and
+  paired phones.
+- **Hardened media serving and previews.** `DataQuery::Media` enforces
+  active-project membership before and after read, `SavedRecording::parse_name`,
+  `O_NOFOLLOW`, regular non-executable files with `nlink == 1`, container
+  magic-byte validation (`RIFF..WAVE..data` or EBML), optional `version_ms`,
+  `offset <= len`, bounded 512 KiB chunks, and soft-delete exclusion.
+  `render_image` rejects arbitrary local filesystem paths, HTML/SVG/Mermaid
+  remain source-only previews on desktop, and `ArtifactKind::Screen` stays
+  confined to the sealed plugin browser.
+- **Chrome browsing screenshots in chat.** When Sovra drives Chrome, the
+  extension captures bounded JPEG screenshots of each step (skipped when a
+  visible payment field or filled password field is on screen) and posts them
+  inline as maximizable `ChatMediaKind::Image` cards on desktop and paired
+  phones via `DataQuery::Media`. Screenshot bytes are stored locally as managed
+  chat attachments, stripped before tool results reach the model, and never
+  persisted as base64 in chat history.
+
+## [0.69.1] — 2026-12-28
+
+- **Keep the next Models setup action reachable in a narrow window.**
+  Recommendation cards use compact padding on narrow panes so their actions
+  remain visible beside the model details.
+
+- **Prepare and check a source version in one queue slot.** After previewing
+  the version, run `scripts/pr-ci prepare-version LEVEL` from your linked
+  worktree. The release skill installer now keeps the same client links as
+  the other PR skills.
+
+## [0.69.0] — 2026-12-28
+
+- **Groups stay encrypted in the new group database.** Turning on local encryption seals each group record in `groups.db` and removes the plain copy. Turning it off writes the records back. If the database cannot be opened, Sovra keeps using the group files and encrypts those.
+
+- **Redesigned Groups workspace with two-pane rail, Personal Group preset, and Exclusive Group Inbox.** Groups now opens with three equal-height onboarding cards (**Sync My Computers** for a 1-click **Personal** group that opens **My Computer** pairing right after creation, **Start a Group**, and **Join with Link or Code**). Inside a group, a responsive two-pane master-detail view shows a left Group Rail on wide windows (collapsing to a pill switcher on narrower panes) with unread badges, consistent online counts including this computer, a non-destructive **+ Start or Join** modal, a 3-mode **+ Invite** modal (**Link & QR**, **6-Digit Code**, **My Computer**) with tab-scoped invites, inline modal error banners, `Escape` / backdrop dismiss, and three tabs (**Shared**, **People**, and **AI & Settings**). All received items stay inside **Groups → Shared** with idempotent local save/join buttons and two-step erase confirmations for both notes and files instead of auto-injecting into **Artifacts** or **Projects**. See [docs/groups.md](docs/groups.md).
+- **Unified `GroupShareSheet` across all desktop surfaces.** Chat, Artifacts, Projects, Memory, Team, Skills, Schedules, and attached files now open one shared sheet supporting multi-group picking (disabling read-only Viewer groups), live-filtered searchable Circles and all 1-on-1 members without truncation, plain-English **Live Sync** vs. **Static Snapshot** explanations, Note vs. Document chat sharing, `Escape` / backdrop dismiss, and `ShareRequestId`-tracked confirmation.
+- **SQLite WAL + blob storage, streaming chunked encrypted files, and live collaborative projects.** Migrated group storage from monolithic `group.json` rewrites to a single shared `groups/groups.db` (WAL, tuned PRAGMAs, off-lock serialized saves) + unified content-addressed detached `.bin` blobs (`groups/blobs/`) with automatic `.migrated.bak` migration and PID/counter atomic temp files. Added `sovra/group/3` streamed chunked encrypted binary file sharing (256 KiB BLAKE3-verified chunks, pipelined downloads, batched dir fsync, ranged phone chunk reads without whole-file buffering) and causal LWW live collaborative Project sync (`ProjectSyncBody`) with proper redaction tombstones and `from_former_member` ordering guards.
+- **Multi-group registry, privacy isolation, connection stability, and protocol hardening.** Replaced the single on-screen group singleton with a `BTreeMap<GroupId, Arc<Groups>>` registry, fixed `GroupLlm` so borrowed AI turns never leak personal memories, `about_you`, files, or tools (with turn deadline, empty-poll cap, hardened `<tool_call>` stripping, and per-peer cooldown), enforced causal `membership_heads` authority, purged erased ciphertext blobs (`AuditEvent::Purged`), routed `Mesh::connection()` through `adopt()` with 10s QUIC keep-alives, added offline-peer exponential backoff and stale-address pruning to stop dial storms and `authentication failed` spam, prioritized RFC1918 LAN IPv4 addresses in invite links, deduplicated single-use `InviteId`s across concurrent backup admins, upgraded same-room 6-digit pairing to CPace PAKE, fixed `Contributor` offline sync, granted historical lane keys on circle/role promotions, cached admitted devices for `Router::knows`, fanned out federated `ask_group()` queries concurrently, and scoped audit origins per `(GroupId, DeviceId)`.
+- **Window-independent mobile Groups API.** Added `groups_overview`, `group_detail`, `group_mutate`, and `group_file_chunk` remote-control queries with checked-in JSON fixtures so native iOS and Android Groups screens work even when the desktop window is closed. See [docs/remote-control.md](docs/remote-control.md).
+
 ## [0.68.0] — 2026-12-28
 
 - **Opt-in AES-256 local data encryption (`SVE1`) and locking.** Turn on local encryption during first-time account setup or anytime under **Settings → Account & security** (or with `/encryption`, `/security`, or `/local-encryption`). Covered stores — including the memory database (run in memory while unlocked and saved atomically to `memory/memory.sve1`), chat attachments, coding sessions and rewind snapshots, schedules, notifications, connections, plugin data, groups, terminal settings, and paired-phone lists — are encrypted with AES-256-GCM, BLAKE3 domain-separated subkeys, an Argon2id passphrase KEK in owner-only `vault.json`, and a one-time 160-bit Crockford Base32 recovery key. Choose between asking for your passphrase every launch (default) or OS-keychain auto-unlock (disabled in `SOVRA_DEV=1` debug launches), set optional idle **Auto-lock** (15 min / 30 min / 1 hour), and lock anytime with **Lock Sovra**, the sidebar lock button, or `/lock`. Locking wipes the key from memory, clears visible workspace state, and pauses paired-phone remote control until unlocked. See [Login and local encryption](docs/login-and-server-alpha.md#opt-in-local-data-encryption).
@@ -6030,7 +6110,13 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...HEAD
+[0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
+[0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
+[0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
+[0.70.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...v0.70.0
+[0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
+[0.69.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
 [0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0

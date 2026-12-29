@@ -1,0 +1,48 @@
+{
+  "chat": "chat-42",
+  "title": "Kitchen planning",
+  "messages": [
+    {
+      "id": "msg-1",
+      "from": "sovra",
+      "attachments": [],
+      "author": "Sovra",
+      "text": "Here is your recording and quarterly report.",
+      "timestamp": "18:00",
+      "at_ms": 1798220000000,
+      "media_items": [
+        {
+          "id": "rec-1",
+          "title": "Computer audio · 2026-12-25 · 17:59:58",
+          "file_name": "2026-12-25T17-59-58.000 UTC - Computer audio.wav",
+          "mime": "audio/wav",
+          "media_kind": "audio",
+          "size_bytes": 125952,
+          "duration_ms": 42000,
+          "source": {
+            "type": "recording",
+            "project_id": "kitchen",
+            "name": "2026-12-25T17-59-58.000 UTC - Computer audio.wav",
+            "recorded_at_ms": 1798219998000
+          }
+        },
+        {
+          "id": "art-1",
+          "title": "Quarterly Report",
+          "file_name": "Quarterly-Report.md",
+          "mime": "text/markdown",
+          "media_kind": "document",
+          "preview_text": "# Summary\nRevenue grew 12%.",
+          "source": {
+            "type": "artifact",
+            "artifact_id": "art-1",
+            "artifact_kind": "document"
+          }
+        }
+      ]
+    }
+  ],
+  "total": 1,
+  "before": null,
+  "approvals": []
+}

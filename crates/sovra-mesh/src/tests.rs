@@ -38,7 +38,11 @@ impl PeerHandler for Recorder {
             | PeerRequest::SyncCheck { .. }
             | PeerRequest::AuditSync { .. }
             | PeerRequest::Training { .. }
-            | PeerRequest::Invites { .. } => PeerResponse::Refused {
+            | PeerRequest::Invites { .. }
+            | PeerRequest::GetBlobChunk { .. }
+            | PeerRequest::PakeStart { .. }
+            | PeerRequest::PakeConfirm { .. }
+            | PeerRequest::HeadDigest { .. } => PeerResponse::Refused {
                 reason: Refusal::NotAMember,
             },
         }
@@ -454,6 +458,8 @@ async fn notes_and_artifacts_cross_the_real_network_in_complete_signed_rounds() 
                 prev: previous,
                 deps: previous.into_iter().collect(),
                 at: sovra_core::Timestamp(i64::try_from(seq).expect("small")),
+                membership_heads: Vec::new(),
+                payload_hash: None,
                 body: if seq % 2 == 0 {
                     KnowledgeBody::ShareArtifact {
                         title: format!("List {seq}"),
@@ -1147,7 +1153,7 @@ fn big_question(len: usize) -> PeerRequest {
     getrandom::fill(&mut bytes).expect("the OS has randomness");
     PeerRequest::Ask {
         group: GroupId([9; 32]),
-        question: serde_json::to_string(&sovra_core::group::Bytes(bytes)).expect("encodes"),
+        question: serde_json::to_string(&Bytes::from(bytes)).expect("encodes"),
     }
 }
 
@@ -1211,7 +1217,38 @@ async fn computers_on_this_sovra_deflate_and_still_talk_to_an_older_one_both_way
         .expect("not poisoned")
         .get(&other.this_device())
         .map(|pooled| pooled.connection.alpn().to_vec());
-    assert_eq!(negotiated.as_deref(), Some(PEER_ALPN_DEFLATE));
+    assert_eq!(negotiated.as_deref(), Some(PEER_ALPN_V3));
+
+    // A v2 (deflate-only) computer calls this one: deflated JSON in, deflated JSON back.
+    let v2 = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[34; 32]))
+        .alpns(vec![PEER_ALPN_DEFLATE.to_vec()])
+        .bind()
+        .await
+        .expect("binds");
+    let v2_conn = v2
+        .connect(
+            Mesh::target(&other.address()).expect("valid"),
+            PEER_ALPN_DEFLATE,
+        )
+        .await
+        .expect("a v2 computer still connects");
+    let (mut v2_send, mut v2_recv) = v2_conn.open_bi().await.expect("opens");
+    v2_send
+        .write_all(&frame(&sync_request(&new), true))
+        .await
+        .expect("writes");
+    v2_send.finish().expect("finishes");
+    let v2_reply = v2_recv
+        .read_to_end(MAX_PEER_MESSAGE_BYTES)
+        .await
+        .expect("reads");
+    assert!(matches!(
+        unframe::<PeerResponse>(&v2_reply, true),
+        Ok(PeerResponse::Synced { .. })
+    ));
+    v2_conn.close(0u32.into(), b"done");
+    v2.close().await;
 
     // An older computer calls this one: plain JSON in, plain JSON back.
     let old = older_sovra(33).await;
@@ -1710,6 +1747,7 @@ async fn a_topic_whose_listener_ended_is_forgotten_so_it_can_be_joined_again() {
             Arc::new(Heard::default()),
             Joining {
                 topics: topics.clone(),
+                gossip_peers: Arc::default(),
                 topic,
                 join,
             },
@@ -1932,4 +1970,276 @@ fn stale_discovery_cannot_match_after_an_interface_disappears() {
     let expiry =
         std::time::Duration::from_millis(sovra_core::group::SHORT_CODE_LIFETIME_MS.unsigned_abs());
     assert!(!heard.matches("test-tag", now + expiry));
+}
+
+struct BlobServer {
+    chunks: std::collections::BTreeMap<ContentHash, Bytes>,
+    corrupt_hash: Option<ContentHash>,
+    wrong_hash: Option<ContentHash>,
+}
+
+#[async_trait::async_trait]
+impl PeerHandler for BlobServer {
+    async fn handle(&self, _from: DeviceId, request: PeerRequest) -> PeerResponse {
+        match request {
+            PeerRequest::GetBlobChunk { hash, .. } => {
+                if self.corrupt_hash == Some(hash) {
+                    let mut bad = self.chunks.get(&hash).expect("exists").as_slice().to_vec();
+                    bad[0] ^= 0xff;
+                    return PeerResponse::BlobChunk {
+                        hash,
+                        data: Bytes::from(bad),
+                    };
+                }
+                if self.wrong_hash == Some(hash)
+                    && let Some((&other_hash, other_data)) =
+                        self.chunks.iter().find(|(k, _)| **k != hash)
+                {
+                    return PeerResponse::BlobChunk {
+                        hash: other_hash,
+                        data: other_data.clone(),
+                    };
+                }
+                match self.chunks.get(&hash) {
+                    Some(data) => PeerResponse::BlobChunk {
+                        hash,
+                        data: data.clone(),
+                    },
+                    None => PeerResponse::Refused {
+                        reason: Refusal::Malformed,
+                    },
+                }
+            }
+            PeerRequest::PakeStart { .. } | PeerRequest::PakeConfirm { .. } => {
+                PeerResponse::Accepted
+            }
+            PeerRequest::Join { .. }
+            | PeerRequest::Sync { .. }
+            | PeerRequest::SyncCheck { .. }
+            | PeerRequest::Push { .. }
+            | PeerRequest::Ask { .. }
+            | PeerRequest::JoinByCode { .. }
+            | PeerRequest::ConfirmJoin { .. }
+            | PeerRequest::Work { .. }
+            | PeerRequest::WorkNext { .. }
+            | PeerRequest::WorkCancel { .. }
+            | PeerRequest::AuditSync { .. }
+            | PeerRequest::Training { .. }
+            | PeerRequest::Invites { .. }
+            | PeerRequest::HeadDigest { .. } => PeerResponse::Refused {
+                reason: Refusal::NotAMember,
+            },
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_endpoints_exchange_multi_megabyte_chunked_file_over_v3_with_hash_checks() {
+    use sovra_core::group::FILE_CHUNK_BYTES;
+
+    let total_bytes = 3 * 1024 * 1024;
+    let mut original = vec![0u8; total_bytes];
+    getrandom::fill(&mut original).expect("random file");
+
+    let mut manifest_hashes = Vec::new();
+    let mut chunks = std::collections::BTreeMap::new();
+    for piece in original.chunks(FILE_CHUNK_BYTES) {
+        let hash = ContentHash::of(piece);
+        manifest_hashes.push(hash);
+        chunks.insert(hash, Bytes::from(piece));
+    }
+    assert_eq!(manifest_hashes.len(), 12);
+
+    let sender = Mesh::bind([91; 32], Reach::LocalOnly).await.expect("binds");
+    let receiver = Mesh::bind([92; 32], Reach::LocalOnly).await.expect("binds");
+    let corrupt_target = manifest_hashes[0];
+    let wrong_target = manifest_hashes[1];
+    let handler = Arc::new(BlobServer {
+        chunks,
+        corrupt_hash: None,
+        wrong_hash: None,
+    });
+    let mut server = serve(&sender, handler);
+
+    let group = GroupId([42; 32]);
+    let mut reassembled = Vec::with_capacity(total_bytes);
+    for (idx, hash) in manifest_hashes.iter().enumerate() {
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            receiver.request(
+                &sender.address(),
+                PeerRequest::GetBlobChunk {
+                    group,
+                    hash: *hash,
+                    chunk_index: Some(u32::try_from(idx).expect("fits")),
+                },
+            ),
+        )
+        .await
+        .expect("answers in time")
+        .expect("chunk delivered");
+        let PeerResponse::BlobChunk {
+            hash: got_hash,
+            data,
+        } = response
+        else {
+            panic!("expected BlobChunk, got {response:?}");
+        };
+        assert_eq!(got_hash, *hash);
+        assert_eq!(ContentHash::of(data.as_slice()), *hash);
+        reassembled.extend_from_slice(data.as_slice());
+    }
+    assert_eq!(reassembled, original);
+
+    let negotiated = receiver
+        .pool
+        .lock()
+        .expect("not poisoned")
+        .get(&sender.this_device())
+        .map(|pooled| pooled.connection.alpn().to_vec());
+    assert_eq!(negotiated.as_deref(), Some(PEER_ALPN_V3));
+
+    // A corrupt chunk or mismatched hash returned by a peer must be rejected.
+    let bad_sender = Mesh::bind([93; 32], Reach::LocalOnly).await.expect("binds");
+    let mut bad_chunks = std::collections::BTreeMap::new();
+    for piece in original.chunks(FILE_CHUNK_BYTES).take(2) {
+        let hash = ContentHash::of(piece);
+        bad_chunks.insert(hash, Bytes::from(piece));
+    }
+    let mut bad_server = serve(
+        &bad_sender,
+        Arc::new(BlobServer {
+            chunks: bad_chunks,
+            corrupt_hash: Some(corrupt_target),
+            wrong_hash: Some(wrong_target),
+        }),
+    );
+    assert!(
+        receiver
+            .request(
+                &bad_sender.address(),
+                PeerRequest::GetBlobChunk {
+                    group,
+                    hash: corrupt_target,
+                    chunk_index: Some(0),
+                },
+            )
+            .await
+            .is_err(),
+        "corrupt blob chunk must fail"
+    );
+    assert!(
+        receiver
+            .request(
+                &bad_sender.address(),
+                PeerRequest::GetBlobChunk {
+                    group,
+                    hash: wrong_target,
+                    chunk_index: Some(1),
+                },
+            )
+            .await
+            .is_err(),
+        "mismatched blob chunk hash must fail"
+    );
+
+    // Direct client-side verification of a tampered binary v3 BlobChunk frame.
+    let good = b"authentic chunk bytes";
+    let good_hash = ContentHash::of(good);
+    let mut bad_frame = vec![FRAME_V3_BLOB_CHUNK];
+    bad_frame.extend_from_slice(good_hash.as_bytes());
+    bad_frame.extend_from_slice(b"tampered! chunk bytes");
+    assert_eq!(
+        unframe_response_off(
+            bad_frame,
+            WireProtocol::ChunkedV3,
+            MAX_PEER_MESSAGE_BYTES,
+            &Offload::default()
+        )
+        .await,
+        Err(TransportError::Protocol("blob chunk hash mismatch".into()))
+    );
+
+    sender.close().await;
+    receiver.close().await;
+    bad_sender.close().await;
+    while server.join_next().await.is_some() {}
+    while bad_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stranger_may_send_small_pake_messages_but_not_oversized_or_binary_requests() {
+    let a = Mesh::bind([94; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([95; 32], Reach::LocalOnly).await.expect("binds");
+    let seen = recorder();
+    let mut server = serve(&b, Arc::new(Stranger(seen.clone())));
+
+    let pake_start = PeerRequest::PakeStart {
+        group: None,
+        hint: 3,
+        peer_share: Bytes::from(vec![7u8; 32]),
+        person: sovra_core::group::PersonId([1; 32]),
+        computer_name: "Phone".into(),
+        from: a.address(),
+    };
+    a.request(&b.address(), pake_start)
+        .await
+        .expect("small PakeStart allowed for stranger");
+
+    let pake_confirm = PeerRequest::PakeConfirm {
+        client_confirm: [5u8; 32],
+        matches: true,
+    };
+    a.request(&b.address(), pake_confirm)
+        .await
+        .expect("small PakeConfirm allowed for stranger");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 2);
+
+    // Oversized compressible PakeStart (> 64 KiB unpacked) from stranger is refused before handler runs.
+    let huge_compressible_pake = PeerRequest::PakeStart {
+        group: None,
+        hint: 3,
+        peer_share: Bytes::from(vec![9u8; 80 * 1024]),
+        person: sovra_core::group::PersonId([1; 32]),
+        computer_name: "Big".into(),
+        from: a.address(),
+    };
+    assert_eq!(
+        a.request(&b.address(), huge_compressible_pake)
+            .await
+            .expect("returns refused instead of calling handler"),
+        PeerResponse::Refused {
+            reason: Refusal::Malformed
+        }
+    );
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 2);
+
+    // Oversized incompressible PakeStart (> 64 KiB on the wire) resets the stream before unpacking.
+    let mut noisy = vec![0u8; 80 * 1024];
+    getrandom::fill(&mut noisy).expect("random bytes");
+    let huge_wire_pake = PeerRequest::PakeStart {
+        group: None,
+        hint: 3,
+        peer_share: Bytes::from(noisy),
+        person: sovra_core::group::PersonId([1; 32]),
+        computer_name: "BigWire".into(),
+        from: a.address(),
+    };
+    assert!(a.request(&b.address(), huge_wire_pake).await.is_err());
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 2);
+
+    // Binary BlobChunk frame tag (0x02) is never accepted as a request.
+    let hash = ContentHash::of(b"nope");
+    let mut raw = vec![FRAME_V3_BLOB_CHUNK];
+    raw.extend_from_slice(hash.as_bytes());
+    raw.extend_from_slice(b"nope");
+    assert!(
+        unframe_request_off(raw, WireProtocol::ChunkedV3, 64 * 1024, &Offload::default())
+            .await
+            .is_err()
+    );
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
 }

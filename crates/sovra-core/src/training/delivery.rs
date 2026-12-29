@@ -47,7 +47,7 @@ pub fn model_part(file: &[u8], offset: u64) -> TrainingPeerResponse {
     };
     TrainingPeerResponse::ModelPart {
         total: file.len() as u64,
-        bytes: Bytes(rest[..rest.len().min(MAX_MODEL_PART_BYTES)].to_vec()),
+        bytes: Bytes::from(&rest[..rest.len().min(MAX_MODEL_PART_BYTES)]),
     }
 }
 
@@ -242,36 +242,36 @@ mod tests {
         assert!(ModelAssembly::new(oversized, GROUP).is_err());
 
         let start = || ModelAssembly::new(card.clone(), GROUP).unwrap();
-        let whole = Bytes(file.clone());
+        let whole = Bytes::from(file.clone());
         let total = file.len() as u64;
         assert!(start().accept(total + 1, &whole).is_err());
         assert!(start().accept(total - 1, &whole).is_err());
-        assert!(start().accept(total, &Bytes(Vec::new())).is_err());
+        assert!(start().accept(total, &Bytes::from(Vec::new())).is_err());
         let mut long = file.clone();
         long.push(0);
-        assert!(start().accept(total, &Bytes(long)).is_err());
+        assert!(start().accept(total, &Bytes::from(long)).is_err());
         assert!(
             start()
-                .accept(total, &Bytes(vec![0; MAX_MODEL_PART_BYTES + 1]))
+                .accept(total, &Bytes::from(vec![0; MAX_MODEL_PART_BYTES + 1]))
                 .is_err()
         );
         // The total may not change between parts, and parts may not overrun.
         let mut assembly = start();
         let half = file.len() / 2;
         assert_eq!(
-            assembly.accept(total, &Bytes(file[..half].to_vec())),
+            assembly.accept(total, &Bytes::from(&file[..half])),
             Ok(None)
         );
         assert_eq!(assembly.received(), half as u64);
         assert!(
             assembly
                 .clone()
-                .accept(total + 4, &Bytes(file[half..].to_vec()))
+                .accept(total + 4, &Bytes::from(&file[half..]))
                 .is_err()
         );
         assert!(assembly.clone().accept(total, &whole).is_err());
         assert_eq!(
-            assembly.accept(total, &Bytes(file[half..].to_vec())),
+            assembly.accept(total, &Bytes::from(&file[half..])),
             Ok(Some(file.clone()))
         );
 
@@ -280,7 +280,7 @@ mod tests {
         let last = changed.len() - 1;
         changed[last] ^= 1;
         assert_eq!(
-            start().accept(total, &Bytes(changed)),
+            start().accept(total, &Bytes::from(changed)),
             Err(TrainingError::InvalidModel)
         );
         // A card that names the file's real hash but lies about what it holds.
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(
             ModelAssembly::new(forged, GROUP)
                 .unwrap()
-                .accept(total, &Bytes(damaged)),
+                .accept(total, &Bytes::from(damaged)),
             Err(TrainingError::InvalidModel)
         );
         assert_eq!(card.origin, ModelOrigin::TrainedHere);

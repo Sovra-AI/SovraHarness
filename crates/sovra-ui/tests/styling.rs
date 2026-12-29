@@ -44,6 +44,8 @@ mod help_hint;
 mod history_skill_pill;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
+#[path = "styling/media_cards.rs"]
+mod media_cards;
 #[path = "styling/memory_citations.rs"]
 mod memory_citations;
 #[path = "styling/memory_directory.rs"]

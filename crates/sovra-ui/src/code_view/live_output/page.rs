@@ -19,10 +19,9 @@ use gpui_kit::{
 use sovra_core::code::live_output::{OutsideLink, PageAddress, Visit, visit};
 
 use crate::design::{self, PageWidth, SovraStyled as _, TextRole};
-use crate::plugin_workspace::{
-    Placement,
-    embed::{self, Page},
-};
+#[cfg(target_os = "linux")]
+use crate::plugin_workspace::embed;
+use crate::plugin_workspace::{Placement, embed::Page};
 
 /// How long "Reloaded" stays.
 const SAID: Duration = Duration::from_secs(4);

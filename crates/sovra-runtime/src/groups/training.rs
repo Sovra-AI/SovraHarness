@@ -46,8 +46,7 @@ impl GroupTraining {
         *self.0.4.write().expect("training inbox lock") = Some(inbox);
     }
 
-    pub(crate) async fn snapshot(&self) -> Option<TrainingGroup> {
-        let groups = self.0.groups()?;
+    async fn build_snapshot(groups: &std::sync::Arc<Groups>) -> Option<TrainingGroup> {
         let inner = groups.inner.lock().await;
         let roster = inner.roster.as_ref()?;
         let me = groups.me();
@@ -84,6 +83,26 @@ impl GroupTraining {
         })
     }
 
+    pub(crate) async fn snapshot_of(&self, group: GroupId) -> Option<TrainingGroup> {
+        let groups = self.0.group(&group)?;
+        Self::build_snapshot(&groups).await
+    }
+
+    pub(crate) async fn snapshots(&self) -> Vec<TrainingGroup> {
+        let mut out = Vec::new();
+        for (_, groups) in self.0.all_groups() {
+            if let Some(snapshot) = Self::build_snapshot(&groups).await {
+                out.push(snapshot);
+            }
+        }
+        out
+    }
+
+    pub(crate) async fn snapshot(&self) -> Option<TrainingGroup> {
+        let groups = self.0.groups()?;
+        Self::build_snapshot(&groups).await
+    }
+
     /// "Person · Computer" for this computer, as its own group list has it.
     /// `None` outside a group.
     pub(crate) async fn identity(&self) -> Option<String> {
@@ -100,7 +119,7 @@ impl GroupTraining {
     }
 
     pub(crate) async fn permits(&self, group: GroupId, peer: DeviceId) -> bool {
-        let Some(groups) = self.0.groups() else {
+        let Some(groups) = self.0.group(&group) else {
             return false;
         };
         let inner = groups.inner.lock().await;
@@ -109,16 +128,29 @@ impl GroupTraining {
         })
     }
 
-    /// Whether this computer's person has turned on "Help the group train".
-    /// It lends this computer's processor to a run another computer started;
-    /// it never opens this computer's own run. The number counts how often it
-    /// was turned on since the app started.
-    pub(crate) async fn help_permitted(&self) -> (bool, u64) {
-        let Some(groups) = self.0.groups() else {
-            return (false, 0);
+    /// Every opted-in group snapshot and the combined toggle count across all groups.
+    pub(crate) async fn help_permitted_groups(&self) -> (Vec<TrainingGroup>, u64) {
+        let mut opted_in = Vec::new();
+        let mut turned_on = 0u64;
+        for (_, groups) in self.0.all_groups() {
+            let help_train = {
+                let inner = groups.inner.lock().await;
+                turned_on = turned_on.wrapping_add(inner.help_turned_on);
+                inner.record.help_train
+            };
+            if help_train && let Some(snapshot) = Self::build_snapshot(&groups).await {
+                opted_in.push(snapshot);
+            }
+        }
+        (opted_in, turned_on)
+    }
+
+    /// Whether `group` specifically has "Help the group train" turned on.
+    pub(crate) async fn group_help_permitted(&self, group: GroupId) -> bool {
+        let Some(groups) = self.0.group(&group) else {
+            return false;
         };
-        let inner = groups.inner.lock().await;
-        (inner.record.help_train, inner.help_turned_on)
+        groups.inner.lock().await.record.help_train
     }
 
     /// Asks one computer of the group a training question. Both computers must
@@ -132,7 +164,7 @@ impl GroupTraining {
         work: TrainingPeerRequest,
         limit: Duration,
     ) -> PeerReply {
-        let Some(groups) = self.0.groups() else {
+        let Some(groups) = self.0.group(&group) else {
             return PeerReply::Unreachable;
         };
         let address = {

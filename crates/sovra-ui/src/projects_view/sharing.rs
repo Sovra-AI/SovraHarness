@@ -31,6 +31,10 @@ pub(super) struct Target {
 }
 
 impl Target {
+    pub(super) fn can_share(&self) -> bool {
+        self.group.can_share
+    }
+
     pub(super) fn of(group: &ProjectGroup, groups: &[ProjectGroup], project: Option<&str>) -> Self {
         let mine = project.and_then(|id| my_shared(id, &group.me, &group.projects));
         Self {

@@ -19,31 +19,39 @@ use sovra_core::group::GossipHandler;
 use sovra_core::group::check_template;
 use sovra_core::group::{
     AskLimiter, AskRecord, Bytes, GroupCipher, OpHash, SharedHit, Space, check_ask,
-    federated_items, fold_space, log_ask, sealed_aad, spaces_of,
+    federated_items, fold_space_with_membership, log_ask, sealed_aad, spaces_of,
 };
 use sovra_core::group::{
-    DeviceId, GroupCommand, GroupEvent, GroupId, GroupNetwork, GroupProblem, GroupRecord,
-    GroupState, GroupStore, GroupTransport, Invite, InviteBook, InviteId, InviteKind, JoinLink,
-    JoinWaiting, KnowledgeBody, KnowledgeOp, KnowledgeRejection, KnowledgeView, LinkError,
-    MAX_REPLY_KNOWLEDGE_BYTES, MembershipBody, MembershipOp, PairingFailure, PairingStep,
-    PeerAddress, PeerHandler, PeerRequest, PeerResponse, PersonId, RedeemError, Refusal, Rejection,
-    SharedArtifact, SharedDetail, SignatureVerifier, Spawn, UnsignedOp, admits_request,
-    check_artifact, check_share, fold, invite_proof, join_transcript, take_within_budget,
-    within_budget,
+    DeviceId, GroupCommand, GroupEvent, GroupGossip, GroupId, GroupNetwork, GroupProblem,
+    GroupRecord, GroupState, GroupStore, GroupTransport, Invite, InviteBook, InviteId, InviteKind,
+    JoinLink, JoinWaiting, KnowledgeBody, KnowledgeOp, KnowledgeRejection, KnowledgeView, LaneId,
+    LinkError, MAX_REPLY_KNOWLEDGE_BYTES, MembershipBody, MembershipOp, PairingFailure,
+    PairingStep, PeerAddress, PeerHandler, PeerRequest, PeerResponse, PersonId, RedeemError,
+    Refusal, Rejection, ShareRequestId, SharedArtifact, SharedDetail, SharedFile,
+    SignatureVerifier, Spawn, UnsignedOp, admits_request, authored_lane_digests, check_artifact,
+    check_file_manifest, check_share, fold, invite_proof, join_transcript, joiner_person_id,
+    take_within_budget, within_budget,
 };
 use sovra_core::group::{
     GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
     code_transcript, format_code, normalise_code, short_auth_string, short_code_secret,
 };
 use sovra_core::projects::{ProjectAudience, ProjectGroup, ProjectPublication, SHARED_PROJECT};
-use sovra_core::swarm::audit::{self, FleetAudit};
+use sovra_core::swarm::audit;
 use sovra_core::swarm::ledger::{
     AuditEvent, AuditLedger, Cosignature, SignedCheckpoint, UnsignedEntry,
 };
 use sovra_core::{Event, Timestamp};
 use tokio::sync::{Mutex, RwLock};
 
+mod audit_fleet;
+mod blobs;
+mod files;
+mod remote;
 mod training;
+use audit_fleet::GroupFleetAudit;
+use blobs::BlobStore;
+use remote::PendingUpload;
 pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
 
 /// Builds the transport once the runtime's reactor is running (iroh needs it). Fails
@@ -74,6 +82,9 @@ pub struct GroupServices {
     /// Where this computer's group network choices (its own relay) are saved.
     /// `None` keeps them for this session only.
     pub network: Option<std::path::PathBuf>,
+    /// Where detached encrypted ciphertexts and file chunks are kept.
+    /// `None` keeps them in memory for this session (tests).
+    pub blobs_dir: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for GroupServices {
@@ -125,6 +136,8 @@ struct SharedNow {
     details: Vec<SharedDetail>,
     artifacts: Vec<SharedArtifact>,
     templates: Vec<sovra_core::group::SharedTemplate>,
+    files: Vec<SharedFile>,
+    live_projects: Vec<sovra_core::group::LiveProjectState>,
 }
 
 /// Opens this computer's own recall when another computer asks (federated recall).
@@ -151,6 +164,12 @@ pub(crate) struct GroupKnowledge(
     Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
+    Arc<std::sync::RwLock<std::collections::BTreeMap<GroupId, std::sync::Weak<Groups>>>>,
+    Arc<std::sync::RwLock<Option<std::sync::Weak<Host>>>>,
+    /// Admitted devices per group slot, used to rebuild `8` whenever a roster changes.
+    Arc<std::sync::RwLock<std::collections::BTreeMap<u64, BTreeSet<DeviceId>>>>,
+    /// Flat cache of every device currently admitted to any group here (`Router::knows`).
+    Arc<std::sync::RwLock<BTreeSet<DeviceId>>>,
 );
 
 struct VisibleGroup {
@@ -181,6 +200,59 @@ impl GroupKnowledge {
             .and_then(std::sync::Weak::upgrade)
     }
 
+    fn group(&self, id: &GroupId) -> Option<Arc<Groups>> {
+        self.5
+            .read()
+            .expect("group registry lock is never poisoned")
+            .get(id)
+            .and_then(std::sync::Weak::upgrade)
+    }
+
+    fn all_groups(&self) -> Vec<(GroupId, Arc<Groups>)> {
+        self.5
+            .read()
+            .expect("group registry lock is never poisoned")
+            .iter()
+            .filter_map(|(id, weak)| weak.upgrade().map(|g| (*id, g)))
+            .collect()
+    }
+
+    fn host(&self) -> Option<Arc<Host>> {
+        self.6
+            .read()
+            .expect("group host lock is never poisoned")
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+    }
+
+    fn set_admitted(&self, slot: u64, devices: BTreeSet<DeviceId>) {
+        let mut by_slot = self
+            .7
+            .write()
+            .expect("admitted-by-slot lock is never poisoned");
+        if devices.is_empty() {
+            by_slot.remove(&slot);
+        } else {
+            by_slot.insert(slot, devices);
+        }
+        let flat: BTreeSet<DeviceId> = by_slot
+            .values()
+            .flat_map(|set| set.iter().copied())
+            .collect();
+        drop(by_slot);
+        *self
+            .8
+            .write()
+            .expect("admitted cache lock is never poisoned") = flat;
+    }
+
+    fn knows(&self, device: &DeviceId) -> bool {
+        self.8
+            .read()
+            .expect("admitted cache lock is never poisoned")
+            .contains(device)
+    }
+
     /// Adds group knowledge to a turn that already reads personal memory. Turns
     /// without a reader (untrusted senders, remembering paused) get none either.
     pub(crate) fn wrap(
@@ -198,28 +270,59 @@ impl GroupKnowledge {
     async fn add_to(&self, context: &mut sovra_core::MemoryContext, question: &str) {
         let (details, artifacts) = {
             let views = self.0.read().await;
-            let mut hits: Vec<SharedHit> = views
+            let mut hits: Vec<(String, String, SharedHit)> = views
                 .values()
-                .flat_map(|g| &g.views)
-                .flat_map(|view| view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS))
+                .flat_map(|g| {
+                    g.views.iter().flat_map(|view| {
+                        view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
+                            .into_iter()
+                            .map(|hit| (g.id.clone(), g.name.clone(), hit))
+                    })
+                })
                 .collect();
-            hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-            (
-                hits.iter()
-                    .map(|hit| evidence(&hit.detail))
-                    .collect::<Vec<_>>(),
+            hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
+            let mut artifact_hits: Vec<(String, String, sovra_core::group::SharedArtifactHit)> =
                 views
                     .values()
-                    .flat_map(|g| &g.views)
-                    .flat_map(|view| view.search_artifacts(question, ARTIFACT_EVIDENCE_ITEMS))
+                    .flat_map(|g| {
+                        g.views.iter().flat_map(|view| {
+                            view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
+                                .into_iter()
+                                .map(|hit| (g.id.clone(), g.name.clone(), hit))
+                        })
+                    })
+                    .collect();
+            artifact_hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
+            (
+                hits.iter()
+                    .map(|(gid, gname, hit)| evidence(&hit.detail, Some(gid), Some(gname)))
+                    .collect::<Vec<_>>(),
+                artifact_hits
+                    .into_iter()
                     .take(ARTIFACT_EVIDENCE_ITEMS)
-                    .map(artifact_evidence)
+                    .map(|(gid, gname, hit)| {
+                        artifact_evidence(&hit.artifact, Some(&gid), Some(&gname))
+                    })
                     .collect::<Vec<_>>(),
             )
         };
-        let asked = match self.groups() {
-            Some(groups) => groups.ask_group(question).await,
-            None => Vec::new(),
+        // Query every opted-in group concurrently, not just whichever group happens to be on screen.
+        let all = self.all_groups();
+        let asked: Vec<sovra_core::GroupEvidence> = if all.is_empty() {
+            if let Some(groups) = self.groups() {
+                groups.ask_group(question).await
+            } else {
+                Vec::new()
+            }
+        } else {
+            futures::future::join_all(
+                all.into_iter()
+                    .map(|(_, groups)| async move { groups.ask_group(question).await }),
+            )
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
         };
         // Shared details lead; each other kind keeps a place before the rest fills in.
         let mut details = details.into_iter();
@@ -251,7 +354,11 @@ const ARTIFACT_EVIDENCE_ITEMS: usize = 2;
 const ARTIFACT_EXCERPT_CHARS: usize = 1_200;
 
 /// A shared artifact as recall evidence: its title and opening, attributed.
-fn artifact_evidence(artifact: &SharedArtifact) -> sovra_core::GroupEvidence {
+fn artifact_evidence(
+    artifact: &SharedArtifact,
+    group_id: Option<&str>,
+    group_name: Option<&str>,
+) -> sovra_core::GroupEvidence {
     let mut excerpt: String = artifact
         .content
         .chars()
@@ -261,6 +368,8 @@ fn artifact_evidence(artifact: &SharedArtifact) -> sovra_core::GroupEvidence {
         excerpt.push('…');
     }
     sovra_core::GroupEvidence {
+        group_id: group_id.map(str::to_owned),
+        group_name: group_name.map(str::to_owned),
         citation: format!("group-artifact:{}", &artifact.id.to_hex()[..12]),
         statement: format!(
             "Shared {} “{}”:\n{excerpt}",
@@ -280,8 +389,14 @@ fn artifact_evidence(artifact: &SharedArtifact) -> sovra_core::GroupEvidence {
 }
 
 /// A shared detail as recall evidence, cited by a short stable id.
-fn evidence(detail: &SharedDetail) -> sovra_core::GroupEvidence {
+fn evidence(
+    detail: &SharedDetail,
+    group_id: Option<&str>,
+    group_name: Option<&str>,
+) -> sovra_core::GroupEvidence {
     sovra_core::GroupEvidence {
+        group_id: group_id.map(str::to_owned),
+        group_name: group_name.map(str::to_owned),
         citation: format!("group:{}", &detail.id.to_hex()[..12]),
         statement: detail.text.clone(),
         shared_by: detail.shared_by.clone(),
@@ -327,6 +442,7 @@ impl sovra_core::MemoryReader for GroupReader {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct GroupRuntime {
     pub(crate) summary: tokio::sync::watch::Receiver<String>,
     commands: Sender<GroupCommand>,
@@ -390,6 +506,12 @@ impl HostState {
 impl Host {
     /// Starts a worker for every saved group and shows the first.
     async fn open(self: &Arc<Self>, first: Arc<dyn GroupStore>) {
+        *self
+            .shared
+            .knowledge
+            .6
+            .write()
+            .expect("group host lock is never poisoned") = Some(Arc::downgrade(self));
         let mut stores = vec![first];
         if let Some(more) = &self.stores {
             stores.extend(more.existing().await);
@@ -429,6 +551,14 @@ impl Host {
             .next_slot
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let groups = Arc::new(Groups::open(self.shared.clone(), store, slot).await);
+        if let Some(id) = groups.group().await {
+            self.shared
+                .knowledge
+                .5
+                .write()
+                .expect("group registry lock is never poisoned")
+                .insert(id, Arc::downgrade(&groups));
+        }
         state.groups.push(groups.clone());
         let syncing = groups.clone();
         (self.shared.spawn)(Box::pin(async move {
@@ -441,7 +571,10 @@ impl Host {
                 .await;
             while !syncing.retired.load(std::sync::atomic::Ordering::SeqCst) {
                 syncing.sync_all().await;
-                tokio::time::sleep(SYNC_EVERY).await;
+                tokio::select! {
+                    () = tokio::time::sleep(SYNC_EVERY) => {}
+                    () = syncing.resync.notified() => {}
+                }
             }
         }));
         let watching = groups.clone();
@@ -509,10 +642,105 @@ impl Host {
         }
     }
 
+    /// Returns true if any worker on this computer is currently in `group`.
+    async fn has_group(&self, group: &GroupId) -> bool {
+        let groups = self.state.lock().await.groups.clone();
+        for entry in groups {
+            if entry.group().await == Some(*group) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Computes enriched [`GroupSummary`] rows across all memberships.
+    async fn summaries(&self, state: &HostState) -> Vec<sovra_core::group::GroupSummary> {
+        let me = self.shared.transport.this_device();
+        let current = now();
+        let mut list = Vec::new();
+        for groups in &state.groups {
+            let inner = groups.inner.lock().await;
+            let Some(roster) = &inner.roster else {
+                continue;
+            };
+            let now_holds: usize = std::iter::once(&inner.view)
+                .chain(inner.pairs.values())
+                .map(|view| {
+                    let (details, artifacts) = view.shared_counts();
+                    details + artifacts
+                })
+                .sum();
+            let seen = &groups.seen;
+            let order = std::sync::atomic::Ordering::SeqCst;
+            if groups.slot == state.shown || seen.load(order) == usize::MAX {
+                seen.store(now_holds, order);
+            }
+            let new = now_holds.saturating_sub(seen.load(order));
+            let my_member = roster.owner_of(&me);
+            let role = my_member.map_or(sovra_core::group::Role::Viewer, |m| m.role);
+            let can_share = role.writes();
+            let can_borrow_ai = inner.record.work.use_group;
+            let my_person = my_member.map(|m| m.person);
+            let total_peers = roster
+                .people
+                .values()
+                .flat_map(|member| member.devices.keys())
+                .filter(|device| **device != me)
+                .count();
+            let online_peers = roster
+                .people
+                .values()
+                .flat_map(|member| member.devices.keys())
+                .filter(|device| **device != me)
+                .filter(|device| {
+                    inner.last_seen.get(*device).is_some_and(|at| {
+                        current.millis().saturating_sub(at.millis())
+                            < sovra_core::group::ONLINE_WINDOW_MS
+                    })
+                })
+                .count();
+            let circles = my_person
+                .map(|person| {
+                    roster
+                        .departments
+                        .iter()
+                        .filter(|(_, dept)| dept.members.contains(&person))
+                        .map(|(id, dept)| (*id, dept.name.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let mut others: Vec<(PersonId, String)> = roster
+                .people
+                .iter()
+                .filter(|(id, _)| Some(**id) != my_person)
+                .map(|(id, member)| (*id, member.name.clone()))
+                .collect();
+            others.sort_by_key(|a| a.1.to_lowercase());
+            list.push(sovra_core::group::GroupSummary {
+                group: roster.group,
+                name: roster.name.clone(),
+                people: roster.people.len(),
+                you: my_member
+                    .map(|member| member.name.clone())
+                    .unwrap_or_default(),
+                shown: groups.slot == state.shown,
+                new,
+                role,
+                can_share,
+                can_borrow_ai,
+                online_peers,
+                total_peers,
+                circles,
+                others,
+            });
+        }
+        list
+    }
+
     /// Tells the screen which groups this computer is in.
     async fn memberships(&self, state: &HostState) {
         let me = self.shared.transport.this_device();
-        let mut list = Vec::new();
+        let list = self.summaries(state).await;
         let mut projects = Vec::new();
         for groups in &state.groups {
             let inner = groups.inner.lock().await;
@@ -531,34 +759,6 @@ impl Host {
                         .collect(),
                 });
             }
-            // Whatever is here while the group is on screen has been seen. A
-            // group not shown since the app started counts from what it had.
-            // Counted in place: copying and sorting every shared note and
-            // document of every group just to print a number is not worth it.
-            let now_holds: usize = std::iter::once(&inner.view)
-                .chain(inner.pairs.values())
-                .map(|view| {
-                    let (details, artifacts) = view.shared_counts();
-                    details + artifacts
-                })
-                .sum();
-            let seen = &groups.seen;
-            let order = std::sync::atomic::Ordering::SeqCst;
-            if groups.slot == state.shown || seen.load(order) == usize::MAX {
-                seen.store(now_holds, order);
-            }
-            let new = now_holds.saturating_sub(seen.load(order));
-            list.push(sovra_core::group::GroupSummary {
-                new,
-                group: roster.group,
-                name: roster.name.clone(),
-                people: roster.people.len(),
-                you: roster
-                    .owner_of(&me)
-                    .map(|member| member.name.clone())
-                    .unwrap_or_default(),
-                shown: groups.slot == state.shown,
-            });
         }
         self.summary
             .send_replace(if state.groups.iter().any(|group| group.is_unreadable()) {
@@ -619,6 +819,15 @@ impl Host {
                 .retired
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.shared.knowledge.0.write().await.remove(&groups.slot);
+            self.shared
+                .knowledge
+                .5
+                .write()
+                .expect("group registry lock is never poisoned")
+                .retain(|_, weak| {
+                    weak.upgrade()
+                        .is_some_and(|existing| !Arc::ptr_eq(&existing, &groups))
+                });
             if let Err(error) = groups.store.remove().await {
                 tracing::warn!(%error, "a left group's record could not be removed");
             }
@@ -849,12 +1058,38 @@ impl Host {
     async fn about(&self, request: &PeerRequest) -> Option<Arc<Groups>> {
         let state = self.state.lock().await;
         let group = match request {
-            // A same-room code names no group: it belongs to whichever group
-            // here is showing a code or waiting for the pictures to be compared.
-            PeerRequest::JoinByCode { .. } | PeerRequest::ConfirmJoin { .. } => {
+            // A same-room code names no group (or optional group for CPace): it
+            // belongs to whichever group holds the active pairing slot.
+            PeerRequest::JoinByCode { .. }
+            | PeerRequest::ConfirmJoin { .. }
+            | PeerRequest::PakeStart { .. }
+            | PeerRequest::PakeConfirm { .. } => {
+                if let PeerRequest::PakeStart {
+                    group: Some(group), ..
+                } = request
+                {
+                    for groups in &state.groups {
+                        if groups.group().await == Some(*group) {
+                            return Some(groups.clone());
+                        }
+                    }
+                }
+                let active_slot = *self
+                    .shared
+                    .active_pairing
+                    .lock()
+                    .expect("active pairing lock");
+                if let Some(slot) = active_slot
+                    && let Some(groups) = state.at(slot)
+                {
+                    return Some(groups);
+                }
                 for groups in &state.groups {
                     let inner = groups.inner.lock().await;
-                    if inner.short.is_some() || inner.pending_pair.is_some() {
+                    if inner.short.is_some()
+                        || inner.pending_pair.is_some()
+                        || inner.pending_pake.is_some()
+                    {
                         return Some(groups.clone());
                     }
                 }
@@ -870,7 +1105,9 @@ impl Host {
             | PeerRequest::WorkCancel { group, .. }
             | PeerRequest::AuditSync { group, .. }
             | PeerRequest::Training { group, .. }
-            | PeerRequest::Invites { group, .. } => *group,
+            | PeerRequest::Invites { group, .. }
+            | PeerRequest::GetBlobChunk { group, .. }
+            | PeerRequest::HeadDigest { group, .. } => *group,
         };
         for groups in &state.groups {
             if groups.group().await == Some(group) {
@@ -903,21 +1140,11 @@ impl PeerHandler for Router {
         }
     }
 
-    /// A computer in the roster of any group here. Anyone else may only ask
-    /// to join, which is a small request.
+    /// A computer in the roster of any group here. Uses the lock-free-style
+    /// `RwLock<BTreeSet<DeviceId>>` cache updated by `refold` so incoming streams
+    /// never walk every group's async mutex.
     async fn knows(&self, from: DeviceId) -> bool {
-        let groups = self.0.state.lock().await.groups.clone();
-        for groups in groups {
-            let inner = groups.inner.lock().await;
-            if inner
-                .roster
-                .as_ref()
-                .is_some_and(|roster| roster.admits(&from))
-            {
-                return true;
-            }
-        }
-        false
+        self.0.shared.knowledge.knows(&from)
     }
 }
 
@@ -1000,6 +1227,9 @@ impl GroupRuntime {
                 }
             };
             let (changed, changes) = async_channel::bounded::<()>(1);
+            let blobs = BlobStore::from_dir(services.blobs_dir);
+            let active_pairing = Arc::new(std::sync::Mutex::new(None));
+            let uploads = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
             let host = Arc::new(Host {
                 summary: summary_tx,
                 network_file: services.network.clone(),
@@ -1011,6 +1241,9 @@ impl GroupRuntime {
                     knowledge: readers.clone(),
                     spawn: spawn.clone(),
                     changed,
+                    blobs,
+                    active_pairing,
+                    uploads,
                 },
                 stores: services.more,
                 next_slot: std::sync::atomic::AtomicU64::new(0),
@@ -1020,10 +1253,8 @@ impl GroupRuntime {
                     setup: None,
                 }),
             });
-            host.open(services.store).await;
-            if asked {
-                host.command(GroupCommand::Load).await;
-            }
+            // Start serving before opening groups so pooled outbound connections
+            // always have a bidirectional request handler ready.
             let serving = host.clone();
             spawn(Box::pin(async move {
                 let handler: Arc<dyn PeerHandler> = Arc::new(Router(serving.clone()));
@@ -1040,6 +1271,10 @@ impl GroupRuntime {
                     .serve(handler, serving.shared.spawn.clone())
                     .await;
             }));
+            host.open(services.store).await;
+            if asked {
+                host.command(GroupCommand::Load).await;
+            }
             let tidying = host.clone();
             spawn(Box::pin(async move {
                 while changes.recv().await.is_ok() {
@@ -1072,23 +1307,36 @@ impl GroupRuntime {
         }
     }
 
-    /// A way to hand a chat turn to a free computer in the group, when this computer's
-    /// owner turned that on and it is in a group.
+    /// A way to hand a chat turn to a free computer in any group where this
+    /// computer's owner turned that on, preferring one with recently seen peers.
     pub(crate) async fn work_peer(&self) -> Option<Arc<dyn sovra_core::group::WorkPeer>> {
-        let Some(groups) = self.knowledge.groups() else {
-            tracing::debug!("work handoff unavailable: groups are not running");
-            return None;
-        };
-        let wanted = {
+        let mut candidates = self.knowledge.all_groups();
+        if candidates.is_empty()
+            && let Some(groups) = self.knowledge.groups()
+            && let Some(id) = groups.group().await
+        {
+            candidates.push((id, groups));
+        }
+        let mut fallback: Option<Arc<Groups>> = None;
+        for (_, groups) in candidates {
             let inner = groups.inner.lock().await;
-            tracing::debug!(
-                use_group = inner.record.work.use_group,
-                in_group = inner.roster.is_some(),
-                "work handoff check"
-            );
-            inner.record.work.use_group && inner.roster.is_some()
-        };
-        wanted.then(|| Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
+            if inner.record.work.use_group && inner.roster.is_some() {
+                let has_online = !inner.last_seen.is_empty();
+                drop(inner);
+                if has_online {
+                    return Some(
+                        Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>
+                    );
+                }
+                if fallback.is_none() {
+                    fallback = Some(groups);
+                }
+            }
+        }
+        if fallback.is_none() {
+            tracing::debug!("work handoff unavailable: no group has borrowed AI enabled");
+        }
+        fallback.map(|groups| Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
     }
 
     /// Lets other computers' helpers ask this computer's memory (when the owner allows).
@@ -1109,6 +1357,63 @@ impl GroupRuntime {
                 ),
             )
         })
+    }
+
+    /// Reads the folded [`sovra_core::group::LiveProjectState`] for `project_uid` in `group`.
+    pub(crate) async fn live_project(
+        &self,
+        group: GroupId,
+        project_uid: &str,
+    ) -> Option<(sovra_core::group::LiveProjectState, Space)> {
+        let groups = self.knowledge.group(&group)?;
+        let inner = groups.inner.lock().await;
+        std::iter::once(&inner.view)
+            .chain(inner.pairs.values())
+            .find_map(|view| {
+                view.live_projects
+                    .get(project_uid)
+                    .cloned()
+                    .map(|live| (live, view.space))
+            })
+    }
+
+    /// Finds whichever group holds a live shared project with `project_uid`.
+    pub(crate) async fn find_live_project_space(
+        &self,
+        project_uid: &str,
+    ) -> Option<(GroupId, Space)> {
+        for (group_id, groups) in self.knowledge.all_groups() {
+            let inner = groups.inner.lock().await;
+            if let Some(space) = std::iter::once(&inner.view)
+                .chain(inner.pairs.values())
+                .find_map(|view| {
+                    view.live_projects
+                        .contains_key(project_uid)
+                        .then_some(view.space)
+                })
+            {
+                return Some((group_id, space));
+            }
+        }
+        None
+    }
+
+    /// Publishes live collaborative project sync operations to `group` (or the shown group).
+    pub(crate) async fn publish_live_project(
+        &self,
+        group: Option<GroupId>,
+        space: Space,
+        ops: Vec<sovra_core::group::ProjectSyncBody>,
+        request_id: Option<ShareRequestId>,
+    ) -> Result<(), GroupProblem> {
+        let target = match group {
+            Some(id) => self.knowledge.group(&id),
+            None => self.knowledge.groups(),
+        }
+        .ok_or_else(|| GroupProblem::Other("This computer isn't in that group.".into()))?;
+        target
+            .publish_live_project_ops(space, ops, request_id)
+            .await
     }
 }
 
@@ -1184,8 +1489,65 @@ impl RunningJob {
     }
 }
 
+/// Result of asking a peer whether it holds the same membership and knowledge digests.
+enum HoldsSame {
+    Same,
+    Different,
+    Unreachable,
+    Fallback,
+}
+
+/// Rank a candidate socket address for `build_join_link`, preferring RFC1918 LAN IPv4
+/// over virtual bridge/VPN/CGNAT/link-local/loopback/IPv6 addresses.
+fn addr_priority(text: &str) -> u8 {
+    let ip = text
+        .parse::<std::net::SocketAddr>()
+        .map(|sock| sock.ip())
+        .or_else(|_| text.parse::<std::net::IpAddr>());
+    let Ok(ip) = ip else {
+        return 6;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            if v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() {
+                5
+            } else if octets[0] == 192 && octets[1] == 168 {
+                0
+            } else if octets[0] == 10 {
+                1
+            } else if octets[0] == 172 && (16..=31).contains(&octets[1]) {
+                // Likely Docker/Podman/virtual bridge; keep below 192.168/10.
+                3
+            } else if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+                // CGNAT / Tailscale-style overlay.
+                3
+            } else {
+                2
+            }
+        }
+        std::net::IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                5
+            } else {
+                4
+            }
+        }
+    }
+}
+
 /// How long a helping computer may take to answer one chat job.
 const JOB_TIMEOUT: Duration = Duration::from_secs(120);
+/// Cooldown after a peer answers `Refusal::NotHelping` before asking it again.
+const WORK_NOT_HELPING_COOLDOWN_MS: i64 = 60 * 1_000;
+/// Cooldown after a peer fails to respond to a work request.
+const WORK_UNREACHABLE_COOLDOWN_MS: i64 = 30 * 1_000;
+/// Initial exponential backoff after a peer fails to answer a sync round.
+const SYNC_BACKOFF_BASE_MS: i64 = 5 * 1_000;
+/// Maximum exponential backoff for an unreachable peer during background sync.
+const SYNC_BACKOFF_MAX_MS: i64 = 60 * 1_000;
+/// Consecutive TLS authentication failures before pruning stale cached IP addresses.
+const AUTH_FAILURE_PRUNE_THRESHOLD: u32 = 3;
 
 /// Asking side of work handoff: tries the group's other computers, most recently
 /// heard from first, until one answers.
@@ -1200,11 +1562,13 @@ impl sovra_core::group::WorkPeer for GroupWork {
     ) -> Result<sovra_core::group::WorkTicket, sovra_core::group::WorkError> {
         sovra_core::group::check_job(&job)?;
         let groups = &self.0;
-        let (group, candidates) = {
-            let inner = groups.inner.lock().await;
+        let (group, candidates, fallback_candidates) = {
+            let mut inner = groups.inner.lock().await;
             let Some(roster) = inner.roster.clone() else {
                 return Err(sovra_core::group::WorkError::NobodyFree);
             };
+            let at = now();
+            inner.work_cooldown.retain(|_, until| *until > at);
             let order = sovra_core::group::helper_order(
                 groups
                     .peers(&inner)
@@ -1214,23 +1578,41 @@ impl sovra_core::group::WorkPeer for GroupWork {
                 &inner.last_seen,
                 &groups.me(),
             );
-            let candidates: Vec<(PeerAddress, String, String)> = order
-                .into_iter()
-                .map(|device| {
-                    let member = roster.owner_of(&device);
-                    (
-                        Groups::address_of(&inner.record, device),
-                        member.map(|m| m.name.clone()).unwrap_or_default(),
-                        member
-                            .and_then(|m| m.devices.get(&device))
-                            .map(|entry| entry.name.clone())
-                            .unwrap_or_default(),
-                    )
-                })
-                .collect();
-            (roster.group, candidates)
+            let to_entry = |device: DeviceId| {
+                let member = roster.owner_of(&device);
+                (
+                    Groups::address_of(&inner.record, device),
+                    member.map(|m| m.name.clone()).unwrap_or_default(),
+                    member
+                        .and_then(|m| m.devices.get(&device))
+                        .map(|entry| entry.name.clone())
+                        .unwrap_or_default(),
+                )
+            };
+            let mut active = Vec::new();
+            let mut cooling = Vec::new();
+            for device in order {
+                if inner
+                    .work_cooldown
+                    .get(&device)
+                    .is_some_and(|until| *until > at)
+                {
+                    cooling.push(to_entry(device));
+                } else {
+                    active.push(to_entry(device));
+                }
+            }
+            (roster.group, active, cooling)
         };
-        for (peer, helper_name, computer) in candidates {
+        let to_try = if candidates.is_empty() {
+            // If every peer is cooling down (e.g. a 2-computer group where the
+            // helper just turned helping on), fall back to trying them so the
+            // person isn't blocked for the whole cooldown window.
+            fallback_candidates
+        } else {
+            candidates
+        };
+        for (peer, helper_name, computer) in to_try {
             let Some(id) = random::<16>().map(sovra_core::group::JobId) else {
                 return Err(sovra_core::group::WorkError::Failed(
                     "this computer couldn't make a job id".into(),
@@ -1241,13 +1623,31 @@ impl sovra_core::group::WorkPeer for GroupWork {
                 id,
                 job: job.clone(),
             };
-            if let Ok(PeerResponse::WorkStarted) = groups.ask(&peer, request).await {
-                return Ok(sovra_core::group::WorkTicket {
-                    id,
-                    helper: peer.device,
-                    helper_name,
-                    computer,
-                });
+            match groups.ask(&peer, request).await {
+                Ok(PeerResponse::WorkStarted) => {
+                    groups.inner.lock().await.work_cooldown.remove(&peer.device);
+                    return Ok(sovra_core::group::WorkTicket {
+                        id,
+                        helper: peer.device,
+                        helper_name,
+                        computer,
+                    });
+                }
+                Ok(PeerResponse::Refused {
+                    reason: Refusal::NotHelping,
+                }) => {
+                    groups.inner.lock().await.work_cooldown.insert(
+                        peer.device,
+                        Timestamp(now().0.saturating_add(WORK_NOT_HELPING_COOLDOWN_MS)),
+                    );
+                }
+                Err(_) => {
+                    groups.inner.lock().await.work_cooldown.insert(
+                        peer.device,
+                        Timestamp(now().0.saturating_add(WORK_UNREACHABLE_COOLDOWN_MS)),
+                    );
+                }
+                Ok(_) => {}
             }
         }
         Err(sovra_core::group::WorkError::NobodyFree)
@@ -1468,9 +1868,43 @@ struct Inner {
     /// tampered history is never extended or papered over.
     audit_checked: bool,
     /// Checked copies of the other computers' histories (`record.peer_audit`).
-    fleet: FleetAudit,
+    fleet: GroupFleetAudit,
     /// One valid checkpoint per current member, retained until its history catches up.
     pending_checkpoints: std::collections::BTreeMap<DeviceId, (GroupId, SignedCheckpoint)>,
+    /// Download/upload progress (0..=100) per shared file op.
+    file_progress: std::collections::BTreeMap<OpHash, u8>,
+    /// Lanes with un-refolded knowledge updates (empty means fold all when needed).
+    dirty_lanes: BTreeSet<LaneId>,
+    /// True once at least one full fold of the current group has completed.
+    folded_once: bool,
+    /// Cached `ContentHash -> Space` index for O(log C) `GetBlobChunk` authorization.
+    chunk_index: std::collections::BTreeMap<ContentHash, Space>,
+    /// Per-peer exponential backoff `(consecutive_failures, next_attempt_at)` for sync.
+    peer_backoff: std::collections::BTreeMap<DeviceId, (u32, Timestamp)>,
+    /// Consecutive TLS authentication failures per peer; stale IPs are pruned at threshold.
+    auth_failures: std::collections::BTreeMap<DeviceId, u32>,
+    /// Per-peer cooldown after returning `NotHelping` or timing out on `Work`.
+    work_cooldown: std::collections::BTreeMap<DeviceId, Timestamp>,
+    /// Last peer address list passed to `gossip_join` so steady-state sync skips redundant calls.
+    last_gossip_peers: Option<(GroupId, Vec<PeerAddress>)>,
+    /// Monotonic counter incremented on every snapshot passed to off-lock `persist_snapshot`.
+    record_version: u64,
+    /// Active `CPace` pairing session on the inviting side, if any.
+    pending_pake: Option<PendingPake>,
+}
+
+/// Ephemeral `CPace` server-side pairing state cleared on drop.
+struct PendingPake {
+    joiner: DeviceId,
+    shared_secret: [u8; 32],
+    transcript: Vec<u8>,
+}
+
+impl Drop for PendingPake {
+    fn drop(&mut self) {
+        self.shared_secret.fill(0);
+        std::hint::black_box(&self.shared_secret);
+    }
 }
 
 impl Inner {
@@ -1480,7 +1914,18 @@ impl Inner {
         me: &DeviceId,
         verifier: &(dyn SignatureVerifier + Send + Sync),
     ) -> Self {
-        let origin = audit::origin_for(me);
+        let legacy_origin = audit::origin_for(me);
+        let origin = match record.group {
+            Some(group)
+                if record
+                    .audit
+                    .first()
+                    .is_none_or(|entry| entry.body.origin != legacy_origin) =>
+            {
+                audit::origin_for_group(&group, me)
+            }
+            _ => legacy_origin,
+        };
         let (audit, audit_checked) =
             match AuditLedger::restore(origin.clone(), record.audit.clone(), verifier) {
                 Ok(ledger) => (ledger, true),
@@ -1526,8 +1971,18 @@ impl Inner {
             audit,
             audit_checked,
             // Restored once the roster is folded: see `Groups::settle_loaded`.
-            fleet: FleetAudit::default(),
+            fleet: GroupFleetAudit::default(),
             pending_checkpoints: std::collections::BTreeMap::new(),
+            file_progress: std::collections::BTreeMap::new(),
+            dirty_lanes: BTreeSet::new(),
+            folded_once: false,
+            chunk_index: std::collections::BTreeMap::new(),
+            peer_backoff: std::collections::BTreeMap::new(),
+            auth_failures: std::collections::BTreeMap::new(),
+            work_cooldown: std::collections::BTreeMap::new(),
+            last_gossip_peers: None,
+            record_version: 0,
+            pending_pake: None,
         }
     }
 }
@@ -1538,9 +1993,10 @@ fn known_to(roster: &GroupState, device: &DeviceId) -> bool {
     roster.admits(device) || roster.former_devices.contains_key(device)
 }
 
-/// A same-room code: its secret, its one-guess window and what it invites.
+/// A same-room code: its secret, its digits (for `CPace`), its one-guess window and what it invites.
 struct ShortInvite {
     secret: [u8; 16],
+    digits: String,
     window: ShortCodeWindow,
     kind: InviteKind,
 }
@@ -1561,6 +2017,7 @@ struct CodeJoin {
     inviter: PeerAddress,
     group: GroupId,
     computer_name: String,
+    client_confirm: Option<[u8; 32]>,
 }
 
 /// How long a joining computer listens for a nearby code.
@@ -1568,15 +2025,24 @@ const NEARBY_LISTEN_MS: u64 = 4_000;
 /// How long either side waits for the other person to compare pictures.
 const PICTURE_CHECK: Duration = Duration::from_millis(SHORT_CODE_LIFETIME_MS.unsigned_abs());
 
+/// Maximum simultaneous borrowed AI jobs executed on one lending computer.
+const MAX_CONCURRENT_BORROWED_JOBS: usize = 2;
+/// Maximum socket addresses stored per peer address entry.
+const MAX_PEER_ADDRS: usize = 16;
+/// Maximum relay URL length accepted in a peer address entry.
+const MAX_RELAY_URL_CHARS: usize = 256;
+
 struct Groups {
     qr: Option<QrEncoder>,
     transport: Arc<dyn GroupTransport>,
     verifier: Arc<dyn SignatureVerifier + Send + Sync>,
     cipher: Arc<dyn GroupCipher>,
     store: Arc<dyn GroupStore>,
+    blobs: BlobStore,
     events: Sender<Event>,
     knowledge: GroupKnowledge,
     spawn: Spawn,
+    active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
     inner: Mutex<Inner>,
     /// This group's place among the groups this computer is in.
     slot: u64,
@@ -1590,11 +2056,15 @@ struct Groups {
     /// Whether a catch-up is running, and whether another was asked for meanwhile.
     syncing: std::sync::atomic::AtomicBool,
     resync_wanted: std::sync::atomic::AtomicBool,
+    /// Wakes the background sync loop immediately when membership/keys/heads change.
+    resync: tokio::sync::Notify,
     /// Tells the host that the list of groups may have changed.
     changed: Sender<()>,
     /// How many notes and documents this group held when it was last on
     /// screen; what it holds beyond that is new to its person.
     seen: std::sync::atomic::AtomicUsize,
+    /// Serializes off-lock SQLite writes and stores the latest persisted `record_version`.
+    save_gate: Mutex<u64>,
 }
 
 /// What a group worker shares with the others on this computer.
@@ -1606,6 +2076,9 @@ struct Shared {
     knowledge: GroupKnowledge,
     spawn: Spawn,
     changed: Sender<()>,
+    blobs: BlobStore,
+    active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
+    uploads: Arc<Mutex<std::collections::BTreeMap<(GroupId, String), PendingUpload>>>,
 }
 
 impl Groups {
@@ -1617,6 +2090,9 @@ impl Groups {
             knowledge,
             spawn,
             changed,
+            blobs,
+            active_pairing,
+            uploads: _,
         } = shared;
         // "No group saved" and "the saved group could not be read" are different
         // things: the second must never be tidied away or written over.
@@ -1636,17 +2112,21 @@ impl Groups {
             verifier,
             cipher,
             store,
+            blobs,
             events,
             knowledge,
             spawn,
+            active_pairing,
             slot,
             shown: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
             unreadable: std::sync::atomic::AtomicBool::new(unreadable),
             syncing: std::sync::atomic::AtomicBool::new(false),
             resync_wanted: std::sync::atomic::AtomicBool::new(false),
+            resync: tokio::sync::Notify::new(),
             changed,
             seen: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            save_gate: Mutex::new(0),
             inner: Mutex::new(inner),
         };
         {
@@ -1680,7 +2160,8 @@ impl Groups {
                 .as_ref()
                 .is_none_or(|roster| known_to(roster, device))
         };
-        inner.fleet = FleetAudit::restore_known(
+        inner.fleet = GroupFleetAudit::restore_known(
+            inner.record.group,
             &self.me(),
             inner.record.peer_audit.clone(),
             self.verifier.as_ref(),
@@ -1800,9 +2281,67 @@ impl Groups {
             .await;
     }
 
-    /// A broadcast on the audit topic: a checkpoint to witness, or a co-signature
-    /// for this computer's own history. Only current members' signatures count.
+    /// A broadcast on the audit topic: either a signed audit checkpoint / co-signature,
+    /// or a signed [`GroupGossip`] heads / presence announcement for instant catch-up.
     async fn on_audit_gossip(self: &Arc<Self>, bytes: &[u8]) {
+        if let Some(gossip) = GroupGossip::from_bytes(bytes) {
+            if !gossip.verify(self.verifier.as_ref()) {
+                return;
+            }
+            let sender = gossip.sender();
+            if sender == self.me() {
+                return;
+            }
+            let admitted = {
+                let mut inner = self.inner.lock().await;
+                let Some(group) = inner.record.group else {
+                    return;
+                };
+                let ok = inner
+                    .roster
+                    .as_ref()
+                    .is_some_and(|roster| roster.admits(&sender));
+                if !ok {
+                    return;
+                }
+                match &gossip {
+                    GroupGossip::Heads {
+                        group: msg_group,
+                        lane,
+                        count,
+                        head,
+                        ..
+                    } if *msg_group == group => {
+                        inner.last_seen.insert(sender, now());
+                        inner.away.remove(&sender);
+                        let lane_count = inner
+                            .record
+                            .knowledge
+                            .iter()
+                            .filter(|op| op.unsigned().lane == *lane)
+                            .count() as u64;
+                        let have_head = head
+                            .is_none_or(|h| inner.record.knowledge.iter().any(|op| op.hash() == h));
+                        (*count > lane_count || !have_head, false)
+                    }
+                    GroupGossip::Presence {
+                        group: msg_group, ..
+                    } if *msg_group == group => {
+                        inner.last_seen.insert(sender, now());
+                        inner.away.remove(&sender);
+                        (false, true)
+                    }
+                    _ => return,
+                }
+            };
+            if admitted.0 {
+                let groups = self.clone();
+                (self.spawn)(Box::pin(async move { groups.sync_all().await }));
+            } else if admitted.1 {
+                self.publish_presence().await;
+            }
+            return;
+        }
         let Some(message) = audit::AuditGossip::from_bytes(bytes) else {
             return;
         };
@@ -1908,24 +2447,67 @@ impl Groups {
     async fn publish_audit(&self) {
         let summary = {
             let inner = self.inner.lock().await;
-            audit::summarize(
+            inner.fleet.summarize(
                 &inner.audit,
                 inner.audit_checked,
-                &inner.fleet,
                 &inner.record.audit_witnesses,
             )
         };
         self.emit(GroupEvent::Audit(summary)).await;
     }
 
+    async fn announce_heads(&self, group: GroupId, lane: LaneId, count: u64, head: Option<OpHash>) {
+        let sender = self.me();
+        let at = now();
+        let mut msg = GroupGossip::Heads {
+            group,
+            lane,
+            count,
+            head,
+            sender,
+            at,
+            sig: sovra_core::group::Signature([0; 64]),
+        };
+        let sig = self.transport.sign(&msg.signing_bytes());
+        if let GroupGossip::Heads { sig: slot, .. } = &mut msg {
+            *slot = sig;
+        }
+        self.transport
+            .gossip_send(audit::audit_topic(&group), msg.to_bytes())
+            .await;
+    }
+
+    async fn announce_presence(&self, group: GroupId) {
+        let sender = self.me();
+        let at = now();
+        let mut msg = GroupGossip::Presence {
+            group,
+            sender,
+            at,
+            sig: sovra_core::group::Signature([0; 64]),
+        };
+        let sig = self.transport.sign(&msg.signing_bytes());
+        if let GroupGossip::Presence { sig: slot, .. } = &mut msg {
+            *slot = sig;
+        }
+        self.transport
+            .gossip_send(audit::audit_topic(&group), msg.to_bytes())
+            .await;
+    }
+
     async fn refold(&self, inner: &mut Inner) {
         let verifier = self.verifier.as_ref();
-        inner.roster = inner
+        let roster = inner
             .record
             .group
             .map(|group| fold(group, &inner.record.membership, verifier));
+        self.refold_with_roster(inner, roster).await;
+    }
+
+    async fn refold_with_roster(&self, inner: &mut Inner, roster: Option<GroupState>) {
+        inner.roster = roster;
         // Other admins' invites are held only while both sides are admins.
-        if let Some(roster) = &inner.roster {
+        if let Some(roster) = inner.roster.clone() {
             let manages = |device: &DeviceId| {
                 roster
                     .role_of(device)
@@ -1933,29 +2515,109 @@ impl Groups {
             };
             inner.invites.forget_held(manages(&self.me()), manages);
             Self::keep_invites(inner);
+            inner
+                .record
+                .addresses
+                .retain(|addr| roster.admits(&addr.device));
         }
+        let detached = self.preload_detached(inner).await;
         if let Some(roster) = inner.roster.clone() {
             let me = roster.owner_of(&self.me()).map(|member| member.person);
             let spaces = me.map_or_else(|| vec![Space::Group], |me| spaces_of(&roster, &me));
-            let mut views = self.fold_and_open(inner, &roster, &spaces);
-            inner.view = Arc::new(views.remove(&Space::Group).unwrap_or_default());
-            inner.pairs = views
+            let dirty = std::mem::take(&mut inner.dirty_lanes);
+            let target_spaces: Vec<Space> = if !dirty.is_empty() && inner.folded_once {
+                spaces
+                    .iter()
+                    .copied()
+                    .filter(|space| dirty.contains(&space.lane(&roster.group)))
+                    .collect()
+            } else {
+                spaces.clone()
+            };
+            let fold_spaces = if target_spaces.is_empty() {
+                spaces
+            } else {
+                target_spaces
+            };
+            let mut views = self.fold_and_open(inner, &roster, &fold_spaces, &detached);
+            for space in fold_spaces {
+                if let Some(view) = views.remove(&space) {
+                    if space == Space::Group {
+                        inner.view = Arc::new(view);
+                    } else {
+                        inner.pairs.insert(space, Arc::new(view));
+                    }
+                }
+            }
+            inner.folded_once = true;
+            // Drop any spaces this computer is no longer a member of.
+            let allowed: BTreeSet<Space> = me
+                .map_or_else(|| vec![Space::Group], |me| spaces_of(&roster, &me))
                 .into_iter()
-                .map(|(space, view)| (space, Arc::new(view)))
                 .collect();
+            inner.pairs.retain(|space, _| allowed.contains(space));
+            // Rebuild O(log C) chunk authorization index for `GetBlobChunk`.
+            let mut chunk_index = std::collections::BTreeMap::new();
+            for view in std::iter::once(&inner.view).chain(inner.pairs.values()) {
+                for file in view.files.values() {
+                    if !matches!(file.status, sovra_core::group::DetailStatus::Redacted) {
+                        for chunk in &file.manifest.chunks {
+                            chunk_index.entry(*chunk).or_insert(view.space);
+                        }
+                        if let Some(preview) = file.manifest.preview_blob {
+                            chunk_index.entry(preview).or_insert(view.space);
+                        }
+                    }
+                }
+                for project in view.live_projects.values() {
+                    for file in project.files.values() {
+                        if file.active {
+                            for chunk in &file.manifest.chunks {
+                                chunk_index.entry(*chunk).or_insert(view.space);
+                            }
+                            if let Some(preview) = file.manifest.preview_blob {
+                                chunk_index.entry(preview).or_insert(view.space);
+                            }
+                        }
+                    }
+                }
+            }
+            let lanes = sovra_core::group::lane_map(&roster);
+            for op in &inner.record.knowledge {
+                if let KnowledgeBody::Detached { payload_hash, .. } = &op.unsigned().body
+                    && let Some(space) = lanes.get(&op.unsigned().lane)
+                {
+                    chunk_index.entry(*payload_hash).or_insert(*space);
+                }
+            }
+            inner.chunk_index = chunk_index;
             // Nothing is remembered about computers that are no longer in the group.
             inner.last_seen.retain(|device, _| roster.admits(device));
             inner.last_missed.retain(|device, _| roster.admits(device));
             inner.away.retain(|device| roster.admits(device));
             inner.quiet_until.retain(|device, _| roster.admits(device));
+            inner.peer_backoff.retain(|device, _| roster.admits(device));
+            inner
+                .auth_failures
+                .retain(|device, _| roster.admits(device));
+            inner
+                .work_cooldown
+                .retain(|device, _| roster.admits(device));
             inner
                 .pushing
                 .retain(|device, sending| roster.admits(device) && !sending.is_empty());
         } else {
+            inner.dirty_lanes.clear();
+            inner.folded_once = false;
+            inner.chunk_index.clear();
             inner.last_seen.clear();
             inner.last_missed.clear();
             inner.away.clear();
             inner.quiet_until.clear();
+            inner.peer_backoff.clear();
+            inner.auth_failures.clear();
+            inner.work_cooldown.clear();
+            inner.last_gossip_peers = None;
             inner.lane_keys.clear();
             inner.provisional_keys.clear();
             inner.spare_keys.clear();
@@ -1965,6 +2627,19 @@ impl Groups {
             inner.view = Arc::default();
             inner.pairs.clear();
         }
+        // Refresh the fast non-async `Router::knows` admitted-device cache.
+        let admitted: BTreeSet<DeviceId> = inner
+            .roster
+            .as_ref()
+            .map(|roster| {
+                roster
+                    .people
+                    .values()
+                    .flat_map(|person| person.devices.keys().copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.knowledge.set_admitted(self.slot, admitted);
         // Pointer copies: the plaintext of every note and document is not
         // duplicated for the helpers' recall on each fold.
         let mut all = vec![Arc::clone(&inner.view)];
@@ -1992,12 +2667,13 @@ impl Groups {
     }
 
     /// Folds each space, opens any lane keys granted to this computer and any sealed
-    /// operations it can now read, and folds again when that revealed something.
+    /// or detached operations it can now read, and folds again when that revealed something.
     fn fold_and_open(
         &self,
         inner: &mut Inner,
         roster: &GroupState,
         spaces: &[Space],
+        detached: &std::collections::BTreeMap<OpHash, Bytes>,
     ) -> std::collections::BTreeMap<Space, KnowledgeView> {
         let verifier = self.verifier.as_ref();
         let fold_all = |inner: &Inner| {
@@ -2006,8 +2682,9 @@ impl Groups {
                 .map(|space| {
                     (
                         *space,
-                        fold_space(
+                        fold_space_with_membership(
                             roster,
+                            &inner.record.membership,
                             *space,
                             &inner.record.knowledge,
                             verifier,
@@ -2018,38 +2695,39 @@ impl Groups {
                 .collect::<std::collections::BTreeMap<_, _>>()
         };
         let views = fold_all(inner);
-        let (mut revealed, dropped) = self.open_keys(inner, roster, &views);
+        let (mut revealed, dropped) = self.open_keys(inner, roster, &views, detached);
         if dropped {
             // A key taken on trust just failed to open something: look at the
             // other copies of it, now that there is something to prove them on.
-            revealed |= self.open_keys(inner, roster, &views).0;
+            revealed |= self.open_keys(inner, roster, &views, detached).0;
         }
         self.keep_lane_keys(inner);
         if revealed { fold_all(inner) } else { views }
     }
 
-    /// Opens the lane keys granted to this computer and every sealed operation
-    /// they unlock. Returns whether anything new became readable, and whether a
-    /// key held on trust was dropped as the wrong copy.
-    ///
-    /// Any member can hand this computer a copy of a key, and a copy can open to
-    /// 32 wrong bytes. So every copy is tried, and one is trusted only once it has
-    /// opened a sealed item under that key; while there is nothing to open yet the
-    /// first copy is held provisionally and dropped again if it later fails.
+    /// Opens the lane keys granted to this computer and every sealed or detached
+    /// operation they unlock. Returns whether anything new became readable, and
+    /// whether a key held on trust was dropped as the wrong copy.
     fn open_keys(
         &self,
         inner: &mut Inner,
         roster: &GroupState,
         views: &std::collections::BTreeMap<Space, KnowledgeView>,
+        detached: &std::collections::BTreeMap<OpHash, Bytes>,
     ) -> (bool, bool) {
         let me = self.me();
         let opens = |candidate: &[u8; 32], op: &KnowledgeOp| {
-            let KnowledgeBody::Sealed { key, ciphertext } = &op.unsigned().body else {
-                return None;
+            let (key, ciphertext) = match &op.unsigned().body {
+                KnowledgeBody::Sealed { key, ciphertext } => (key, ciphertext.as_slice()),
+                KnowledgeBody::Detached { key, .. } => {
+                    let blob = detached.get(&op.hash())?;
+                    (key, blob.as_slice())
+                }
+                _ => return None,
             };
             let unsigned = op.unsigned();
             let aad = sealed_aad(&roster.group, &unsigned.lane, key, &unsigned.author);
-            let plaintext = self.cipher.decrypt(candidate, &aad, &ciphertext.0)?;
+            let plaintext = self.cipher.decrypt(candidate, &aad, ciphertext)?;
             serde_json::from_slice::<KnowledgeBody>(&plaintext).ok()
         };
         let sealed_under = |inner: &Inner, id: &OpHash| -> Vec<KnowledgeOp> {
@@ -2057,7 +2735,13 @@ impl Groups {
                 .record
                 .knowledge
                 .iter()
-                .filter(|op| matches!(&op.unsigned().body, KnowledgeBody::Sealed { key, .. } if key == id))
+                .filter(|op| {
+                    matches!(
+                        &op.unsigned().body,
+                        KnowledgeBody::Sealed { key, .. } | KnowledgeBody::Detached { key, .. }
+                        if key == id
+                    )
+                })
                 .cloned()
                 .collect()
         };
@@ -2121,7 +2805,15 @@ impl Groups {
         let mut revealed = false;
         let mut failed = BTreeSet::new();
         for op in &inner.record.knowledge {
-            let KnowledgeBody::Sealed { key, .. } = &op.unsigned().body else {
+            if !matches!(
+                &op.unsigned().body,
+                KnowledgeBody::Sealed { .. } | KnowledgeBody::Detached { .. }
+            ) {
+                continue;
+            }
+            let (KnowledgeBody::Sealed { key, .. } | KnowledgeBody::Detached { key, .. }) =
+                &op.unsigned().body
+            else {
                 continue;
             };
             let hash = op.hash();
@@ -2189,7 +2881,7 @@ impl Groups {
                 continue;
             }
             if let Some(sealed) = self.cipher.seal_for(&me, key) {
-                record.lane_keys.insert(*id, Bytes(sealed));
+                record.lane_keys.insert(*id, Bytes::from(sealed));
             }
         }
     }
@@ -2204,11 +2896,18 @@ impl Groups {
         }
     }
 
-    /// The space a shared detail or artifact lives in, among those this computer has.
+    /// The space a shared detail, artifact, template, file or live project lives in,
+    /// among those this computer holds.
     fn space_holding(inner: &Inner, id: &OpHash) -> Option<Space> {
         std::iter::once(&inner.view)
             .chain(inner.pairs.values())
-            .find(|view| view.details.contains_key(id) || view.artifacts.contains_key(id))
+            .find(|view| {
+                view.details.contains_key(id)
+                    || view.artifacts.contains_key(id)
+                    || view.templates.contains_key(id)
+                    || view.files.contains_key(id)
+                    || view.live_projects.values().any(|p| p.latest_op == *id)
+            })
             .map(|view| view.space)
     }
 
@@ -2231,7 +2930,7 @@ impl Groups {
                 .filter_map(|device| {
                     self.cipher
                         .seal_for(device, key)
-                        .map(|sealed| (*device, Bytes(sealed)))
+                        .map(|sealed| (*device, Bytes::from(sealed)))
                 })
                 .collect(),
         }
@@ -2295,16 +2994,52 @@ impl Groups {
         }
     }
 
+    fn snapshot_record(inner: &mut Inner) -> (u64, GroupRecord) {
+        inner.record_version = inner.record_version.wrapping_add(1);
+        (inner.record_version, inner.record.clone())
+    }
+
+    /// Persists a previously cloned record snapshot strictly outside `inner.lock()`.
+    /// Serialized by `save_gate`, skipping any snapshot superseded by a newer save.
+    async fn persist_snapshot(&self, snapshot: (u64, GroupRecord)) -> Result<(), String> {
+        if self.is_unreadable() {
+            tracing::warn!("group record not saved: the saved one could not be read");
+            return Ok(());
+        }
+        let mut latest = self.save_gate.lock().await;
+        if snapshot.0 <= *latest {
+            return Ok(());
+        }
+        let result = self.save_record(&snapshot.1).await;
+        if result.is_ok() {
+            *latest = snapshot.0;
+        }
+        drop(latest);
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let message = error.to_string();
+                tracing::warn!(%error, "group record not saved");
+                self.emit(GroupEvent::Problem(GroupProblem::Other(message.clone())))
+                    .await;
+                Err(message)
+            }
+        }
+    }
+
     async fn persist(&self, inner: &Inner) {
         if self.is_unreadable() {
             // What is in memory is an empty stand-in, not the saved group.
             tracing::warn!("group record not saved: the saved one could not be read");
             return;
         }
+        let mut latest = self.save_gate.lock().await;
         if let Err(error) = self.save_record(&inner.record).await {
             tracing::warn!(%error, "group record not saved");
             self.emit(GroupEvent::Problem(GroupProblem::Other(error.to_string())))
                 .await;
+        } else if inner.record_version > *latest {
+            *latest = inner.record_version;
         }
     }
 
@@ -2339,10 +3074,29 @@ impl Groups {
                 .then(b.shared_at.cmp(&a.shared_at))
                 .then(b.id.cmp(&a.id))
         });
+        let mut files: Vec<SharedFile> =
+            views.iter().flat_map(|view| view.shared_files()).collect();
+        files.sort_by(|a, b| {
+            b.is_latest()
+                .cmp(&a.is_latest())
+                .then(b.shared_at.cmp(&a.shared_at))
+                .then(b.id.cmp(&a.id))
+        });
+        let mut live_projects: Vec<sovra_core::group::LiveProjectState> = views
+            .iter()
+            .flat_map(|view| view.live_projects_list())
+            .collect();
+        live_projects.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then(a.project_uid.cmp(&b.project_uid))
+        });
         SharedNow {
             details,
             artifacts,
             templates,
+            files,
+            live_projects,
         }
     }
 
@@ -2350,6 +3104,9 @@ impl Groups {
         self.emit(GroupEvent::Knowledge(shared.details)).await;
         self.emit(GroupEvent::Artifacts(shared.artifacts)).await;
         self.emit(GroupEvent::Templates(shared.templates)).await;
+        self.emit(GroupEvent::Files(shared.files)).await;
+        self.emit(GroupEvent::LiveProjects(shared.live_projects))
+            .await;
     }
 
     async fn publish_loaded(&self) {
@@ -2480,6 +3237,10 @@ impl Groups {
             inner
                 .jobs
                 .retain(|_, job| !(job.finished() && job.started.0 < stale));
+            let active_jobs = inner.jobs.values().filter(|job| !job.finished()).count();
+            if active_jobs >= MAX_CONCURRENT_BORROWED_JOBS {
+                return refused;
+            }
             let member = roster.owner_of(&from);
             let running = RunningJob::new(from);
             inner.jobs.insert(id, running.clone());
@@ -2575,6 +3336,8 @@ impl Groups {
             details: Vec::new(),
             artifacts: Vec::new(),
             templates: Vec::new(),
+            files: Vec::new(),
+            live_projects: Vec::new(),
         })
         .await;
     }
@@ -2600,9 +3363,18 @@ impl Groups {
     }
 
     /// Keeps the address a computer gave for itself. An address naming any other
-    /// computer is dropped: nobody may say where someone else lives.
-    fn remember_own(record: &mut GroupRecord, from: DeviceId, address: PeerAddress) {
+    /// computer is dropped: nobody may say where someone else lives. Relay URLs
+    /// and socket address counts are capped so no peer can bloat the saved record.
+    fn remember_own(record: &mut GroupRecord, from: DeviceId, mut address: PeerAddress) {
         if address.device == from {
+            address.addrs.truncate(MAX_PEER_ADDRS);
+            if address
+                .relay
+                .as_ref()
+                .is_some_and(|relay| relay.len() > MAX_RELAY_URL_CHARS)
+            {
+                address.relay = None;
+            }
             Self::remember(record, address);
         } else {
             tracing::debug!(peer = %from.fingerprint(), "ignored an address for another computer");
@@ -2635,6 +3407,8 @@ impl Groups {
         {
             inner.last_seen.insert(device, now());
             inner.away.remove(&device);
+            inner.peer_backoff.remove(&device);
+            inner.auth_failures.remove(&device);
         }
     }
 
@@ -2664,16 +3438,49 @@ impl Groups {
             Err(_) => "no answer in time".to_owned(),
         };
         // Remembered so another admin can tell this one is away (invites).
+        self.record_miss(to.device, &answer).await;
+        Err(answer)
+    }
+
+    async fn record_miss(&self, device: DeviceId, answer: &str) {
+        let is_auth_failure = answer.contains("authentication failed");
+        let mut pruned = false;
         let mut inner = self.inner.lock().await;
         if inner
             .roster
             .as_ref()
-            .is_some_and(|roster| roster.admits(&to.device))
+            .is_some_and(|roster| roster.admits(&device))
         {
-            inner.last_missed.insert(to.device, now());
-            inner.away.insert(to.device);
+            inner.last_missed.insert(device, now());
+            inner.away.insert(device);
+            if is_auth_failure {
+                let count = inner.auth_failures.entry(device).or_insert(0);
+                *count = count.saturating_add(1);
+                if *count >= AUTH_FAILURE_PRUNE_THRESHOLD {
+                    *count = 0;
+                    if let Some(saved) = inner
+                        .record
+                        .addresses
+                        .iter_mut()
+                        .find(|addr| addr.device == device)
+                        && !saved.addrs.is_empty()
+                    {
+                        tracing::info!(
+                            peer = %device.fingerprint(),
+                            cleared = saved.addrs.len(),
+                            "pruned stale peer IP addresses after repeated TLS authentication failures"
+                        );
+                        saved.addrs.clear();
+                        pruned = true;
+                    }
+                }
+            }
         }
-        Err(answer)
+        let snapshot = pruned.then(|| Self::snapshot_record(&mut inner));
+        drop(inner);
+        if let Some(snapshot) = snapshot {
+            let _ = self.persist_snapshot(snapshot).await;
+        }
     }
 
     /// Sends new operations to every other computer, each on its own owned task.
@@ -2752,7 +3559,11 @@ impl Groups {
     }
 
     /// Adds operations this computer did not have. Returns whether anything changed.
-    async fn merge(&self, membership: Vec<MembershipOp>, knowledge: Vec<KnowledgeOp>) -> bool {
+    async fn merge(
+        self: &Arc<Self>,
+        membership: Vec<MembershipOp>,
+        knowledge: Vec<KnowledgeOp>,
+    ) -> bool {
         let mut inner = self.inner.lock().await;
         let have_membership: BTreeSet<_> = inner
             .record
@@ -2767,12 +3578,15 @@ impl Groups {
             .map(KnowledgeOp::hash)
             .collect();
         let mut changed = false;
+        let mut dirty_lanes = BTreeSet::new();
+        let mut membership_changed = false;
         for op in membership {
             if !have_membership.contains(&op.hash())
                 && Some(op.unsigned.group) == inner.record.group
             {
                 inner.record.membership.push(op);
                 changed = true;
+                membership_changed = true;
             }
         }
         // Keep only spaces this computer belongs to (judged with the roster as it now
@@ -2789,6 +3603,10 @@ impl Groups {
             if !have_knowledge.contains(&op.hash())
                 && Some(op.unsigned().group) == inner.record.group
             {
+                if matches!(&op.unsigned().body, KnowledgeBody::KeyGrant { .. }) {
+                    membership_changed = true;
+                }
+                dirty_lanes.insert(op.unsigned().lane);
                 inner.record.knowledge.push(op);
                 changed = true;
             }
@@ -2796,23 +3614,36 @@ impl Groups {
         if !changed {
             return false;
         }
-        self.refold(&mut inner).await;
+        if membership_changed {
+            inner.dirty_lanes.clear();
+        } else {
+            inner.dirty_lanes.extend(dirty_lanes);
+        }
+        self.refold_with_roster(&mut inner, roster).await;
         let removed = inner
             .roster
             .as_ref()
             .is_some_and(|roster| !roster.admits(&self.me()));
         if removed {
             Self::forget_group(&mut inner);
-            self.refold(&mut inner).await;
+            self.refold_with_roster(&mut inner, None).await;
         }
-        self.persist(&inner).await;
+        let snapshot = Self::snapshot_record(&mut inner);
         let roster = inner.roster.clone();
         let shared = Self::shared(&inner);
         drop(inner);
+        let _ = self.persist_snapshot(snapshot).await;
         if removed {
             self.publish_left().await;
         } else {
             self.publish_changed(roster, shared).await;
+            if membership_changed {
+                // Newly granted circle access or a role promotion makes older
+                // history reachable right away; wake the sync loop immediately.
+                self.resync_wanted
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.resync.notify_one();
+            }
         }
         true
     }
@@ -2853,31 +3684,58 @@ impl Groups {
 
     async fn sync_once(self: &Arc<Self>) {
         let found = {
-            let inner = self.inner.lock().await;
-            inner.record.group.map(|group| (self.peers(&inner), group))
+            let mut inner = self.inner.lock().await;
+            let Some(group) = inner.record.group else {
+                drop(inner);
+                // Not in a group yet: the Join page still says whether this computer
+                // is on the internet.
+                self.publish_network(false).await;
+                return;
+            };
+            let peers = self.peers(&inner);
+            let gossip_changed = inner
+                .last_gossip_peers
+                .as_ref()
+                .is_none_or(|(g, prev)| *g != group || *prev != peers);
+            if gossip_changed {
+                inner.last_gossip_peers = Some((group, peers.clone()));
+            }
+            let at = now();
+            let active_peers: Vec<PeerAddress> = peers
+                .iter()
+                .filter(|peer| {
+                    inner
+                        .peer_backoff
+                        .get(&peer.device)
+                        .is_none_or(|(_, next_at)| at >= *next_at)
+                })
+                .cloned()
+                .collect();
+            Some((peers, active_peers, group, gossip_changed))
         };
-        let Some((peers, group)) = found else {
-            // Not in a group yet: the Join page still says whether this computer
-            // is on the internet.
+        let Some((peers, active_peers, group, gossip_changed)) = found else {
             self.publish_network(false).await;
             return;
         };
         self.publish_network(true).await;
-        // Keep the group's broadcast topic joined with everyone known, and remind it
-        // where this computer's history stands so witnesses can vouch for it.
-        let handler: Arc<dyn GossipHandler> = Arc::new(GroupHandler(self.clone()));
-        self.transport
-            .gossip_join(
-                audit::audit_topic(&group),
-                peers.clone(),
-                handler,
-                self.spawn.clone(),
-            )
-            .await;
+        // Keep the group's broadcast topic joined with everyone known, only calling
+        // `gossip_join` when peers are newly added or changed.
+        if gossip_changed {
+            let handler: Arc<dyn GossipHandler> = Arc::new(GroupHandler(self.clone()));
+            self.transport
+                .gossip_join(
+                    audit::audit_topic(&group),
+                    peers.clone(),
+                    handler,
+                    self.spawn.clone(),
+                )
+                .await;
+        }
         self.announce_checkpoint().await;
-        // Every computer at once: across the internet one that is switched off
-        // takes seconds to give up on, and the others should not wait behind it.
-        futures::future::join_all(peers.iter().map(|peer| async move {
+        self.announce_presence(group).await;
+        // Every active computer at once: across the internet one that is switched off
+        // backs off exponentially so we stop hammering it with dials.
+        futures::future::join_all(active_peers.iter().map(|peer| async move {
             // A large history arrives over several rounds; stop once a round brings
             // nothing new.
             for _ in 0..MAX_SYNC_ROUNDS {
@@ -2894,6 +3752,17 @@ impl Groups {
         self.publish_network(false).await;
     }
 
+    async fn record_peer_sync_failure(&self, device: DeviceId) {
+        let mut inner = self.inner.lock().await;
+        let entry = inner.peer_backoff.entry(device).or_insert((0, now()));
+        let failures = entry.0.saturating_add(1);
+        let shift = failures.saturating_sub(1).min(4);
+        let delay = SYNC_BACKOFF_BASE_MS
+            .saturating_mul(1i64 << shift)
+            .min(SYNC_BACKOFF_MAX_MS);
+        *entry = (failures, Timestamp(now().0.saturating_add(delay)));
+    }
+
     /// One exchange with `peer`. Returns whether it brought anything new.
     async fn sync_round(self: &Arc<Self>, peer: &PeerAddress) -> bool {
         let Some(group) = self.inner.lock().await.record.group else {
@@ -2902,9 +3771,16 @@ impl Groups {
         // First ask whether both hold the same, in a few bytes. Nearly every
         // round of a group at rest ends here, without either side listing
         // every operation it has.
-        if self.holds_the_same(group, peer).await == Some(true) {
-            self.sync_audit(group, peer).await;
-            return false;
+        match self.holds_the_same(group, peer).await {
+            HoldsSame::Same => {
+                self.sync_audit(group, peer).await;
+                return false;
+            }
+            HoldsSame::Unreachable => {
+                self.record_peer_sync_failure(peer.device).await;
+                return false;
+            }
+            HoldsSame::Different | HoldsSame::Fallback => {}
         }
         let (membership, knowledge) = {
             let inner = self.inner.lock().await;
@@ -2937,10 +3813,8 @@ impl Groups {
         changed
     }
 
-    /// Asks `peer` whether it holds what this computer holds. `None` when that
-    /// could not be learned: the computer did not answer, or runs a Sovra from
-    /// before this question, which is then not asked it again for a while.
-    async fn holds_the_same(self: &Arc<Self>, group: GroupId, peer: &PeerAddress) -> Option<bool> {
+    /// Asks `peer` whether it holds what this computer holds.
+    async fn holds_the_same(self: &Arc<Self>, group: GroupId, peer: &PeerAddress) -> HoldsSame {
         let request = {
             let mut inner = self.inner.lock().await;
             let at = now();
@@ -2949,30 +3823,68 @@ impl Groups {
                 .get(&peer.device)
                 .is_some_and(|until| at < *until)
             {
-                return None;
+                return HoldsSame::Fallback;
             }
             inner.full_sync_until.remove(&peer.device);
+            let contributor_lanes = inner
+                .roster
+                .as_ref()
+                .and_then(|roster| {
+                    let role = roster.role_of(&self.me())?;
+                    if role.writes() && !role.reads() {
+                        let person = roster.owner_of(&self.me())?.person;
+                        Some(authored_lane_digests(
+                            roster,
+                            &person,
+                            &inner.record.knowledge,
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
             PeerRequest::SyncCheck {
                 group,
                 membership: Self::membership_digest(&inner.record),
                 knowledge: sovra_core::group::knowledge_digests(&inner.record.knowledge),
+                contributor_lanes,
                 from: self.transport.address(),
             }
         };
-        match self.ask_within(peer, request, REQUEST_TIMEOUT).await {
-            Ok(PeerResponse::SyncChecked { same }) => Some(same),
-            Ok(PeerResponse::Refused {
+        match tokio::time::timeout(REQUEST_TIMEOUT, self.transport.request(peer, request)).await {
+            Ok(Ok(PeerResponse::SyncChecked { same })) => {
+                self.saw(peer.device).await;
+                if same {
+                    HoldsSame::Same
+                } else {
+                    HoldsSame::Different
+                }
+            }
+            Ok(Ok(PeerResponse::Refused {
                 reason: Refusal::Malformed,
-            }) => {
+            })) => {
+                self.saw(peer.device).await;
                 // An older Sovra cannot read the question. Use the full list
                 // with it, and ask again later in case it has been updated.
                 self.inner.lock().await.full_sync_until.insert(
                     peer.device,
                     Timestamp(now().0.saturating_add(ASK_OLDER_AGAIN_MS)),
                 );
-                None
+                HoldsSame::Fallback
             }
-            Ok(_) | Err(_) => None,
+            Ok(Err(sovra_core::group::TransportError::Unreachable(error))) => {
+                self.record_miss(peer.device, &error).await;
+                HoldsSame::Unreachable
+            }
+            Err(_) => {
+                self.record_miss(peer.device, "no answer in time").await;
+                HoldsSame::Unreachable
+            }
+            Ok(Ok(_)) => HoldsSame::Fallback,
+            Ok(Err(error)) => {
+                self.record_miss(peer.device, &error.to_string()).await;
+                HoldsSame::Fallback
+            }
         }
     }
 
@@ -3089,32 +4001,42 @@ impl Groups {
                 want_knowledge,
             }) => {
                 let changed = self.merge(theirs, their_knowledge).await;
+                let mut pushed_more = false;
                 if !want_membership.is_empty() || !want_knowledge.is_empty() {
                     let (wanted, wanted_knowledge) = {
                         let inner = self.inner.lock().await;
-                        (
-                            inner
-                                .record
-                                .membership
-                                .iter()
-                                .filter(|op| want_membership.contains(&op.hash()))
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                            // What does not fit is asked for again on the
-                            // peer's next sync; only what fits is copied.
-                            take_within_budget(
-                                inner
-                                    .record
-                                    .knowledge
-                                    .iter()
-                                    .filter(|op| want_knowledge.contains(&op.hash())),
-                                MAX_REPLY_KNOWLEDGE_BYTES,
-                            ),
-                        )
+                        let wanted_m = inner
+                            .record
+                            .membership
+                            .iter()
+                            .filter(|op| want_membership.contains(&op.hash()))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        // Prioritize KeyGrant ops first so newcomers can decrypt immediately.
+                        let (grants, rest): (Vec<_>, Vec<_>) = inner
+                            .record
+                            .knowledge
+                            .iter()
+                            .filter(|op| want_knowledge.contains(&op.hash()))
+                            .partition(|op| {
+                                matches!(&op.unsigned().body, KnowledgeBody::KeyGrant { .. })
+                            });
+                        let wanted_k = take_within_budget(
+                            grants.into_iter().chain(rest),
+                            MAX_REPLY_KNOWLEDGE_BYTES,
+                        );
+                        (wanted_m, wanted_k)
                     };
-                    self.broadcast(group, vec![peer.clone()], &wanted, &wanted_knowledge);
+                    if !wanted.is_empty() || !wanted_knowledge.is_empty() {
+                        let push = PeerRequest::Push {
+                            group,
+                            membership: wanted,
+                            knowledge: wanted_knowledge,
+                        };
+                        pushed_more = self.ask_within(peer, push, SYNC_TIMEOUT).await.is_ok();
+                    }
                 }
-                changed
+                changed || pushed_more
             }
             Ok(other) => {
                 tracing::debug!(?other, "unexpected sync answer");
@@ -3143,6 +4065,7 @@ impl Groups {
         }
         match command {
             GroupCommand::Load => {
+                self.inner.lock().await.peer_backoff.clear();
                 self.publish_loaded().await;
                 // Opening Groups is also "catch me up now", not in up to 20 seconds.
                 let groups = self.clone();
@@ -3179,6 +4102,8 @@ impl Groups {
             GroupCommand::ShowInvite { id } => self.show_invite(id).await,
             GroupCommand::CancelInvite { id } => self.cancel_invite(id).await,
             GroupCommand::CheckNow => {
+                // An explicit manual check always bypasses offline backoff.
+                self.inner.lock().await.peer_backoff.clear();
                 let groups = self.clone();
                 (self.spawn)(Box::pin(async move { groups.sync_all().await }));
             }
@@ -3187,7 +4112,9 @@ impl Groups {
             GroupCommand::Project(_)
             | GroupCommand::Switch { .. }
             | GroupCommand::StartAnother
-            | GroupCommand::SetRelay { .. } => {}
+            | GroupCommand::SetRelay { .. }
+            | GroupCommand::JoinLiveProject { .. }
+            | GroupCommand::DownloadModel { .. } => {}
             GroupCommand::In { command, .. } => Box::pin(self.command(*command)).await,
             GroupCommand::ShowShortCode { kind } => self.show_short_code(kind).await,
             GroupCommand::JoinWithCode {
@@ -3202,10 +4129,24 @@ impl Groups {
             }
             GroupCommand::ConfirmCode { matches } => self.confirm_code(matches).await,
             GroupCommand::CancelPairing => {
-                {
-                    // Stops a join by link that is still waiting for an answer.
+                let answer = {
                     let mut inner = self.inner.lock().await;
+                    // Stops a join by link that is still waiting for an answer.
                     inner.join_run = inner.join_run.wrapping_add(1);
+                    inner.short = None;
+                    inner.joining = None;
+                    inner.pending_pake = None;
+                    inner.pending_pair.take().map(|pending| pending.answer)
+                };
+                if let Some(answer) = answer {
+                    answer.send_replace(Some(false));
+                }
+                self.transport.set_pairing_open(None);
+                {
+                    let mut active = self.active_pairing.lock().expect("active pairing lock");
+                    if *active == Some(self.slot) {
+                        *active = None;
+                    }
                 }
                 self.emit(GroupEvent::Pairing(PairingStep::Cancel)).await;
             }
@@ -3337,16 +4278,31 @@ impl Groups {
                     groups.emit(GroupEvent::Answers { question, answers }).await;
                 }));
             }
-            GroupCommand::ShareTemplate { template, with } => {
-                let space = self.space_with(with).await;
-                self.knowledge(
-                    space,
-                    KnowledgeBody::ShareTemplate {
-                        template,
-                        replaces: Vec::new(),
-                    },
-                )
-                .await;
+            GroupCommand::ShareTemplate {
+                template,
+                with,
+                space,
+                request_id,
+            } => {
+                let space = match space {
+                    Some(space) => space,
+                    None => self.space_with(with).await,
+                };
+                if let Err(problem) = self
+                    .save_knowledge_with_key(
+                        space,
+                        KnowledgeBody::ShareTemplate {
+                            template,
+                            replaces: Vec::new(),
+                        },
+                        None,
+                        request_id,
+                        None,
+                    )
+                    .await
+                {
+                    self.report_share_problem(request_id, problem).await;
+                }
             }
             GroupCommand::SetWork(settings) => {
                 {
@@ -3355,6 +4311,7 @@ impl Groups {
                     self.persist(&inner).await;
                 }
                 self.publish_work().await;
+                let _ = self.changed.try_send(());
             }
             GroupCommand::SetFederated(settings) => {
                 let recent = {
@@ -3374,35 +4331,109 @@ impl Groups {
                 new_version_of,
                 local_id,
                 with,
+                space,
+                request_id,
             } => {
                 // A new version stays in its original's space.
-                let (space, replaces) = match new_version_of {
+                let (target_space, replaces) = match new_version_of {
                     Some(original) => {
                         let inner = self.inner.lock().await;
                         match Self::space_holding(&inner, &original) {
-                            Some(space) => (
-                                space,
-                                Self::view_of(&inner, &space)
+                            Some(found) => (
+                                found,
+                                Self::view_of(&inner, &found)
                                     .map(|view| view.latest_versions_of(&original))
                                     .unwrap_or_default(),
                             ),
-                            None => (Space::Group, Vec::new()),
+                            None => (space.unwrap_or(Space::Group), Vec::new()),
                         }
                     }
-                    None => (self.space_with(with).await, Vec::new()),
+                    None => (
+                        match space {
+                            Some(space) => space,
+                            None => self.space_with(with).await,
+                        },
+                        Vec::new(),
+                    ),
                 };
-                self.knowledge(
-                    space,
-                    KnowledgeBody::ShareArtifact {
-                        title,
-                        kind,
-                        language,
-                        content: content.into(),
-                        replaces,
-                        origin: local_id,
-                    },
-                )
-                .await;
+                if let Err(problem) = self
+                    .save_knowledge_with_key(
+                        target_space,
+                        KnowledgeBody::ShareArtifact {
+                            title,
+                            kind,
+                            language,
+                            content: content.into(),
+                            replaces,
+                            origin: local_id,
+                        },
+                        None,
+                        request_id,
+                        None,
+                    )
+                    .await
+                {
+                    self.report_share_problem(request_id, problem).await;
+                }
+            }
+            GroupCommand::ShareFile {
+                path,
+                file_name,
+                mime_type,
+                caption,
+                space,
+                request_id,
+            } => {
+                let groups = self.clone();
+                (self.spawn)(Box::pin(async move {
+                    groups
+                        .share_file(path, file_name, mime_type, caption, space, request_id)
+                        .await;
+                }));
+            }
+            GroupCommand::FetchFile { id } => {
+                let groups = self.clone();
+                (self.spawn)(Box::pin(async move {
+                    if let Err(error) = groups.fetch_file(id).await {
+                        groups
+                            .emit(GroupEvent::Problem(GroupProblem::Other(error)))
+                            .await;
+                    }
+                }));
+            }
+            GroupCommand::SaveFileLocally { id, target_path } => {
+                let groups = self.clone();
+                (self.spawn)(Box::pin(async move {
+                    groups.save_file_locally(id, target_path).await;
+                }));
+            }
+            GroupCommand::ShareProjectLive {
+                project_id,
+                name,
+                about,
+                space,
+                request_id,
+            } => {
+                let change = sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                    project_uid: project_id.clone(),
+                    name,
+                    about,
+                };
+                if let Err(problem) = self
+                    .save_knowledge_with_key(
+                        space,
+                        KnowledgeBody::ProjectOp {
+                            project_uid: project_id,
+                            change,
+                        },
+                        None,
+                        request_id,
+                        None,
+                    )
+                    .await
+                {
+                    self.report_share_problem(request_id, problem).await;
+                }
             }
         }
     }
@@ -3449,10 +4480,12 @@ impl Groups {
         let expires_at = window.expires_at;
         inner.short = Some(ShortInvite {
             secret: short_code_secret(&digits),
+            digits: digits.clone(),
             window,
             kind,
         });
         drop(inner);
+        *self.active_pairing.lock().expect("active pairing lock") = Some(self.slot);
         self.transport.set_pairing_open(Some(code_hint(&digits)));
         self.emit(GroupEvent::ShortCodeReady {
             code: shown,
@@ -3471,44 +4504,240 @@ impl Groups {
             {
                 inner.short = None;
                 groups.transport.set_pairing_open(None);
+                let mut active = groups.active_pairing.lock().expect("active pairing lock");
+                if *active == Some(groups.slot) {
+                    *active = None;
+                }
             }
         }));
     }
 
-    /// Joining side: finds the nearby computer showing this code and starts the
-    /// picture check with it.
-    async fn join_with_code(&self, code: &str, computer_name: String) {
+    /// Creates a one-time invite link directly (used by paired phones).
+    pub(super) async fn create_invite_direct(
+        self: &Arc<Self>,
+        kind: InviteKind,
+    ) -> Result<(InviteId, String, Timestamp), String> {
+        let (roster, invite) = {
+            let mut inner = self.inner.lock().await;
+            let me = self.me();
+            let Some(roster) = inner.roster.clone() else {
+                return Err("Create or join a group first.".into());
+            };
+            if matches!(kind, InviteKind::Person { .. })
+                && !roster
+                    .role_of(&me)
+                    .is_some_and(sovra_core::group::Role::manages)
+            {
+                return Err("Only an admin can invite people.".into());
+            }
+            if let InviteKind::Person { name, .. } = &kind
+                && !sovra_core::group::valid_name(name)
+            {
+                return Err(format!(
+                    "Type their name first (up to {} characters).",
+                    sovra_core::group::MAX_NAME_CHARS
+                ));
+            }
+            let secret = random::<16>()
+                .ok_or_else(|| "This computer couldn't make a secure invite.".to_owned())?;
+            let at = now();
+            inner.invites.prune(at);
+            let invite = Invite::new(roster.group, kind, secret, at);
+            inner.invites.issue(invite.clone());
+            Self::keep_invites(&mut inner);
+            self.persist(&inner).await;
+            (roster, invite)
+        };
+        let id = InviteId::of(&invite);
+        self.hand_over_invites().await;
+        let link = self.build_join_link(&roster, &invite).await?;
+        self.publish_invites().await;
+        Ok((id, link, invite.expires_at))
+    }
+
+    /// Creates a same-room 6-digit pairing code directly (used by paired phones).
+    pub(super) async fn create_short_code_direct(
+        self: &Arc<Self>,
+        kind: InviteKind,
+    ) -> Result<(String, Timestamp), String> {
+        let (shown, expires_at, hint) = {
+            let mut inner = self.inner.lock().await;
+            let Some(roster) = inner.roster.clone() else {
+                return Err("Create or join a group first.".into());
+            };
+            if matches!(kind, InviteKind::Person { .. })
+                && !roster
+                    .role_of(&self.me())
+                    .is_some_and(sovra_core::group::Role::manages)
+            {
+                return Err("Only an admin can invite people.".into());
+            }
+            let random = random::<4>()
+                .ok_or_else(|| "This computer couldn't make a secure code.".to_owned())?;
+            let (digits, shown) = format_code(u32::from_le_bytes(random));
+            let window = ShortCodeWindow::open(now());
+            let expires_at = window.expires_at;
+            let hint = code_hint(&digits);
+            inner.short = Some(ShortInvite {
+                secret: short_code_secret(&digits),
+                digits,
+                window,
+                kind,
+            });
+            (shown, expires_at, hint)
+        };
+        *self.active_pairing.lock().expect("active pairing lock") = Some(self.slot);
+        self.transport.set_pairing_open(Some(hint));
+        self.emit(GroupEvent::ShortCodeReady {
+            code: shown.clone(),
+            expires_at,
+        })
+        .await;
+        let groups = self.clone();
+        (self.spawn)(Box::pin(async move {
+            tokio::time::sleep(PICTURE_CHECK).await;
+            let mut inner = groups.inner.lock().await;
+            if inner
+                .short
+                .as_ref()
+                .is_some_and(|short| short.window.expires_at == expires_at)
+            {
+                inner.short = None;
+                groups.transport.set_pairing_open(None);
+                let mut active = groups.active_pairing.lock().expect("active pairing lock");
+                if *active == Some(groups.slot) {
+                    *active = None;
+                }
+            }
+        }));
+        Ok((shown, expires_at))
+    }
+
+    /// Joining side: returns the emoji SAS when a nearby computer accepts the code.
+    pub(super) async fn join_with_code_returning_sas(
+        &self,
+        code: &str,
+        computer_name: String,
+    ) -> Option<sovra_core::group::ShortAuthString> {
         let Some(digits) = normalise_code(code) else {
             self.emit(GroupEvent::Problem(GroupProblem::BadInvite))
                 .await;
-            return;
+            return None;
         };
         if self.inner.lock().await.record.group.is_some() {
             self.emit(GroupEvent::Problem(GroupProblem::Other(
                 "This computer is already in a group. Leave it first.".into(),
             )))
             .await;
-            return;
+            return None;
         }
         if !sovra_core::group::valid_name(&computer_name) {
             self.emit(GroupEvent::Problem(unnamed_computer())).await;
-            return;
+            return None;
         }
         let Some(person) = random::<32>() else {
             self.emit(GroupEvent::Problem(GroupProblem::Other(
                 "This computer couldn't make a secure key. Try again.".into(),
             )))
             .await;
-            return;
+            return None;
         };
-        let nearby = self
-            .transport
-            .nearby_pairing(code_hint(&digits), NEARBY_LISTEN_MS)
-            .await;
+        let hint = code_hint(&digits);
+        let nearby = self.transport.nearby_pairing(hint, NEARBY_LISTEN_MS).await;
         let me = self.me();
         let secret = short_code_secret(&digits);
         let mut answered = false;
         for candidate in nearby {
+            // Try CPace password-authenticated pairing first with a fresh scalar per candidate.
+            let pake_scalar = random::<32>();
+            if let Some(mut scalar) = pake_scalar {
+                let context = code_transcript(&candidate.device, &me);
+                if let Some(client_share) =
+                    self.cipher.cpace_public_share(&digits, &context, &scalar)
+                {
+                    let start = PeerRequest::PakeStart {
+                        group: None,
+                        hint,
+                        peer_share: Bytes::from(client_share.to_vec()),
+                        person: PersonId(person),
+                        computer_name: computer_name.clone(),
+                        from: self.transport.address(),
+                    };
+                    match self.ask(&candidate, start).await {
+                        Ok(PeerResponse::PakeChallenge {
+                            group,
+                            server_share,
+                            server_confirm,
+                            ..
+                        }) => {
+                            answered = true;
+                            let server_bytes: Option<[u8; 32]> =
+                                server_share.as_slice().try_into().ok();
+                            if let Some(server_arr) = server_bytes
+                                && let Some(shared) = self.cipher.cpace_finish(
+                                    &digits,
+                                    &context,
+                                    &scalar,
+                                    &server_arr,
+                                )
+                            {
+                                scalar.fill(0);
+                                let transcript = sovra_core::group::cpace_transcript(
+                                    Some(&group),
+                                    hint,
+                                    &candidate.device,
+                                    &me,
+                                    &server_arr,
+                                    &client_share,
+                                );
+                                if sovra_core::group::verify_cpace_confirm(
+                                    &shared,
+                                    "server",
+                                    &transcript,
+                                    &server_confirm,
+                                ) {
+                                    let client_confirm = sovra_core::group::cpace_confirm_mac(
+                                        &shared,
+                                        "client",
+                                        &transcript,
+                                    );
+                                    let sas_key =
+                                        sovra_core::group::cpace_sas_bytes(&shared, &transcript);
+                                    let pictures =
+                                        short_auth_string(&sas_key, &candidate.device, &me);
+                                    self.inner.lock().await.joining = Some(CodeJoin {
+                                        inviter: candidate,
+                                        group,
+                                        computer_name,
+                                        client_confirm: Some(client_confirm),
+                                    });
+                                    *self.active_pairing.lock().expect("active pairing lock") =
+                                        Some(self.slot);
+                                    self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
+                                        .await;
+                                    self.emit(GroupEvent::Pairing(PairingStep::CodeReady(
+                                        pictures.clone(),
+                                    )))
+                                    .await;
+                                    return Some(pictures);
+                                }
+                            }
+                            scalar.fill(0);
+                        }
+                        Ok(PeerResponse::Refused {
+                            reason: Refusal::Malformed,
+                        }) => {
+                            answered = true;
+                            scalar.fill(0);
+                            // Peer runs older code without CPace; fall through to legacy JoinByCode.
+                        }
+                        _ => {
+                            scalar.fill(0);
+                            continue;
+                        }
+                    }
+                }
+            }
             let request = PeerRequest::JoinByCode {
                 proof: invite_proof(&secret, &code_transcript(&candidate.device, &me)),
                 person: PersonId(person),
@@ -3529,17 +4758,21 @@ impl Groups {
                     inviter: candidate,
                     group,
                     computer_name,
+                    client_confirm: None,
                 });
+                *self.active_pairing.lock().expect("active pairing lock") = Some(self.slot);
                 self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
                     .await;
-                self.emit(GroupEvent::Pairing(PairingStep::CodeReady(pictures)))
-                    .await;
-                return;
+                self.emit(GroupEvent::Pairing(PairingStep::CodeReady(
+                    pictures.clone(),
+                )))
+                .await;
+                return Some(pictures);
             }
         }
         if !answered {
             self.discovery_unavailable().await;
-            return;
+            return None;
         }
         self.emit(GroupEvent::Pairing(PairingStep::Failed(
             PairingFailure::Refused,
@@ -3549,6 +4782,13 @@ impl Groups {
             "That code didn't match. Ask for a new code and type it again.".into(),
         )))
         .await;
+        None
+    }
+
+    /// Joining side: finds the nearby computer showing this code and starts the
+    /// picture check with it.
+    async fn join_with_code(&self, code: &str, computer_name: String) {
+        let _ = self.join_with_code_returning_sas(code, computer_name).await;
     }
 
     async fn discovery_unavailable(&self) {
@@ -3581,12 +4821,17 @@ impl Groups {
         };
         let groups = self.clone();
         (self.spawn)(Box::pin(async move {
+            let confirm_req = match join.client_confirm {
+                Some(client_confirm) => PeerRequest::PakeConfirm {
+                    client_confirm,
+                    matches,
+                },
+                None => PeerRequest::ConfirmJoin { matches },
+            };
             // The inviting computer answers once its person has compared too.
             let answer = tokio::time::timeout(
                 PICTURE_CHECK + REQUEST_TIMEOUT,
-                groups
-                    .transport
-                    .request(&join.inviter, PeerRequest::ConfirmJoin { matches }),
+                groups.transport.request(&join.inviter, confirm_req),
             )
             .await;
             match answer {
@@ -3746,12 +4991,157 @@ impl Groups {
                 group,
                 kind: pending.kind,
                 issuer: None,
+                invite: None,
                 person: pending.person,
                 computer_name: pending.computer_name,
                 address: pending.address,
             },
         )
         .await
+    }
+
+    /// Inviting side: handles `CPace` `PakeStart` for same-room 6-digit code pairing.
+    async fn pake_start(
+        &self,
+        from: DeviceId,
+        hint: u8,
+        peer_share: Bytes,
+        person: PersonId,
+        computer_name: String,
+        address: PeerAddress,
+    ) -> PeerResponse {
+        let client_arr: [u8; 32] = match peer_share.as_slice().try_into() {
+            Ok(arr) => arr,
+            Err(_) => {
+                return PeerResponse::Refused {
+                    reason: Refusal::Malformed,
+                };
+            }
+        };
+        let me = self.me();
+        let mut inner = self.inner.lock().await;
+        let Some(roster) = inner.roster.clone() else {
+            return PeerResponse::Refused {
+                reason: Refusal::WrongGroup,
+            };
+        };
+        let (digits, kind) = {
+            let Some(short) = inner.short.as_mut() else {
+                return PeerResponse::Refused {
+                    reason: Refusal::InviteUnknown,
+                };
+            };
+            if !short.window.take_guess(now()) {
+                inner.short.take();
+                self.transport.set_pairing_open(None);
+                return PeerResponse::Refused {
+                    reason: Refusal::InviteExpired,
+                };
+            }
+            (short.digits.clone(), short.kind.clone())
+        };
+        let Some(mut scalar) = random::<32>() else {
+            return PeerResponse::Refused {
+                reason: Refusal::Malformed,
+            };
+        };
+        let context = code_transcript(&me, &from);
+        let Some(server_share) = self.cipher.cpace_public_share(&digits, &context, &scalar) else {
+            scalar.fill(0);
+            return PeerResponse::Refused {
+                reason: Refusal::Malformed,
+            };
+        };
+        // Consume the short code only after generating our CPace share succeeds.
+        inner.short.take();
+        self.transport.set_pairing_open(None);
+        let Some(shared_secret) = self
+            .cipher
+            .cpace_finish(&digits, &context, &scalar, &client_arr)
+        else {
+            scalar.fill(0);
+            return PeerResponse::Refused {
+                reason: Refusal::InviteUnknown,
+            };
+        };
+        scalar.fill(0);
+        let transcript = sovra_core::group::cpace_transcript(
+            Some(&roster.group),
+            hint,
+            &me,
+            &from,
+            &server_share,
+            &client_arr,
+        );
+        let server_confirm =
+            sovra_core::group::cpace_confirm_mac(&shared_secret, "server", &transcript);
+        let sas_key = sovra_core::group::cpace_sas_bytes(&shared_secret, &transcript);
+        let inviter_name = roster
+            .owner_of(&me)
+            .map(|member| member.name.clone())
+            .unwrap_or_default();
+        let person_name = match &kind {
+            InviteKind::Person { name, .. } => name.clone(),
+            InviteKind::OwnDevice => inviter_name.clone(),
+        };
+        let (answer, _) = tokio::sync::watch::channel(None);
+        inner.pending_pair = Some(PendingPair {
+            joiner: from,
+            person,
+            computer_name: computer_name.clone(),
+            address: address.clone(),
+            kind,
+            answer,
+        });
+        inner.pending_pake = Some(PendingPake {
+            joiner: from,
+            shared_secret,
+            transcript,
+        });
+        drop(inner);
+        let pictures = short_auth_string(&sas_key, &me, &from);
+        self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
+            .await;
+        self.emit(GroupEvent::Pairing(PairingStep::CodeReady(pictures)))
+            .await;
+        PeerResponse::PakeChallenge {
+            group: roster.group,
+            group_name: roster.name,
+            inviter_name,
+            person_name,
+            server_share: Bytes::from(server_share.to_vec()),
+            server_confirm,
+        }
+    }
+
+    /// Inviting side: verifies the joiner's `CPace` confirmation MAC before waiting for
+    /// both people to confirm the matching emoji SAS.
+    async fn pake_confirm(
+        self: &Arc<Self>,
+        from: DeviceId,
+        client_confirm: [u8; 32],
+        matches: bool,
+    ) -> PeerResponse {
+        let verified = {
+            let mut inner = self.inner.lock().await;
+            match inner.pending_pake.take().filter(|p| p.joiner == from) {
+                Some(pake) => sovra_core::group::verify_cpace_confirm(
+                    &pake.shared_secret,
+                    "client",
+                    &pake.transcript,
+                    &client_confirm,
+                ),
+                None => false,
+            }
+        };
+        if !verified {
+            let mut inner = self.inner.lock().await;
+            inner.pending_pair = None;
+            return PeerResponse::Refused {
+                reason: Refusal::InviteUnknown,
+            };
+        }
+        self.confirm_join(from, matches).await
     }
 
     /// The whole group, or the two-person space with `with`.
@@ -3775,7 +5165,7 @@ impl Groups {
             .unwrap_or(Space::Group)
     }
 
-    async fn create(&self, name: String, your_name: String, computer_name: String) {
+    async fn create(self: &Arc<Self>, name: String, your_name: String, computer_name: String) {
         let mut inner = self.inner.lock().await;
         if inner.record.group.is_some() {
             drop(inner);
@@ -3846,9 +5236,15 @@ impl Groups {
             lane_keys: std::collections::BTreeMap::new(),
         };
         inner.invites = InviteBook::default();
+        inner.fleet.set_group(Some(group));
         self.refold(&mut inner).await;
         self.persist(&inner).await;
         drop(inner);
+        self.knowledge
+            .5
+            .write()
+            .expect("group registry lock is never poisoned")
+            .insert(group, Arc::downgrade(self));
         self.publish_loaded().await;
     }
 
@@ -3993,23 +5389,23 @@ impl Groups {
         PeerResponse::Accepted
     }
 
-    /// Shows an invite's link and QR code. The link is written afresh each time
-    /// so it carries where this computer can be reached now, not where it was
-    /// when the invite was made.
-    async fn show_link(&self, roster: &GroupState, invite: &Invite) {
-        // Straight after starting, this computer only knows its same-network
-        // addresses; a moment's wait lets the link work from far away too.
+    async fn build_join_link(
+        &self,
+        roster: &GroupState,
+        invite: &Invite,
+    ) -> Result<String, String> {
         self.transport.wait_until_reachable(REACHABLE_WAIT_MS).await;
         let me = self.me();
         let mut address = self.transport.address();
         if address.relay.is_some() {
-            // A computer far away cannot use this one's home addresses, and one
-            // nearby finds the direct way by itself once connected. Leaving them
-            // out keeps the link short and says nothing about the home network.
-            address.addrs.clear();
+            // Prioritize private LAN IPv4 addresses over virtual/link-local/VPN
+            // interfaces before trimming to 2 addresses for a compact link.
+            address.addrs.sort_by_key(|text| addr_priority(text));
+            address.addrs.retain(|text| addr_priority(text) < 5);
+            address.addrs.truncate(2);
         }
         let backups = self.backup_admins(&*self.inner.lock().await);
-        let link = JoinLink::new(
+        JoinLink::new(
             roster.group,
             roster.name.clone(),
             me,
@@ -4024,16 +5420,23 @@ impl Groups {
             address.addrs,
         )
         .with_backups(backups)
-        .encode_fitting();
-        let Ok(link) = link else {
-            // Only very long group and person names get here. A link nobody
-            // can paste is worse than none.
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
-                "This invite link came out too long to use. Shorten the group's name or your own name, then try again."
-                    .into(),
-            )))
-            .await;
-            return;
+        .encode_fitting()
+        .map_err(|_| {
+            "This invite link came out too long to use. Shorten the group's name or your own name, then try again.".to_owned()
+        })
+    }
+
+    /// Shows an invite's link and QR code. The link is written afresh each time
+    /// so it carries where this computer can be reached now, not where it was
+    /// when the invite was made.
+    async fn show_link(&self, roster: &GroupState, invite: &Invite) {
+        let link = match self.build_join_link(roster, invite).await {
+            Ok(link) => link,
+            Err(message) => {
+                self.emit(GroupEvent::Problem(GroupProblem::Other(message)))
+                    .await;
+                return;
+            }
         };
         let qr = self
             .qr
@@ -4084,7 +5487,7 @@ impl Groups {
 
     /// Takes the history a group handed this computer and becomes a member.
     async fn finish_join(
-        &self,
+        self: &Arc<Self>,
         group: GroupId,
         inviter: PeerAddress,
         membership: Vec<MembershipOp>,
@@ -4096,6 +5499,7 @@ impl Groups {
         inner.record.group = Some(group);
         inner.record.membership = membership;
         inner.record.knowledge = knowledge;
+        inner.fleet.set_group(Some(group));
         Self::remember(&mut inner.record, inviter);
         self.refold(&mut inner).await;
         let member = inner
@@ -4105,6 +5509,7 @@ impl Groups {
             .map(|member| (member.person, member.name.clone()));
         let Some((person, name)) = member else {
             Self::forget_group(&mut inner);
+            inner.fleet.set_group(None);
             self.refold(&mut inner).await;
             drop(inner);
             self.emit(GroupEvent::Pairing(PairingStep::Failed(
@@ -4122,6 +5527,11 @@ impl Groups {
         inner.record.computer_name = computer_name;
         self.persist(&inner).await;
         drop(inner);
+        self.knowledge
+            .5
+            .write()
+            .expect("group registry lock is never poisoned")
+            .insert(group, Arc::downgrade(self));
         self.emit(GroupEvent::Pairing(PairingStep::SkipCode)).await;
         self.emit(GroupEvent::Pairing(PairingStep::Admitted { group }))
             .await;
@@ -4199,7 +5609,7 @@ impl Groups {
         None
     }
 
-    async fn join(&self, link: &str, computer_name: String, run: u64) {
+    async fn join(self: &Arc<Self>, link: &str, computer_name: String, run: u64) {
         let link = match JoinLink::parse(link, now()) {
             Ok(link) => link,
             Err(error) => {
@@ -4225,14 +5635,9 @@ impl Groups {
             self.emit(GroupEvent::Problem(unnamed_computer())).await;
             return;
         }
-        let Some(person) = random::<32>() else {
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
-                "This computer couldn't make a secure key. Try again.".into(),
-            )))
-            .await;
-            return;
-        };
         let me = self.me();
+        // Deterministic per (group, invite_secret, device) so retries never create ghost members.
+        let person = joiner_person_id(&link.group, &link.secret, &me);
         let person_name = match &link.kind {
             InviteKind::Person { name, .. } => name.clone(),
             InviteKind::OwnDevice => link.inviter_name.clone(),
@@ -4267,7 +5672,7 @@ impl Groups {
                     &link.secret,
                     &join_transcript(&link.inviter, &me, &link.group),
                 ),
-                person: PersonId(person),
+                person,
                 person_name: person_name.clone(),
                 computer_name: computer_name.clone(),
                 from: self.transport.address(),
@@ -4298,13 +5703,7 @@ impl Groups {
             let (admitted_by, answer) = match answer {
                 Err(error) if !link.backups.is_empty() => {
                     match self
-                        .join_through_backups(
-                            &link,
-                            PersonId(person),
-                            &person_name,
-                            &computer_name,
-                            run,
-                        )
+                        .join_through_backups(&link, person, &person_name, &computer_name, run)
                         .await
                     {
                         Some((backup, answer)) => (backup, Ok(answer)),
@@ -4410,8 +5809,71 @@ impl Groups {
             return;
         }
         let peers = self.peers(&inner);
+        let grant_targets: Vec<DeviceId> = match &op.unsigned.body {
+            MembershipBody::SetDepartment { members, .. } => inner
+                .roster
+                .as_ref()
+                .map(|before| {
+                    members
+                        .iter()
+                        .filter_map(|p| before.people.get(p))
+                        .flat_map(|m| m.devices.keys().copied())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            MembershipBody::ChangeRole { person, role } if role.reads() => inner
+                .roster
+                .as_ref()
+                .and_then(|before| before.people.get(person))
+                .filter(|m| !m.role.reads())
+                .map(|m| m.devices.keys().copied().collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         inner.record.membership.push(op.clone());
         self.refold(&mut inner).await;
+        // Grant historical lane keys to members who just joined a circle or were
+        // promoted from Contributor to a reading role so existing history opens immediately.
+        let mut granted = Vec::new();
+        if !grant_targets.is_empty()
+            && let Some(roster_after) = inner.roster.clone()
+        {
+            let target_set: BTreeSet<DeviceId> = grant_targets.into_iter().collect();
+            let views: Vec<(Space, OpHash, [u8; 32], Vec<DeviceId>)> = std::iter::once(&inner.view)
+                .chain(inner.pairs.values())
+                .flat_map(|view| {
+                    view.keys.iter().filter_map(|(id, lane_key)| {
+                        let key = inner.lane_keys.get(id).copied()?;
+                        let missing: Vec<DeviceId> = target_set
+                            .iter()
+                            .copied()
+                            .filter(|device| {
+                                view.space.reaches(&roster_after, device)
+                                    && !lane_key.grants.contains_key(device)
+                            })
+                            .collect();
+                        (!missing.is_empty()).then_some((view.space, *id, key, missing))
+                    })
+                })
+                .collect();
+            let mut granted_spaces = BTreeSet::new();
+            for (space, id, key, missing) in views {
+                if granted_spaces.contains(&space) {
+                    self.refold(&mut inner).await;
+                }
+                if let Some(grant_op) =
+                    self.sign_next(&inner, &space, self.grant_body(id, &key, &missing))
+                {
+                    inner.record.knowledge.push(grant_op.clone());
+                    inner.dirty_lanes.insert(grant_op.unsigned().lane);
+                    granted_spaces.insert(space);
+                    granted.push(grant_op);
+                }
+            }
+            if !granted.is_empty() {
+                self.refold(&mut inner).await;
+            }
+        }
         let left = inner
             .roster
             .as_ref()
@@ -4420,15 +5882,19 @@ impl Groups {
             Self::forget_group(&mut inner);
             self.refold(&mut inner).await;
         }
-        self.persist(&inner).await;
+        let snapshot = Self::snapshot_record(&mut inner);
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
         drop(inner);
-        self.broadcast(roster.group, peers, &[op], &[]);
+        let _ = self.persist_snapshot(snapshot).await;
+        self.broadcast(roster.group, peers, &[op], &granted);
         if left {
             self.publish_left().await;
         } else {
             self.publish_changed(roster_now, shared).await;
+            self.resync_wanted
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.resync.notify_one();
         }
     }
 
@@ -4462,18 +5928,232 @@ impl Groups {
             .await
     }
 
+    async fn report_share_problem(
+        &self,
+        request_id: Option<ShareRequestId>,
+        problem: GroupProblem,
+    ) {
+        if let Some(request_id) = request_id {
+            let group = self.group().await;
+            self.tell(GroupEvent::ShareFailed {
+                request_id,
+                group,
+                problem,
+            })
+            .await;
+        } else {
+            self.emit(GroupEvent::Problem(problem)).await;
+        }
+    }
+
+    /// Publishes a batch of live collaborative project sync operations in `space`
+    /// with a single persist, refold, and broadcast.
+    pub(super) async fn publish_live_project_ops(
+        self: &Arc<Self>,
+        space: Space,
+        ops: Vec<sovra_core::group::ProjectSyncBody>,
+        request_id: Option<ShareRequestId>,
+    ) -> Result<(), GroupProblem> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        for change in &ops {
+            change.validate().map_err(|error| {
+                GroupProblem::Other(format!("That project update can't be shared: {error}."))
+            })?;
+        }
+        let mut inner = self.inner.lock().await;
+        let Some(roster) = inner.roster.clone() else {
+            return Err(GroupProblem::Other("Create or join a group first.".into()));
+        };
+        if Self::view_of(&inner, &space).is_none() {
+            return Err(GroupProblem::Other(
+                "That person isn't in your group.".into(),
+            ));
+        }
+        let saved_knowledge_len = inner.record.knowledge.len();
+        let saved_audit_len = inner.record.audit.len();
+        let saved_audit = inner.audit.clone();
+        let saved_keys: BTreeSet<_> = inner.lane_keys.keys().copied().collect();
+        let lane = space.lane(&roster.group);
+        let Some((key_id, key, mut new_ops)) = self.ensure_key(&mut inner, &roster, &space).await
+        else {
+            return Err(GroupProblem::Other(
+                "This computer couldn't make a secure key for the group. Try again.".into(),
+            ));
+        };
+        let me = self.me();
+        let membership_heads = roster.heads.clone();
+        let (mut seq, mut prev, mut deps) = {
+            let Some(view) = Self::view_of(&inner, &space) else {
+                return Err(GroupProblem::Other(
+                    "That person isn't in your group.".into(),
+                ));
+            };
+            let (seq, prev) = match view.author_tip(&me) {
+                Some((seq, hash)) => (seq + 1, Some(hash)),
+                None => (1, None),
+            };
+            let deps: Vec<OpHash> = view
+                .heads
+                .iter()
+                .copied()
+                .filter(|head| Some(*head) != prev)
+                .collect();
+            (seq, prev, deps)
+        };
+        let mut added_audit = false;
+        let mut last_hash = None;
+        for change in ops {
+            let project_uid = change.project_uid().to_owned();
+            let body = KnowledgeBody::ProjectOp {
+                project_uid,
+                change,
+            };
+            let audited = audit::shared_item(&body);
+            let Some(ciphertext) = serde_json::to_vec(&body).ok().and_then(|plaintext| {
+                let aad = sealed_aad(&roster.group, &lane, &key_id, &me);
+                self.cipher.encrypt(&key, &aad, &plaintext)
+            }) else {
+                let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
+                for op in unsaved {
+                    inner.opened.remove(&op.hash());
+                }
+                inner.lane_keys.retain(|id, _| saved_keys.contains(id));
+                inner.record.audit.truncate(saved_audit_len);
+                inner.audit = saved_audit;
+                return Err(GroupProblem::Other(
+                    "This computer couldn't seal that for the group. Try again.".into(),
+                ));
+            };
+            let payload_hash = ContentHash::of(&ciphertext);
+            let unsigned = sovra_core::group::UnsignedKnowledge {
+                group: roster.group,
+                lane,
+                author: me,
+                seq,
+                prev,
+                deps: std::mem::take(&mut deps),
+                at: now(),
+                membership_heads: membership_heads.clone(),
+                payload_hash: Some(payload_hash),
+                body: KnowledgeBody::Sealed {
+                    key: key_id,
+                    ciphertext: Bytes::from(ciphertext),
+                },
+            };
+            let op = unsigned
+                .clone()
+                .sign(self.transport.sign(&unsigned.signing_bytes()));
+            let op_hash = op.hash();
+            inner.opened.insert(op_hash, body);
+            inner.record.knowledge.push(op.clone());
+            new_ops.push(op);
+            seq = seq.saturating_add(1);
+            prev = Some(op_hash);
+            last_hash = Some(op_hash);
+            if let Some((item, kind)) = audited {
+                self.record_audit(
+                    &mut inner,
+                    AuditEvent::Stored {
+                        item,
+                        kind,
+                        department: audit::lane_department(&lane),
+                        device: me,
+                    },
+                );
+                added_audit = true;
+            }
+        }
+        inner.dirty_lanes.insert(lane);
+        let peers = self.peers(&inner);
+        let lane_count = inner
+            .record
+            .knowledge
+            .iter()
+            .filter(|entry| entry.unsigned().lane == lane)
+            .count() as u64;
+        self.refold(&mut inner).await;
+        let snapshot = Self::snapshot_record(&mut inner);
+        let roster_now = inner.roster.clone();
+        let shared = Self::shared(&inner);
+        drop(inner);
+        if let Err(error) = self.persist_snapshot(snapshot).await {
+            let mut inner = self.inner.lock().await;
+            let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
+            for op in unsaved {
+                inner.opened.remove(&op.hash());
+            }
+            inner.lane_keys.retain(|id, _| saved_keys.contains(id));
+            inner.record.audit.truncate(saved_audit_len);
+            inner.audit = saved_audit;
+            inner.dirty_lanes.insert(lane);
+            self.refold(&mut inner).await;
+            return Err(GroupProblem::Other(format!(
+                "Nothing was shared because this computer couldn't save it: {error}. Try again."
+            )));
+        }
+        if !new_ops.is_empty() {
+            self.broadcast(roster.group, peers, &[], &new_ops);
+            self.announce_heads(roster.group, lane, lane_count, last_hash)
+                .await;
+        }
+        self.tell(GroupEvent::Shared {
+            group: roster.group,
+            group_name: roster.name.clone(),
+            request_id,
+        })
+        .await;
+        self.publish_changed(roster_now, shared).await;
+        if added_audit {
+            self.publish_audit().await;
+        }
+        Ok(())
+    }
+
     async fn save_knowledge(
         self: &Arc<Self>,
         space: Space,
         body: KnowledgeBody,
         project: Option<&ProjectPublication>,
     ) -> Result<(), GroupProblem> {
+        self.save_knowledge_with_key(space, body, project, None, None)
+            .await
+    }
+
+    async fn save_knowledge_with_key(
+        self: &Arc<Self>,
+        space: Space,
+        body: KnowledgeBody,
+        project: Option<&ProjectPublication>,
+        request_id: Option<ShareRequestId>,
+        preset_key: Option<(OpHash, [u8; 32])>,
+    ) -> Result<(), GroupProblem> {
+        self.save_knowledge_returning_id(space, body, project, request_id, preset_key)
+            .await
+            .map(|_| ())
+    }
+
+    async fn save_knowledge_returning_id(
+        self: &Arc<Self>,
+        space: Space,
+        body: KnowledgeBody,
+        project: Option<&ProjectPublication>,
+        request_id: Option<ShareRequestId>,
+        preset_key: Option<(OpHash, [u8; 32])>,
+    ) -> Result<OpHash, GroupProblem> {
         let sharing = matches!(
             body,
             KnowledgeBody::Share { .. }
                 | KnowledgeBody::ShareArtifact { .. }
                 | KnowledgeBody::ShareTemplate { .. }
+                | KnowledgeBody::ShareFile { .. }
+                | KnowledgeBody::ProjectOp { .. }
         );
+        let redact_target = match &body {
+            KnowledgeBody::Redact { detail } => Some(*detail),
+            _ => None,
+        };
         let checked = match &body {
             KnowledgeBody::Share { text, about, .. } => {
                 check_share(text, about).map_err(|error| error.to_string())
@@ -4488,13 +6168,29 @@ impl Groups {
             KnowledgeBody::ShareTemplate { template, .. } => {
                 check_template(template).map_err(|error| format!("That can't be shared: {error}."))
             }
+            KnowledgeBody::ShareFile {
+                manifest, caption, ..
+            } => check_file_manifest(manifest, caption)
+                .map_err(|error| format!("That file can't be shared: {error}.")),
+            KnowledgeBody::ProjectOp {
+                project_uid,
+                change,
+            } => {
+                if project_uid == change.project_uid() {
+                    change
+                        .validate()
+                        .map_err(|error| format!("That project update can't be shared: {error}."))
+                } else {
+                    Err("Project update id mismatch.".into())
+                }
+            }
             KnowledgeBody::Corroborate { .. }
             | KnowledgeBody::Withdraw { .. }
             | KnowledgeBody::Redact { .. } => Ok(()),
             // Built here, never asked for by the UI.
-            KnowledgeBody::KeyGrant { .. } | KnowledgeBody::Sealed { .. } => {
-                Err("That can't be shared directly.".into())
-            }
+            KnowledgeBody::KeyGrant { .. }
+            | KnowledgeBody::Sealed { .. }
+            | KnowledgeBody::Detached { .. } => Err("That can't be shared directly.".into()),
         };
         checked.map_err(GroupProblem::Other)?;
         let mut inner = self.inner.lock().await;
@@ -4516,43 +6212,53 @@ impl Groups {
             ));
         }
         // A failed write must not escape through later syncs or helper recall.
-        // Keep append boundaries rather than cloning every artifact's content.
         let saved_knowledge_len = inner.record.knowledge.len();
         let saved_audit_len = inner.record.audit.len();
         let saved_audit = inner.audit.clone();
         let saved_keys: BTreeSet<_> = inner.lane_keys.keys().copied().collect();
         let lane = space.lane(&roster.group);
-        // Everything new is sealed with a lane key only this space's computers hold.
-        let Some((key_id, key, mut new_ops)) = self.ensure_key(&mut inner, &roster, &space).await
-        else {
-            return Err(GroupProblem::Other(
-                "This computer couldn't make a secure key for the group. Try again.".into(),
-            ));
+        let (key_id, key, mut new_ops) = if let Some((id, bytes)) = preset_key {
+            (id, bytes, Vec::new())
+        } else {
+            let Some(ensured) = self.ensure_key(&mut inner, &roster, &space).await else {
+                return Err(GroupProblem::Other(
+                    "This computer couldn't make a secure key for the group. Try again.".into(),
+                ));
+            };
+            ensured
         };
         let me = self.me();
         let audited = audit::shared_item(&body);
-        let sealed = serde_json::to_vec(&body).ok().and_then(|plaintext| {
+        let ciphertext = serde_json::to_vec(&body).ok().and_then(|plaintext| {
             let aad = sealed_aad(&roster.group, &lane, &key_id, &me);
             self.cipher.encrypt(&key, &aad, &plaintext)
         });
-        let op = sealed.and_then(|ciphertext| {
-            self.sign_next(
-                &inner,
-                &space,
+        let payload_hash = ciphertext.as_deref().map(ContentHash::of);
+        let membership_heads = roster.heads.clone();
+        let op = ciphertext.and_then(|ciphertext| {
+            let mut unsigned = Self::view_of(&inner, &space)?.draft(
+                me,
+                now(),
                 KnowledgeBody::Sealed {
                     key: key_id,
-                    ciphertext: Bytes(ciphertext),
+                    ciphertext: Bytes::from(ciphertext),
                 },
+            )?;
+            unsigned.membership_heads = membership_heads;
+            unsigned.payload_hash = payload_hash;
+            Some(
+                unsigned
+                    .clone()
+                    .sign(self.transport.sign(&unsigned.signing_bytes())),
             )
         });
         let peers = self.peers(&inner);
         let rejection = match &op {
             Some(op) => {
                 inner.opened.insert(op.hash(), body);
-                // Tried on top of the history where it lies: copying every
-                // sealed document of the group to test one note is not worth it.
-                let trial = fold_space(
+                let trial = fold_space_with_membership(
                     &roster,
+                    &inner.record.membership,
                     space,
                     inner.record.knowledge.iter().chain(std::iter::once(op)),
                     self.verifier.as_ref(),
@@ -4572,6 +6278,7 @@ impl Groups {
             }
             (Some(op), None) => {
                 inner.record.knowledge.push(op.clone());
+                inner.dirty_lanes.insert(lane);
                 new_ops.push(op.clone());
                 if let Some((item, kind)) = audited {
                     self.record_audit(
@@ -4584,10 +6291,20 @@ impl Groups {
                         },
                     );
                 }
+                if let Some(target) = redact_target {
+                    self.record_audit(
+                        &mut inner,
+                        AuditEvent::Purged {
+                            item: ContentHash(target.0),
+                            department: audit::lane_department(&lane),
+                            device: me,
+                        },
+                    );
+                }
                 None
             }
         };
-        let audit_changed = problem.is_none() && audited.is_some();
+        let audit_changed = problem.is_none() && (audited.is_some() || redact_target.is_some());
         if let Err(error) = self.save_record(&inner.record).await {
             tracing::warn!(%error, "group share not saved");
             let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
@@ -4603,19 +6320,31 @@ impl Groups {
             )));
         }
         self.refold(&mut inner).await;
+        if problem.is_none()
+            && let Some(target) = redact_target
+        {
+            self.purge_redacted_blobs(&inner, &[target]).await;
+        }
+        let op_hash = op.as_ref().map(KnowledgeOp::hash);
+        let lane_count = inner
+            .record
+            .knowledge
+            .iter()
+            .filter(|entry| entry.unsigned().lane == lane)
+            .count() as u64;
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
         drop(inner);
-        // Key grants made on the way go out even when the share itself was refused.
         if !new_ops.is_empty() {
             self.broadcast(roster.group, peers, &[], &new_ops);
+            self.announce_heads(roster.group, lane, lane_count, op_hash)
+                .await;
         }
         if sharing && problem.is_none() && project.is_none() {
-            // Said whichever group is on screen: a chat may have shared into
-            // this one from elsewhere and is waiting to hear it worked.
             self.tell(GroupEvent::Shared {
                 group: roster.group,
                 group_name: roster.name.clone(),
+                request_id,
             })
             .await;
         }
@@ -4623,7 +6352,11 @@ impl Groups {
         if audit_changed {
             self.publish_audit().await;
         }
-        problem.map_or(Ok(()), Err)
+        match (problem, op_hash) {
+            (Some(err), _) => Err(err),
+            (None, Some(hash)) => Ok(hash),
+            (None, None) => Err(GroupProblem::Other("Nothing was saved.".into())),
+        }
     }
 
     /// Admits a computer holding a live invite: signs its addition and hands it the history.
@@ -4702,6 +6435,7 @@ impl Groups {
                     group,
                     kind: invite.kind,
                     issuer,
+                    invite: Some(id),
                     person,
                     computer_name,
                     address,
@@ -4724,14 +6458,19 @@ impl Groups {
 
     /// The answer to a join from a computer that is already in the group: the
     /// same membership and history a first answer carries, changing nothing.
+    /// `KeyGrant` operations are placed first so the joiner decrypts immediately.
     fn joined_again(inner: &Inner, from: &DeviceId) -> PeerResponse {
         let visible = match &inner.roster {
             Some(roster) => Self::reachable(roster, inner.record.knowledge.clone(), from),
             None => Vec::new(),
         };
+        let (mut grants, rest): (Vec<_>, Vec<_>) = visible
+            .into_iter()
+            .partition(|op| matches!(&op.unsigned().body, KnowledgeBody::KeyGrant { .. }));
+        grants.extend(rest);
         PeerResponse::Joined {
             membership: inner.record.membership.clone(),
-            knowledge: within_budget(visible, MAX_REPLY_KNOWLEDGE_BYTES).0,
+            knowledge: within_budget(grants, MAX_REPLY_KNOWLEDGE_BYTES).0,
         }
     }
 
@@ -4747,6 +6486,7 @@ impl Groups {
             group,
             kind,
             issuer,
+            invite,
             person,
             computer_name,
             address,
@@ -4772,13 +6512,20 @@ impl Groups {
                 person: owner,
                 device: from,
                 name: computer_name,
+                invite,
             }],
             InviteKind::Person { name, role } => vec![
-                MembershipBody::AddPerson { person, name, role },
+                MembershipBody::AddPerson {
+                    person,
+                    name,
+                    role,
+                    invite,
+                },
                 MembershipBody::AddDevice {
                     person,
                     device: from,
                     name: computer_name,
+                    invite,
                 },
             ],
         };
@@ -4832,27 +6579,40 @@ impl Groups {
                     })
             })
             .collect();
+        let mut granted_spaces = BTreeSet::new();
         for (space, id, key) in held {
+            if granted_spaces.contains(&space) {
+                inner.dirty_lanes.insert(space.lane(&group));
+                self.refold(&mut inner).await;
+            }
             if let Some(op) = self.sign_next(&inner, &space, self.grant_body(id, &key, &[from])) {
                 inner.record.knowledge.push(op.clone());
-                self.refold(&mut inner).await;
+                inner.dirty_lanes.insert(space.lane(&group));
+                granted_spaces.insert(space);
                 granted.push(op);
             }
         }
-        self.persist(&inner).await;
-        // The joiner syncs straight after joining, so a history too large for one
-        // message still arrives in full. It only ever sees spaces it belongs to.
+        if !granted.is_empty() {
+            self.refold(&mut inner).await;
+        }
+        let snapshot = Self::snapshot_record(&mut inner);
+        // KeyGrant ops travel first so the newcomer can decrypt round 1 immediately.
         let visible = match &inner.roster {
             Some(roster) => Self::reachable(roster, inner.record.knowledge.clone(), &from),
             None => Vec::new(),
         };
+        let (mut grant_ops, rest): (Vec<_>, Vec<_>) = visible
+            .into_iter()
+            .partition(|op| matches!(&op.unsigned().body, KnowledgeBody::KeyGrant { .. }));
+        grant_ops.extend(rest);
         let response = PeerResponse::Joined {
             membership: inner.record.membership.clone(),
-            knowledge: within_budget(visible, MAX_REPLY_KNOWLEDGE_BYTES).0,
+            knowledge: within_budget(grant_ops, MAX_REPLY_KNOWLEDGE_BYTES).0,
         };
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
         drop(inner);
+        let _ = self.persist_snapshot(snapshot).await;
         self.broadcast(
             group,
             peers
@@ -4879,6 +6639,7 @@ struct Admission {
     group: GroupId,
     kind: InviteKind,
     issuer: Option<DeviceId>,
+    invite: Option<InviteId>,
     person: PersonId,
     computer_name: String,
     address: PeerAddress,
@@ -4932,6 +6693,22 @@ impl PeerHandler for GroupHandler {
                     .await
             }
             PeerRequest::ConfirmJoin { matches } => groups.confirm_join(from, matches).await,
+            PeerRequest::PakeStart {
+                hint,
+                peer_share,
+                person,
+                computer_name,
+                from: address,
+                ..
+            } => {
+                groups
+                    .pake_start(from, hint, peer_share, person, computer_name, address)
+                    .await
+            }
+            PeerRequest::PakeConfirm {
+                client_confirm,
+                matches,
+            } => groups.pake_confirm(from, client_confirm, matches).await,
             PeerRequest::Invites { mine, used, .. } => groups.take_invites(from, mine, used).await,
             PeerRequest::Work { id, job, .. } => groups.work(from, id, job).await,
             PeerRequest::WorkNext {
@@ -4951,7 +6728,7 @@ impl PeerHandler for GroupHandler {
 }
 
 impl Groups {
-    async fn serve_peer(&self, from: DeviceId, request: PeerRequest) -> PeerResponse {
+    async fn serve_peer(self: &Arc<Self>, from: DeviceId, request: PeerRequest) -> PeerResponse {
         match request {
             PeerRequest::Sync {
                 membership,
@@ -4973,30 +6750,26 @@ impl Groups {
                     .iter()
                     .map(KnowledgeOp::hash)
                     .collect();
-                // Looked at where they lie, oldest first, and copied only up to
-                // the round's size: a computer far behind must not make this one
-                // copy its whole history to keep a megabyte of it.
+                // Looked at where they lie, KeyGrant ops first, and copied only up to
+                // the round's size so newcomers can decrypt round 1 immediately.
                 let sending = inner.pushing.get(&from);
                 let theirs = inner.roster.as_ref().map_or_else(Vec::new, |roster| {
                     let lanes = sovra_core::group::lane_map(roster);
-                    take_within_budget(
-                        inner
-                            .record
-                            .knowledge
-                            .iter()
-                            .filter(|op| !knowledge.contains(&op.hash()))
-                            // Already being sent to this computer: it will
-                            // have it without a second copy.
-                            .filter(|op| {
-                                !sending.is_some_and(|sending| sending.contains(&op.hash()))
-                            })
-                            .filter(|op| {
-                                lanes
-                                    .get(&op.unsigned().lane)
-                                    .is_some_and(|space| space.reaches(roster, &from))
-                            }),
-                        MAX_REPLY_KNOWLEDGE_BYTES,
-                    )
+                    let (grants, rest): (Vec<_>, Vec<_>) = inner
+                        .record
+                        .knowledge
+                        .iter()
+                        .filter(|op| !knowledge.contains(&op.hash()))
+                        .filter(|op| !sending.is_some_and(|sending| sending.contains(&op.hash())))
+                        .filter(|op| {
+                            lanes
+                                .get(&op.unsigned().lane)
+                                .is_some_and(|space| space.reaches(roster, &from))
+                        })
+                        .partition(|op| {
+                            matches!(&op.unsigned().body, KnowledgeBody::KeyGrant { .. })
+                        });
+                    take_within_budget(grants.into_iter().chain(rest), MAX_REPLY_KNOWLEDGE_BYTES)
                 });
                 PeerResponse::Synced {
                     membership: inner
@@ -5014,27 +6787,92 @@ impl Groups {
             PeerRequest::SyncCheck {
                 membership,
                 knowledge,
+                contributor_lanes,
                 from: address,
                 ..
             } => {
                 let mut inner = self.inner.lock().await;
                 Self::remember_own(&mut inner.record, from, address);
-                // Something on its way to that computer is not there yet: say
-                // "different", and the full exchange that follows leaves it out.
                 let sending = inner.pushing.get(&from).is_some_and(|ops| !ops.is_empty());
+                let my_digests = sovra_core::group::knowledge_digests(&inner.record.knowledge);
                 let same = !sending
                     && membership == Self::membership_digest(&inner.record)
                     && inner.roster.as_ref().is_some_and(|roster| {
-                        sovra_core::group::same_knowledge(
+                        let my_contrib = roster
+                            .owner_of(&self.me())
+                            .map(|m| {
+                                authored_lane_digests(roster, &m.person, &inner.record.knowledge)
+                            })
+                            .unwrap_or_default();
+                        let their_contrib = if contributor_lanes.is_empty() {
+                            roster
+                                .owner_of(&from)
+                                .map(|m| {
+                                    authored_lane_digests(
+                                        roster,
+                                        &m.person,
+                                        &inner.record.knowledge,
+                                    )
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            contributor_lanes
+                        };
+                        sovra_core::group::same_knowledge_checked(
                             roster,
-                            (
-                                &self.me(),
-                                &sovra_core::group::knowledge_digests(&inner.record.knowledge),
-                            ),
-                            (&from, &knowledge),
+                            (&self.me(), &my_digests, &my_contrib),
+                            (&from, &knowledge, &their_contrib),
                         )
                     });
                 PeerResponse::SyncChecked { same }
+            }
+            PeerRequest::GetBlobChunk { hash, .. } => {
+                let allowed = {
+                    let inner = self.inner.lock().await;
+                    inner.roster.as_ref().is_some_and(|roster| {
+                        roster.admits(&from)
+                            && roster
+                                .role_of(&from)
+                                .is_some_and(sovra_core::group::Role::reads)
+                            && inner
+                                .chunk_index
+                                .get(&hash)
+                                .is_some_and(|space| space.reaches(roster, &from))
+                    })
+                };
+                if !allowed {
+                    return PeerResponse::Refused {
+                        reason: Refusal::NotAMember,
+                    };
+                }
+                match self.blobs.get(&hash).await {
+                    Some(data) => PeerResponse::BlobChunk { hash, data },
+                    None => PeerResponse::Refused {
+                        reason: Refusal::Malformed,
+                    },
+                }
+            }
+            PeerRequest::HeadDigest {
+                lane, count, head, ..
+            } => {
+                let needs_sync = {
+                    let inner = self.inner.lock().await;
+                    let lane_count = inner
+                        .record
+                        .knowledge
+                        .iter()
+                        .filter(|op| op.unsigned().lane == lane)
+                        .count() as u64;
+                    let have_head =
+                        head.is_none_or(|h| inner.record.knowledge.iter().any(|op| op.hash() == h));
+                    count > lane_count || !have_head
+                };
+                if needs_sync {
+                    self.resync_wanted
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.resync.notify_one();
+                }
+                PeerResponse::Accepted
             }
             PeerRequest::Push {
                 membership,
@@ -5054,6 +6892,8 @@ impl Groups {
             | PeerRequest::Ask { .. }
             | PeerRequest::JoinByCode { .. }
             | PeerRequest::ConfirmJoin { .. }
+            | PeerRequest::PakeStart { .. }
+            | PeerRequest::PakeConfirm { .. }
             | PeerRequest::Work { .. }
             | PeerRequest::WorkNext { .. }
             | PeerRequest::WorkCancel { .. }
@@ -5170,14 +7010,23 @@ impl Groups {
     /// group at once and turns their answers into attributed evidence. Computers that
     /// do not answer are skipped for a while so recall never keeps waiting on them.
     async fn ask_group(&self, question: &str) -> Vec<sovra_core::GroupEvidence> {
-        if !self.inner.lock().await.record.federated.ask {
-            return Vec::new();
-        }
+        let (group_id, group_name) = {
+            let inner = self.inner.lock().await;
+            if !inner.record.federated.ask {
+                return Vec::new();
+            }
+            (
+                inner.record.group.map(|g| g.to_hex()),
+                inner.roster.as_ref().map(|r| r.name.clone()),
+            )
+        };
         self.ask_peers(question, false)
             .await
             .into_iter()
             .enumerate()
             .map(|(index, (device, answer))| sovra_core::GroupEvidence {
+                group_id: group_id.clone(),
+                group_name: group_name.clone(),
                 citation: format!("group-ask:{}:{index}", &device.to_hex()[..12]),
                 statement: answer.statement,
                 shared_by: answer.from,
@@ -5428,11 +7277,13 @@ mod tests {
                 person: PersonId([20; 32]),
                 name: "Dad".into(),
                 role: sovra_core::group::Role::Member,
+                invite: None,
             },
             MembershipBody::AddDevice {
                 person: PersonId([20; 32]),
                 device: dad,
                 name: "Desktop".into(),
+                invite: None,
             },
         ] {
             let draft = fold(group, &ops, &Fake).draft(mum, Timestamp(2), body);
@@ -5586,5 +7437,39 @@ mod tests {
             knowledge.wrap(None).is_none(),
             "no personal reader (untrusted sender, remembering paused) means no group reader"
         );
+    }
+
+    #[test]
+    fn addr_priority_prefers_lan_ipv4_over_virtual_and_link_local() {
+        let mut addrs = vec![
+            "169.254.1.2:4000".to_owned(),
+            "[fe80::1]:4000".to_owned(),
+            "172.17.0.1:4000".to_owned(),
+            "100.100.10.5:4000".to_owned(),
+            "10.0.1.5:4000".to_owned(),
+            "192.168.1.42:4000".to_owned(),
+            "127.0.0.1:4000".to_owned(),
+        ];
+        addrs.sort_by_key(|text| addr_priority(text));
+        addrs.retain(|text| addr_priority(text) < 5);
+        addrs.truncate(2);
+        assert_eq!(addrs, vec!["192.168.1.42:4000", "10.0.1.5:4000"]);
+    }
+
+    #[test]
+    fn admitted_cache_tracks_devices_across_slots() {
+        let knowledge = GroupKnowledge::default();
+        let a = DeviceId([1; 32]);
+        let b = DeviceId([2; 32]);
+        let c = DeviceId([3; 32]);
+        knowledge.set_admitted(0, BTreeSet::from([a, b]));
+        knowledge.set_admitted(1, BTreeSet::from([b, c]));
+        assert!(knowledge.knows(&a));
+        assert!(knowledge.knows(&b));
+        assert!(knowledge.knows(&c));
+        knowledge.set_admitted(0, BTreeSet::new());
+        assert!(!knowledge.knows(&a));
+        assert!(knowledge.knows(&b));
+        assert!(knowledge.knows(&c));
     }
 }

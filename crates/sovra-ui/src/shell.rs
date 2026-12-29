@@ -4,7 +4,9 @@ mod project_chat;
 mod project_reader;
 mod studio;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
+    button::ButtonVariants as _,
+    h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -169,6 +171,15 @@ pub struct Shell {
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
+    pub(crate) share_sheet: crate::group_share_sheet::GroupShareSheet,
+    pub(crate) media_lightbox: Option<crate::media_lightbox::MediaLightbox>,
+    pub(crate) media_playback: sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) media_preview_cache:
+        std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) media_inline_requests: std::collections::HashMap<String, String>,
+    pub(crate) media_inline_images:
+        std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
+    pub(crate) media_preview_seq: u64,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -287,6 +298,7 @@ pub struct Shell {
     _models_events: Subscription,
     _models_navigation: Subscription,
     _pi_navigation: Subscription,
+    _share_sheet_request: Subscription,
     _models_tour: Subscription,
     _connection_navigation: Subscription,
     _show_local_ai: Subscription,
@@ -615,6 +627,13 @@ impl Shell {
                 shell.select_tab(NavTab::Groups, cx);
             },
         );
+        let share_sheet_request = cx.subscribe_in(
+            &models,
+            window,
+            |shell, _, req: &crate::models_view::OpenShareSheet, window, cx| {
+                shell.open_share_sheet(req.0.clone(), window, cx);
+            },
+        );
         let install_phone = cx.subscribe(
             &models,
             |shell, _, event: &crate::phone_install_view::InstallPhone, cx| {
@@ -799,11 +818,21 @@ impl Shell {
                         only_streamed_words && !shell.state.messages.is_empty();
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
                             shell.observe_voice(event, cx);
                         }
                         shell.observe_knowledge_map(&event, cx);
+                        if let sovra_core::Event::MapTileLoaded { coord, png } = &event
+                            && shell
+                                .chat
+                                .maps
+                                .borrow_mut()
+                                .on_tile_loaded(*coord, png.clone())
+                        {
+                            cx.notify();
+                        }
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
@@ -1216,8 +1245,32 @@ impl Shell {
                         if let sovra_core::Event::Artifacts(
                             sovra_core::artifacts::ArtifactEvent::Deployed { url, .. },
                         ) = &event
+                            && !crate::remote_control_view::is_remote_input(cx)
                         {
                             cx.open_url(url);
+                        }
+                        if let sovra_core::Event::MediaPlayback(
+                            sovra_core::media_playback::MediaPlaybackEvent::State(playback_state),
+                        ) = &event
+                        {
+                            shell.media_playback = playback_state.clone();
+                        }
+                        if let sovra_core::Event::MediaPreviewLoaded { request_id, result } =
+                            &event
+                        {
+                            shell.handle_media_preview_loaded(request_id, result.clone(), cx);
+                        }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. })
+                            || matches!(
+                                &event,
+                                sovra_core::Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(item),
+                                } if *session_id == shell.state.session_id
+                                    && item.media_kind == sovra_core::chat_media::ChatMediaKind::Image
+                            )
+                        {
+                            prefetch_media = true;
                         }
                         // The chat helper read the message and understood the person
                         // wants to make software: take them to Code's Start page, as
@@ -1383,6 +1436,7 @@ impl Shell {
                         // this pass, so its notes and roster are not copied.
                         if let sovra_core::Event::Group(event) = &event {
                             shell.chat.share.apply(event);
+                            shell.share_sheet.apply_group_event(event);
                             shell
                                 .projects_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
@@ -1575,11 +1629,21 @@ impl Shell {
                         // every shared note and the whole roster, and every
                         // reader above only borrowed it.
                         if let sovra_core::Event::Group(event) = event {
-                            let can_answer = shell.models.update(cx, |models, cx| {
+                            let (can_answer, unread) = shell.models.update(cx, |models, cx| {
                                 models.apply_group_event(*event, cx);
-                                models.groups.group.is_some() && models.groups.work.use_group
+                                let can_answer = models
+                                    .groups
+                                    .memberships
+                                    .iter()
+                                    .any(|m| m.can_borrow_ai)
+                                    || (models.groups.group.is_some()
+                                        && models.groups.work.use_group);
+                                let unread: usize =
+                                    models.groups.memberships.iter().map(|m| m.new).sum();
+                                (can_answer, unread)
                             });
                             shell.state.group_can_answer = can_answer;
+                            shell.state.group_unread = unread;
                             let groups = shell.models.read(cx).groups.groups_to_share_with();
                             shell.chat.share.set_groups(groups);
                         }
@@ -1587,6 +1651,9 @@ impl Shell {
                     let persisted = !threads_to_persist.is_empty();
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
+                    }
+                    if prefetch_media {
+                        shell.prefetch_inline_media_images(cx);
                     }
                     if only_streamed_words && !persisted {
                         // About a hundred of these arrive a second while a reply
@@ -1869,6 +1936,7 @@ impl Shell {
             _models_events: models_events,
             _models_navigation: models_navigation,
             _pi_navigation: pi_navigation,
+            _share_sheet_request: share_sheet_request,
             _models_tour: models_tour,
             _connection_navigation: connection_navigation,
             _show_local_ai: show_local_ai,
@@ -1895,6 +1963,13 @@ impl Shell {
             skill_library,
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
+            share_sheet: crate::group_share_sheet::GroupShareSheet::new(window, cx),
+            media_lightbox: None,
+            media_playback: sovra_core::media_playback::MediaPlaybackState::Idle,
+            media_preview_cache: std::collections::HashMap::new(),
+            media_inline_requests: std::collections::HashMap::new(),
+            media_inline_images: std::collections::HashMap::new(),
+            media_preview_seq: 0,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -2463,6 +2538,17 @@ impl Shell {
         }
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
+    }
+
+    /// Opens the unified [`crate::group_share_sheet::GroupShareSheet`] overlay for `item`.
+    pub(crate) fn open_share_sheet(
+        &mut self,
+        item: crate::group_share_sheet::ShareItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let groups = self.models.read(cx).groups.groups_to_share_with();
+        self.share_sheet.open_with(item, &groups, window, cx);
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
@@ -4009,6 +4095,7 @@ impl Shell {
             }
             self.history_overlay_open = false;
             self.chat.follow_latest();
+            self.prefetch_inline_media_images(cx);
         }
         self.refresh(cx);
     }
@@ -4625,6 +4712,7 @@ impl Render for Shell {
         let compact = Self::sidebar_rail(window);
         // A native page covers anything Sovra draws over it.
         let uncovered = !(self.state.route != ScreenRoute::MainWorkspace
+            || self.media_lightbox.is_some()
             || self.notifications_ui.open
             || window.has_active_dialog(cx)
             || window.has_active_sheet(cx)
@@ -4637,6 +4725,7 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                || self.media_lightbox.is_some()
                 // A native page covers anything Sovra draws over it.
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
@@ -5405,7 +5494,10 @@ impl Shell {
                     .w_full()
                     .overflow_hidden();
                 if self.state.active_tab == NavTab::Knowledge && self.knowledge_map.open {
-                    return body.child(center).into_any_element();
+                    return body
+                        .child(center)
+                        .children(crate::media_lightbox::render(self, cx))
+                        .into_any_element();
                 }
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
@@ -5455,6 +5547,13 @@ impl Shell {
                         }),
                     );
                 let screen = self.render_screen(cx);
+                let share_groups = self
+                    .share_sheet
+                    .is_open()
+                    .then(|| self.models.read(cx).groups.groups_to_share_with());
+                let share_overlay = share_groups
+                    .as_deref()
+                    .and_then(|groups| self.share_sheet.render(groups, cx));
                 let screen_open = screen.is_some();
                 if let Some(screen) = screen {
                     body = if self.inspector_docked && !self.screen_full() {
@@ -5489,7 +5588,40 @@ impl Shell {
                         body.child(div().absolute().inset_0().occlude().child(panel))
                     };
                 }
+                let share_toast = self.share_sheet.toast.clone().map(|message| {
+                    let t = design::tokens(cx);
+                    h_flex()
+                        .id("share-sheet-toast")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(message.clone())
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.space.small)
+                        .px(t.space.medium)
+                        .py(t.space.compact)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .border_b_1()
+                        .border_color(cx.theme().success)
+                        .child(
+                            div()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(cx.theme().success)
+                                .child(format!("✓ {message}")),
+                        )
+                        .child(
+                            design::button("share-sheet-toast-dismiss", "Dismiss", cx)
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.share_sheet.toast = None;
+                                    cx.notify();
+                                })),
+                        )
+                });
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -5499,7 +5631,10 @@ impl Shell {
                         self.history_compact,
                         cx,
                     ))
+                    .children(share_toast)
                     .child(body)
+                    .children(share_overlay)
+                    .children(crate::media_lightbox::render(self, cx))
                     .into_any_element()
             }
         }

@@ -19,7 +19,8 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use super::{ChromePaths, chrome_installed, load, platform_paths, prepare_with, user_home};
 
-const MAX_FRAME: usize = 64 * 1024;
+const MAX_OUTGOING_FRAME: usize = 64 * 1024;
+const MAX_INCOMING_FRAME: usize = 2 * 1024 * 1024;
 /// Longer than the helper waits between tries while Sovra was closed.
 const RECONNECT: Duration = Duration::from_secs(8);
 const FIRST_CONNECT: Duration = Duration::from_secs(15);
@@ -140,7 +141,20 @@ impl Chrome {
         ChromeStatus::from_step(next_setup_step(true, true, false))
     }
 
+    pub(crate) async fn run_with_screenshot(
+        &self,
+        action: ChromeAction,
+    ) -> Result<super::ChromeStepOutput, String> {
+        self.run_raw(action).await.map(super::extract_screenshot)
+    }
+
     async fn run(&self, action: ChromeAction) -> Result<String, String> {
+        self.run_with_screenshot(action)
+            .await
+            .map(|output| output.page_json)
+    }
+
+    async fn run_raw(&self, action: ChromeAction) -> Result<String, String> {
         // Nothing to stop, and stopping must not open a window.
         if action == ChromeAction::Stop && *self.link.borrow() != Link::Connected {
             return Ok(r#"{"stopped":true}"#.to_owned());
@@ -373,7 +387,7 @@ fn action_message(id: &str, action: &ChromeAction) -> serde_json::Value {
 
 async fn write_frame(stream: &mut UnixStream, message: &serde_json::Value) -> std::io::Result<()> {
     let payload = serde_json::to_vec(message).map_err(std::io::Error::other)?;
-    if payload.is_empty() || payload.len() > MAX_FRAME {
+    if payload.is_empty() || payload.len() > MAX_OUTGOING_FRAME {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "message exceeds the bridge size limit",
@@ -391,7 +405,7 @@ async fn read_frame(stream: &mut UnixStream) -> std::io::Result<serde_json::Valu
     stream.read_exact(&mut header).await?;
     let size = usize::try_from(u32::from_ne_bytes(header))
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    if size == 0 || size > MAX_FRAME {
+    if size == 0 || size > MAX_INCOMING_FRAME {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "invalid message size",

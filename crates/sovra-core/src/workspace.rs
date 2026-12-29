@@ -500,6 +500,8 @@ pub struct WorkspaceState {
     /// in a group with "Use a free computer's AI" on). Prompts then go to the runtime
     /// instead of waiting for setup; the runtime says so if nobody is free.
     pub group_can_answer: bool,
+    /// Total unread shared items across all groups this computer belongs to.
+    pub group_unread: usize,
     /// Current deterministic setup progression stage.
     pub setup_stage: crate::models::SetupStage,
     /// Plain-language hint explaining what is needed to finish LLM setup when `!has_active_llm`.
@@ -620,6 +622,7 @@ impl WorkspaceState {
             models_loaded: false,
             has_active_llm: false,
             group_can_answer: false,
+            group_unread: 0,
             setup_stage: crate::models::SetupStage::Loading,
             llm_setup_hint: None,
             tour_step: None,
@@ -1792,6 +1795,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
@@ -1806,7 +1810,9 @@ impl WorkspaceState {
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::PhoneInstall(_)
-            | Event::FilePrepared(_) => None,
+            | Event::FilePrepared(_)
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. } => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None

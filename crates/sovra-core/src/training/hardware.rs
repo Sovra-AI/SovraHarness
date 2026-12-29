@@ -36,6 +36,9 @@ pub struct HardwareInfo {
     pub memory_total_bytes: u64,
     /// Memory free for use right now. Refreshed when the page loads.
     pub memory_available_bytes: u64,
+    /// Total graphics card memory (VRAM) in bytes when known; 0 otherwise.
+    #[serde(default)]
+    pub gpu_memory_bytes: u64,
     pub engine: TrainingEngineKind,
     pub engine_name: String,
     /// The graphics card training runs on, by name. Empty when the processor
@@ -121,6 +124,37 @@ impl HardwareInfo {
         }
     }
 
+    /// Plain-English summary of memory and graphics memory for local chat models.
+    pub fn local_model_summary(&self) -> String {
+        if self.memory_total_bytes == 0 {
+            return "Computer memory could not be read".to_owned();
+        }
+        let ram_gib = self.memory_total_bytes / GIB;
+        let gpu_label = self
+            .gpus
+            .first()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty());
+        let apple_silicon = self.arch == "aarch64" && self.os.to_ascii_lowercase().contains("mac");
+        match (gpu_label, self.gpu_memory_bytes) {
+            (Some(name), vram) if vram > 0 => {
+                let vram_gib = vram / GIB;
+                format!(
+                    "This computer: {ram_gib} GB memory · {name} ({vram_gib} GB graphics memory)"
+                )
+            }
+            (None, vram) if vram > 0 => {
+                let vram_gib = vram / GIB;
+                format!("This computer: {ram_gib} GB memory · {vram_gib} GB graphics memory")
+            }
+            (Some(name), _) => format!("This computer: {ram_gib} GB memory · {name}"),
+            (None, _) if apple_silicon => {
+                format!("This computer: {ram_gib} GB unified memory (shared with graphics)")
+            }
+            (None, _) => format!("This computer: {ram_gib} GB memory"),
+        }
+    }
+
     /// A rough guess at how long a run takes here, before any speed has been
     /// measured. It assumes a fixed amount of arithmetic per processor core,
     /// matched to measured runs on an eight-core desktop processor, and is only
@@ -174,6 +208,7 @@ mod tests {
             logical_cores: cores,
             memory_total_bytes: memory_gib * GIB,
             memory_available_bytes: memory_gib * GIB / 2,
+            gpu_memory_bytes: 0,
             engine: TrainingEngineKind::Cpu,
             engine_name: "Built-in processor engine".into(),
             gpus: Vec::new(),

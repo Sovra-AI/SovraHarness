@@ -28,6 +28,8 @@ pub struct ModelsConfig {
     pub providers: Vec<Arc<dyn ModelProvider>>,
     /// Laya's folder and loader; `None` leaves only the quick sorter.
     pub laya: Option<LayaSetup>,
+    /// Fast system hardware probe for PC-aware local model fit; `None` in tests.
+    pub hardware: Option<Arc<dyn Fn() -> sovra_core::training::HardwareInfo + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ModelsConfig {
@@ -37,6 +39,7 @@ impl std::fmt::Debug for ModelsConfig {
             .field("readiness", &self.readiness.is_some())
             .field("providers", &self.providers.len())
             .field("laya", &self.laya)
+            .field("hardware", &self.hardware.is_some())
             .finish()
     }
 }
@@ -161,6 +164,11 @@ impl ModelsRuntime {
             laya: laya.clone(),
             laya_install: None,
             laya_loading: false,
+            hardware_probe: config.hardware,
+            hardware: None,
+            ollama_library: sovra_core::models::OllamaLibraryState::default(),
+            library_refresh: None,
+            library_generation: 0,
             built: Vec::new(),
             details_in_flight: std::collections::BTreeSet::new(),
             laya_progress: async_channel::bounded(16),
@@ -291,6 +299,11 @@ enum Completed {
         prompt: String,
         decision: sovra_core::ai_tiers::TierDecision,
     },
+    Hardware(sovra_core::training::HardwareInfo),
+    OllamaLibrary {
+        generation: u64,
+        result: Result<Vec<sovra_core::models::OllamaLibraryModel>, ModelError>,
+    },
 }
 
 struct RunningPull {
@@ -328,6 +341,11 @@ struct ModelActor {
     laya_install: Option<AbortHandle>,
     /// Whether a background load of Laya is out.
     laya_loading: bool,
+    hardware_probe: Option<Arc<dyn Fn() -> sovra_core::training::HardwareInfo + Send + Sync>>,
+    hardware: Option<sovra_core::training::HardwareInfo>,
+    ollama_library: sovra_core::models::OllamaLibraryState,
+    library_refresh: Option<AbortHandle>,
+    library_generation: u64,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
     /// Harnesses already built for tiers and file kinds, newest last. A phone
@@ -589,6 +607,32 @@ impl ModelActor {
         self.rebuild_file_models().await;
         self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
         self.preload_laya();
+        if let Some(probe) = self.hardware_probe.clone() {
+            self.jobs.spawn(async move {
+                let base = tokio::task::spawn_blocking(move || probe())
+                    .await
+                    .unwrap_or_default();
+                Completed::Hardware(crate::local_models::enrich_hardware_with_gpu(base).await)
+            });
+        }
+        let repository = self.repository.clone();
+        if let Ok(Some((models, fetched_at))) =
+            blocking(move || repository.load_ollama_library()).await
+        {
+            self.ollama_library = sovra_core::models::OllamaLibraryState {
+                models: models.clone(),
+                fetched_at,
+                loading: false,
+                cached: true,
+                error: None,
+            };
+            self.emit(ModelEvent::OllamaLibraryLoaded {
+                models,
+                fetched_at,
+                cached: true,
+            })
+            .await;
+        }
         Ok(())
     }
 
@@ -810,6 +854,23 @@ impl ModelActor {
         match command {
             ModelCommand::Load => {
                 self.publish().await;
+                if let Some(info) = self.hardware.clone() {
+                    self.emit(ModelEvent::HardwareLoaded(info)).await;
+                }
+                if !self.ollama_library.models.is_empty() {
+                    self.emit(ModelEvent::OllamaLibraryLoaded {
+                        models: self.ollama_library.models.clone(),
+                        fetched_at: self.ollama_library.fetched_at,
+                        cached: self.ollama_library.cached,
+                    })
+                    .await;
+                }
+                if self.ollama_library.loading {
+                    self.emit(ModelEvent::OllamaLibraryLoading).await;
+                }
+                if let Some(error) = self.ollama_library.error.clone() {
+                    self.emit(ModelEvent::OllamaLibraryFailed(error)).await;
+                }
                 for (id, catalog) in &self.catalogs {
                     self.emit(ModelEvent::CatalogLoaded {
                         connection_id: id.clone(),
@@ -1144,6 +1205,22 @@ impl ModelActor {
                         .into(),
                 ))
                 .await;
+            }
+            ModelCommand::RefreshOllamaLibrary => {
+                if let Some(previous) = self.library_refresh.take() {
+                    previous.abort();
+                }
+                self.library_generation += 1;
+                let generation = self.library_generation;
+                self.ollama_library.loading = true;
+                self.ollama_library.error = None;
+                self.emit(ModelEvent::OllamaLibraryLoading).await;
+                self.library_refresh = Some(self.jobs.spawn(async move {
+                    Completed::OllamaLibrary {
+                        generation,
+                        result: sovra_providers::fetch_ollama_library().await,
+                    }
+                }));
             }
         }
         Ok(())
@@ -1630,7 +1707,9 @@ impl ModelActor {
             Completed::Test(_)
             | Completed::LayaInstalled(_)
             | Completed::LayaLoaded(_)
-            | Completed::TierTest { .. } => false,
+            | Completed::TierTest { .. }
+            | Completed::Hardware(_)
+            | Completed::OllamaLibrary { .. } => false,
         };
         match completed {
             Completed::LayaInstalled(result) => {
@@ -1662,6 +1741,43 @@ impl ModelActor {
             Completed::TierTest { prompt, decision } => {
                 self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
                 self.emit(ModelEvent::TierTested { prompt, decision }).await;
+            }
+            Completed::Hardware(info) => {
+                self.hardware = Some(info.clone());
+                self.emit(ModelEvent::HardwareLoaded(info)).await;
+            }
+            Completed::OllamaLibrary { generation, result } => {
+                if generation != self.library_generation {
+                    return;
+                }
+                self.library_refresh = None;
+                match result {
+                    Ok(models) => {
+                        let fetched_at = now();
+                        self.ollama_library = sovra_core::models::OllamaLibraryState {
+                            models: models.clone(),
+                            fetched_at,
+                            loading: false,
+                            cached: false,
+                            error: None,
+                        };
+                        self.emit(ModelEvent::OllamaLibraryLoaded {
+                            models: models.clone(),
+                            fetched_at,
+                            cached: false,
+                        })
+                        .await;
+                        let repository = self.repository.clone();
+                        let _ =
+                            blocking(move || repository.save_ollama_library(&models, fetched_at))
+                                .await;
+                    }
+                    Err(error) => {
+                        self.ollama_library.loading = false;
+                        self.ollama_library.error = Some(error.0.clone());
+                        self.emit(ModelEvent::OllamaLibraryFailed(error.0)).await;
+                    }
+                }
             }
             Completed::Catalog {
                 connection,

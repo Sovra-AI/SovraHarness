@@ -329,6 +329,7 @@ impl ModelsView {
         &self,
         index: usize,
         rec: &RecommendedModelCard,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
@@ -355,11 +356,16 @@ impl ModelsView {
 
         let badge = rec.kind.badge();
         let summary = rec.kind.summary();
+        let padding = if narrow {
+            t.space.small
+        } else {
+            t.space.medium
+        };
         v_flex()
             .id(("models-home-rec", index))
             .test_support()
             .w_full()
-            .p(t.space.medium)
+            .p(padding)
             .gap(t.space.small)
             .sovra_surface(
                 if is_active {
@@ -855,7 +861,7 @@ impl ModelsView {
                     recommendations
                         .iter()
                         .enumerate()
-                        .map(|(idx, rec)| self.render_recommendation_card(idx, rec, cx)),
+                        .map(|(idx, rec)| self.render_recommendation_card(idx, rec, narrow, cx)),
                 );
             }
             next = next.child(
@@ -1141,11 +1147,35 @@ impl ModelsView {
                     cx,
                 ))
                 .child(
-                    h_flex().w_full().min_w_0().flex_wrap().child(
-                        design::button("models-open-catalog", "Open the full list", cx)
-                            .accessibility_label("Open the full list of models")
-                            .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
-                    ),
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .child(
+                            design::button("models-open-catalog", "Open the full list", cx)
+                                .accessibility_label("Open the full list of models")
+                                .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
+                        )
+                        .children(
+                            self.state
+                                .connections
+                                .iter()
+                                .any(|c| c.kind == sovra_core::models::ProviderKind::Ollama)
+                                .then(|| {
+                                    design::button(
+                                        "models-home-download-local",
+                                        "Download a local model",
+                                        cx,
+                                    )
+                                    .accessibility_label(
+                                        "Browse and download Ollama models that fit this computer",
+                                    )
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.open_ollama_setup(window, cx);
+                                    }))
+                                }),
+                        ),
                 ),
         );
 

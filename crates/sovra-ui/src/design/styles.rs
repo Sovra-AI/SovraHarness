@@ -164,6 +164,33 @@ pub fn title_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx
         .line_height(relative(1.0))
 }
 
+/// Full-pane dim scrim for in-page modal dialogs.
+///
+/// The caller attaches its dismiss handler (backdrop click and Escape key) on
+/// the returned scrim and calls `stop_propagation()` on mouse-down/click of the
+/// inner dialog panel so clicks inside never dismiss the dialog.
+pub fn modal_scrim(
+    id: impl Into<ElementId>,
+    aria_label: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::Stateful<Div> {
+    let t = tokens(cx);
+    div()
+        .id(id)
+        .role(gpui_kit::Role::Dialog)
+        .aria_label(aria_label)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .bg(cx.theme().background.opacity(0.85))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(t.space.large)
+}
+
 /// Brand gradient and neutral elevation, keeping GPUI's focus and input handling.
 pub fn primary_button(
     id: impl Into<ElementId>,
