@@ -205,7 +205,7 @@ impl CodeView {
         match self.page {
             Page::Agents => self.panes.focus.clone(),
             Page::Session => self.active(cx).map(|session| session.id),
-            Page::Start | Page::New | Page::Git => None,
+            Page::Start | Page::New | Page::Git | Page::Terminal => None,
         }
     }
 
@@ -381,13 +381,21 @@ impl CodeView {
             ),
         };
         Some(
-            design::button("code-agents-needing", label, cx)
-                .icon(IconName::Bell)
-                .accessibility_label(says)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.go_to_needing(window, cx);
-                }))
-                .into_any_element(),
+            design::button(
+                "code-agents-needing",
+                if self.width_class == design::WidthClass::Compact {
+                    "Next request".to_owned()
+                } else {
+                    label
+                },
+                cx,
+            )
+            .icon(IconName::Bell)
+            .accessibility_label(says)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.go_to_needing(window, cx);
+            }))
+            .into_any_element(),
         )
     }
 
@@ -427,13 +435,18 @@ impl CodeView {
                     self.close_terminal_agent(cx);
                     return;
                 }
+                if !self.overview.panes && self.overview.back_to_providers(window, cx) {
+                    self.focus.focus(window, cx);
+                    return;
+                }
                 if let Some(pane) = self.attended_pane()
                     && !pane.is_focused(window)
                 {
                     pane.focus(window, cx);
                 }
             }
-            Page::Start | Page::New | Page::Git => {}
+            Page::Git => self.git_back(window, cx),
+            Page::Start | Page::New | Page::Terminal => {}
         }
     }
 
@@ -453,7 +466,7 @@ impl CodeView {
         let pane = match self.page {
             Page::Agents => self.attended_pane(),
             Page::Session => None,
-            Page::Start | Page::New | Page::Git => return,
+            Page::Start | Page::New | Page::Git | Page::Terminal => return,
         };
         match pane {
             Some(pane) => pane.focus(window, cx),
@@ -660,26 +673,15 @@ impl CodeView {
             agents::Here::All => "All projects".to_owned(),
         });
         let overview = !self.overview.panes || all.is_empty();
-        let mut heading = summary(snapshot).unwrap_or_else(|| {
-            if all.is_empty() {
-                "Start one and watch it work. Start as many as you like.".to_owned()
+        let heading = summary(snapshot).unwrap_or_else(|| {
+            if overview {
+                session_list::project_totals(snapshot)
             } else if all.len() == 1 {
                 "1 session · Idle".to_owned()
             } else {
                 format!("{} sessions · All idle", all.len())
             }
         });
-        if overview {
-            let saved = session_list::session_count(&snapshot.terminal.agents, true)
-                + snapshot.rows.iter().filter(|r| r.archived).count();
-            if saved > 0 {
-                if all.is_empty() && snapshot.terminal.agents.iter().all(|a| a.saved) {
-                    heading = format!("{saved} saved");
-                } else {
-                    heading = format!("{heading} · {saved} saved");
-                }
-            }
-        }
         // Which project this is, and the way to another, at every width: the list
         // of projects may be folded away.
         let project_chip = here.as_ref().map(|name| {
@@ -739,22 +741,28 @@ impl CodeView {
                             )
                             .children(project_chip)
                             .children((!all.is_empty()).then(|| {
+                                let label = if overview { "Live panes" } else { "Overview" };
                                 design::button(
                                     if overview {
                                         "code-show-panes"
                                     } else {
                                         "code-show-overview"
                                     },
-                                    if overview { "Live panes" } else { "Overview" },
+                                    if self.width_class == design::WidthClass::Compact {
+                                        ""
+                                    } else {
+                                        label
+                                    },
                                     cx,
                                 )
                                 .small()
                                 .ghost()
                                 .icon(IconName::LayoutGrid)
+                                .accessibility_label(label)
                                 .tooltip(if overview {
-                                    "Work side by side with sessions started here"
+                                    "Live panes · Work with sessions side by side"
                                 } else {
-                                    "See all sessions in one list"
+                                    "Overview · See all sessions in one list"
                                 })
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| {
@@ -782,7 +790,7 @@ impl CodeView {
             )
             .children(self.carry_on_all(cx))
             .children(next_request)
-            .children(overview.then(|| self.terminal_tools(cx)))
+            .children(overview.then(|| self.terminal_tools(&snapshot.terminal, cx)))
             .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New session", cx)
@@ -953,7 +961,8 @@ impl CodeView {
                 .ghost()
                 .flex_shrink_0()
                 .on_click(cx.listener(|view, _, _, cx| {
-                    view.rail_open = Some(true);
+                    view.overview.panes = false;
+                    view.overview.reset();
                     cx.notify();
                 })),
             );

@@ -160,12 +160,12 @@ impl Actor {
             // Nobody can be asked from a phone: it is told like any start that failed.
             (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
                 CodeEvent::AgentNotStarted {
-                    title: sovra_core::code::goal::start_title(&start.prompt),
+                    title: start.title(),
                     message: NoCopy::NothingSaved.words(),
                 }
             }
             (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
-                title: sovra_core::code::goal::start_title(&start.prompt),
+                title: start.title(),
                 message: reason,
             },
             (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
@@ -239,7 +239,7 @@ impl Actor {
             folder,
             None,
             Some(Template {
-                title: board::title_for(objective.as_deref().unwrap_or(&start.prompt)),
+                title: start.title(),
                 mode: start.mode,
                 model: alike.as_ref().and_then(|alike| alike.model.clone()),
                 thinking: alike.as_ref().map(|alike| alike.thinking),
@@ -856,7 +856,7 @@ const PROJECT_BUSY: &str =
 const SAVE_FAILED: &str = "Sovra could not save those changes, so nothing was saved. The files themselves are as they were.";
 
 /// Files looked up per copy when Sovra starts; a card keeps no more.
-const MAX_COPY_FILES: usize = 200;
+pub(super) const MAX_COPY_FILES: usize = 200;
 
 /// Why a copy is not made now: the person must be asked, or it cannot be.
 #[derive(Debug)]

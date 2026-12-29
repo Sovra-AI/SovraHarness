@@ -211,7 +211,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
 | Is a release due?       | `cargo xtask release-status` |
-| Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
+| Prepare and check a source version | `scripts/pr-ci prepare-version LEVEL` after reviewing the release preview; runs release, check-release and check-docs under one queue reservation |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
 ## Desktop dependency
@@ -339,10 +339,13 @@ are the source users build. Every agent owns keeping the source version and chan
 - **One command, its own commit.** In the task worktree, first commit feature changes and
   their changelog notes, then complete local tests through the harness built-in MCP server.
   Prepare the version and recheck the exact version candidate before pushing:
-  1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
-     above: patch, minor, or major. It updates the README source version too.
-  2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
-     this exact candidate. For a pretested desktop PR follow the handoff above.
+  1. Run `scripts/pr-ci release LEVEL --dry-run` to review the version and
+     choose patch, minor, or major. In a task worktree run
+     `scripts/pr-ci prepare-version LEVEL` once. It updates the version,
+     lockfile, README and changelog, then runs check-release and check-docs
+     under one queue reservation. On Windows use `py -3 scripts/pr-ci`.
+  2. Run `cargo xtask ci` on this exact candidate for new work or changed
+     code. For a pretested desktop PR follow the handoff above.
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;

@@ -96,6 +96,7 @@ enum Row {
 
 pub(crate) struct ChatPresentation {
     pub(crate) pi: crate::raspberry_pi_gpio_view::PiChatPresentation,
+    pub(crate) maps: std::rc::Rc<std::cell::RefCell<crate::map_view::MapState>>,
     pub(crate) list: ListState,
     /// Keyed by position: a conversation only grows, and saved history can hold
     /// duplicate message ids from older builds.
@@ -308,6 +309,7 @@ impl ChatPresentation {
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
+            maps: std::rc::Rc::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
             last_status: (false, false),
@@ -1063,10 +1065,38 @@ fn render_user_message(
                 .sovra_text(TextRole::Body, cx)
                 .text_color(chat.user_bubble_foreground)
                 .child(v_flex().min_w_0().max_w_full().gap(t.space.small).children(
-                    msg.attachments.iter().map(|file| {
+                    msg.attachments.iter().enumerate().map(|(att_idx, file)| {
+                        let item = crate::widgets::media_card::item_from_attachment(
+                            &shell.state.session_id,
+                            file,
+                        );
                         v_flex()
                             .gap(t.space.compact)
-                            .child(crate::widgets::attachments::file_card(file, cx))
+                            .child(
+                                design::button(
+                                    (
+                                        gpui_kit::SharedString::from(format!(
+                                            "user-attachment-open-{index}"
+                                        )),
+                                        att_idx,
+                                    ),
+                                    "",
+                                    cx,
+                                )
+                                .ghost()
+                                .w_full()
+                                .min_w_0()
+                                .h_auto()
+                                .justify_start()
+                                .p(t.space.hair)
+                                .accessibility_label(format!("Preview {}", file.name))
+                                .child(crate::widgets::attachments::file_card(file, cx))
+                                .on_click(cx.listener(
+                                    move |shell, _, window, cx| {
+                                        shell.open_media_lightbox(item.clone(), window, cx);
+                                    },
+                                )),
+                            )
                             .children(file.note.as_ref().map(|note| {
                                 div()
                                     .sovra_text(TextRole::Caption, cx)
@@ -1355,7 +1385,19 @@ fn render_assistant_segment(
     streaming: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let Shell { state, chat, .. } = shell;
+    let Shell {
+        state,
+        chat,
+        media_playback,
+        media_preview_cache,
+        media_inline_images,
+        ..
+    } = shell;
+    let media_ctx = crate::agui_widgets::MediaRenderContext {
+        playback: media_playback,
+        preview_cache: media_preview_cache,
+        inline_images: media_inline_images,
+    };
     let t = design::tokens(cx);
     let markdown = chat
         .markdown
@@ -1423,8 +1465,10 @@ fn render_assistant_segment(
                     render_agui_widget(
                         widget,
                         index * 10 + widget_index,
-                        &state.artifacts.deployments,
+                        &state.artifacts,
+                        &media_ctx,
                         &chat.pi,
+                        &chat.maps,
                         cx,
                     )
                 }),
@@ -1529,6 +1573,22 @@ fn render_assistant_segment(
         });
     }
     if last {
+        if !msg.attachments.is_empty() {
+            content =
+                content.children(msg.attachments.iter().enumerate().map(|(att_idx, file)| {
+                    let item =
+                        crate::widgets::media_card::item_from_attachment(&state.session_id, file);
+                    let thumb = crate::widgets::attachments::cached_thumbnail(file);
+                    crate::widgets::media_card::render_media_card(
+                        &item,
+                        index * 100 + 50 + att_idx,
+                        media_playback,
+                        media_preview_cache.get(&item.id),
+                        thumb,
+                        cx,
+                    )
+                }));
+        }
         content = content.children(
             msg.widgets
                 .iter()
@@ -1560,8 +1620,10 @@ fn render_assistant_segment(
                     render_agui_widget(
                         stopped.as_ref().unwrap_or(widget),
                         index * 10 + widget_index,
-                        &state.artifacts.deployments,
+                        &state.artifacts,
+                        &media_ctx,
                         &chat.pi,
+                        &chat.maps,
                         cx,
                     )
                     .into_any_element()

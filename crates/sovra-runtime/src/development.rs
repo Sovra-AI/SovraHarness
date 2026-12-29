@@ -20,7 +20,8 @@ use tokio::{
 
 pub use server::run_development_mcp;
 
-pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const UI_REQUEST_DEADLINE: Duration = Duration::from_secs(12);
 /// How long a new connection has to show its credential. Any local account can
 /// reach the loopback port; a silent connection must not hold a place for the
 /// whole request time.
@@ -195,7 +196,7 @@ async fn run(
                             continue;
                         }
                         sequence += 1;
-                        let deadline = Instant::now() + Duration::from_secs(3);
+                        let deadline = Instant::now() + UI_REQUEST_DEADLINE;
                         pending.insert(sequence, Pending { deadline, reply });
                         let _ = events.send(Event::Development(DevelopmentEvent::UiRequest {
                             generation, request_id: sequence, request, deadline,

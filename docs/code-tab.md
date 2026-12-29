@@ -8,8 +8,10 @@ Code works as it is. Opening a project, permission modes, approval cards, undo,
 settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
-Open **Sessions** to find a conversation. Choose **Live panes** to follow several
-sessions side by side. See [Coding sessions and agents](coding-agents.md).
+Open **Sessions**, choose a provider and open the main session to see its
+subagents. **Live panes** follows several sessions side by side. **Git** shows
+[branches, folders and history](coding-agents.md#how-projects-and-git-fit-together).
+Choose [Terminal](#project-terminal) to type commands yourself.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -56,7 +58,7 @@ helper and gives a group no access to the folder.
    A change to several files at once (OpenCode's `patch` tool) comes as one card listing
    each file's diff: approve it and every file changes, or none does.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
-   in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
+   in **Find a file…** (⌘P) to jump to one by name or fuzzy letters across its path. Files the helper changed are listed
    at the top under **Changed by the helper**; open one to see the change, and **File** for
    the whole file. The conversation has the page to itself until you open a file. On a
    wide window the file then sits beside it; on a narrow one **Chat** brings the
@@ -66,7 +68,9 @@ helper and gives a group no access to the folder.
    picture (**Source** shows the text behind it); a Markdown file reads as a page the same way. A Raspberry Pi or Pico project also has
    **Board pins** at the top of Files: a map of the pins with a word on what each one does.
 4. **Run or Deploy.** **Run** (or **Build & run**, **Make**, **Open**, depending on what
-   the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
+   the folder holds) starts the project. An app or website opens
+   [beside the conversation](#see-your-project-running); for anything else the helper
+   starts it and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
 While the helper works, the status under the conversation says what it is doing in
@@ -118,6 +122,10 @@ is open, Sovra answers it for you and the step runs (or is refused for one of th
 reasons above). Auto runs commands without a sandbox. The
 other modes ask before anything outside the project, as before.
 
+The session's name stands over the conversation. Press the pencil beside it to change
+the name, then **Enter**; Esc keeps the old one. In a very short window the name is only
+under **More**. [Name a session](coding-agents.md#name-a-session) has the other places.
+
 Everything else sits behind **More** at the top right. On a wide window it stands beside
 the conversation; on a narrow one, above it. At the top are the session's name (click it, or
 the pencil, to rename it), its folder and the cross that closes **More**; sending a request
@@ -145,14 +153,25 @@ closes it too. Then, in this order:
   the project’s history. Sovra refuses to remove a copy with unsaved changes.
   To bring the work into the project or update the copy, see
   [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
-- **Archive this session** moves the conversation and its work to **Archived**.
+- **Archive this session** puts the conversation and its work away. Find it again
+  under **Sessions → Saved**.
 
-In a narrow window, where the top bar has no room for them, **Terminal** and **Review
-changes** are under the name in **More** as well.
-The list on the left shows sessions that need you first. Choose **Archived** to
-see conversations you put away. **Find a session or project** searches by name or
-folder. The list stays open where there is room. Sovra can keep up to 512 sessions,
-including archived ones. It tells you when you reach the limit and cannot start another.
+In a narrow window, look under the name in **More** for **Terminal** and **Review
+changes**. The list on the left holds your projects; the sessions are on the
+[Sessions page](coding-agents.md#the-sessions-page). Type a session's name in **Find a
+session or project** to see which project it is in, then press that project to go
+straight to it. The list opens by itself beside the conversation when there is room and
+you have more than one project. Sovra can keep up to 512 sessions, including archived
+ones. It tells you when you reach the limit and cannot start another.
+
+### Change the size of a pane
+
+Drag the edge between two panes: the projects, the files, the conversation beside an open
+file or **More**, your running project's page, and the terminal. With the keyboard, go to the edge with Tab and use the
+arrow keys. A double click, or Home, puts back the usual size. The conversation always
+keeps enough room to read and type, and a pane you made wide gets narrower for as long as
+the window is small. Sovra remembers the sizes. A window too narrow for two panes shows
+one at a time and has no edges to drag.
 
 For sessions started through Sovra, a paired phone can start in a project, follow
 the helper, allow or decline a step, answer its questions, stop it, undo its
@@ -575,6 +594,7 @@ same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes it
 | `/undo` | Puts back the files the last request changed (same as **Undo changes**) |
 | `/compact` (`/summarize`) | Summarises the conversation now to make room |
 | `/new` (`/clear`) | Starts a new project |
+| `/sessions` (`/resume`, `/continue`) | Opens the **Sessions** view |
 | `/rename` | Renames the session; with no name it opens the name field |
 | `/models` | Opens **More** on the model |
 | `/agents` | Opens **More → Advanced → Helper style** to choose the helper’s role |
@@ -750,13 +770,16 @@ change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.
 
-Each folder you open is a project. Press **Projects** and choose a folder to
-see just its sessions. Work continues in the other projects. **All projects** shows
-sessions from every folder. Project counts include saved terminal sessions and
-count a team once. Sessions you put away are listed separately under **Archived**.
+Each folder you open is a project. Press **Projects** and choose a folder, then
+**Sessions** to see just its sessions. Work continues in the other projects. **All
+projects** shows sessions from every folder. Project counts include saved terminal
+sessions and count a team once. Sessions you put away are under **Sessions → Saved**.
 Open **Git** to see the selected project’s branches, worktrees and
-sessions together. Choose **Review merge** to see what a feature will change,
-or **Pull updates…** to bring in remote work. See
+sessions together. If you opened a folder inside a larger repository, check
+the [top-level folder](https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---show-toplevel)
+shown on the Git page and in the review. A pull or merge can change files
+anywhere in that checkout. Choose **Review merge** to see what a feature will change,
+or **Review pull** to check the remote and destination before **Pull updates**. See
 [Review and merge a branch](coding-agents.md#how-projects-and-git-fit-together).
 
 To add one, press **Projects → New project → Choose a folder…** and browse for a
@@ -914,35 +937,128 @@ its helpers and reply where supported. Use **Sessions → Connections** for
 OpenCode or Google Antigravity setup. On Linux you can also connect future
 approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
 
-**Terminal** in the bar (under More in a narrow window) opens your own shell in the
-project folder (`/code-terminal`, or **Type commands in your project yourself** on
-Skills, opens it too). Type as in any terminal; ⌘V pastes, and so does Ctrl+Shift+V
-on Linux and Windows. Function keys and the arrow keys work in editors and pagers.
-Text pasted into a program that supports it arrives as one paste, so pasted lines
-are not run one by one. To copy, press and drag over the text: it is shown reversed
-and a **Copy** button appears beside it. Press the button, or Ctrl+Shift+C (⌘C on a
-Mac); plain Ctrl+C still stops the program. The selection ends when the terminal
-shows something new, so copy from a screen that has stopped moving (Shift+Page Up
-looks back through earlier output). The cross hides it and it keeps
-running, also when you close Sovra's window; **End terminal** stops the shell and what
-you started in it, and so does quitting Sovra.
+### Project terminal
 
-The **+** beside the title opens another terminal in the same folder, for example one
-for a development server and one for commands. Each session can have four, and Sovra
-keeps sixteen open in all; past that it asks you to end one. Numbered buttons switch
-between a session's terminals, and each keeps running while another shows. A terminal
-is as wide as its box: it is told the new width when the window or the text size
-changes, so programs redraw to fit. In **Sessions → Live panes** each of these terminals
-is a pane of its own beside its session, as tall as that pane, with as many lines as fit
-([Run coding sessions in parallel](coding-agents.md#the-sessions-page)). Under a
-conversation the terminal shows twenty lines.
+Choose **Code → Terminal** beside **Git**, type `/code-terminal` or use **Type
+commands in your project yourself** in Skills. This opens a local shell on
+your computer. You can use it without starting a coding session.
+
+- **In a session** the terminal opens at the bottom, under the conversation and the
+  files, in that session's folder (its own worktree, when it has one). The conversation
+  and the message box stay in view. Drag the terminal's top edge for more or fewer lines.
+  A long message scrolls inside its box, so the button that sends it is always there.
+  **Terminal** or the cross hides it and the shell keeps running; it is there again when
+  you come back to the session. **Give the terminal the whole page** opens the same shell
+  over the whole page, and **Back to the session** returns. In a window too short for
+  both, the page scrolls.
+- **From Sessions or Git** the terminal has the whole page and starts in the selected
+  project. If you have **All projects** selected, choose a project first. A missing folder
+  needs your attention.
+- Check the shell, computer system and **Started in** line. This is where
+  the terminal began. If you change folders with `cd`, use `pwd` on a Mac or
+  Linux to check where you are now. Use the folder selector to open the
+  project folder or a session's copy. Each keeps its own terminals.
+- The **+** opens another terminal in the same starting folder. Use the
+  numbered tabs to switch. Each project or session can have four terminals
+  and Sovra keeps up to sixteen open across the app. Switching pages leaves
+  them running. On the whole page, **End terminal** asks before stopping a running shell and
+  its foreground command. Text you were still typing is discarded. If
+  the shell exits on its own, read the output and exit status, **Close** the tab
+  or **Start again**. Quitting Sovra ends its terminals.
+
+These commands run with your computer account's permissions. Check the
+folder before running a command. Paste with ⌘V or Ctrl+Shift+V. In the full
+tab, if a paste could run several lines immediately, check the warning before
+continuing. Programs that support bracketed paste receive one paste. Function
+keys and arrow keys work in editors and pagers.
+
+Drag to select text and use **Copy**, Ctrl+Shift+C or ⌘C. Ctrl+C still
+interrupts a command. New output clears the selection. Use Shift+Page Up to
+look back. The terminal resizes with the window and text size. At a simple
+prompt, long lines of completed output on screen wrap to fit. The shell
+redraws your current command. Full-screen programs handle their own layout.
+
+To keep a shell beside several sessions at once, use **Terminal** in
+[Live panes](coding-agents.md#the-sessions-page).
 
 Programs show in their own colours. The sixteen named colours (red, green and so on)
 come from Sovra's theme so they stay readable in light and dark; a program that asks
-for an exact colour gets it. The terminal keeps the last 2,000 lines: turn the mouse
-wheel over it, or press Shift+Page Up and Shift+Page Down, to look back. A note under
-the terminal says when you are looking at earlier output; **Back to newest** or typing
-anything returns to the end.
+for an exact colour gets it. The terminal keeps the last 2,000 lines. Use the
+mouse wheel or Shift+Page Up and Shift+Page Down to look back. Choose **Back to
+newest** or type to return to the end.
+
+The design follows [terminal profiles](https://code.visualstudio.com/docs/terminal/profiles)
+and [working directory guidance](https://code.visualstudio.com/docs/terminal/basics#_working-directory).
+It leaves [the line being edited](https://xtermjs.org/docs/api/terminal/interfaces/iterminaloptions/#reflowcursorline)
+to the shell.
+Reliable live folder detection would require [shell integration](https://code.visualstudio.com/docs/terminal/shell-integration#_current-working-directory-detection).
+
+### See your project running
+
+Press **Run** in an app or website project and its page opens beside the
+conversation, so you see each change as the helper makes it. Type
+`/see-it-running`, or use **See your app or website while it runs** in Skills, to
+open the same pane without starting anything.
+
+| Your project has | What Run does |
+| --- | --- |
+| A `package.json` with a `dev`, `start` or `serve` script | Runs that script in a terminal of this session, with npm, pnpm, Yarn or Bun, whichever the project's lock file names. When its parts are missing it installs them first, and leaves that out once they are there |
+| An `index.html` and no such script | Shows that page. Sovra opens the project's files itself, only on this computer |
+| Something else, such as Rust, Python, Go or a Makefile | Asks the helper to start it |
+| A board | Asks the helper, as before. **Deploy** puts it on the board |
+
+**Pressing Run is your go-ahead for the command.** The helper's approval cards are not
+asked, because no helper is involved. Point at **Run** to read the exact command first;
+the pane and the terminal show it too. If the project has changed since, nothing starts
+until you have seen the new command. It runs with your own access to this computer, like
+a command you type yourself, so run only projects you trust.
+
+The page also comes up when a helper starts the project, whichever helper you use, or when
+you start it in a session's terminal. Sovra finds the address in what the terminal or the
+helper says, checks that the server answers, and shows only pages on this computer.
+
+It comes up by itself only where it fits beside the conversation and nothing you opened,
+such as a file, **More** or **Files**, would have to make room. The keyboard stays where you
+are typing. Otherwise **See it running** appears under the conversation and at the top
+right, and one press opens it. That is also so:
+
+- after you closed or hid the page, until you press **See it running** or **Run**;
+- for work a paired phone asked for;
+- when a helper or a terminal names more than a server's first page, such as
+  `localhost:9000/admin?all=1`. Opening an address can do something, so the button names
+  all of it and you decide.
+
+In the pane:
+
+- **Reload** loads the page again and says when it is done. **Open in browser** opens the
+  same page in your own browser.
+- **Phone** and **Tablet** show the page as wide as it is on one. Press again for the full
+  width.
+- Drag the edge between the conversation and the page to give either more room. They have
+  about half each to start with, and Sovra remembers the size you choose. The terminal
+  stays at the bottom, under both.
+- **Full size** gives the page all the room, and **Show the chat** (or Esc) brings the
+  conversation back. In a narrow window the page takes the conversation's place from the
+  start.
+- **Stop** ends what Sovra started. A page a helper started has no Stop here; ask the
+  helper. **Close** only closes the pane; the project keeps running.
+
+If the project does not start, the pane says why in plain words and shows the last lines it
+printed. **Ask the helper to fix it** puts those lines in the message box; read them and
+press **Send**. **Show the terminal** opens everything it printed.
+
+Each session has a project and a page of its own. Stopping, archiving the session, removing
+its copy and quitting Sovra all end what Sovra started there, with every program it
+started in turn.
+
+A link to a website elsewhere does not open by itself. Sovra asks under the bar at the top,
+and **Open in my browser** opens it. The page cannot use your camera, microphone or
+clipboard, download files, or reach Sovra, and it forgets sign-ins when it closes. On a
+Mac or Linux, a video or map from another site inside your page stays empty here. For
+those, and to move through the page with the keyboard on Linux, use **Open in browser**.
+A page with a certificate your computer does not know opens only in your own browser.
+
+### Review changes
 
 **Review** in the bar lists every file that differs from the last commit, each with its
 changes. Type a branch or commit name and press **Compare** to compare with that

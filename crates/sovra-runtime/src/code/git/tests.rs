@@ -1,5 +1,5 @@
 use super::*;
-use sovra_core::code::{FileState, WORKTREES_DIR};
+use sovra_core::code::{FileState, WORKTREES_DIR, git_map::TrackingKind};
 
 /// A fresh repository with one commit on `main`, isolated from the machine's
 /// global identity, signing and hooks.
@@ -168,6 +168,155 @@ fn shell(dir: &Path, args: &[&str]) -> String {
         .expect("git runs");
     assert!(output.status.success(), "git {args:?}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+async fn overview_follows_the_real_merge_graph_and_only_lists_files_in_open_checkouts() {
+    let repo = repository();
+    let dir = repo.path();
+    let first = shell(dir, &["rev-parse", "HEAD"]);
+    let folders = tempfile::tempdir().unwrap();
+    let other = folders.path().join("other checkout");
+    shell(
+        dir,
+        &["worktree", "add", "-b", "feature", other.to_str().unwrap()],
+    );
+    shell(&other, &["commit", "--allow-empty", "-m", "Feature"]);
+    let feature = shell(&other, &["rev-parse", "HEAD"]);
+    shell(dir, &["commit", "--allow-empty", "-m", "Main"]);
+    let main = shell(dir, &["rev-parse", "HEAD"]);
+    shell(dir, &["merge", "--no-ff", "-m", "Joined", "feature"]);
+    let merged = shell(dir, &["rev-parse", "HEAD"]);
+    shell(dir, &["config", "log.showSignature", "true"]);
+    std::fs::write(other.join("unopened.txt"), "not for the map").unwrap();
+    shell(dir, &["mv", "README.md", "read me.md"]);
+    std::fs::write(dir.join("read me.md"), "edited").unwrap();
+    std::fs::write(dir.join("new file"), "new").unwrap();
+
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    assert_eq!(map.history.len(), 4);
+    let latest = &map.history[0];
+    assert_eq!(latest.id, merged);
+    assert_eq!(latest.parents, [main, feature]);
+    assert_eq!(latest.subject, "Joined");
+    assert_eq!(latest.author, "Sovra Test");
+    assert_ne!(latest.date, "");
+    assert_eq!(map.history[3].id, first);
+    assert_eq!(map.history[3].parents, Vec::<String>::new());
+    let status = map.rows[0].status.as_ref().unwrap();
+    let changed = status
+        .files
+        .iter()
+        .find(|file| file.path == "read me.md")
+        .unwrap();
+    assert_eq!(changed.staged, FileState::Renamed);
+    assert_eq!(changed.unstaged, FileState::Modified);
+    assert_eq!(changed.original.as_deref(), Some("README.md"));
+    assert!(
+        status
+            .files
+            .iter()
+            .any(|file| file.unstaged == FileState::Untracked)
+    );
+    let other = map.rows[1].worktree.as_ref().unwrap().path.clone();
+    assert!(map.rows[1].status.is_none());
+
+    let map = overview(dir, &[other]).await.unwrap().unwrap();
+    assert_eq!(
+        map.rows[1].status.as_ref().unwrap().files[0].path,
+        "unopened.txt"
+    );
+    assert_eq!(shell(dir, &["rev-parse", "HEAD"]), merged);
+}
+
+#[tokio::test]
+async fn overview_reading_a_diverged_or_missing_upstream_never_fetches_or_switches() {
+    let repo = repository();
+    let dir = repo.path();
+    shell(dir, &["remote", "add", "origin", "unused"]);
+    shell(dir, &["switch", "--detach"]);
+    shell(dir, &["commit", "--allow-empty", "-m", "Server copy"]);
+    shell(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let detached = overview(dir, &[]).await.unwrap().unwrap();
+    assert!(detached.rows[0].branch.is_none());
+    assert_eq!(detached.history[0].subject, "Server copy");
+    shell(dir, &["switch", "main"]);
+    shell(dir, &["branch", "--set-upstream-to=origin/main"]);
+    shell(dir, &["commit", "--allow-empty", "-m", "Local copy"]);
+
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    let tracking = map.rows[0].tracking.as_ref().unwrap();
+    assert_eq!(tracking.upstream, "origin/main");
+    assert_eq!(tracking.kind, TrackingKind::Remote);
+    assert_eq!(
+        (tracking.ahead, tracking.behind, tracking.gone),
+        (1, 1, false)
+    );
+    shell(dir, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    let tracking = map.rows[0].tracking.as_ref().unwrap();
+    assert!(tracking.gone);
+    assert_eq!(tracking.kind, TrackingKind::Remote);
+    assert_eq!(tracking.upstream, "origin/main");
+    assert_eq!(map.history[0].subject, "Local copy");
+    assert_eq!(shell(dir, &["branch", "--show-current"]), "main");
+}
+
+#[tokio::test]
+async fn a_local_upstream_named_like_a_remote_is_comparison_only() {
+    let repo = repository();
+    let dir = repo.path();
+    shell(dir, &["branch", "origin/main"]);
+    shell(dir, &["branch", "--set-upstream-to=refs/heads/origin/main"]);
+    shell(dir, &["commit", "--allow-empty", "-m", "Local change"]);
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    let tracking = map.rows[0].tracking.as_ref().unwrap();
+    assert_eq!(tracking.kind, TrackingKind::Local);
+    assert_eq!(tracking.upstream, "origin/main");
+    assert_eq!((tracking.ahead, tracking.behind), (1, 0));
+}
+
+#[tokio::test]
+async fn overview_shows_submodule_edits_that_would_block_a_merge() {
+    let repo = repository();
+    let nested = repository();
+    let dir = repo.path();
+    shell(
+        dir,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            nested.path().to_str().unwrap(),
+            "embedded",
+        ],
+    );
+    shell(dir, &["commit", "--quiet", "-m", "Include the submodule"]);
+    shell(dir, &["config", "submodule.embedded.ignore", "all"]);
+    std::fs::write(dir.join("embedded/README.md"), "draft").unwrap();
+    assert_eq!(shell(dir, &["status", "--porcelain=v2"]), "");
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    let files = &map.rows[0].status.as_ref().unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "embedded");
+    assert_eq!(files[0].unstaged, FileState::Modified);
+}
+
+#[tokio::test]
+async fn overview_before_the_first_commit_can_show_local_work_without_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    shell(dir, &["init", "--initial-branch=main"]);
+    std::fs::write(dir.join("new.txt"), "new").unwrap();
+    let map = overview(dir, &[]).await.unwrap().unwrap();
+    assert_eq!(map.history.len(), 0);
+    assert_eq!(map.rows[0].branch.as_deref(), Some("main"));
+    assert!(map.rows[0].commit.is_none());
+    assert_eq!(
+        map.rows[0].status.as_ref().unwrap().files[0].path,
+        "new.txt"
+    );
 }
 
 #[tokio::test]

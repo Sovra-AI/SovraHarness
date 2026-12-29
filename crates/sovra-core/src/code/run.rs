@@ -1,6 +1,7 @@
 //! What "Run" means for a project, read off its manifest: a React app starts its dev
 //! server, a Rust crate builds and runs, a Python project runs its entry or tests. The
-//! helper does the work; this only names the button and writes the request.
+//! helper does the work; this only names the button and writes the request. A web
+//! project that says how it starts needs no helper: [`super::live_output::run_plan`].
 
 use super::FolderEntry;
 
@@ -65,9 +66,8 @@ const KINDS: &[(&str, RunKind)] = &[
     ),
 ];
 
-/// The run button for a folder, from the first manifest it holds; `None` when the
-/// folder has nothing a button could start.
-pub fn run_kind(entries: &[FolderEntry]) -> Option<RunKind> {
+/// The first manifest a folder holds, with the way to run it.
+pub(super) fn manifest(entries: &[FolderEntry]) -> Option<(&'static str, RunKind)> {
     KINDS
         .iter()
         .find(|(name, _)| {
@@ -75,7 +75,13 @@ pub fn run_kind(entries: &[FolderEntry]) -> Option<RunKind> {
                 .iter()
                 .any(|entry| !entry.is_folder && entry.path.rsplit('/').next() == Some(*name))
         })
-        .map(|(_, kind)| *kind)
+        .copied()
+}
+
+/// The run button for a folder, from the first manifest it holds; `None` when the
+/// folder has nothing a button could start.
+pub fn run_kind(entries: &[FolderEntry]) -> Option<RunKind> {
+    manifest(entries).map(|(_, kind)| kind)
 }
 
 #[cfg(test)]

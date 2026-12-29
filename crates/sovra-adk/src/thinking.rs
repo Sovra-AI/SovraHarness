@@ -257,6 +257,38 @@ fn apply(request: &mut LlmRequest, namespace: &str, fields: &Map<String, Value>)
     }
 }
 
+/// True when the current turn contains an assistant tool call without a signed
+/// thinking block. Sending extended thinking on that follow-up causes
+/// Anthropic and Amazon Bedrock to fail with HTTP 400.
+pub(crate) fn has_unsigned_tool_turn(contents: &[adk_core::Content]) -> bool {
+    let start = contents
+        .iter()
+        .rposition(|content| {
+            content.role == "user"
+                && !content
+                    .parts
+                    .iter()
+                    .any(|part| matches!(part, adk_core::Part::FunctionResponse { .. }))
+        })
+        .map_or(0, |index| index + 1);
+    contents[start..].iter().any(|content| {
+        content.role == "model"
+            && content
+                .parts
+                .iter()
+                .any(|part| matches!(part, adk_core::Part::FunctionCall { .. }))
+            && !content.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    adk_core::Part::Thinking {
+                        signature: Some(sig),
+                        ..
+                    } if !sig.is_empty()
+                )
+            })
+    })
+}
+
 #[async_trait::async_trait]
 impl Llm for ThinkingModel {
     fn name(&self) -> &str {
@@ -273,7 +305,11 @@ impl Llm for ThinkingModel {
         mut request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        apply(&mut request, self.namespace, &self.fields);
+        if !(crate::openrouter::is_openrouter_namespace(self.namespace)
+            && has_unsigned_tool_turn(&request.contents))
+        {
+            apply(&mut request, self.namespace, &self.fields);
+        }
         self.inner.generate_content(request, stream).await
     }
 }
@@ -320,15 +356,20 @@ const ANSWER_ROOM: i64 = 1_024;
 /// its thinking budget. The budget is fixed when the client is built, but the
 /// limit is only known per request: saving memories asks for 8,192 tokens, a
 /// goal review for 4,096, and a nearly full conversation gets a small allowance.
-/// Those, and requests for structured output, go to a client without thinking.
+/// Those, requests for structured output, and follow-ups after an unsigned tool
+/// call go to a client without thinking.
 pub(crate) struct BudgetRoute {
     thinking: Arc<dyn Llm>,
     plain: Arc<dyn Llm>,
-    budget: u32,
+    budget: Option<u32>,
 }
 
 impl BudgetRoute {
-    pub(crate) fn wrap(thinking: Arc<dyn Llm>, plain: Arc<dyn Llm>, budget: u32) -> Arc<dyn Llm> {
+    pub(crate) fn wrap(
+        thinking: Arc<dyn Llm>,
+        plain: Arc<dyn Llm>,
+        budget: Option<u32>,
+    ) -> Arc<dyn Llm> {
         Arc::new(Self {
             thinking,
             plain,
@@ -337,11 +378,14 @@ impl BudgetRoute {
     }
 
     fn has_room(&self, request: &LlmRequest) -> bool {
+        let Some(budget) = self.budget else {
+            return true;
+        };
         request.config.as_ref().is_none_or(|config| {
             config.response_schema.is_none()
                 && config
                     .max_output_tokens
-                    .is_none_or(|limit| i64::from(limit) >= i64::from(self.budget) + ANSWER_ROOM)
+                    .is_none_or(|limit| i64::from(limit) >= i64::from(budget) + ANSWER_ROOM)
         })
     }
 }
@@ -362,7 +406,7 @@ impl Llm for BudgetRoute {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        let model = if self.has_room(&request) {
+        let model = if self.has_room(&request) && !has_unsigned_tool_turn(&request.contents) {
             &self.thinking
         } else {
             &self.plain
@@ -892,7 +936,7 @@ mod tests {
             let route = BudgetRoute::wrap(
                 Arc::new(Named("thinking")),
                 Arc::new(Named("plain")),
-                budget,
+                Some(budget),
             );
             let mut request = LlmRequest::new("m", Vec::new());
             let config = request.config.get_or_insert_default();
@@ -938,5 +982,85 @@ mod tests {
             "goal review"
         );
         assert_eq!(anthropic_budget(&old, ThinkingLevel::Off), None);
+    }
+
+    #[test]
+    fn unsigned_tool_turn_detection_and_anthropic_route_guard() {
+        use adk_core::{Content, Part};
+        use futures::StreamExt as _;
+
+        let call = |signature: Option<&str>| {
+            let mut parts = Vec::new();
+            if let Some(sig) = signature {
+                parts.push(Part::Thinking {
+                    thinking: "reasoning".into(),
+                    signature: (!sig.is_empty()).then(|| sig.to_owned()),
+                });
+            }
+            parts.push(Part::FunctionCall {
+                name: "net".into(),
+                args: json!({}),
+                id: Some("c1".into()),
+                thought_signature: None,
+            });
+            Content {
+                role: "model".into(),
+                parts,
+            }
+        };
+
+        assert!(!has_unsigned_tool_turn(&[
+            Content::new("user").with_text("hi")
+        ]));
+        assert!(!has_unsigned_tool_turn(&[
+            Content::new("user").with_text("hi"),
+            call(Some("sig-123")),
+        ]));
+        assert!(has_unsigned_tool_turn(&[
+            Content::new("user").with_text("hi"),
+            call(None),
+        ]));
+        assert!(has_unsigned_tool_turn(&[
+            Content::new("user").with_text("hi"),
+            call(Some("")),
+        ]));
+        // Earlier unsigned tool turn before the latest user prompt does not block this turn.
+        assert!(!has_unsigned_tool_turn(&[
+            Content::new("user").with_text("first"),
+            call(None),
+            Content::new("user").with_text("second"),
+        ]));
+
+        let route = BudgetRoute::wrap(Arc::new(Named("thinking")), Arc::new(Named("plain")), None);
+        let unsigned = LlmRequest::new(
+            "claude-sonnet-4-6",
+            vec![Content::new("user").with_text("check"), call(None)],
+        );
+        let signed = LlmRequest::new(
+            "claude-sonnet-4-6",
+            vec![
+                Content::new("user").with_text("check"),
+                call(Some("sig-ok")),
+            ],
+        );
+        let who = |req| {
+            futures::executor::block_on(async {
+                let mut stream = route.generate_content(req, false).await.expect("reply");
+                match &stream
+                    .next()
+                    .await
+                    .expect("one")
+                    .expect("ok")
+                    .content
+                    .expect("content")
+                    .parts[0]
+                {
+                    Part::Text { text } => text.clone(),
+                    other => panic!("unexpected part {other:?}"),
+                }
+            })
+        };
+        assert_eq!(who(unsigned), "plain");
+        assert_eq!(who(signed), "thinking");
     }
 }

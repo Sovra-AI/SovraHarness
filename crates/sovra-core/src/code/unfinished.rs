@@ -157,7 +157,8 @@ impl Step {
 pub fn can_change(kind: CallKind) -> bool {
     match kind {
         CallKind::Change | CallKind::Command | CallKind::Service => true,
-        CallKind::Look | CallKind::Todos => false,
+        // The helper's own calls record any changes individually.
+        CallKind::Look | CallKind::Subagent | CallKind::Todos => false,
     }
 }
 

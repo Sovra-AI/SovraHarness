@@ -8,6 +8,10 @@ metadata:
 
 # Finish a change to Sovra
 
+For an owner-tested PR, first follow **Desktop PR handoff** in `AGENTS.md`.
+Verify the proposed merge tree before booking a build. The steps below
+cover new work and changed integration code.
+
 A change is done only when all tests run locally through the harness built-in MCP server. Launch Development mode with `cargo xtask dev`, then attach `sovra --development-mcp` as described in `docs/development-mcp.md`. Never call it finished without running those tests,
 and if they fail, show the failure.
 
@@ -33,4 +37,7 @@ and if they fail, show the failure.
    The numbers in parentheses are part of these rules. They are not step sizes,
    and they are not an instruction to set the version to 2.4.1. `cargo xtask release`
    updates the source version in `Cargo.toml`, `Cargo.lock`, `README.md` and
-   `CHANGELOG.md`. Do not leave a merge on the previous version.
+   `CHANGELOG.md`. After reviewing the preview, run
+   `scripts/pr-ci prepare-version LEVEL` in the linked task worktree to
+   generate the version and run both metadata checks in one queue slot.
+   Do not leave a merge on the previous version.

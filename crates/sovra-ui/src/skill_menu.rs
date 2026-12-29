@@ -477,6 +477,7 @@ impl Shell {
                 | SkillAction::CodeGit
                 | SkillAction::CodeAgents
                 | SkillAction::CodeTerminal
+                | SkillAction::CodeLive
                 | SkillAction::CodeNewAgent
                 | SkillAction::CodeTellAgents
                 | SkillAction::CodeFork
@@ -648,6 +649,12 @@ impl Shell {
                 self.code_view.update(cx, |_, cx| {
                     crate::code_view::CodeView::show_terminal(cx);
                 });
+            }
+            SkillAction::CodeLive => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_live_output);
             }
             SkillAction::CodeNewAgent => {
                 let prompt = arguments.to_owned();

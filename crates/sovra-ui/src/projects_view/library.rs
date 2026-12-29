@@ -77,6 +77,7 @@ struct Row {
     detail: String,
     icon: IconName,
     target: Target,
+    chat_item: Option<sovra_core::chat_media::ChatMediaItem>,
 }
 
 impl Row {
@@ -84,13 +85,17 @@ impl Row {
         let title = entry.title.into_owned();
         match entry.destination {
             Destination::Recording(clip) => Self::recording(clip, title),
-            Destination::Saved(artifact) => Self::saved(
-                &artifact.id,
-                title,
-                artifact.kind,
-                &artifact.source.session_id,
-                project,
-            ),
+            Destination::Saved(artifact) => {
+                let mut row = Self::saved(
+                    &artifact.id,
+                    title,
+                    artifact.kind,
+                    &artifact.source.session_id,
+                    project,
+                );
+                row.chat_item = Some(crate::widgets::media_card::item_from_artifact(artifact));
+                row
+            }
             Destination::Meeting(id) => {
                 let detail = project.meeting(id).map_or_else(
                     || "Meeting".to_owned(),
@@ -101,19 +106,30 @@ impl Row {
                     detail,
                     icon: IconName::Calendar,
                     target: Target::Meeting(id.to_owned()),
+                    chat_item: None,
                 }
             }
-            Destination::Source(kind, _, path) => {
+            Destination::Source(kind, source_index, path) => {
                 let detail = match kind {
                     SourceKind::Note => "Note",
                     SourceKind::File => "File",
                     SourceKind::Folder => "Folder",
                 };
+                let chat_item = project.sources.get(source_index).map(|src| {
+                    crate::widgets::media_card::item_from_project_source(
+                        &project.id,
+                        project.revision,
+                        source_index,
+                        src,
+                        project.updated_at.0,
+                    )
+                });
                 Self {
                     title,
                     detail: detail.to_owned(),
                     icon: source_icon(kind),
                     target: Target::Source(path.to_owned()),
+                    chat_item,
                 }
             }
         }
@@ -130,6 +146,10 @@ impl Row {
             detail: format!("{} · On this computer", clip.size_label()),
             icon,
             target: Target::Recording(clip.name.clone()),
+            chat_item: Some(crate::widgets::media_card::item_from_recording(
+                clip,
+                &sovra_core::LocalZone::utc(),
+            )),
         }
     }
 
@@ -146,10 +166,15 @@ impl Row {
             "Linked"
         };
         Self {
-            title,
+            title: title.clone(),
             detail: format!("{} · {origin}", kind.label()),
             icon: crate::artifacts_view::kind_icon(kind),
             target: Target::Saved(id.into(), kind),
+            chat_item: Some(sovra_core::chat_media::ChatMediaItem::from_artifact_saved(
+                id.to_owned(),
+                title,
+                kind,
+            )),
         }
     }
 
@@ -163,9 +188,26 @@ impl Row {
             Target::Source(_) => ("project-library-source", "Open"),
         };
         let label = format!("{action} {} · {}", self.title, self.detail);
-        design::button((key, index), "", cx)
+        let chat_button = self.chat_item.map(|item| {
+            let show_label = format!("Show {} in chat", self.title);
+            let show_key = format!("{key}-show-in-chat");
+            design::button((SharedString::from(show_key), index), "", cx)
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(IconName::MessageSquare))
+                .accessibility_label(show_label)
+                .tooltip("Show in chat")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(shell) = view.shell.upgrade() {
+                        shell.update(cx, |shell, cx| {
+                            shell.present_media_in_chat(item.clone(), cx);
+                        });
+                    }
+                }))
+        });
+        let main = design::button((key, index), "", cx)
             .ghost()
-            .w_full()
+            .flex_1()
             .min_w_0()
             .h_auto()
             .justify_start()
@@ -254,7 +296,14 @@ impl Row {
                         }
                     }
                 }
-            }))
+            }));
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(t.space.hair)
+            .child(main)
+            .children(chat_button)
             .into_any_element()
     }
 }
