@@ -2058,9 +2058,9 @@ fn tour_progress_jump_opens_privacy_and_security_and_make_it_yours_offers_phone_
             Some(TourStep::Welcome)
         );
 
-        // Clicking segment 14 jumps straight to Step 15 (PrivacyAndSecurity),
+        // Clicking segment 15 jumps straight to Step 16 (PrivacyAndSecurity),
         // switches to Settings, and opens Account & security automatically.
-        window.click(("tour-progress-step", 14usize), cx);
+        window.click(("tour-progress-step", 15usize), cx);
         window.render_frame(cx);
         assert_eq!(
             shell.read(cx).workspace().tour_step,

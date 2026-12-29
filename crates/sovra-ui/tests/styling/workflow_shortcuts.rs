@@ -942,7 +942,6 @@ fn drawn_with(name: &str) -> Vec<(gpui_kit::ElementId, AgUiWidget)> {
             }),
         ),
         ("place-open-0-0-0".into(), surface(places())),
-        ("place-pin-0-0-0".into(), surface(places())),
         (
             ("agui-chip", 0usize).into(),
             AgUiWidget::ClarifyChips {

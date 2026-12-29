@@ -1097,7 +1097,10 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
         "{refused:?}"
     );
     // An edit call with no workflow named asks the helper to name one.
-    let edit_only = change(None, &json!({ "edits": [{ "add": { "wait": "1 minute" } }] }));
+    let edit_only = change(
+        None,
+        &json!({ "edits": [{ "add": { "wait": "1 minute" } }] }),
+    );
     let BuilderAnswer::Refused(refused) = nothing.port().ask(edit_only).await else {
         panic!("it is not guessed");
     };

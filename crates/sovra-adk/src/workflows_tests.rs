@@ -1163,10 +1163,7 @@ async fn a_plan_becomes_a_card_and_only_its_approval_lets_the_model_build() {
     });
 
     // It plans when a plan is allowed; workflow_create is not even offered yet.
-    model.will([
-        calls(PLAN, plan),
-        says("The plan is on the card."),
-    ]);
+    model.will([calls(PLAN, plan), says("The plan is on the card.")]);
     let planning_turn = harness(&model)
         .with_workflow_builder(
             &(Arc::clone(&builder) as Arc<dyn WorkflowBuilder>),
@@ -1176,11 +1173,7 @@ async fn a_plan_becomes_a_card_and_only_its_approval_lets_the_model_build() {
             },
         )
         .expect("planning workflow tools are added");
-    let cards = turn(
-        &planning_turn,
-        "Count my invoices every weekday morning.",
-    )
-    .await;
+    let cards = turn(&planning_turn, "Count my invoices every weekday morning.").await;
     let [card] = cards.as_slice() else {
         panic!("one plan, one card: {cards:?}");
     };
@@ -1227,9 +1220,7 @@ async fn a_plan_becomes_a_card_and_only_its_approval_lets_the_model_build() {
     );
 
     // The person types yes. That is not the button, and the model is told so.
-    model.will([
-        says("Press Build it on the card."),
-    ]);
+    model.will([says("Press Build it on the card.")]);
     assert_eq!(
         turn(&with_tools(&model, &builder), "Yes, build it.").await,
         []
@@ -1569,7 +1560,9 @@ async fn a_turn_for_a_workflow_has_the_six_tools_whatever_is_added_before_or_aft
             .unwrap();
         let turn = with_everything_else(&turn);
         let (events, heard) = async_channel::unbounded();
-        let ok = turn.run_prompt("chat-1", "Count my invoices", &events).await;
+        let ok = turn
+            .run_prompt("chat-1", "Count my invoices", &events)
+            .await;
         drop(events);
         let seen_events: Vec<_> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
         assert!(ok, "facts={facts:?}, events={seen_events:?}");
@@ -2105,17 +2098,8 @@ fn the_schema_of_a_call_comes_through_every_service_we_send_it_to() {
 #[tokio::test]
 async fn a_turn_without_a_plan_says_so_unless_it_asked_or_changed_a_workflow() {
     for (script, note) in [
-        (
-            vec![
-                says("I can do that."),
-                says("I can do that."),
-            ],
-            true,
-        ),
-        (
-            vec![says("Which folder?")],
-            false,
-        ),
+        (vec![says("I can do that."), says("I can do that.")], true),
+        (vec![says("Which folder?")], false),
         (
             vec![
                 calls(

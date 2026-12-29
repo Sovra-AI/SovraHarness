@@ -792,7 +792,7 @@ impl CodeRuntime {
                         continue;
                     }
                     Ok(done) = done.recv() => {
-                        actor.finished(done).await;
+                        Box::pin(actor.finished(done)).await;
                         continue;
                     }
                     _ = save_tick.tick(), if actor.turns_to_save() => continue,

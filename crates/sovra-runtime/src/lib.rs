@@ -95,8 +95,8 @@ pub use workflow_runs::{
     WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
     workflow_store_handoff,
 };
-pub mod workflows;
 mod vault;
+pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;

@@ -1387,16 +1387,15 @@ impl ChatPort {
             && [&asked.edits, &asked.after, &asked.before]
                 .iter()
                 .all(|part| !says_something(part));
-        let is_there = match named {
-            Some(named) => self.shared.read(named).await.is_ok(),
+        let is_there = if let Some(named) = named {
+            self.shared.read(named).await.is_ok()
+        } else {
             // The one "it" can mean in this chat, unless this has a name of its own and the
             // person asks for something regular.
-            None => {
-                let is_one_here = message.beside.is_some()
-                    || self.made_here().is_some()
-                    || is_workflow_chat(&self.session);
-                is_one_here && !(says_something(&asked.name) && message.may_make == MayMake::Yes)
-            }
+            let is_one_here = message.beside.is_some()
+                || self.made_here().is_some()
+                || is_workflow_chat(&self.session);
+            is_one_here && !(says_something(&asked.name) && message.may_make == MayMake::Yes)
         };
         is_whole && !is_there
     }

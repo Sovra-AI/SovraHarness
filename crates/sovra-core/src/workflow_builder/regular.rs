@@ -52,9 +52,10 @@ pub(super) fn is_for_a_workflow(words: &[&str]) -> bool {
         // be looked up first.
         ["tell" | "notify" | "alert" | "warn", "me"] => about(&mut to_do),
         ["let", "me"] => to_do.next() == Some("know") && about(&mut to_do),
-        ["send" | "give" | "show" | "set" | "make" | "create", next] | ["a" | "another", next] => {
-            is_a_reminder(next) || to_do.take(NEAR_THE_ORDER).any(is_a_reminder)
-        }
+        [
+            "send" | "give" | "show" | "set" | "make" | "create" | "a" | "another",
+            next,
+        ] => is_a_reminder(next) || to_do.take(NEAR_THE_ORDER).any(is_a_reminder),
         _ => false,
     }
 }

@@ -29,6 +29,8 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "render_places",
     "render_image",
     "render_chart",
+    crate::chat_media::LIST_VIEWABLE_ITEMS_TOOL,
+    crate::chat_media::SHOW_IN_CHAT_TOOL,
     "research_screen",
     "ask_about_screen",
     "build_screen",
@@ -51,6 +53,12 @@ const OPTIONAL_TOOLS: &[&str] = &[
 /// details and automatic folder passages have all been trimmed. Unknown tool
 /// names (such as test fixtures asserting hard rejection) are never dropped.
 const FALLBACK_TOOLS: &[&str] = &[
+    "workflow_plan",
+    "workflow_create",
+    "workflow_edit",
+    "workflow_read",
+    "workflow_actions",
+    "workflow_list",
     sovra_core::chrome_helper::CHROME_HELPER_ID,
     "load_skill",
     "change_project_board",
@@ -777,6 +785,8 @@ fn prepare(
                 {
                     remove_tool(request, name, &mut fixed)?;
                     tracing::debug!(tool = name, "left out a fallback tool to fit the model");
+                } else if strip_workflow_guidance(request, &mut spoken)? {
+                    tracing::debug!("left out workflow guidance to fit the model");
                 } else {
                     tracing::warn!(
                         units = units(request)?,
@@ -859,6 +869,45 @@ fn remove_tool(request: &mut LlmRequest, name: &str, fixed: &mut u64) -> adk_cor
     let cost = one_tool_units(name, &declaration)?;
     *fixed = fixed.saturating_sub(cost);
     Ok(true)
+}
+
+/// Removes the workflow-tool instructions from system text once workflow tools
+/// have already been dropped for a very small context window.
+fn strip_workflow_guidance(request: &mut LlmRequest, spoken: &mut u64) -> adk_core::Result<bool> {
+    if request
+        .tools
+        .keys()
+        .any(|name| crate::workflows::TOOL_NAMES.contains(&name.as_str()))
+    {
+        return Ok(false);
+    }
+    let with_blank_line = format!("\n\n{}", crate::workflows::GUIDANCE);
+    let plain = crate::workflows::GUIDANCE;
+    let mut changed = false;
+    for content in &mut request.contents {
+        if content.role != "system" {
+            continue;
+        }
+        let before = content_units(content)?;
+        let mut content_changed = false;
+        for part in &mut content.parts {
+            if let Part::Text { text } = part {
+                if text.contains(&with_blank_line) {
+                    *text = text.replace(&with_blank_line, "");
+                    content_changed = true;
+                } else if text.contains(plain) {
+                    *text = text.replace(plain, "");
+                    content_changed = true;
+                }
+            }
+        }
+        if content_changed {
+            let after = content_units(content)?;
+            *spoken = spoken.saturating_sub(before).saturating_add(after);
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 fn largest_connected_tool(tools: &adk_core::ToolDeclarations) -> adk_core::Result<Option<String>> {
@@ -1882,7 +1931,8 @@ mod tests {
             max_output_tokens: None,
         };
         assert!(units(&request).unwrap() > budget.allowance(None).unwrap().input_units);
-        prepare(&mut request, budget, None, NotePlace::BeforeMessage).expect("32K local model must fit after trimming");
+        prepare(&mut request, budget, None, NotePlace::BeforeMessage)
+            .expect("32K local model must fit after trimming");
         assert!(units(&request).unwrap() <= budget.allowance(None).unwrap().input_units);
         assert!(request.tools.contains_key("WebSearchAgent"));
         assert!(request.tools.contains_key("search_indexed_files"));

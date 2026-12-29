@@ -21,7 +21,7 @@ use sovra_core::remote_control::{
     WorkflowOperation,
 };
 use sovra_core::residency::{PresenceCommand, WindowState};
-use sovra_core::workflow_builder::{BUILD_IT, PlanStanding};
+use sovra_core::workflow_builder::{ASK_AGAIN, BUILD_IT, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
 use sovra_core::workflows::{
     ActionName, AskKind, AskStep, DefinitionHash, DoStep, Edit, Input, OnExpiry, RunId,
@@ -950,17 +950,14 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
         .chat
         .person_says(
             CHAT,
-            "Say good morning to me every day.",
-            vec![
-                Says::Call(
-                    "workflow_plan",
-                    json!({
-                        "lines": ["Every morning", "Say good morning", "Stop"],
-                        "assumptions": ["Morning is nine", "In this chat"]
-                    }),
-                ),
-                Says::Words("The plan is on the card."),
-            ],
+            &format!("Say good morning to me every day. {ASK_AGAIN}"),
+            vec![Says::Call(
+                "workflow_plan",
+                json!({
+                    "lines": ["Every morning", "Say good morning", "Stop"],
+                    "assumptions": ["Morning is nine", "In this chat"]
+                }),
+            )],
         )
         .await;
     let plan = computer.chat.plan_in(CHAT);
@@ -1168,14 +1165,11 @@ async fn a_plan_is_put_aside_from_a_phone_with_the_window_closed() {
         .chat
         .person_says(
             CHAT,
-            "Say good morning to me every day.",
-            vec![
-                Says::Call(
-                    "workflow_plan",
-                    json!({"lines": ["Every morning", "Say good morning", "Stop"]}),
-                ),
-                Says::Words("The plan is on the card."),
-            ],
+            &format!("Say good morning to me every day. {ASK_AGAIN}"),
+            vec![Says::Call(
+                "workflow_plan",
+                json!({"lines": ["Every morning", "Say good morning", "Stop"]}),
+            )],
         )
         .await;
     let decline = || WorkflowOperation::DeclinePlan {
@@ -1196,7 +1190,8 @@ async fn a_plan_is_put_aside_from_a_phone_with_the_window_closed() {
             ],
         )
         .await;
-    assert_eq!(refused[0]["result"], "refused");
+    assert!(refused[0].to_string().contains("not found"), "{refused:?}");
+    assert_eq!(computer.chat.workflows().await, Vec::new());
 }
 
 // ---------------------------------------------------------------------------

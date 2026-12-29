@@ -20,7 +20,9 @@ use sovra_core::workflow_builder::{
 use sovra_core::{Command, Event};
 
 use crate::http::Request;
-use crate::workflow_chat_tools::{Chat, FILLING, Says, TOOLS, WRITING, change, offered_in};
+use crate::workflow_chat_tools::{
+    Chat, FILLING, ORDINARY_TOOLS, PLAN_ONLY, Says, WRITING, change, offered_in,
+};
 use crate::workflow_plan_card::{Window, create, plan, read_by_the_model};
 
 const CHAT: &str = "chat-1";
@@ -31,8 +33,15 @@ const ON_THE_CARD: &str = "The plan is on the card. Press Build it to start.";
 /// Asks for a workflow and to see the plan of it first. Without that it is built at once.
 const ASKED: &str = "/workflows Count my invoices. Show me the plan for this again.";
 
-fn the_six() -> BTreeSet<String> {
-    TOOLS.iter().map(|name| (*name).to_owned()).collect()
+fn the_ordinary() -> BTreeSet<String> {
+    ORDINARY_TOOLS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+fn plan_only() -> BTreeSet<String> {
+    PLAN_ONLY.iter().map(|name| (*name).to_owned()).collect()
 }
 
 /// A chat on a computer with a terminal, and a folder with one file in it.
@@ -66,14 +75,13 @@ fn actions() -> Says {
 }
 
 /// The person says `words`, and the helper tries the command tool and then
-/// says `script`. It has the workflow tools and no others, and sees nothing of
-/// the folder.
-async fn with_the_six(window: &mut Window, chat: &Chat, words: &str, script: Vec<Says>) {
+/// says `script`. It has only the planning tool, and sees nothing of the folder.
+async fn with_plan_only(window: &mut Window, chat: &Chat, words: &str, script: Vec<Says>) {
     let before = chat.requests().len();
     let script = std::iter::once(look()).chain(script).collect();
     window.says(chat, words, script).await;
     for request in asked_since(chat, before) {
-        assert_eq!(offered_in(&request), the_six(), "{words}");
+        assert_eq!(offered_in(&request), plan_only(), "{words}");
         let read = read_by_the_model(&request);
         assert!(!read.contains("rhubarb"), "{words}: it saw the folder");
     }
@@ -88,7 +96,7 @@ async fn with_every_tool(window: &mut Window, chat: &Chat, words: &str) {
     let asked = asked_since(chat, before);
     for request in &asked {
         let offered = offered_in(request);
-        assert!(offered.is_superset(&the_six()), "{words}: {offered:?}");
+        assert!(offered.is_superset(&the_ordinary()), "{words}: {offered:?}");
         assert!(offered.contains(COMMAND), "{words}: {offered:?}");
     }
     if cfg!(unix) {
@@ -116,7 +124,7 @@ async fn a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_
         assert!(told[0].to_string().contains("rhubarb.pdf"), "{told:?}");
     }
     let ordinary = offered_in(&chat.requests()[0]);
-    assert!(ordinary.is_superset(&the_six()));
+    assert!(ordinary.is_superset(&the_ordinary()));
     for name in [COMMAND, "WebSearchAgent", "load_skill", "save_artifact"] {
         assert!(ordinary.contains(name), "{name} in {ordinary:?}");
     }
@@ -138,13 +146,13 @@ async fn a_message_that_asks_for_a_workflow_is_answered_with_the_workflow_tools_
         let asked = asked_since(&chat, before);
         assert_eq!(asked.len(), 2);
         for request in &asked {
-            assert_eq!(offered_in(request), the_six());
+            assert_eq!(offered_in(request), plan_only());
             let read = read_by_the_model(request);
             assert!(!read.contains("rhubarb"), "it saw the folder: {read}");
         }
         // Nor is it told of a tool that is not there.
         let read = read_by_the_model(&asked[0]);
-        for missing in ordinary.difference(&the_six()) {
+        for missing in ordinary.difference(&plan_only()) {
             assert!(!read.contains(missing.as_str()), "{missing} in {read}");
         }
     }
@@ -293,8 +301,8 @@ async fn the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_
         // The full location of a folder begins as a shortcut does.
         let place = folder.path().display().to_string();
         let asks_again = vec![Says::Words("Only the PDF files?")];
-        with_the_six(&mut window, &chat, &place, asks_again).await;
-        with_the_six(&mut window, &chat, "Yes, only those", vec![plan()]).await;
+        with_plan_only(&mut window, &chat, &place, asks_again).await;
+        with_plan_only(&mut window, &chat, "Yes, only those", vec![plan()]).await;
         assert_eq!(window.cards().len(), 1);
 
         // The plan is there, and the next message is an ordinary one.
@@ -308,24 +316,24 @@ async fn the_answer_to_a_question_has_the_workflow_tools_alone_until_there_is_a_
 async fn a_change_of_the_plan_has_the_workflow_tools_alone_until_there_is_another() {
     let (chat, _folder) = beside_a_folder().await;
     let mut window = Window::new(23);
-    // The plan came from an ordinary message.
+    // The plan came from an explicit plan request.
     window
         .says(
             &chat,
-            "Every weekday morning, tell me how many invoices I have.",
-            vec![plan(), Says::Words("The plan is on the card.")],
+            &format!("Every weekday morning, tell me how many invoices I have. {ASK_AGAIN}"),
+            vec![plan()],
         )
         .await;
     with_every_tool(&mut window, &chat, "How many are there now?").await;
 
     let asks = || vec![Says::Words("At ten in the morning?")];
-    with_the_six(&mut window, &chat, "Change the plan: at ten", asks()).await;
-    with_the_six(&mut window, &chat, "In the morning, yes", vec![plan()]).await;
+    with_plan_only(&mut window, &chat, "Change the plan: at ten", asks()).await;
+    with_plan_only(&mut window, &chat, "In the morning, yes", vec![plan()]).await;
     assert_eq!(window.cards().len(), 2);
     with_every_tool(&mut window, &chat, "How many are there now?").await;
 
     // Not now leaves it, between the question and an answer to it.
-    with_the_six(&mut window, &chat, "Change the plan: at ten", asks()).await;
+    with_plan_only(&mut window, &chat, "Change the plan: at ten", asks()).await;
     let told = chat
         .answers_plan(PlanCommand::NotNow {
             session_id: window.session(),

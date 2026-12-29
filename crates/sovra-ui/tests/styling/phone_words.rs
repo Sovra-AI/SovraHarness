@@ -650,13 +650,33 @@ fn no_shortcut_gives_back_words_that_were_taken(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx, 1280., 900.);
     for skill in sovra_core::skills::builtin_skills() {
         let text = format!("/{} garden", skill.name);
-        let mut before = holds(&desk, cx);
-        let reply = chat(&mut desk, cx, &text).unwrap_or_else(|_| {
-            // The one before left a question open on the computer.
+        if desk.phone(cx, None, UiRequest::Inspect {}).is_err() {
+            // The previous shortcut locked or signed out this window.
             desk = Desk::open(cx, 1280., 900.);
-            before = holds(&desk, cx);
-            chat(&mut desk, cx, &text).unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
-        });
+        }
+        let mut before = holds(&desk, cx);
+        let reply = match chat(&mut desk, cx, &text) {
+            Ok(reply) => reply,
+            Err(err)
+                if matches!(
+                    (skill.name.as_str(), err.message.as_str()),
+                    ("code-terminal", "Open Terminal on the computer.")
+                        | (
+                            "see-it-running",
+                            "See your project running on the computer.",
+                        )
+                ) =>
+            {
+                assert_eq!(holds(&desk, cx), before, "{text} took words");
+                continue;
+            }
+            Err(_) => {
+                // The one before left a question open on the computer.
+                desk = Desk::open(cx, 1280., 900.);
+                before = holds(&desk, cx);
+                chat(&mut desk, cx, &text).unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
+            }
+        };
         assert_eq!(reply["delivered"], true, "{text}: {reply}");
         let (told, notice) = (reply.get("told"), reply.get("notice"));
         assert!(told.is_none() || notice.is_none(), "{text}: {reply}");

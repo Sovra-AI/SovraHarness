@@ -79,7 +79,13 @@ impl Child {
             .find_map(|line| serde_json::from_slice(line).ok())
     }
 
-    fn belongs_in_project(&self, id: &str, parent: &str, folder: &str, projects: &[String]) -> bool {
+    fn belongs_in_project(
+        &self,
+        id: &str,
+        parent: &str,
+        folder: &str,
+        projects: &[String],
+    ) -> bool {
         self.agent_id == id
             && self.session_id == parent
             && self.is_sidechain

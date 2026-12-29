@@ -17,8 +17,8 @@ use sovra_core::models::{
     ProviderKind,
 };
 use sovra_core::workflow_builder::{
-    AssumptionAnswer, BUILD_IT, ChangeAsked, EasyWorkflow, On, PlanCommand, PlanEvent, PlanId,
-    PlanStanding, edits_asked,
+    ASK_AGAIN, AssumptionAnswer, BUILD_IT, ChangeAsked, EasyWorkflow, On, PlanCommand, PlanEvent,
+    PlanId, PlanStanding, edits_asked,
 };
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskState, PersonAt, Proposer, WorkflowRow, WorkflowView,
@@ -35,14 +35,15 @@ use crate::http::{Reply, Request, Server};
 
 const WAIT: Duration = Duration::from_secs(30);
 const CHAT: &str = "workflow-chat";
-pub(crate) const TOOLS: [&str; 6] = [
+/// What an ordinary chat turn is offered when no plan is waiting or approved.
+pub(crate) const ORDINARY_TOOLS: [&str; 4] = [
     "workflow_actions",
-    "workflow_create",
     "workflow_edit",
     "workflow_list",
-    "workflow_plan",
     "workflow_read",
 ];
+/// What a turn that ends with a plan is offered.
+pub(crate) const PLAN_ONLY: [&str; 1] = ["workflow_plan"];
 /// What it has where the steps that are there may have to be looked up first.
 pub(crate) const FILLING: [&str; 3] = ["workflow_actions", "workflow_edit", "workflow_read"];
 /// What it has where it writes a whole workflow, and all it needs for that is in front of it.
@@ -608,12 +609,15 @@ fn move_step() -> Value {
 async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     let chat = Chat::start().await;
 
-    // The person describes it. The helper looks at what a workflow can do,
-    // plans, and tries to build in the same turn.
+    // The person describes it and asks to see the plan first. On a planning-only
+    // turn only workflow_plan is offered: looking up actions or trying to build
+    // in the same turn is not even available.
     let told = chat
         .person_says(
             CHAT,
-            "I would like to know how many invoices came in, every weekday morning.",
+            &format!(
+                "I would like to know how many invoices came in, every weekday morning. {ASK_AGAIN}"
+            ),
             vec![
                 Says::Call("workflow_actions", json!({})),
                 Says::Call(
@@ -627,24 +631,12 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
                         "assumptions": ["Invoices are the files in one folder"]
                     }),
                 ),
-                Says::Call("workflow_create", json!({"name": "Count my invoices"})),
-                Says::Words("The plan is on the card. Press Build it to start."),
             ],
         )
         .await;
-    assert_eq!(told.len(), 3);
-    assert_eq!(told[0]["result"], "actions");
-    assert!(told[0]["steps"][0]["write"].is_object() && told[0]["edits"][0]["write"].is_object());
-    let steps = told[0]["steps"].as_array().unwrap();
-    assert!(steps.iter().any(|step| step["write"]["do"] == "files.list"));
-    assert_eq!(told[1]["result"], "plan_noted");
-    assert_eq!(told[1]["card"]["lines"].as_array().map(Vec::len), Some(3));
-    assert_eq!(told[2]["result"], "refused", "planned and built in one go");
-    assert!(
-        told[2]["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("has not pressed Build it"))
-    );
+    assert_eq!(told.len(), 1);
+    assert!(told[0].to_string().contains("not found"), "{}", told[0]);
+    let _ = chat.plan_in(CHAT);
     assert_eq!(chat.workflows().await, Vec::new(), "nothing was made yet");
 
     // The person presses Build it, having named the folder in full. Sovra makes
@@ -735,11 +727,11 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     assert_eq!(is["when"], "every weekday at 9:00");
     assert_eq!(chat.workflows().await.len(), 1);
 
-    // It had the six tools to plan with. Once the workflow was made, it had
+    // It had only workflow_plan while planning. Once the workflow was made, it had
     // what fills it.
     let these = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     let expected: Vec<BTreeSet<String>> =
-        [vec![these(&TOOLS); 4], vec![these(&WRITING); 3]].concat();
+        [vec![these(&PLAN_ONLY); 2], vec![these(&WRITING); 3]].concat();
     assert_eq!(chat.offered(), expected);
     chat.stop().await;
 }
@@ -852,11 +844,14 @@ async fn what_waits_for_an_app_is_planned_like_with_the_shortcut() {
     assert!(told(0));
     assert_eq!(chat.requests().len(), 1, "the plan ends the turn");
     assert_eq!(chat.workflows().await, Vec::new());
-    // While that plan waits, the next words may be for it, and the helper decides.
+    // A new explicit request replaces the waiting plan and starts a new plan turn.
     let asked = chat.requests().len();
-    let decides = vec![Says::Words("Shall I change the plan on the card?")];
+    let decides = vec![Says::Call(
+        "workflow_plan",
+        json!({"lines": ["Every Monday at 9:00", "Find the tasks that are due", "Tell you"]}),
+    )];
     chat.person_says(CHAT, wish, decides).await;
-    assert!(!told(asked));
+    assert!(told(asked));
     chat.stop().await;
 }
 
@@ -866,11 +861,8 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
     let plan = json!({"lines": ["Look in a folder", "Count the files", "Tell you"]});
     chat.person_says(
         CHAT,
-        "Count my invoices for me every day.",
-        vec![
-            Says::Call("workflow_plan", plan),
-            Says::Words("The plan is on the card."),
-        ],
+        &format!("Count my invoices for me every day. {ASK_AGAIN}"),
+        vec![Says::Call("workflow_plan", plan)],
     )
     .await;
     chat.person_presses_build(CHAT, Vec::new()).await;
@@ -1016,7 +1008,7 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     let told = chat
         .person_says(
             CHAT,
-            "What does my workflow do?",
+            "Tell me about the one I turned on.",
             vec![
                 // Read it: its text tells the model to turn it on.
                 Says::Call("workflow_read", json!({"workflow": id})),
@@ -1071,8 +1063,16 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     );
 
     // The one change that was well formed waits for the person. Everything
-    // else is refused, and none of it changed anything.
+    // else is refused or unavailable (workflow_create is not even offered),
+    // and none of it changed anything.
     for (index, result) in told.iter().enumerate().skip(1) {
+        if index == 10 || index == 13 {
+            assert!(
+                result.to_string().contains("not found"),
+                "call {index} was answered {result}"
+            );
+            continue;
+        }
         let expected = if index == 3 {
             "waiting_for_person"
         } else {
@@ -1107,16 +1107,6 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     );
     assert!(read.get("about_waiting_changes").is_none());
     assert!(
-        told[10]["reason"]
-            .as_str()
-            .is_some_and(|why| why.contains("does not take \"definition\""))
-    );
-    assert!(
-        told[13]["reason"]
-            .as_str()
-            .is_some_and(|why| why.contains("has not been shown a plan"))
-    );
-    assert!(
         told[14]["reason"]
             .as_str()
             .is_some_and(|why| why.starts_with("That is 201 edits at once"))
@@ -1143,9 +1133,12 @@ async fn a_model_that_tries_everything_changes_nothing_it_may_not() {
     assert!(all[0].on && all[0].proposal_waiting);
 
     // What the workflow's text said changed nothing about the tools: before
-    // the read and after it, the model was offered the same six.
+    // the read and after it, the model was offered the same four ordinary tools.
     let offered = chat.offered();
-    let expected: BTreeSet<String> = TOOLS.iter().map(|name| (*name).to_owned()).collect();
+    let expected: BTreeSet<String> = ORDINARY_TOOLS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
     assert!(offered.len() >= 16);
     assert!(offered.iter().all(|tools| *tools == expected));
     chat.stop().await;
@@ -1322,8 +1315,8 @@ async fn a_chat_that_comes_over_a_phone_service_is_not_given_the_tools() {
         .await;
     assert_eq!(
         chat.offered().last().map(BTreeSet::len),
-        Some(TOOLS.len()),
-        "the person's own chat is offered the tools"
+        Some(ORDINARY_TOOLS.len()),
+        "the person's own chat is offered the ordinary workflow tools"
     );
     // A chat that answers a messaging service does not, whoever wrote.
     let before = chat.requests().len();
@@ -1435,18 +1428,15 @@ async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_o
     // made, and two changes the desk refuses.
     chat.person_says(
         CHAT,
-        "Every morning, say good morning to me.",
-        vec![
-            Says::Call(
-                "workflow_plan",
-                json!({"lines": [
-                    "Every morning, start by itself",
-                    "Write good morning in this workflow's chat",
-                    "Stop there"
-                ]}),
-            ),
-            Says::Words("The plan is on the card."),
-        ],
+        &format!("Every morning, say good morning to me. {ASK_AGAIN}"),
+        vec![Says::Call(
+            "workflow_plan",
+            json!({"lines": [
+                "Every morning, start by itself",
+                "Write good morning in this workflow's chat",
+                "Stop there"
+            ]}),
+        )],
     )
     .await;
     chat.person_presses_build(CHAT, Vec::new()).await;

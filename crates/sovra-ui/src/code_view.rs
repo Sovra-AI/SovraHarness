@@ -4815,8 +4815,6 @@ impl CodeView {
                 .max_h(gpui_kit::relative(self.box_share(cx)));
             // With the terminal open, a taller floor covered it. Otherwise the
             // share can be shorter than Send, and the minimum wins.
-            // With the terminal open, a taller floor covered it. Otherwise the
-            // share can be shorter than Send, and the minimum wins.
             if !self.cut_short(cx) {
                 let floor = c.send_size + c.composer_line + t.space.small + t.space.medium;
                 composer = composer.min_h(floor);
@@ -4886,10 +4884,6 @@ impl CodeView {
             .children(
                 (!snapshot.inbox.is_empty())
                     .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
-            )
-            .children(
-                (!attached_items.is_empty())
-                    .then(|| Self::attached_panel(&session.id, &attached_items, cx)),
             )
             .child(holder.child(column))
             .into_any_element()

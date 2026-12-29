@@ -1101,7 +1101,7 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
         assert_eq!(
             says(cx, false, Some(2)),
             "Sovra's helper made \"Count my invoices\". It has 2 steps, and it is off. Sovra does \
-             not check whether it matches the plan, so read its steps before you turn it on.",
+             not check whether it matches the plan, so read its steps before you switch it on.",
             "{where_}"
         );
         desk.with(cx, |window, _| {
@@ -1120,7 +1120,7 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
             says(cx, false, Some(1)),
             "Sovra's helper ended its work on \"Count my invoices\", and it may not be finished. \
              The plan has 3 lines and this has 1 step so far. It is off. Press Carry on to have \
-             the rest added, or read its steps before you turn it on.",
+             the rest added, or read its steps before you switch it on.",
             "{where_}"
         );
         desk.with(cx, |window, _| {
@@ -1159,7 +1159,7 @@ fn the_card_says_what_was_built_once_the_helper_is_done(cx: &mut TestAppContext)
 fn a_build_that_broke_off_says_so_and_can_be_gone_on_with(cx: &mut TestAppContext) {
     const SHORT: &str = "Sovra's helper stopped before \"Count my invoices\" was finished. It has \
                          1 step so far, and it is off. Sovra does not check whether it matches the \
-                         plan, so read its steps before you turn it on.";
+                         plan, so read its steps before you switch it on.";
     let desk = desk(cx, (640., 420., 200), ThemeMode::Dark);
     desk.shows(cx, "a", &LINES, &ASSUMED);
     desk.stands(cx, "a", PlanStanding::Approved);

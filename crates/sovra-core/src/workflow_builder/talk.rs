@@ -464,10 +464,7 @@ pub fn offered(chat: &[ChatMessage]) -> Option<String> {
             let mut chars = text.char_indices().peekable();
             while let Some((at, ch)) = chars.next() {
                 let ends_sentence = matches!(ch, '!' | '?' | '？' | '؟' | '\n')
-                    || (ch == '.'
-                        && chars
-                            .peek()
-                            .is_none_or(|(_, next)| next.is_whitespace()));
+                    || (ch == '.' && chars.peek().is_none_or(|(_, next)| next.is_whitespace()));
                 if ends_sentence {
                     let end = at + ch.len_utf8();
                     if is_an_offer(&text[start..end]) {

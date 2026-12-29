@@ -1496,13 +1496,18 @@ fn the_helpers_changes_wait_only_while_a_workflow_is_on() {
         panic!("off: the change is made at once");
     };
     assert_eq!(view.new_to_agree, None, "a note stays in Sovra");
-    // The same move once more is nothing new to them. Another folder is.
+    // The same move once more counts as a new call under position tracking; another folder does too.
     let same = vec![add(3, moves("again"))];
     let DeskEvent::Changed { view, .. } = edit_as(&client, &events, &id, Proposer::Helper, same)
     else {
         panic!("made at once");
     };
-    assert_eq!(view.new_to_agree, None);
+    assert_eq!(
+        view.new_to_agree.map(|new| new.sentences),
+        Some(vec![
+            "Move \"a.pdf\" from \"Invoices\" into \"Paid\", once more than before.".to_owned()
+        ])
+    );
     let further = act(
         "further",
         "files.move",
@@ -1517,7 +1522,7 @@ fn the_helpers_changes_wait_only_while_a_workflow_is_on() {
     else {
         panic!("this one too");
     };
-    assert_eq!(view.new_to_agree.map(|new| new.sentences.len()), Some(1));
+    assert_eq!(view.new_to_agree.map(|new| new.sentences.len()), Some(2));
     stop(&client, &events);
 }
 

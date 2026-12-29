@@ -1530,6 +1530,10 @@ pub enum AppsTold {
 /// Earlier turns reach a model as words only: no card, no tool call and no
 /// answer to one. So what it has to know of them is said here, by Sovra.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact about this turn read separately by the tool builder"
+)]
 pub struct TurnFacts {
     /// What the person asked for, when this message is there to plan a
     /// workflow: one of theirs that asks for a plan, or an answer on the way
