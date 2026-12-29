@@ -82,16 +82,18 @@ impl CodeView {
         cx.notify();
     }
 
-    /// The share of the session's height its message box may have. The conversation
-    /// keeps at least half. Someone who dragged the box taller asked for more than
-    /// that, and with the terminal open in a short window half would hide **Send**.
+    /// The share of the session's height its message box may have. Left alone, the
+    /// conversation stays more than one and a half times as tall as the box (the
+    /// box stays under two fifths). Someone who dragged the box taller asked for
+    /// more than that, and with the terminal open in a short window that share
+    /// would hide **Send**.
     pub(super) fn box_share(&self, cx: &App) -> f32 {
         if self.box_lines.is_some() {
             0.8
         } else if self.cut_short(cx) {
             0.7
         } else {
-            0.5
+            0.32
         }
     }
 

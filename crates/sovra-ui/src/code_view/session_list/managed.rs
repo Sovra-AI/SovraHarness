@@ -59,13 +59,17 @@ impl CodeView {
                     list = list.child(caption(title, cx));
                     continue;
                 };
+                // One control tall. A wrapped card is taller than the conversation
+                // left above the message box, and its middle then sits on Files.
                 list = list.child(
                     design::button(format!("code-session-subagent-{id}"), "", cx)
                         .ghost()
                         .w_full()
                         .min_w_0()
-                        .h_auto()
-                        .p(t.space.small)
+                        .max_w_full()
+                        .h(t.layout.control_height)
+                        .max_h(t.layout.control_height)
+                        .overflow_hidden()
                         .selected(selected)
                         .toggled(selected)
                         .accessibility_label(title.clone())
@@ -74,7 +78,14 @@ impl CodeView {
                         } else {
                             IconName::ChevronRight
                         })
-                        .child(div().min_w_0().flex_1().whitespace_normal().child(title))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .overflow_hidden()
+                                .truncate()
+                                .child(title),
+                        )
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if !view.expanded.remove(&key) {
                                 view.expanded.insert(key.clone());

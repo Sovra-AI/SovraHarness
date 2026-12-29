@@ -5364,7 +5364,17 @@ impl Shell {
                             .child(self.models.clone())
                             .into_any_element()
                     }
-                    NavTab::Code => self.code_view.clone().into_any_element(),
+                    // The workspace row centers its children. Without a full height the
+                    // Code page is only as tall as its text and a picture in it is
+                    // clipped off both ends. Chat already takes the full height.
+                    NavTab::Code => div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(self.code_view.clone())
+                        .into_any_element(),
                     NavTab::Projects => self.render_studio(cx),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::Schedules => render_schedules_view(

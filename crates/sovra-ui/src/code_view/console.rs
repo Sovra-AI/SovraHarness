@@ -1035,11 +1035,18 @@ impl CodeView {
             .p(t.space.compact)
             .font_family(mono)
             .text_size(mono_size);
-        // Grows from its least rows; never shrinks below them (a box that hides what
-        // overflows would otherwise be squeezed to nothing).
+        // The full-page terminal grows from its least rows and never shrinks below
+        // them: a box that hides what overflows would otherwise be squeezed to
+        // nothing. The strip under a session is already given a height, and it
+        // has to fill that height. A five-row floor taller than the strip left
+        // the console's middle outside the page, where scrolling the page could
+        // not bring it into view.
+        let terminal = if place == Place::Strip {
+            terminal.flex_1().min_h_0()
+        } else {
+            terminal.flex_grow(1.).flex_shrink_0()
+        };
         terminal
-            .flex_grow(1.)
-            .flex_shrink_0()
             .overflow_y_hidden()
             .child(spacer)
             .child(body)

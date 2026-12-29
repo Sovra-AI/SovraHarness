@@ -8,6 +8,11 @@ use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, Pixels};
 use sovra_core::code::panes::{self, Pane, PaneSizes};
 use sovra_core::models::ModelCommand;
 
+/// The least the session keeps when the terminal's own least size is already
+/// taller than the page, as in the smallest window at the largest text size.
+/// Below this the conversation's box was laid out at no height.
+const SESSION_FLOOR: u16 = 48;
+
 pub(super) struct Columns {
     sizes: PaneSizes,
     /// The room under the top bar, in points: across and down. Unknown until the
@@ -117,7 +122,10 @@ impl CodeView {
         sizes
     }
 
-    /// The height the terminal gets under the session.
+    /// The height the terminal gets under the session. Never below the terminal's
+    /// least size: that least size is its buttons and five rows, and a shorter box
+    /// left the console's middle outside the page, where scrolling could not
+    /// reach it.
     pub(super) fn fit_terminal(&mut self) -> u16 {
         let down = self.columns.room.map(|(_, down)| down);
         let size = panes::fit(
@@ -144,7 +152,22 @@ impl CodeView {
         let sides: Vec<Pane> = row.iter().filter_map(|(pane, _)| *pane).collect();
         let widths = self.fit_columns(&sides);
         let line = cx.theme().border;
-        let mut shared = h_flex().flex_1().w_full().min_w_0().min_h_0();
+        // `h_flex` centers on the cross axis, so a column only as tall as its
+        // text sits in the middle and a picture taller than the page is clipped
+        // off both ends. Stretch every column to the row. An explicit height,
+        // once the page has been measured, is what `h_full` on those columns
+        // resolves against; a bare flex grow left them at nothing in a 640×420
+        // window.
+        // Stretch, and stay inside the page. An explicit height taken from an
+        // earlier measurement was taller than the page after the file opened, so
+        // the picture was laid out below the window and clipped away.
+        let mut shared = h_flex()
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .items_stretch();
         let mut before: Option<Pane> = None;
         for (index, (pane, body)) in row.into_iter().enumerate() {
             // The edge between two panes sizes the one of them that is at a side.
@@ -155,7 +178,7 @@ impl CodeView {
             let width = pane
                 .and_then(|pane| sides.iter().position(|side| *side == pane))
                 .map(|at| design::from_points(widths[at]));
-            let cell = div().relative().h_full().min_w_0().min_h_0();
+            let cell = v_flex().relative().h_full().min_w_0().min_h_0();
             let cell = match width {
                 Some(width) => cell.w(width).flex_shrink_0(),
                 None => cell.flex_1(),
@@ -166,8 +189,16 @@ impl CodeView {
                 cell
             };
             shared = shared.child(
-                cell.child(body)
-                    .children(edge.map(|edge| self.column_edge(edge, window, cx))),
+                cell.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .h_full()
+                        .child(body),
+                )
+                .children(edge.map(|edge| self.column_edge(edge, window, cx))),
             );
             before = pane;
         }
@@ -185,12 +216,18 @@ impl CodeView {
     ) -> [AnyElement; 2] {
         let height = self.fit_terminal();
         let terminal = self.session_terminal(session, cx);
+        // The session takes what the terminal does not. A floor of `MAIN_HEIGHT`
+        // plus the terminal's least size is taller than a 420px window, which
+        // pushed the terminal below the page. The terminal keeps the height
+        // `fit` gave it (at least its five rows) so its box stays inside this
+        // wrapper and the page can scroll that box into view.
         [
             v_flex()
-                .flex_1()
                 .w_full()
                 .min_w_0()
-                .min_h(design::from_points(panes::MAIN_HEIGHT))
+                .flex_1()
+                .min_h(design::from_points(SESSION_FLOOR))
+                .overflow_hidden()
                 .child(panes)
                 .into_any_element(),
             div()
@@ -199,6 +236,7 @@ impl CodeView {
                 .min_w_0()
                 .h(design::from_points(height))
                 .flex_shrink_0()
+                .overflow_hidden()
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .child(terminal)
@@ -223,9 +261,11 @@ impl CodeView {
         } else {
             0
         };
+        // The real remainder. Forcing `MAIN_HEIGHT` made the message box lay
+        // out for a slot the page does not have, which pushed Send below it.
         self.columns
             .room
-            .map(|(_, down)| down.saturating_sub(terminal).max(panes::MAIN_HEIGHT))
+            .map(|(_, down)| down.saturating_sub(terminal))
     }
 
     /// Whether the terminal under the session leaves it little more than its message
