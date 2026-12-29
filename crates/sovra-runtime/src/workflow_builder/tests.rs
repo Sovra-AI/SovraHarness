@@ -71,9 +71,21 @@ impl Fixture {
         self.port(CHAT)
     }
 
+    /// The port of a chat whose message asks for a plan card.
+    fn planning_port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
+        Arc::new(self.builders.port(
+            chat,
+            Message {
+                plans: true,
+                ..Message::default()
+            },
+        ))
+    }
+
     /// The helper notes a plan in `chat`.
     async fn planned(&self, chat: &str) -> PlanId {
-        match self.port(chat).ask(plan()).await {
+        let port = self.planning_port(chat);
+        match port.ask(plan()).await {
             BuilderAnswer::PlanNoted { plan, .. } => plan,
             other => panic!("noted: {other:?}"),
         }
@@ -353,7 +365,7 @@ async fn after_a_newer_plan_the_earlier_yes_builds_nothing() {
         PlanStanding::Approved
     );
     // In the very reply that was to build the first one.
-    let port = fixture.person_writes();
+    let port = fixture.planning_port(CHAT);
     let BuilderAnswer::PlanNoted { plan: second, .. } = port.ask(plan()).await else {
         panic!("noted");
     };
@@ -650,7 +662,7 @@ async fn sovra_makes_a_workflow_for_a_press_alone_and_has_a_name_for_it() {
     let fixture = Fixture::new();
     let lines = ["Use sk-live-4f9a8b7c6d5e4f3a2b1c", "Look", "Tell you"].map(str::to_owned);
     let secret = BuilderRequest::Plan(Plan::checked(&lines, &[]).unwrap());
-    let port = fixture.port(CHAT);
+    let port = fixture.planning_port(CHAT);
     let BuilderAnswer::PlanNoted { plan, .. } = port.ask(secret).await else {
         panic!("noted");
     };
@@ -874,13 +886,22 @@ async fn a_plan_is_shown_when_nobody_asked_or_something_has_to_come_first() {
     let _writing = other.writing().await;
     assert!(other.facts().await.makes().is_none());
     assert!(refused(&other.port()).await.contains("has not been shown"));
-    // A plan is open, so the message is about that one.
-    fixture.planned(CHAT).await;
+    // A waiting plan does not block a new direct request: calling workflow_create still
+    // refuses, while building directly succeeds and replaces the earlier plan.
+    let first = fixture.planned(CHAT).await;
     let another = turn(&fixture, HELLO);
     let _writing = another.writing().await;
-    assert!(another.facts().await.makes().is_none());
+    assert_eq!(another.facts().await.makes(), Some(HELLO));
     assert!(refused(&another.port()).await.contains("has not pressed"));
-    assert_eq!(all(&another.port()).await.len(), 0);
+    assert!(matches!(
+        another.port().ask(change(None, &says_hello())).await,
+        BuilderAnswer::Applied { .. }
+    ));
+    assert!(
+        fixture
+            .plans_told()
+            .contains(&(first, PlanStanding::Replaced))
+    );
     fixture.desk.stop().await;
 }
 
@@ -942,7 +963,7 @@ async fn an_ai_that_may_build_at_once_still_turns_on_runs_and_accepts_nothing() 
         panic!("made");
     };
     assert!(
-        says.ends_with("It is off until you switch it on."),
+        says.contains("is ready. Switch it on, and every day at 9:00 it will"),
         "{says}"
     );
     // Another workflow is there. The message is not about it.
@@ -1069,6 +1090,15 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
     };
     let call = |named| change(named, &json!({ "steps": { "wait": "1 minute" } }));
     let BuilderAnswer::Refused(refused) = nothing.port().ask(call(None)).await else {
+        panic!("it is not guessed");
+    };
+    assert!(
+        refused.reasons[0].contains("asks for nothing that is done regularly"),
+        "{refused:?}"
+    );
+    // An edit call with no workflow named asks the helper to name one.
+    let edit_only = change(None, &json!({ "edits": [{ "add": { "wait": "1 minute" } }] }));
+    let BuilderAnswer::Refused(refused) = nothing.port().ask(edit_only).await else {
         panic!("it is not guessed");
     };
     assert!(refused.reasons[0].contains("\"workflow\""), "{refused:?}");
@@ -1277,12 +1307,23 @@ async fn a_newer_plan_in_the_same_reply_ends_the_building_of_the_first() {
         let builds = turn(&fixture, BUILD_IT);
         let writing = builds.writing().await;
         let port = builds.port();
+        let next_plan = BuilderRequest::Plan(
+            Plan::checked(
+                &[
+                    "Every weekday at nine, check Notion tasks".to_owned(),
+                    "Tell you what is due".to_owned(),
+                    "Ask before changing anything".to_owned(),
+                ],
+                &[],
+            )
+            .expect("three lines are a plan"),
+        );
         let made = if at_once {
-            let (made, _) = tokio::join!(port.ask(create("Count")), port.ask(plan()));
+            let (made, _) = tokio::join!(port.ask(create("Count")), port.ask(next_plan));
             made
         } else {
             let made = port.ask(create("Count")).await;
-            port.ask(plan()).await;
+            port.ask(next_plan).await;
             made
         };
         let BuilderAnswer::Created { view, .. } = made else {
@@ -1823,13 +1864,13 @@ async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
     };
     assert!(view.report.is_ready());
 
-    // A workflow that is not there is said plainly.
+    // A workflow that is not there is said plainly (on an ordinary turn).
     let nowhere = change(
         Some(&WorkflowId::from("art-0-0")),
         &json!({ "edits": [fill("Invoices")] }),
     );
     assert!(matches!(
-        turn.ask(nowhere).await,
+        fixture.person_writes().ask(nowhere).await,
         BuilderAnswer::Failed { .. }
     ));
     fixture.desk.stop().await;

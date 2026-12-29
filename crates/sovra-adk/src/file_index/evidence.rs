@@ -148,7 +148,7 @@ impl Llm for EvidenceModel {
                     }
                     .to_owned(),
                 ],
-                [format!("{PASSAGES}\n{found}")],
+                [PASSAGES.to_owned(), found.to_string()],
             )?;
             // A provider continuation could keep passages after a folder grant is removed.
             request.previous_response_id = None;

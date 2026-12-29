@@ -9,7 +9,7 @@
 //! It is read from the chat as it is saved, and nothing is kept beside that.
 //! So it also holds when Sovra was closed between the question and the answer.
 
-use super::{ASK_AGAIN, CHANGE_THE_PLAN, PlanCard, PlanStanding};
+use super::{ASK_AGAIN, CHANGE_THE_PLAN, PlanCard, PlanStanding, regular};
 use crate::projects::asks_for_a_routine;
 use crate::skills::{leading_shortcut, research_words};
 use crate::workflow_chat::is_workflow_line;
@@ -67,7 +67,7 @@ const MAX_YES_WORDS: usize = 8;
 
 /// Whether the whole of `message` is a plain yes, such as "yes, build it" or
 /// "go ahead". Anything more, a question or a "but", is for the helper.
-fn says_only_yes(message: &str) -> bool {
+pub fn agrees(message: &str) -> bool {
     let plain = message
         .trim()
         .to_lowercase()
@@ -173,7 +173,7 @@ pub fn asks_to_make(message: &str, open: Option<&OpenAsk>) -> Option<String> {
 /// The part of `message` that the person wrote themselves, as far as it can be told: up to
 /// an empty line, a piece of code or a line that quotes somebody. What was copied from a
 /// page, a file or an email comes after one, and nothing in it asks for a workflow.
-fn typed(message: &str) -> &str {
+pub(super) fn typed(message: &str) -> &str {
     let is_not_theirs = |line: &str| {
         let line = line.trim();
         line.is_empty() || line.starts_with("```") || line.starts_with('>')
@@ -228,8 +228,9 @@ pub fn sounds_like_every_time(message: &str) -> bool {
 /// Invoices folder", or "make me a workflow that tidies my downloads".
 ///
 /// A small AI that could choose offered to change another workflow instead. This is certain
-/// only where the words say all three: when, an order, and files, which is what a workflow
-/// always can work with. Something else for every day may be for the web or a reminder, and
+/// where the words say all three: when, an order, and files, which is what a workflow
+/// always can work with. It is where something comes back that a workflow does by itself
+/// too ([`regular`]). Anything else for every day may be for the web or another person, and
 /// is an ordinary message.
 pub fn asks_in_plain_words(message: &str) -> bool {
     if !is_only_words(message) {
@@ -240,6 +241,9 @@ pub fn asks_in_plain_words(message: &str) -> bool {
         .split(|letter: char| !letter.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    if regular::is_for_a_workflow(&words) {
+        return true;
+    }
     if !asks_for_a_routine(&lower, &words) || words.iter().any(|word| ELSEWHERE.contains(word)) {
         return false;
     }
@@ -256,12 +260,25 @@ pub fn asks_in_plain_words(message: &str) -> bool {
     order.is_some_and(|word| ORDERS.contains(word)) && words.iter().any(|word| FILES.contains(word))
 }
 
+/// Whether `message` asks for a workflow in words that do not name one: "every day at 9
+/// remind me to drink water". What the person wants is that it happens. Where a workflow
+/// cannot do it, something else may.
+pub fn wants_it_done_in_any_way(message: &str) -> bool {
+    asks_in_plain_words(message) && !names_a_workflow(typed(message))
+}
+
+pub(super) fn names_a_workflow(words: &str) -> bool {
+    words
+        .split(|letter: char| !letter.is_alphanumeric())
+        .any(|word| ["workflow", "workflows"].contains(&&*word.to_lowercase()))
+}
+
 /// Whether `word` can stand in "every second Monday at half past nine".
-fn says_when(word: &str) -> bool {
+pub(super) fn says_when(word: &str) -> bool {
     word.starts_with(|letter: char| letter.is_ascii_digit()) || WHEN.contains(&word)
 }
 
-const POLITE: [&str; 16] = [
+pub(super) const POLITE: [&str; 16] = [
     "please", "can", "could", "will", "would", "you", "i", "id", "d", "want", "need", "like", "to",
     "hi", "hey", "sovra",
 ];
@@ -305,7 +322,7 @@ const ORDERS: [&str; 24] = [
     "tell",
 ];
 /// What no workflow reaches by itself, but for an app that is connected.
-const ELSEWHERE: [&str; 9] = [
+pub(super) const ELSEWHERE: [&str; 9] = [
     "web", "website", "internet", "online", "email", "emails", "mail", "news", "weather",
 ];
 const WHEN: [&str; 62] = [
@@ -390,6 +407,10 @@ pub fn still_planning(chat: &[ChatMessage]) -> Option<OpenAsk> {
             return None;
         }
         let message = &chat[at];
+        // The answer was something else than a workflow, and it ended there.
+        if wants_it_done_in_any_way(&message.text) && !chat[at + 1..end].iter().any(is_a_question) {
+            return None;
+        }
         said.push(message.text.as_str());
         let kind = match Message::of(&message.text) {
             Message::Words if asks_in_plain_words(&message.text) => Message::AsksFor(PlanAsk::New),
@@ -414,6 +435,56 @@ pub fn still_planning(chat: &[ChatMessage]) -> Option<OpenAsk> {
     None
 }
 
+/// What the person wrote last in `chat`, when the helper's reply to it offers to make a
+/// workflow: "Shall I make a workflow for that?". A plain yes ([`agrees`]) then asks for one.
+/// Only their own words are given back. What the helper wrote may come from anywhere.
+pub fn offered(chat: &[ChatMessage]) -> Option<String> {
+    const MAKES_ONE: [&str; 5] = ["make", "build", "create", "set up", "turn"];
+    let at = chat
+        .iter()
+        .rposition(|message| message.role == MessageRole::User)?;
+    let reply = &chat[at + 1..];
+    if reply.iter().any(settles_it) || !is_only_words(&chat[at].text) {
+        return None;
+    }
+    let is_an_offer = |sentence: &str| {
+        let lower = sentence.to_lowercase();
+        let makes = MAKES_ONE.iter().filter_map(|word| lower.find(word)).min();
+        // "Shall I delete the workflow that makes …" offers none.
+        let workflow = lower.find("workflow").zip(makes);
+        asks_something(sentence) && workflow.is_some_and(|(workflow, makes)| makes < workflow)
+    };
+    reply
+        .iter()
+        .filter(|line| !is_workflow_line(line))
+        .any(|line| {
+            // Do not split inside addresses or filenames like `me@example.com?`.
+            let mut start = 0;
+            let text = line.text.as_str();
+            let mut chars = text.char_indices().peekable();
+            while let Some((at, ch)) = chars.next() {
+                let ends_sentence = matches!(ch, '!' | '?' | '？' | '؟' | '\n')
+                    || (ch == '.'
+                        && chars
+                            .peek()
+                            .is_none_or(|(_, next)| next.is_whitespace()));
+                if ends_sentence {
+                    let end = at + ch.len_utf8();
+                    if is_an_offer(&text[start..end]) {
+                        return true;
+                    }
+                    start = end;
+                }
+            }
+            start < text.len() && is_an_offer(&text[start..])
+        })
+        .then(|| typed(&chat[at].text).chars().take(MAX_SAID_CHARS).collect())
+}
+
+fn is_a_question(line: &ChatMessage) -> bool {
+    !is_workflow_line(line) && asks_something(&line.text)
+}
+
 /// Whether `line`, written after the person's message, ends the planning. A
 /// line of a workflow is nobody's reply to it.
 fn settles_it(line: &ChatMessage) -> bool {
@@ -429,7 +500,7 @@ fn settles_it(line: &ChatMessage) -> bool {
 /// Sovra can say itself where the plan is started. A yes to a question the
 /// helper asked after that, about something else, is the helper's to read.
 pub fn answers_the_plan(message: &str, chat: &[ChatMessage]) -> bool {
-    if !says_only_yes(message) {
+    if !agrees(message) {
         return false;
     }
     let begun = chat

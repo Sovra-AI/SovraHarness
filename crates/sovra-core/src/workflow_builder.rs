@@ -50,6 +50,7 @@ mod needs;
 mod parse;
 mod plan;
 mod reading;
+mod regular;
 mod talk;
 mod unasked;
 mod watching;
@@ -76,10 +77,12 @@ pub use plan::{
     TurnFacts, within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
+pub use regular::MayMake;
 pub use talk::{
-    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, asks_in_plain_words,
-    asks_something, asks_the_person, asks_to_make, is_only_words, note_without_a_plan,
-    note_without_a_workflow, only_asks, sounds_like_every_time, still_planning,
+    OpenAsk, PRESS_BUILD_IT, PlanAsk, agrees, answers_the_plan, asks_for_a_plan,
+    asks_in_plain_words, asks_something, asks_the_person, asks_to_make, is_only_words,
+    note_without_a_plan, note_without_a_workflow, offered, only_asks, sounds_like_every_time,
+    still_planning, wants_it_done_in_any_way,
 };
 pub use unasked::{Gone, Twice, steps_gone, steps_twice};
 pub use watching::{

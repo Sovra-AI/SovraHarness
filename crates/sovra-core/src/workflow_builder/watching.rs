@@ -18,7 +18,7 @@ use crate::time_zone::LocalZone;
 use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
     ActionCatalogue, Definition, Finding, FindingKind, Input, Step, StepId, When, in_quotes,
-    in_short, sentences, step_in_short, unused_results,
+    in_short, in_short_once_on, sentences, step_in_short, unused_results,
 };
 
 /// How long nothing new comes before the pane says that this can take a while.
@@ -410,8 +410,13 @@ fn only_the_name_is_new(before: &Definition, now: &Definition) -> bool {
 /// `called` is its name as the list of workflows shows it: "Say hello (2)" when another
 /// one has the name too. The person looks for it there.
 ///
-/// One that is run by hand is neither on nor off, so nothing is said of that.
+/// One that is run by hand is neither on nor off, so nothing is said of that. One that is
+/// finished and off has its switch said first, as the next thing to do: until then nothing
+/// happens, and the person asked for something to happen.
+///
+/// `asked` is the message of the person's this answers. What they called a reminder is one.
 pub fn built_words(
+    asked: &str,
     before: &Definition,
     view: &WorkflowView,
     called: &str,
@@ -428,14 +433,21 @@ pub fn built_words(
         .report
         .errors()
         .find(|finding| finding.kind != FindingKind::Blank);
+    let is_finished = open.is_none() && fault.is_none();
     let mut said = vec![if !before.steps.is_empty() {
         "Done.".to_owned()
-    } else if open.is_none() && fault.is_none() {
+    } else if is_finished && is_a_reminder(asked, now) {
+        "Your reminder is ready.".to_owned()
+    } else if is_finished {
         format!("{name} is ready.")
     } else {
         format!("{name} is made.")
     }];
-    said.push(in_short(now, catalogue, zone));
+    let once_on = (is_finished && !view.on)
+        .then(|| in_short_once_on(now, catalogue, zone))
+        .flatten();
+    let says_the_switch = once_on.is_some();
+    said.push(once_on.unwrap_or_else(|| in_short(now, catalogue, zone)));
     said.extend(gone(before, now, catalogue, zone));
     said.extend(open);
     if let Some(fault) = fault {
@@ -443,12 +455,26 @@ pub fn built_words(
         said.push(format!("Something still has to be put right. {fault}"));
     }
     match now.when {
+        When::AtATime { .. } if says_the_switch => {}
         When::AtATime { .. } if !view.on => said.push(OFF.to_owned()),
         // What starts by itself is still the version from before.
         When::AtATime { .. } if view.waits_to_go_live => said.push(NOT_LIVE.to_owned()),
         When::AtATime { .. } | When::ByHand => {}
     }
     said.join(" ")
+}
+
+/// Whether the person asked in `asked` to be reminded, and `now` does that and nothing else.
+fn is_a_reminder(asked: &str, now: &Definition) -> bool {
+    const TELLS: [&str; 2] = ["chat.say", "notify.show"];
+    let asks = asked
+        .split(|letter: char| !letter.is_alphabetic())
+        .any(|word| ["remind", "reminder"].contains(&&*word.to_lowercase()));
+    let tells = |step: &Step| match step {
+        Step::Do(step) => TELLS.contains(&step.action.as_str()),
+        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => false,
+    };
+    asks && matches!(now.steps.as_slice(), [only] if tells(only))
 }
 
 /// Whether the change from `before` to `now` does as many things as the person asks for in

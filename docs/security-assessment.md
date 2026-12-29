@@ -1266,21 +1266,35 @@ and those in an app were written and tested on 27 December 2026.
   person's message, and the messages of theirs that led to it
   ([`talk.rs`](../crates/sovra-core/src/workflow_builder/talk.rs)). One of these has to be so:
   - the message begins with `/workflows`, `/workflow` or `/automate` and has words after it;
-  - its plain words ask for one without doubt. They name a workflow to make, or say when, an
-    order and files. They are read only up to the first empty line, line that begins with
-    `>` or line that begins with three backticks, so what was pasted under one of those does
-    not ask;
+  - its plain words ask for one without doubt. They name a workflow to make, describe a
+    repeating task a workflow handles by itself ([`regular.rs`](../crates/sovra-core/src/workflow_builder/regular.rs)),
+    or say when, an order and files. They are read only up to the first empty line, line that
+    begins with `>` or line that begins with three backticks, so what was pasted under one of
+    those does not ask;
+  - it answers yes to Sovra's own offer to make a workflow (`offered` in `talk.rs`);
   - it follows a request that brought no workflow and no plan, as when the helper asked
     something back. Any message without a shortcut counts then, until there is a workflow or a
     plan, another shortcut, or a new chat.
 
   The first change Sovra takes in the reply to that message makes one workflow, and no other
-  reply can use the request. When an app is not connected yet, a plan is still open or nobody
-  asked, a plan is shown and only **Build it** on it makes the workflow, once. That
-  approval is a command that only a screen or a paired phone sends. Request and approval are
+  reply can use the request. When the helper tries to build on an ordinary message instead,
+  `MayMake` allows it only when the person's words ask for something regular (or, in an
+  unrecognized language, only when the workflow starts by itself). On default turns,
+  `workflow_plan` is exposed only when a plan may be shown and `workflow_create` only after a
+  plan is approved. When a workflow cannot handle a repeating request, Sovra holds the attempt's
+  words ([`held_words.rs`](../crates/sovra-runtime/src/held_words.rs)) and falls back to an
+  ordinary reply. When an app is not connected yet, the person asks to see or change a plan, or
+  nobody asked, a plan is shown and only **Build it** on it makes the workflow, once; a waiting
+  plan does not block a new request from the person, which replaces it. Approval is a command
+  that only a screen or a paired phone sends. Request and approval are
   kept in memory, so closing Sovra forgets them. Neither covers the steps: those are the
   helper's own reading, in a workflow that does nothing until the person runs it or switches it
   on.
+
+  On edits, approved calls are tracked by where they stand (branches, questions, waits, Stops,
+  and duplicates) in [`calls.rs`](../crates/sovra-core/src/workflows/edit/calls.rs), not only by
+  step id, so moving or duplicating a step that changes something or leaves this computer still
+  counts as new.
 
   **Limits.** Text that was pasted in one block with the person's own words is taken for
   theirs. After a shortcut, and in an answer to the helper, the whole message counts, pasted

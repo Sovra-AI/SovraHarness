@@ -20,9 +20,13 @@ simpler.
 3. Press **Build it**. A chat opens, and you watch the steps appear.
 
 You can also ask in any ordinary chat: "Make me a workflow that says good morning."
+Or describe something that repeats: "Every day at 9 in the morning remind me to drink water."
 Or type `/workflows` and then what you want.
+If Sovra offers to make a workflow for you, answering yes asks for it too.
 
-Sovra builds it at once. When it is done, Sovra says in the chat what it built, for
+Sovra builds it at once. When a workflow cannot do what a repeating message asks for, Sovra
+answers it as an ordinary chat message instead without showing an extra "no workflow was made"
+note first. When it is done, Sovra says in the chat what it built, for
 example: When you press Run, it will say "Hello" in the chat. That is read from the
 steps themselves, not from what the AI says about them. Sovra also says what is still
 for you to fill in.
@@ -47,9 +51,10 @@ Sometimes Sovra shows a plan on a card, and builds nothing until you press **Bui
 there. This happens when:
 
 - the workflow needs an app that is not connected yet;
-- another plan in this chat still waits for you;
 - Sovra offers a workflow you did not ask for;
-- you asked for a change to a plan.
+- you asked to see a plan or change one.
+
+Asking for a new workflow directly replaces a waiting plan instead of stopping behind it.
 
 The card lists what the workflow will do and **What I assumed**. Press **Change** to
 put an assumption right, or **Take out** to drop it. **Change the plan** lets you write

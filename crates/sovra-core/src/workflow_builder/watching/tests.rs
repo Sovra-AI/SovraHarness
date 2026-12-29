@@ -446,6 +446,15 @@ fn a_plan_is_compared_when_something_may_be_missing() {
 
 /// The workflow after a call of the easy form, and what is said of it.
 fn said_after(before: &Definition, call: &serde_json::Value) -> (Definition, String) {
+    said_after_asking("", before, call)
+}
+
+/// The same, where the person `asked` for it.
+fn said_after_asking(
+    asked: &str,
+    before: &Definition,
+    call: &serde_json::Value,
+) -> (Definition, String) {
     let catalogue = crate::workflows::builtin_actions();
     let zone = LocalZone::utc();
     let on = super::super::On {
@@ -456,12 +465,12 @@ fn said_after(before: &Definition, call: &serde_json::Value) -> (Definition, Str
         steps_are_all: false,
         told: None,
     };
-    let asked = super::super::ChangeAsked::of(call.as_object().unwrap());
-    let edits = super::super::edits_asked(&asked, &on).expect("read").edits;
+    let call = super::super::ChangeAsked::of(call.as_object().unwrap());
+    let edits = super::super::edits_asked(&call, &on).expect("read").edits;
     let applied = crate::workflows::apply_edits(before, &edits, &catalogue).expect("applied");
     let view = from_the_helper(&applied.definition);
     let called = applied.definition.title.as_str();
-    let said = built_words(before, &view, called, &catalogue, &zone);
+    let said = built_words(asked, before, &view, called, &catalogue, &zone);
     (applied.definition, said)
 }
 
@@ -517,11 +526,7 @@ fn only_one_that_starts_by_itself_is_called_off() {
     ] });
     let (water, said) = said_after(&nothing_yet(), &water);
     assert!(
-        said.starts_with("\"Water\" is ready. Every day at 15:00, it will show"),
-        "{said}"
-    );
-    assert!(
-        said.ends_with("It is off until you switch it on."),
+        said.starts_with("\"Water\" is ready. Switch it on, and every day at 15:00 it will show"),
         "{said}"
     );
     // The same of what stands over it.
@@ -546,6 +551,58 @@ fn only_one_that_starts_by_itself_is_called_off() {
     );
     let (by_hand, _) = said_after(&by_hand, &open);
     assert_eq!(look(&by_hand), "One thing is left for you to choose.");
+}
+
+/// A schedule works at once, and a workflow waits for its switch. So the switch is the next
+/// thing to do and not a note at the end.
+#[test]
+fn the_switch_is_said_before_what_it_will_do() {
+    const ASKED: &str = "every day at 9 in the morning remind me to drink water";
+    let water = |more: serde_json::Value| {
+        let mut call = serde_json::json!({ "name": "Water", "when": "every day at 9:00",
+            "steps": [{ "do": "chat.say", "id": "say", "text": "Drink water" }] });
+        call.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        call
+    };
+    let (made, said) = said_after_asking(ASKED, &nothing_yet(), &water(serde_json::json!({})));
+    assert_eq!(
+        said,
+        "Your reminder is ready. Switch it on, and every day at 9:00 it will say \
+         \"Drink water\" in the chat."
+    );
+    let (_, said) = said_after(&nothing_yet(), &water(serde_json::json!({})));
+    assert!(said.starts_with("\"Water\" is ready. Switch it on, and every day"));
+    // The same after a change, for as long as it is off.
+    let later = serde_json::json!({ "when": "every day at 10:00" });
+    let (_, said) = said_after_asking("at ten please", &made, &later);
+    assert_eq!(
+        said,
+        "Done. Switch it on, and every day at 10:00 it will say \"Drink water\" in the chat."
+    );
+    // Something is to be filled in first, so that comes before the switch.
+    let open = water(serde_json::json!({ "steps": [
+        { "do": "files.list", "folder": { "blank": "Which folder?" } }
+    ] }));
+    let (_, said) = said_after_asking(ASKED, &nothing_yet(), &open);
+    assert!(
+        said.starts_with("\"Water\" is made. Every day at 9:00, it will"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("It is off until you switch it on."),
+        "{said}"
+    );
+    // One that has more to do than to tell something is called by its name.
+    let more = water(serde_json::json!({ "steps": [
+        { "ask": "Did you drink?" }, { "do": "chat.say", "text": "Good" }
+    ] }));
+    let (_, said) = said_after_asking(ASKED, &nothing_yet(), &more);
+    assert!(
+        said.starts_with("\"Water\" is ready. Switch it on, and"),
+        "{said}"
+    );
 }
 
 /// An AI on the person's own computer took half a minute to read the change it had made and
@@ -619,7 +676,7 @@ fn a_name_that_two_workflows_have_is_said_as_the_list_shows_it() {
         let catalogue = crate::workflows::builtin_actions();
         let view = from_the_helper(now);
         let zone = LocalZone::utc();
-        built_words(before, &view, "Say Hello (2)", &catalogue, &zone)
+        built_words("", before, &view, "Say Hello (2)", &catalogue, &zone)
     };
     assert_eq!(
         said(&nothing_yet(), &hello),
@@ -651,6 +708,7 @@ fn a_change_that_is_not_live_yet_is_said_to_be_so() {
         };
         let catalogue = crate::workflows::builtin_actions();
         built_words(
+            "",
             &nothing_yet(),
             &view,
             "Water",

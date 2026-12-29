@@ -30,7 +30,7 @@ use serde_json::json;
 use super::easy::without_examples;
 use super::{
     EasyGuide, EasyWorkflow, MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINE_CHARS,
-    MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, Needs, PlanAsk,
+    MAX_PLAN_LINES, MAX_PLANS_KEPT, MAX_SAVED_FORM_BYTES, MIN_PLAN_LINES, MayMake, Needs, PlanAsk,
     QUOTED_NOTICE, Refused,
 };
 use crate::mcp::McpService;
@@ -633,7 +633,7 @@ impl Planning {
 
     /// Turn `turn` answers a message in which the person asks for a workflow themselves, and
     /// nothing keeps it from being built at once. Whoever calls this answers for both. A plan
-    /// that is on its card comes first.
+    /// that waits on its card is in nobody's way: what the person asks for now comes first.
     pub fn asked_for(
         &mut self,
         id: PlanId,
@@ -642,7 +642,7 @@ impl Planning {
         noted: u64,
         turn: u64,
     ) {
-        self.asked = (!self.open()).then(|| Request {
+        self.asked = (!self.is_making()).then(|| Request {
             id,
             asks: ApprovedPlan::from_the_person(request),
             apps,
@@ -653,12 +653,18 @@ impl Planning {
 
     /// Takes what the person asked for in the message turn `turn` answers, to make its one
     /// workflow. While that is under way nothing else can take it. `None` when there is
-    /// nothing: the message asked for none, its workflow is made, or a plan is open.
+    /// nothing: the message asked for none, its workflow is made, or another one is being
+    /// made at this moment.
     pub fn take_request(&mut self, turn: u64) -> Option<Request> {
-        if self.open() {
+        if self.is_making() {
             return None;
         }
         self.asked.take_if(|asked| asked.turn == turn)
+    }
+
+    /// No workflow comes of what the person asked for in the message turn `turn` answers.
+    pub fn drop_request(&mut self, turn: u64) {
+        self.asked.take_if(|asked| asked.turn == turn);
     }
 
     /// No workflow was made of `request`, so its turn can try again.
@@ -668,20 +674,28 @@ impl Planning {
 
     /// `workflow` was made of `request`. From here on it is as if a plan was approved and
     /// built, so that building it can be watched, broken off and gone on with. `going` and
-    /// what this gives back are as for [`Self::made`].
+    /// the first thing this gives back are as for [`Self::made`]. The second is the plan that
+    /// was open until now, with where it stands: nothing on its card can be pressed any more.
     pub fn made_as_asked(
         &mut self,
         request: Request,
         workflow: WorkflowId,
         going: bool,
-    ) -> PlanStanding {
-        let is_newer = |latest: &Latest| latest.noted > request.noted;
+    ) -> (PlanStanding, Option<(PlanId, PlanStanding)>) {
+        let is_open = |latest: &Latest| match latest.at {
+            At::Waiting | At::Approved(_) => true,
+            At::Making(_) | At::Built(_) | At::Declined => false,
+        };
+        // A plan the same reply showed meanwhile is not what the person asked for.
+        let is_newer = |latest: &Latest| latest.noted > request.noted && !is_open(latest);
         if self.latest.as_ref().is_some_and(is_newer) {
-            return PlanStanding::Built {
+            let standing = PlanStanding::Built {
                 workflow,
                 reply: BuildReply::Ended,
             };
+            return (standing, None);
         }
+        let older = self.latest.take().filter(is_open);
         let made = Made {
             workflow,
             approved: request.asks.clone(),
@@ -704,7 +718,10 @@ impl Planning {
             noted: request.noted,
             at: At::Built(made),
         });
-        standing
+        (
+            standing,
+            older.map(|older| (older.id, PlanStanding::Replaced)),
+        )
     }
 
     /// The workflow that was made, or is being gone on with, in turn `turn`.
@@ -984,6 +1001,12 @@ impl Planning {
             At::Approved(approved) => Some(approved),
             At::Waiting | At::Making(_) | At::Built(_) | At::Declined => None,
         }
+    }
+
+    fn is_making(&self) -> bool {
+        self.latest
+            .as_ref()
+            .is_some_and(|latest| matches!(latest.at, At::Making(_)))
     }
 
     /// Whether a plan here is still waiting for the person or for its
@@ -1515,6 +1538,14 @@ pub struct TurnFacts {
     /// What the person asked for in their own words, when this turn makes the workflow at
     /// once and shows no plan first ([`Planning::asked_for`]).
     pub request: Option<String>,
+    /// The request names no workflow, only what is to happen
+    /// ([`super::wants_it_done_in_any_way`]). When none comes of it, the message is
+    /// answered as an ordinary one ([`Self::without_the_request`]).
+    pub gives_way: bool,
+    /// Whether the helper may make a new workflow by itself, when this is an ordinary turn.
+    pub may_make: MayMake,
+    /// A workflow was tried for this message, and it cannot do what the person asks for.
+    pub cannot_do_it: bool,
     /// This message is the press on **Build it**, or asks to carry on after
     /// one. An approval whose workflow is not made yet outlives the reply it
     /// was for, and a later message about something else is not a request to
@@ -1540,8 +1571,9 @@ pub struct TurnFacts {
     pub guide: Option<EasyGuide>,
     /// How far the apps are that the person named, or that the plan needs.
     pub needs: Needs,
-    /// Nobody asked for a plan, and the message sounds as if one will come of it
-    /// ([`super::sounds_like_every_time`]).
+    /// Nobody asked for a plan, and one is likely to be made: the message sounds like
+    /// something for every time ([`super::sounds_like_every_time`]) and names an app that has
+    /// to be connected first.
     pub may_plan: bool,
     /// What this turn is told of the connected apps.
     pub apps: AppsTold,
@@ -1586,6 +1618,47 @@ impl TurnFacts {
     #[must_use]
     pub fn makes(&self) -> Option<&str> {
         self.request.as_deref().filter(|_| !self.build_now)
+    }
+
+    /// The same for an ordinary turn, after a workflow was tried and could not do what the
+    /// person asks for. Nothing about a new one is in it.
+    #[must_use]
+    pub fn without_the_request(&self) -> Self {
+        Self {
+            plans: None,
+            request: None,
+            gives_way: false,
+            may_make: MayMake::No,
+            cannot_do_it: true,
+            guide: None,
+            step_schema: None,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this is an ordinary turn whose message may ask for something regular, so
+    /// that the helper makes a workflow of it at once when it chooses one.
+    #[must_use]
+    pub fn may_make_one(&self) -> bool {
+        self.may_make == MayMake::Yes && !self.only_workflows() && !self.may_show_a_plan()
+    }
+
+    /// Whether the helper can show a plan on a card. Only where something has to be
+    /// connected before anything can be built, or a card is there already: without that a
+    /// plan is one more thing to read and to press.
+    #[must_use]
+    pub fn may_show_a_plan(&self) -> bool {
+        let is_there = matches!(
+            self.plan,
+            Some(PlanFact::Waiting(_) | PlanFact::Declined(_))
+        );
+        self.planning().is_some() || (!self.only_workflows() && (self.may_plan || is_there))
+    }
+
+    /// Whether a workflow of an approved plan is still to be made.
+    #[must_use]
+    pub fn may_create(&self) -> bool {
+        matches!(self.plan, Some(PlanFact::Approved(_)))
     }
 
     /// Whether this turn is there to fill a workflow Sovra has made for it. No
@@ -1811,6 +1884,11 @@ impl TurnFacts {
             standing.push(self.task(ask));
         }
         now.extend(self.which_workflow());
+        if self.may_make_one() {
+            now.push(MAY_MAKE_IT.to_owned());
+        } else if self.cannot_do_it {
+            now.push(CANNOT_DO_IT.to_owned());
+        }
         let about_the_apps = self.of_the_apps();
         if let Some(guide) = self.guide.as_ref().filter(|_| !self.fills()) {
             let whole = || format!("{}\n{}", guide.words(), guide.changes());
@@ -1999,6 +2077,16 @@ const MAKE_IT: &str = "The person asks for a new workflow: something Sovra does 
      on. Only when you cannot tell what the workflow is to do, ask one short question instead. If \
      a workflow cannot do it, say so plainly in one sentence. If they no longer want a workflow, \
      say that this chat is making one and that a new chat leaves it.";
+/// What is said of a message that may ask for something regular. The AI chooses, and what
+/// it needs to do it is all there.
+const MAY_MAKE_IT: &str = "The person's message may ask for something that is done regularly. \
+     When a workflow can do it, make it now with one call of workflow_edit that writes it whole: \
+     \"name\", \"when\" and \"steps\". Leave \"workflow\" out. Show no plan and do not ask \
+     whether to go on.";
+/// Said when a message is answered as an ordinary one after all.
+const CANNOT_DO_IT: &str = "A workflow was tried for the person's message, and a workflow cannot \
+     do what they ask. Do it in another way, with your other tools or helpers, and do not speak of \
+     a workflow.";
 const CHANGE_IT: &str = "The person asked for a change to the plan in this chat. Your whole reply \
      is one call of workflow_plan with the whole plan as it is to be: \"lines\" with every line, \
      also those that stay the same, and \"assumptions\" with what you still take for granted. Do \

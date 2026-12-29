@@ -625,7 +625,7 @@ fn prepare(
         .transpose()?;
     let mut folder_evidence = marks
         .file_evidence
-        .map(|index| match request.contents[index].parts.get(2) {
+        .map(|index| match request.contents[index].parts.last() {
             Some(Part::Text { text }) => {
                 serde_json::from_str::<serde_json::Value>(text).map_err(|_| error())
             }
@@ -689,14 +689,24 @@ fn prepare(
             let data = evidence.as_mut().ok_or_else(error)?;
             trim_memory_item(data)?;
             let index = marks.memory.ok_or_else(error)?;
-            replace_part_json(request, index, 1, data, &mut spoken)?;
+            let part = request.contents[index]
+                .parts
+                .len()
+                .checked_sub(1)
+                .ok_or_else(error)?;
+            replace_part_json(request, index, part, data, &mut spoken)?;
             continue;
         }
         if folder_items > 0 {
             let data = folder_evidence.as_mut().ok_or_else(error)?;
             trim_folder_item(data)?;
             let index = marks.file_evidence.ok_or_else(error)?;
-            replace_part_json(request, index, 2, data, &mut spoken)?;
+            let part = request.contents[index]
+                .parts
+                .len()
+                .checked_sub(1)
+                .ok_or_else(error)?;
+            replace_part_json(request, index, part, data, &mut spoken)?;
             continue;
         }
         match ContextBudget::next_trim(marks.history.len(), memories) {

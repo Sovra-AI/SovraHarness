@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::workflow_builder::{OpenAsk, still_planning};
+use crate::workflow_builder::{OpenAsk, PlanAsk, agrees, offered, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::workflows::WorkflowId;
 use crate::{ChatMessage, MessageRole, teams::TranscriptLine};
@@ -146,7 +146,11 @@ impl ConversationContext {
                 let message = &messages[end];
                 let mut context = Self::from_messages(&messages[..end]);
                 // Whether there was a plan stands on cards, which are not sent.
-                context.open_ask = still_planning(&messages[..end]);
+                context.open_ask = still_planning(&messages[..end]).or_else(|| {
+                    let said = offered(&messages[..end]).filter(|_| agrees(&message.text))?;
+                    let ask = PlanAsk::New;
+                    Some(OpenAsk { ask, said })
+                });
                 context.current = Some(ConversationInput {
                     id: message.id.clone(),
                     text: message.text.clone(),
@@ -247,7 +251,8 @@ impl ConversationContext {
         self.current.as_ref()
     }
     /// The plan for a workflow this chat was still to have when the current
-    /// message was sent.
+    /// message was sent, or the workflow the helper offered and that message
+    /// says yes to.
     pub fn open_ask(&self) -> Option<&OpenAsk> {
         self.open_ask.as_ref()
     }

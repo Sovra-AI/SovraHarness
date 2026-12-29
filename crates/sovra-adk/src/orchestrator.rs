@@ -293,11 +293,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
             parts.earlier_requests,
         ),
     };
-    let parent_llm = if parts.given.is_everything() {
-        parent_llm
-    } else {
-        SaidBySovra::wrap(parent_llm)
-    };
+    let parent_llm = SaidBySovra::wrap(parent_llm, parts.given.until_then());
     let mut builder = crate::work_log::harden(
         LlmAgentBuilder::new(ORCHESTRATOR_ID)
             .description(description.clone())

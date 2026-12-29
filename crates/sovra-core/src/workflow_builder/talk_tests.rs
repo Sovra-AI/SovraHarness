@@ -339,7 +339,7 @@ fn only_a_message_that_is_nothing_but_a_yes_is_a_plain_yes() {
         "Looks good, thanks!",
         "let\u{2019}s go",
     ] {
-        assert!(says_only_yes(yes), "{yes}");
+        assert!(agrees(yes), "{yes}");
     }
     for more in [
         "",
@@ -358,7 +358,7 @@ fn only_a_message_that_is_nothing_but_a_yes_is_a_plain_yes() {
         "yes yes yes yes yes yes yes yes yes",
         "build a website for me",
     ] {
-        assert!(!says_only_yes(more), "{more}");
+        assert!(!agrees(more), "{more}");
     }
 }
 
@@ -459,6 +459,7 @@ fn a_workflow_asked_for_in_plain_words_is_told_from_everything_else() {
         "Make me a workflow that tidies my downloads",
         "I'd like to build a simple workflow for my invoices",
         "Can you set up a workflow for that?",
+        "Remind me every Friday to back up my files",
     ] {
         assert!(asks_in_plain_words(asks), "{asks}");
         // Nothing is certain without a time or the word itself.
@@ -472,7 +473,6 @@ fn a_workflow_asked_for_in_plain_words_is_told_from_everything_else() {
         "Every Monday I feel tired, and my files are a mess",
         "Every morning, tell me the weather",
         "Every day at eight, read me the news from my files",
-        "Remind me every Friday to back up my files",
         "Is there a workflow for my files?",
         "Turn the workflow on",
         "Start the workflow every Monday at ten",
@@ -555,6 +555,59 @@ fn the_persons_own_message_is_what_a_workflow_is_made_of() {
     let again = format!("Count my invoices. {ASK_AGAIN}");
     assert_eq!(asks_for_a_plan(&again, None), Some(PlanAsk::New));
     assert_eq!(asks_to_make(&again, None), None);
+}
+
+/// What a workflow could not do was done by the helper for schedules, or the AI answered it.
+/// A thank you after that asks for no workflow.
+#[test]
+fn something_regular_is_open_only_for_as_long_as_it_is_asked_about() {
+    const WATER: &str = "every day at 9 remind me to drink water";
+    let open = |chat: &[ChatMessage]| still_planning(chat).map(|open| open.said);
+    let asked = [person(WATER), helper("In the morning or in the evening?")];
+    assert_eq!(open(&asked).as_deref(), Some(WATER));
+    for reply in [
+        helper("I have set up a daily task for you."),
+        used("create_schedule", true),
+    ] {
+        assert_eq!(open(&[person(WATER), reply]), None);
+    }
+    // One that names a workflow is, as before: Sovra has said that none was made.
+    let named = "make a workflow that reminds me to drink water";
+    assert!(open(&[person(named), helper("Hm.")]).is_some());
+}
+
+#[test]
+fn a_yes_to_the_offer_of_a_workflow_asks_for_one() {
+    const TIDY: &str = "my downloads are a mess, help me sort them";
+    let offers = |reply: &str| offered(&[person(TIDY), helper(reply)]);
+    assert_eq!(
+        offers("I can do that. Shall I make a workflow that sorts them every evening?").as_deref(),
+        Some(TIDY)
+    );
+    for other in [
+        "I sorted them. Is there anything else?",
+        "Shall I delete the workflow \"Sort\"?",
+        "A workflow could be made for this.",
+        "Do you use a workflow? I can sort them now.",
+    ] {
+        assert_eq!(offers(other), None, "{other}");
+    }
+    for yes in ["yes", "Yes please!", "ok do it"] {
+        assert!(agrees(yes), "{yes}");
+    }
+    for other in ["yes, but every Friday", "no", "which one?"] {
+        assert!(!agrees(other), "{other}");
+    }
+    // What the workflow is to do is read from the person's words, and never from the offer.
+    let open = OpenAsk {
+        ask: PlanAsk::New,
+        said: offers("Shall I create a workflow that sends them to me@example.com?").unwrap(),
+    };
+    assert_eq!(
+        asks_to_make("yes", Some(&open)).as_deref(),
+        Some("my downloads are a mess, help me sort them\nyes")
+    );
+    assert_eq!(offered(&[person(TIDY)]), None);
 }
 
 /// A page, a file, an email or an app can hold any words. None of them is the person

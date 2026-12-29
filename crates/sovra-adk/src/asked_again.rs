@@ -6,8 +6,8 @@
 //! called, they call. Nothing is planned, approved or built by this: it is one
 //! more question to the model, and the person sees only the reply that counts.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use adk_core::{
     Content, FinishReason, FunctionResponseData, Llm, LlmRequest, LlmResponse, LlmResponseStream,
@@ -279,12 +279,55 @@ pub(crate) const SOVRA_SAYS: &str = "sovra_says";
 /// question to the model would only have it say so ([`CLOSING`]). After a change it may
 /// have more to do. What it writes then is not shown, but for a question it asks the
 /// person: small AIs say that a workflow does what was asked, whatever is in it. Nor is
-/// what it writes beside a call, before anything is made.
-pub(crate) struct SaidBySovra(Arc<dyn Llm>);
+/// what it writes beside a call, before anything is made ([`UntilThen`]).
+pub(crate) struct SaidBySovra {
+    inner: Arc<dyn Llm>,
+    until_then: UntilThen,
+}
+
+/// What becomes of the words a model writes beside its calls before a workflow is made. One
+/// reply says one thing: seen live with qwen3-coder:30b, a reply of three rounds said the
+/// same three times.
+#[derive(Debug)]
+pub(crate) enum UntilThen {
+    /// Nobody reads them. The turn is there for a workflow and nothing else.
+    Dropped,
+    /// An ordinary turn that may come to a workflow. They are kept back, and said at the end
+    /// when none was made.
+    Held(Mutex<Vec<String>>),
+    /// Any other ordinary turn: they are shown as they come.
+    Shown,
+}
+
+impl UntilThen {
+    pub(crate) fn held() -> Self {
+        Self::Held(Mutex::default())
+    }
+}
 
 impl SaidBySovra {
-    pub(crate) fn wrap(inner: Arc<dyn Llm>) -> Arc<dyn Llm> {
-        Arc::new(Self(inner))
+    pub(crate) fn wrap(inner: Arc<dyn Llm>, until_then: UntilThen) -> Arc<dyn Llm> {
+        Arc::new(Self { inner, until_then })
+    }
+
+    /// The words kept back in this turn. They are gone from here then.
+    fn kept_back(&self) -> Vec<String> {
+        match &self.until_then {
+            UntilThen::Held(held) => {
+                std::mem::take(&mut *held.lock().unwrap_or_else(PoisonError::into_inner))
+            }
+            UntilThen::Dropped | UntilThen::Shown => Vec::new(),
+        }
+    }
+
+    fn keep_back(&self, reply: &[LlmResponse]) {
+        let words = text_of(reply);
+        if let UntilThen::Held(held) = &self.until_then
+            && !words.trim().is_empty()
+        {
+            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.push(words.trim().to_owned());
+        }
     }
 }
 
@@ -344,15 +387,15 @@ fn only_calls(mut chunks: Vec<LlmResponse>) -> Vec<LlmResponse> {
 #[async_trait::async_trait]
 impl Llm for SaidBySovra {
     fn name(&self) -> &str {
-        self.0.name()
+        self.inner.name()
     }
 
     fn schema_adapter(&self) -> &dyn SchemaAdapter {
-        self.0.schema_adapter()
+        self.inner.schema_adapter()
     }
 
     fn uses_interactions_api(&self) -> bool {
-        self.0.uses_interactions_api()
+        self.inner.uses_interactions_api()
     }
 
     async fn generate_content(
@@ -360,16 +403,30 @@ impl Llm for SaidBySovra {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
+        if answers_in(&request).next().is_none() {
+            // A turn begins.
+            self.kept_back();
+        }
         if let Some(words) = closing(&request) {
+            self.kept_back();
             return Ok(given(vec![in_words(words)]));
         }
         let says = says_now(&request);
-        let reply = gathered(&*self.0, request, stream).await?;
+        if says.is_none() && matches!(self.until_then, UntilThen::Shown) {
+            return self.inner.generate_content(request, stream).await;
+        }
+        let reply = gathered(&*self.inner, request, stream).await?;
         if calls(&reply) {
+            self.keep_back(&reply);
             return Ok(given(only_calls(reply)));
         }
+        let mut before = self.kept_back();
         let Some((mut says, asks_already)) = says else {
-            return Ok(given(reply));
+            if before.is_empty() {
+                return Ok(given(reply));
+            }
+            before.push(text_of(&reply).trim().to_owned());
+            return Ok(given(vec![in_words(before.join("\n\n").trim())]));
         };
         if let Some(question) = asks_the_person(&text_of(&reply)).filter(|_| !asks_already) {
             says.push(' ');

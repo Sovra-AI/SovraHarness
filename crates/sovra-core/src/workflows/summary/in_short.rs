@@ -34,14 +34,34 @@ pub fn in_short(definition: &Definition, catalogue: &ActionCatalogue, zone: &Loc
         return "It has no steps yet.".to_owned();
     }
     let start = match definition.when {
-        When::ByHand => "When you press Run".to_owned(),
+        When::ByHand => "When you press Run,".to_owned(),
         When::AtATime { cadence } => cadence.to_cadence().map_or_else(
-            || "At a time Sovra cannot use".to_owned(),
-            |cadence| capitalised(&cadence_words(cadence)),
+            || "At a time Sovra cannot use,".to_owned(),
+            |cadence| format!("{},", capitalised(&cadence_words(cadence))),
         ),
     };
     let teller = Teller::new(definition, catalogue, zone);
     on_one_line(&teller.sentences(&start, &definition.steps))
+}
+
+/// The same of one that starts by itself and is off, with the switch as the next thing to do:
+/// `Switch it on, and every day at 9:00 it will say "Drink water" in the chat.` `None` for
+/// one that has no steps, or no time Sovra can use.
+pub fn in_short_once_on(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> Option<String> {
+    let When::AtATime { cadence } = definition.when else {
+        return None;
+    };
+    let times = cadence_words(cadence.to_cadence()?);
+    if definition.steps.is_empty() {
+        return None;
+    }
+    let teller = Teller::new(definition, catalogue, zone);
+    let start = format!("Switch it on, and {times}");
+    Some(on_one_line(&teller.sentences(&start, &definition.steps)))
 }
 
 /// What one step of `definition` does, to finish "It will …": `say "Bye" in the chat`.
@@ -100,11 +120,11 @@ impl<'a> Teller<'a> {
             Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
         });
         let Some((at, asks, way)) = forks else {
-            return format!("{start}, it will {}.", self.things(steps));
+            return format!("{start} it will {}.", self.things(steps));
         };
         let rest = &steps[at + 2..];
         let AskKind::Choice { options } = &asks.answer else {
-            return format!("{start}, it will {}.", self.things(steps));
+            return format!("{start} it will {}.", self.things(steps));
         };
         let after = |option: usize, steps: &[Step]| {
             let answer = in_quotes(&shortened(&options[option], MAX_WORDS_CHARS));
@@ -121,18 +141,14 @@ impl<'a> Teller<'a> {
             format!("after {answer} {does}")
         };
         let mut said = format!(
-            "{start}, it will {}. {}; {}.",
+            "{start} it will {}. {}; {}.",
             self.things(&steps[..=at]),
             capitalised(&after(0, &way.then)),
             after(1, &way.otherwise),
         );
         if !rest.is_empty() {
             said.push(' ');
-            said.push_str(
-                &self
-                    .sentences("Then", rest)
-                    .replacen("Then, it", "Then it", 1),
-            );
+            said.push_str(&self.sentences("Then", rest));
         }
         said
     }

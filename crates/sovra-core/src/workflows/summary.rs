@@ -34,7 +34,7 @@ mod card;
 mod in_short;
 
 pub use card::{CanDo, CanDoCard, CardPart, can_do_card};
-pub use in_short::{in_short, step_in_short};
+pub use in_short::{in_short, in_short_once_on, step_in_short};
 
 /// One line of a workflow read aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

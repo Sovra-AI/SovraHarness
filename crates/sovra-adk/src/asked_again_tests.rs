@@ -487,7 +487,7 @@ fn words_of_sovras_own_end_a_reply_without_another_question_to_the_ai() {
             alone: Mutex::default(),
         });
         let turn = Turn {
-            llm: SaidBySovra::wrap(Arc::clone(&model) as _),
+            llm: SaidBySovra::wrap(Arc::clone(&model) as _, UntilThen::Dropped),
             model,
         };
         let mut contents = person();
@@ -514,7 +514,7 @@ fn what_the_ai_says_of_a_change_is_not_shown_but_for_a_question_only_the_person_
             alone: Mutex::default(),
         });
         let turn = Turn {
-            llm: SaidBySovra::wrap(Arc::clone(&model) as _),
+            llm: SaidBySovra::wrap(Arc::clone(&model) as _, UntilThen::Dropped),
             model,
         };
         let mut contents = person();

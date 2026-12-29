@@ -1613,8 +1613,8 @@ fn one_message_makes_one_workflow_and_only_in_the_reply_to_it() {
     assert!(planning.take_request(5).is_none(), "while it is made");
     planning.put_back(request);
     let request = planning.take_request(5).expect("it was put back");
-    let standing = planning.made_as_asked(request, workflow("art-1"), true);
-    assert_eq!(standing, built("art-1", BuildReply::Going));
+    let made = planning.made_as_asked(request, workflow("art-1"), true);
+    assert_eq!(made, (built("art-1", BuildReply::Going), None));
     assert_eq!(planning.made_in(5), Some(&workflow("art-1")));
     assert_eq!(planning.made_in(6), None);
     assert!(
@@ -1647,32 +1647,54 @@ fn one_message_makes_one_workflow_and_only_in_the_reply_to_it() {
 }
 
 #[test]
-fn a_request_ends_with_the_reply_to_it_and_never_passes_an_open_plan() {
+fn a_request_ends_with_the_reply_to_it_and_takes_the_place_of_an_open_plan() {
     let mut planning = Planning::default();
     asked(&mut planning, 1);
     assert_eq!(planning.turn_over(1, true), None, "no card says anything");
     assert!(planning.take_request(1).is_none());
     assert!(planning.is_empty(), "a reply that only asks leaves nothing");
 
-    // A plan that waits, or is approved, is what this chat is about.
-    planning.noted(id("a"), plan(&[]), 2);
-    asked(&mut planning, 3);
-    assert!(planning.take_request(3).is_none());
+    // Regression, seen live with qwen3-coder:30b: a plan on its card kept a workflow that was
+    // written to the end from being made. What the person asks for now comes first, and the
+    // older card is told that nothing on it can be pressed any more.
+    let opened: [fn(&mut Planning); 2] = [
+        |_| {},
+        |planning| {
+            planning.approve(&id("a"), &[]).unwrap();
+        },
+    ];
+    for open in opened {
+        let mut planning = Planning::default();
+        planning.noted(id("a"), plan(&[]), 2);
+        open(&mut planning);
+        asked(&mut planning, 3);
+        let request = planning.take_request(3).expect("no plan is in its way");
+        assert_eq!(
+            planning.made_as_asked(request, workflow("art-1"), true),
+            (
+                built("art-1", BuildReply::Going),
+                Some((id("a"), PlanStanding::Replaced))
+            )
+        );
+        assert!(planning.approve(&id("a"), &[]).is_err());
+    }
+
+    // While the workflow of an approved plan is made, there is one at a time.
+    let mut planning = Planning::default();
+    planning.noted(id("a"), plan(&[]), 1);
     planning.approve(&id("a"), &[]).unwrap();
-    asked(&mut planning, 4);
-    assert!(planning.take_request(4).is_none());
-    // Nor does a request that was there first pass one that came meanwhile.
+    planning.take().unwrap();
+    asked(&mut planning, 2);
+    assert!(planning.take_request(2).is_none());
+
+    // A message that is answered in another way after all makes none.
     let mut planning = Planning::default();
     asked(&mut planning, 1);
-    planning.noted(id("b"), plan(&[]), 2);
+    planning.drop_request(2);
+    assert!(planning.take_request(1).is_some(), "another turn's");
+    asked(&mut planning, 1);
+    planning.drop_request(1);
     assert!(planning.take_request(1).is_none());
-    let mut planning = Planning::default();
-    asked(&mut planning, 1);
-    let request = planning.take_request(1).unwrap();
-    planning.noted(id("b"), plan(&[]), 2);
-    let standing = planning.made_as_asked(request, workflow("art-1"), true);
-    assert_eq!(standing, built("art-1", BuildReply::Ended));
-    assert!(planning.is_waiting(), "the newer plan stays on its card");
 }
 
 #[test]

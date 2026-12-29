@@ -51,6 +51,7 @@ mod github;
 mod google;
 mod google_browser;
 mod groups;
+mod held_words;
 mod knowledge_analysis;
 mod local_endpoint;
 mod local_host;
@@ -2736,6 +2737,8 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         let described = workflows
             .as_ref()
             .and_then(|turn| turn.words().map(str::to_owned));
+        // What answers a message a workflow was tried for and could not be made of.
+        let mut otherwise = None;
         let harness = match (harness, &workflows) {
             (Some(base), Some(turn)) => {
                 if builds && !base.can_build_workflows() {
@@ -2752,6 +2755,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 // The chat still reads as if what the person undid were wanted.
                 if facts.changes().is_some_and(|workflow| workflow.undone) {
                     context = context.map(sovra_core::ConversationContext::without_what_was_said);
+                }
+                if facts.gives_way && private_access {
+                    // Without the request it is a message like any other.
+                    otherwise = base
+                        .with_workflow_builder(&turn.port(), &facts.without_the_request())
+                        .ok();
                 }
                 match base.with_workflow_builder(&turn.port(), &facts) {
                     Ok(equipped) => Some(equipped),
@@ -2842,15 +2851,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         };
-        let base = if private_access { base } else {
-            match base.for_untrusted_sender() {
-                Ok(base) => base,
-                Err(error) => {
-                    let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
-                    return;
-                }
-            }
-        };
         // Every turn is the orchestrator. The setting only adds or removes
         // WebSearchAgent; it does not replace the parent with that specialist.
         // Deep research always needs web search for its parallel goal helpers.
@@ -2866,71 +2866,50 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             return;
         }
         let borrowed_group_llm = base.is_borrowed_group_llm();
-        let adk = if borrowed_group_llm {
-            match base.without_web_search() {
-                Ok(adk) => adk,
-                Err(error) => {
-                    let _ = events
-                        .send(Event::AgentError {
-                            session_id,
-                            message: error.to_string(),
-                        })
-                        .await;
-                    return;
-                }
+        // Everything this message comes with. Called again for `otherwise`.
+        let put_together = |base: AdkHarness| -> Result<AdkHarness, sovra_adk::Error> {
+            if borrowed_group_llm {
+                // Privacy boundary: borrowed group turns send text-only conversation
+                // turns to the peer computer — never personal memories, about_you,
+                // indexed files, messaging channels, skills, or remote tools.
+                return base
+                    .without_web_search()?
+                    .with_local_time(&user_zone(), now());
             }
-        } else if web_search_enabled {
-            match base.with_web_search(search) {
-                Ok(adk) => adk,
-                Err(error) => {
-                    let _ = events
-                        .send(Event::AgentError {
-                            session_id,
-                            message: error.to_string(),
-                        })
-                        .await;
-                    return;
-                }
+            let base = if private_access {
+                base
+            } else {
+                base.for_untrusted_sender()?
+            };
+            let adk = if web_search_enabled {
+                base.with_web_search(search.clone())?
+            } else {
+                base.without_web_search()?
+            };
+            if documents_only && let Some(scope) = project.clone() {
+                return adk.with_linked_documents(scope, indexed_files.clone());
             }
-        } else {
-            match base.without_web_search() {
-                Ok(adk) => adk,
-                Err(error) => {
-                    let _ = events
-                        .send(Event::AgentError {
-                            session_id,
-                            message: error.to_string(),
-                        })
-                        .await;
-                    return;
-                }
+            let mut adk = adk
+                .with_working_context(context.as_ref())?
+                .with_local_time(&user_zone(), now())?
+                .with_chat_project(project.clone(), &prompt)?
+                .with_conversation_memory(memory_reader.clone(), &prompt, now())?
+                .with_indexed_files(indexed_files.clone())?
+                .with_messaging(messaging.clone())?;
+            if private_access {
+                adk = adk.with_skill_library(skills.clone(), skill_resources.clone())?;
+            }
+            // Dedicated runs skip the specialist procedure.
+            if !deep_research && !coding && let Some(skill) = &skill {
+                adk = adk.with_skill(skill)?;
+            }
+            if remote_tools.is_empty() {
+                Ok(adk)
+            } else {
+                adk.with_remote_tools(&remote_tools, Arc::clone(&remote_caller))
             }
         };
-        let adk = match if borrowed_group_llm {
-            // Privacy boundary: borrowed group turns send text-only conversation
-            // turns to the peer computer — never personal memories, about_you,
-            // indexed files, messaging channels, skills, or remote tools.
-            adk.with_local_time(&user_zone(), now())
-        } else if documents_only && let Some(scope)=project.clone(){
-            adk.with_linked_documents(scope,indexed_files)
-        }else{
-        adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_chat_project(project,&prompt)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
-            .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
-            .and_then(|adk| {
-                if deep_research || coding {
-                    // Dedicated runs — skip the specialist procedure.
-                    Ok(adk)
-                } else {
-                    skill.as_ref().map_or_else(|| Ok(adk.clone()), |skill| adk.with_skill(skill))
-                }
-            })
-            .and_then(|adk| {
-                if remote_tools.is_empty() {
-                    Ok(adk)
-                } else {
-                    adk.with_remote_tools(&remote_tools, remote_caller)
-                }
-            }) } {
+        let adk = match put_together(base) {
             Ok(adk) => adk,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
@@ -2994,23 +2973,53 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             }
             return;
         }
-        let ended = if let Some(timeout) = timeout {
+        let run = async |adk: &AdkHarness, events: &Sender<Event>| {
+            let Some(timeout) = timeout else {
+                return adk.run_prompt(&session_id, &prompt, events).await;
+            };
             let (relay, relayed) = quiet_deadline::relay();
             let run = adk.run_prompt(&session_id, &prompt, &relay);
-            if let Ok(ended) = Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await {
-                ended
-            } else {
-                adk.interrupt(&session_id);
-                let _ = events
-                    .send(Event::AgentError {
-                        session_id,
-                        message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
-                    })
-                    .await;
-                false
+            if let Ok(ended) = Box::pin(quiet_deadline::forward(run, &relayed, events, timeout, &waiting)).await {
+                return ended;
             }
-        } else {
-            adk.run_prompt(&session_id, &prompt, &events).await
+            adk.interrupt(&session_id);
+            let _ = events
+                .send(Event::AgentError {
+                    session_id: session_id.clone(),
+                    message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
+                })
+                .await;
+            false
+        };
+        let ended = match (&workflows, otherwise) {
+            (Some(turn), Some(otherwise)) => {
+                let (relay, relayed) = quiet_deadline::relay();
+                let first = held_words::until_it_ends(run(&adk, &relay), &relayed, &events);
+                let (ended, held) = Box::pin(first).await;
+                // A question goes to the person: a workflow may still come of the answer.
+                if !ended || turn.made_one() || sovra_core::workflow_builder::only_asks(&held.words()) {
+                    held.say(&events).await;
+                    ended
+                } else {
+                    tracing::info!(%session_id, "no workflow came of this message, so it is answered as any other");
+                    turn.gives_way();
+                    match put_together(otherwise) {
+                        Ok(adk) => {
+                            *harness_slot
+                                .write()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(adk.clone());
+                            Box::pin(run(&adk, &events)).await
+                        }
+                        Err(error) => {
+                            let _ = events
+                                .send(Event::AgentError { session_id, message: error.to_string() })
+                                .await;
+                            false
+                        }
+                    }
+                }
+            }
+            _ => run(&adk, &events).await,
         };
         if let Some(writing) = writing {
             writing.ended(ended);

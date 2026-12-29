@@ -2749,7 +2749,8 @@ flowchart LR
 | File | Holds |
 | --- | --- |
 | `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), and the bounds. Pure. |
-| `crates/sovra-core/src/workflow_builder/talk.rs` | Which messages of a chat ask for a workflow (`asks_to_make`) or are there to plan one, read from the saved chat. Pure. |
+| `crates/sovra-core/src/workflow_builder/talk.rs` | Which messages of a chat ask for a workflow (`asks_to_make`), accept Sovra's own offer of one (`offered`), or are there to plan one, read from the saved chat. Pure. |
+| `crates/sovra-core/src/workflow_builder/regular.rs` | Repeating plain-chat requests that a workflow handles by itself (`is_for_a_workflow`) and whether the helper may build directly on an ordinary turn (`MayMake`). Pure. |
 | `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval and the person's own request (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/watching.rs` | What the pane says while a workflow is built, and what Sovra says of one that was made or changed (`built_words`, `waiting_words`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
@@ -2761,8 +2762,10 @@ flowchart LR
 | `crates/sovra-core/src/workflow_builder/apps_in_chat.rs` | Which message of a chat shows that without a plan (`AppsInChat`). Pure. |
 | `crates/sovra-core/src/workflow_builder/parse.rs` | Reading edits written in the saved form (`parse_edits`), and refusing a place the helper made up (`place_faults`). |
 | `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
-| `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
+| `crates/sovra-core/src/workflows/edit/calls.rs` | Tracks which approved calls stay covered where they stand (branches, gates, duplicates) when a workflow changes. Pure. |
+| `crates/sovra-adk/src/workflows.rs` | The six tools (only offered when the turn may use them: `workflow_plan` when a plan may be shown, `workflow_create` when one is approved), their descriptions, and the advice added to the helper's instruction. |
 | `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which chat a call is in, what the person approved there, and who is given the tools. |
+| `crates/sovra-runtime/src/held_words.rs` | Holds the text of a workflow-first attempt until it is known whether a workflow was made or the turn falls back to an ordinary reply. |
 | `crates/sovra-ui/src/workflow_plan_card.rs` | The card in the chat. |
 | `crates/sovra-ui/src/workflow_needs.rs` | The lines for the apps, on that card and under a chat. |
 
