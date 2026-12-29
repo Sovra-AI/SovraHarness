@@ -1,0 +1,1 @@
+- **Updated Rust patch dependencies.** Bumped `zeroize` to `1.9.2`, `tar` to `0.4.47`, `tracing` to `0.1.45`, `tracing-appender` to `0.2.6`, `tracing-subscriber` to `0.3.24`, and `field-offset` from yanked `0.3.6` to `0.3.8`.
