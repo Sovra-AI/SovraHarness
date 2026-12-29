@@ -15,7 +15,7 @@ use crate::workflows::{
     Value, in_quotes, inside_quotes,
 };
 
-const ONLY_THE_PERSON: &str = "An edit can only be one of those kinds. Turning a workflow on, \
+const ONLY_THE_PERSON: &str = "An edit can only be one of those kinds. Switching a workflow on, \
      accepting a change, undoing, restoring, deleting and running are the person's to do, on \
      the Workflows page.";
 

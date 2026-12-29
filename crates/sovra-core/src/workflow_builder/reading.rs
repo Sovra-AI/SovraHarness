@@ -82,7 +82,7 @@ pub fn listing(rows: &[WorkflowRow], find: Option<&str>) -> Json {
 /// Beside the changes that wait. Without it a model takes them for something
 /// in its way, and refuses whatever else it is asked for.
 const ABOUT_WAITING: &str = "You suggested these earlier. The person keeps or undoes them \
-     beside the chat about this workflow. Until then the workflow cannot be turned on, and that \
+     beside the chat about this workflow. Until then the workflow cannot be switched on, and that \
      is all: they stop no other change. Make what the person asks for now.";
 
 /// Where a workflow stands, in a sentence the helper can pass on.
@@ -97,12 +97,12 @@ fn standing(view: &WorkflowView) -> &'static str {
             "This workflow starts when the person presses Run. Do not call it on or off."
         }
         (false, true) => {
-            "This workflow is off. It has been on before. Only the person can turn it on, on \
+            "This workflow is off. It has been on before. Only the person can switch it on, on \
              the Workflows page."
         }
         (false, false) => {
-            "This workflow is a draft: it is off and has never been turned on, so it does \
-             nothing yet. Only the person can turn it on, on the Workflows page, after reading \
+            "This workflow is a draft: it is off and has never been switched on, so it does \
+             nothing yet. Only the person can switch it on, on the Workflows page, after reading \
              what it can do."
         }
     }

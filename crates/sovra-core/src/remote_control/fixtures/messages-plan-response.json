@@ -43,7 +43,7 @@
             "plan": "plan-waiting",
             "standing": {
               "kind": "waiting",
-              "words": "Nothing is built until you press Build it. What is built does nothing until you run it or turn it on."
+              "words": "Nothing is built until you press Build it. What is built does nothing until you run it or switch it on."
             },
             "workflow": null
           }

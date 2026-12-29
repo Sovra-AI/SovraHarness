@@ -8,14 +8,15 @@ use serde_json::{Map, Value as Json, json};
 use super::Wrong;
 use super::apps::{AppNames, Meant, as_part, from_part, is_taken};
 use super::guide::is_an_examples;
+use super::orders::put_apart;
 use super::places::{Folder, Told};
 use super::words::{length, name_of, pieces};
 use crate::mcp::app_named;
 use crate::workflows::{
     ANSWER, ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, Comparison, Definition,
     DoStep, EffectClass, FieldKind, FormField, IfStep, Input, InputSpec, MAX_READ_DEPTH, Number,
-    OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, Value, WaitFor,
-    WaitStep, Who, YOUR_ANSWER, connected_tool, in_quotes,
+    OnExpiry, Part, Reference, Shape, Step, StepId, StopStep, Template, TextRule, ToldTheAi, Value,
+    WaitFor, WaitStep, Who, YOUR_ANSWER, connected_tool, gives_what_was_read, in_quotes,
 };
 
 /// The word each kind of step is written with. Its value is the main thing
@@ -110,11 +111,26 @@ pub(super) struct Known {
     folder: Option<String>,
     /// The answers there are to choose from.
     options: Vec<String>,
+    /// It came out of a file, a folder or an app, or is made of what did.
+    was_read: bool,
+}
+
+/// What `steps` give back, one after the other, for the steps after them.
+pub(super) fn known<'s>(
+    steps: impl IntoIterator<Item = &'s Step>,
+    catalogue: &ActionCatalogue,
+) -> Vec<Known> {
+    let mut all = Vec::new();
+    for step in steps {
+        all.extend(Known::of(step, catalogue, &all));
+    }
+    all
 }
 
 impl Known {
-    /// What `step` gives back, when it gives anything.
-    pub(super) fn of(step: &Step, catalogue: &ActionCatalogue) -> Option<Self> {
+    /// What `step` gives back, when it gives anything, with `before` it what the steps
+    /// before it do.
+    fn of(step: &Step, catalogue: &ActionCatalogue, before: &[Self]) -> Option<Self> {
         let (action, gives, folder) = match step {
             Step::Do(step) => (
                 Some(step.action.clone()),
@@ -142,6 +158,7 @@ impl Known {
             gives,
             folder,
             options,
+            was_read: gives_what_was_read(step, |earlier| was_read(before, earlier)),
         })
     }
 
@@ -158,6 +175,13 @@ impl Known {
         let one = given.next()?;
         given.next().is_none().then_some(one.as_str())
     }
+}
+
+/// Whether what the step `id` gives was read, by what is known of the steps so far.
+fn was_read(known: &[Known], id: &StepId) -> bool {
+    // The last one of a name is the one that counts.
+    let named = known.iter().rev().find(|known| known.id == *id);
+    named.is_some_and(|known| known.was_read)
 }
 
 impl Known {
@@ -258,23 +282,45 @@ pub(super) fn own_answer(kind: FieldKind) -> FormField {
 }
 
 /// JSON that was sent as a text. A bracket too many at its end changes nothing of what is
-/// in it: qwen3-coder:30b closed a list of steps twice, and sent it so four times over.
+/// in it, and neither does one that JSON does not have: qwen3-coder:30b closed a list of
+/// steps twice, or with ")]", and sent it so four times over.
 pub(super) fn opened(value: &Json) -> Json {
     let Json::String(text) = value else {
         return value.clone();
     };
-    if !text.trim_start().starts_with(['[', '{']) {
+    if !is_json_as_text(text) {
         return value.clone();
     }
+    inner(text)
+        .or_else(|| inner(&without_strays(text)))
+        .unwrap_or_else(|| value.clone())
+}
+
+fn is_json_as_text(text: &str) -> bool {
+    text.trim_start().starts_with(['[', '{'])
+}
+
+/// `text` without the round brackets and semicolons that stand outside of its quotation
+/// marks.
+fn without_strays(text: &str) -> String {
+    let (mut quoted, mut escaped) = (false, false);
+    let is_kept = |letter: &char| {
+        let ends = *letter == '"' && !escaped;
+        escaped = quoted && *letter == '\\' && !escaped;
+        quoted ^= ends;
+        quoted || !matches!(letter, '(' | ')' | ';')
+    };
+    text.chars().filter(is_kept).collect()
+}
+
+fn inner(text: &str) -> Option<Json> {
     let mut read = serde_json::Deserializer::from_str(text).into_iter::<Json>();
     let inner = read.next().and_then(Result::ok);
     let rest = text.get(read.byte_offset()..).unwrap_or_default();
     let is_all = rest
         .chars()
         .all(|letter| letter.is_whitespace() || matches!(letter, ']' | '}'));
-    inner
-        .filter(|inner| is_all && (inner.is_array() || inner.is_object()))
-        .unwrap_or_else(|| value.clone())
+    inner.filter(|inner| is_all && (inner.is_array() || inner.is_object()))
 }
 
 /// One thing where a list of them was meant.
@@ -662,6 +708,12 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Remembers what `step` gives back, for the steps after it.
+    pub(super) fn knows(&mut self, step: &Step) {
+        let known = Known::of(step, self.catalogue, &self.before);
+        self.before.extend(known);
+    }
+
     /// What is wrong at one place, in words that finish its sentence.
     fn no(&mut self, at: &str, why: impl Into<String>, write: Option<Json>) {
         self.wrong.push(Wrong {
@@ -734,7 +786,7 @@ impl<'a> Reader<'a> {
                 Err(steps) => steps,
             };
             for step in steps {
-                self.before.extend(Known::of(&step, self.catalogue));
+                self.knows(&step);
                 read.push(step);
             }
         }
@@ -766,27 +818,40 @@ impl<'a> Reader<'a> {
         if !is_yes_or_no {
             return None;
         }
-        trial.before.extend(Known::of(&question, self.catalogue));
+        trial.knows(&question);
         let approved = Reference::new(question.id().as_str(), [APPROVED]);
-        // Whether an If asks for the yes, or for the no.
-        let asks_for = |parts: &Map<String, Json>| {
+        // What an If asks of the answer.
+        let asks = |parts: &Map<String, Json>| {
             let mut parts = parts.clone();
             parts.retain(|name, _| !["then", "otherwise", "id"].contains(&name.as_str()));
             parts.insert("then".to_owned(), json!([{ "stop": NOTHING_MORE }]));
             let Step::If(way) = trial.clone().step(&Json::Object(parts), at, depth)? else {
                 return None;
             };
-            match way.test {
-                Comparison::Equals {
-                    value: Input::Value(Value::YesNo(yes)),
-                } if way.left == approved => Some(yes),
-                _ => None,
-            }
+            (way.left == approved).then_some(way.test)
+        };
+        // Whether it asks for the yes, or for the no.
+        let asks_for = |parts: &Map<String, Json>| match asks(parts) {
+            Some(Comparison::Equals {
+                value: Input::Value(Value::YesNo(yes)),
+            }) => Some(yes),
+            _ => None,
+        };
+        // Without an answer the workflow ends at the question, so one that looks whether
+        // there is none is as good as the If in its "otherwise".
+        let look_at = |item: &Json| {
+            let look = opens(item)?;
+            let otherwise = look.get("otherwise").map(listed).unwrap_or_default();
+            let [inner] = otherwise.as_slice() else {
+                return Some(look);
+            };
+            let is_one = matches!(asks(&look), Some(Comparison::IsEmpty));
+            Some(is_one.then(|| opens(inner)).flatten().unwrap_or(look))
         };
         let mut taken = 0;
         // One for the yes, and perhaps another for the no.
         while taken < 2
-            && let Some(mut look) = next.get(taken).and_then(opens)
+            && let Some(mut look) = next.get(taken).and_then(look_at)
             && let Some(for_yes) = asks_for(&look)
         {
             let steps = |word: &str| look.get(word).map(listed).unwrap_or_default();
@@ -884,7 +949,7 @@ impl<'a> Reader<'a> {
         }
         let asks = Step::AskMeFirst(asks);
         let kept = self.before.clone();
-        self.before.extend(Known::of(&asks, self.catalogue));
+        self.knows(&asks);
         let mut way = |word: &str, items: &[Json]| {
             let kept = self.before.clone();
             let place = |number: usize| format!("Step {number} under \"{word}\" of {}", lower(at));
@@ -1036,6 +1101,16 @@ impl<'a> Reader<'a> {
     /// kept, or when it was only a start time.
     pub(super) fn step(&mut self, item: &Json, at: &str, depth: usize) -> Option<Step> {
         let Json::Object(parts) = opened(item) else {
+            // Shown a step to write, a small AI only sent the same text again.
+            if item.as_str().is_some_and(is_json_as_text) {
+                self.no(
+                    at,
+                    "is a text whose brackets do not close as they open. Send \"steps\" as a \
+                     list, with no quotation marks around it.",
+                    None,
+                );
+                return None;
+            }
             self.no(
                 at,
                 format!("is {}, and a step is a group of named parts.", shown(item)),
@@ -1707,6 +1782,11 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        if why.is_empty()
+            && let Some(reason) = self.keep_apart(spec, &mut inputs, &mut as_written)
+        {
+            why.push(reason);
+        }
         self.fill_in(spec, &mut inputs, &as_written);
         // Said nowhere in the step, a part with another name or a whole file included.
         let nowhere = strays.is_empty()
@@ -1779,6 +1859,39 @@ impl<'a> Reader<'a> {
             Some(Json::Object(write)),
         );
         None
+    }
+
+    /// Keeps what was read out of what the AI is told to do. Gives what is wrong when that
+    /// stands in the middle of a sentence, with the two put right in `as_written`.
+    fn keep_apart(
+        &self,
+        spec: &ActionSpec,
+        inputs: &mut BTreeMap<String, Input>,
+        as_written: &mut Map<String, Json>,
+    ) -> Option<String> {
+        let told = ToldTheAi::by(&spec.name)?;
+        let apart = put_apart(inputs.get(told.order)?, inputs.get(told.reads), |from| {
+            was_read(&self.before, &from.step)
+        })?;
+        let (order, reads) = (in_quotes(told.order), in_quotes(told.reads));
+        let asked = spec.inputs.get(told.order)?;
+        let text = spec.inputs.get(told.reads)?;
+        let given = self.given_as_text(text, &apart.reads).ok()?;
+        let Some(words) = apart.order else {
+            as_written.insert(told.order.to_owned(), blank_for(told.order, asked));
+            as_written.insert(told.reads.to_owned(), json!(apart.reads));
+            return Some(format!(
+                "its {order} holds only what a step read, which goes in {reads}. Say in {order} \
+                 what the AI is to do with it"
+            ));
+        };
+        let says = self.given_as_text(asked, &words).ok()?;
+        inputs.insert(told.order.to_owned(), says);
+        inputs.insert(told.reads.to_owned(), given);
+        as_written.insert(told.order.to_owned(), json!(words));
+        as_written.insert(told.reads.to_owned(), json!(apart.reads));
+        (!apart.is_plain)
+            .then(|| format!("its {order} holds what a step read, which goes in {reads}"))
     }
 
     /// The one other action of the same kind that takes every part this step was
@@ -2471,8 +2584,8 @@ fn fixed(shape: &Shape, text: &str) -> Option<Value> {
         Shape::Text => Some(Value::text(text)),
         Shape::Number => Number::parse(text.trim()).map(Value::Number),
         Shape::YesNo => match text.trim().to_lowercase().as_str() {
-            "yes" | "true" => Some(Value::YesNo(true)),
-            "no" | "false" => Some(Value::YesNo(false)),
+            "yes" | "true" | "y" | "yeah" | "yep" => Some(Value::YesNo(true)),
+            "no" | "false" | "n" | "nope" => Some(Value::YesNo(false)),
             _ => None,
         },
         Shape::List(_) | Shape::Record(_) => None,

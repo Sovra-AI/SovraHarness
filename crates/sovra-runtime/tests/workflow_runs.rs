@@ -24,9 +24,10 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
-    DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, RunListing, SequenceRef,
-    Slot, StartTime, StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor,
-    WaitStep, When, Who, WorkflowId, WorkflowStore, builtin_actions,
+    DefinitionHash, DoStep, Edit, FieldKind, FormField, Input, Limits, OnExpiry, Overlap,
+    PersonSaid, Reference, RunId, RunListing, SequenceRef, Slot, StartTime, StartedBy, Step,
+    StepId, StepState, Template, TryEnd, Value, WaitFor, WaitStep, When, Who, WorkflowId,
+    WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::{DriverSettings, WorkflowClock};
@@ -56,6 +57,8 @@ struct Call {
     action: String,
     run: RunId,
     inputs: BTreeMap<String, Value>,
+    /// What the person said, of the text an AI is given.
+    theirs: Vec<PersonSaid>,
 }
 
 /// Words the script does nothing with: it answers that they were refused.
@@ -119,6 +122,7 @@ impl ActionRunner for Script {
                 action: call.action.to_string(),
                 run: call.run.clone(),
                 inputs: call.inputs.clone(),
+                theirs: call.said.clone(),
             });
         let says = |words: &str| call.inputs.get("text") == Some(&Value::text(words));
         if says(NOT_DONE) {
@@ -772,6 +776,60 @@ fn kinds(disk: &Disk, run: &RunId) -> Vec<&'static str> {
 // ---------------------------------------------------------------------------
 // Run, watch, answer, finish
 // ---------------------------------------------------------------------------
+
+/// Regression, seen in a chat: the person answered "Because the move is nearly done.", and
+/// the AI step after it told them what "the text indicates". Whoever carries the step out
+/// is told that these are the person's own words, and that an AI's are not.
+#[test]
+fn the_ai_is_told_which_words_are_the_persons_own() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let why = Step::AskMeFirst(AskStep {
+        id: StepId::from("why"),
+        question: Template::plain("Why?"),
+        answer: AskKind::Form {
+            fields: vec![FormField {
+                name: "answer".to_owned(),
+                label: "Your answer".to_owned(),
+                kind: FieldKind::Text,
+            }],
+        },
+        who: vec![Who::Me],
+        expires_after_ms: 10 * 60_000,
+        on_expiry: OnExpiry::Refuse,
+    });
+    let asks_the_ai = |name: &str, about: &str| {
+        let question = Input::Value(Value::text("Reply warmly."));
+        let text = Input::From(Reference::new(about, ["answer"]));
+        Step::Do(DoStep {
+            id: StepId::from(name),
+            action: ActionName::from("ai.answer"),
+            connection: None,
+            inputs: [("question".to_owned(), question), ("text".to_owned(), text)].into(),
+        })
+    };
+    let steps = vec![
+        why,
+        asks_the_ai("more", "why"),
+        asks_the_ai("again", "more"),
+    ];
+    let made = screen.build("Talk", steps);
+    let on = screen.put_to_use(&made);
+    screen.press(&on, "press-1");
+    let run = screen.starts();
+    let question = screen.question(&run);
+    let answered = "Because the move is nearly done.";
+    let values = [("answer".to_owned(), Value::text(answered))].into();
+    screen.answer(&question, Answer::Form { values });
+    screen.ended(&run);
+    let calls = computer.script.calls();
+    let theirs: Vec<_> = calls.iter().map(|call| call.theirs.as_slice()).collect();
+    let said = PersonSaid {
+        asked: Some("Why?".to_owned()),
+        answered: answered.to_owned(),
+    };
+    assert_eq!(theirs, [[said].as_slice(), &[]]);
+}
 
 #[test]
 fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {

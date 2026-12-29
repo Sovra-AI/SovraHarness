@@ -173,7 +173,7 @@ fn with_colon(label: &str) -> String {
 
 /// What was typed in one field. A form has fields for text, numbers and a yes
 /// or a no, and for nothing else.
-fn typed(value: &Value) -> String {
+pub(super) fn typed(value: &Value) -> String {
     match value {
         Value::Text(text) => text.trim().to_owned(),
         Value::Number(number) => number.words(),

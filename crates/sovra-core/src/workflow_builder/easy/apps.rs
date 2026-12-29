@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json, json};
 
 use super::guide::example;
+use super::short::short;
 use crate::mcp::{McpService, ToolKind};
 use crate::shown_words::visible;
 use crate::workflows::{
@@ -710,7 +711,7 @@ fn whole_example(guides: &[AppGuide], catalogue: &ActionCatalogue) -> Option<Str
     let id = finds.get("id")?.as_str()?.to_owned();
     let found = format!("{{{id}.{ANSWER}}}");
     let (asks, gives) = ASKS_THE_AI;
-    let steps = if catalogue.get(&ActionName::from(asks)).is_some() {
+    let steps = short(if catalogue.get(&ActionName::from(asks)).is_some() {
         json!([
             finds,
             { "do": asks, "id": "said", "question": "Which tasks are due this week?", "text": found },
@@ -718,7 +719,7 @@ fn whole_example(guides: &[AppGuide], catalogue: &ActionCatalogue) -> Option<Str
         ])
     } else {
         json!([finds, { "do": "chat.say", "text": found }])
-    };
+    });
     Some(format!(
         "For \"look there for tasks due this week and tell me\", \"steps\" is {steps}"
     ))

@@ -601,6 +601,7 @@ fn call(definition: &Definition, step: &str, inputs: &[(&str, Value)]) -> Action
         trial: false,
         asked_about: None,
         chat: None,
+        said: Vec::new(),
     }
 }
 

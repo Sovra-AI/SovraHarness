@@ -578,7 +578,7 @@ fn the_example_asks_the_ai_what_matters_where_that_can_be_done() {
     let search = of_notion("notion-search").to_string();
     assert_eq!(does, [search.as_str(), "ai.answer", "chat.say"]);
     assert_eq!(steps[1]["text"], "{search.answer}");
-    assert_eq!(steps[2]["text"], "{said.answer}");
+    assert_eq!(steps[2], json!({ "say": "{said.answer}" }));
 }
 
 #[test]

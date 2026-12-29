@@ -118,6 +118,19 @@ pub(super) fn wants_words(question: &str) -> bool {
         || (ASKS_BEFORE.contains(&begins) && (begins != first || DOES.contains(&second)))
 }
 
+/// Whether a message of the person wants to know something, beside what it wants done.
+/// "Can you add a step?" does not.
+pub(super) fn asks_to_know(said: &str) -> bool {
+    const ASKS: [&str; 8] = ["am", "are", "did", "do", "does", "has", "is", "was"];
+    said.split_inclusive(['.', '?', '!', '\n'])
+        .filter(|part| part.contains('?'))
+        .any(|part| {
+            let words = words_of(part);
+            let first = words.first().map_or("", String::as_str);
+            ASKS.contains(&first) || wants_words(part)
+        })
+}
+
 /// The words of a text in small letters, with nothing around them.
 fn words_of(text: &str) -> Vec<String> {
     text.replace('’', "'")
@@ -189,6 +202,24 @@ mod tests {
             "if yes say good",
         ] {
             assert!(!WaysSaid::in_words(said).no_does, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_wants_to_know_something_is_no_request_alone() {
+        for knows in [
+            "add a goodbye. what does it do now?",
+            "Say hi instead. Is that possible?",
+            "why?",
+        ] {
+            assert!(asks_to_know(knows), "{knows}");
+        }
+        for wants in [
+            "can you add a step that says goodbye?",
+            "add a block that asks: what did you eat?",
+            "say hi instead of hello",
+        ] {
+            assert!(!asks_to_know(wants), "{wants}");
         }
     }
 

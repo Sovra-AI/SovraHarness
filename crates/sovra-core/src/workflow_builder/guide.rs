@@ -321,7 +321,7 @@ const fn input_means(input: &Input) -> &'static str {
         Input::Blank { .. } => {
             "Left blank, with the question to put to the person. Use it for anything you do \
              not know, and always for a folder the person has not named by its full location. \
-             A workflow with a blank cannot be turned on until the person fills it in."
+             A workflow with a blank cannot be switched on until the person fills it in."
         }
     }
 }
@@ -441,9 +441,9 @@ const fn start_time_means(start: &StartTime) -> &'static str {
         StartTime::EveryHours { .. } => "Every so many hours.",
         StartTime::EveryMinutes { .. } => "Every so many minutes.",
         StartTime::EveryFor { .. } => {
-            "Every \"every_ms\" from the moment the workflow is turned on, for \"window_ms\"."
+            "Every \"every_ms\" from the moment the workflow is switched on, for \"window_ms\"."
         }
-        StartTime::Once { .. } => "Once, this long after the workflow is turned on.",
+        StartTime::Once { .. } => "Once, this long after the workflow is switched on.",
         StartTime::OnceAt { .. } => "Once, at this date and time on the person's own clock.",
     }
 }

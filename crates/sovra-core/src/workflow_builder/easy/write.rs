@@ -10,6 +10,7 @@ use serde_json::{Map, Value as Json, json};
 
 use super::apps::as_part;
 use super::read::{Known, PATHS, Reader, is_a_fork, name_of_paths, own_answer};
+use super::short::short;
 use super::words::{braced, length_words, name_of, plain, start_words};
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -38,8 +39,17 @@ impl EasyWorkflow {
     pub fn of(definition: &Definition, catalogue: &ActionCatalogue) -> Self {
         Self {
             when: easy_start(definition.when),
-            steps: easy_steps(definition, catalogue),
+            steps: easy_steps(definition, catalogue)
+                .into_iter()
+                .map(short)
+                .collect(),
         }
+    }
+
+    /// Whether there are easy words for every step. One without them is changed only as
+    /// Sovra saves it, which has to be looked up.
+    pub fn is_easy_throughout(&self) -> bool {
+        are_easy(&self.steps)
     }
 
     /// The step called `id`, wherever it is.
@@ -62,6 +72,17 @@ fn found<'a>(steps: &'a [Json], id: &str) -> Option<&'a Json> {
         ["then", "otherwise", "yes", "no"]
             .iter()
             .find_map(|branch| found(parts.get(*branch)?.as_array()?, id))
+    })
+}
+
+fn are_easy(steps: &[Json]) -> bool {
+    steps.iter().filter_map(Json::as_object).all(|step| {
+        let is_saved_form = step.len() == 1 && step.values().all(Json::is_object);
+        let inside = ["then", "otherwise", "yes", "no"].iter();
+        !is_saved_form
+            && inside
+                .filter_map(|branch| step.get(*branch)?.as_array())
+                .all(|branch| are_easy(branch))
     })
 }
 
@@ -115,7 +136,7 @@ fn all(steps: &[Step], reader: &mut Reader<'_>, catalogue: &ActionCatalogue) -> 
         } else {
             written.push(one(step, reader, catalogue));
         }
-        reader.before.extend(Known::of(step, catalogue));
+        reader.knows(step);
     }
     written
 }
@@ -152,7 +173,7 @@ fn fork(
     if paths.id != name_of_paths(asks.id()) {
         said.insert(PATHS.to_owned(), json!(paths.id));
     }
-    reader.before.extend(Known::of(asks, catalogue));
+    reader.knows(asks);
     for (word, steps) in [("yes", &paths.then), ("no", &paths.otherwise)] {
         let kept = reader.before.clone();
         let steps = all(steps, reader, catalogue);

@@ -1211,7 +1211,7 @@ impl PlanFace {
         match self {
             Self::Waiting => {
                 "Nothing is built until you press Build it. What is built does nothing until you \
-                 run it or turn it on."
+                 run it or switch it on."
             }
             Self::Building { .. } => BUILDING,
             Self::NotMadeYet => "You pressed Build it, but the workflow has not been made yet.",
@@ -1279,7 +1279,7 @@ impl PlanFace {
         }
         format!(
             "{opening} {and_it} is off. {way_on}{NOT_COMPARED}, so read its steps before you \
-             turn it on."
+             switch it on."
         )
     }
 
@@ -1488,6 +1488,20 @@ impl NamedWorkflow {
     }
 }
 
+/// What a turn is told of the apps the person has connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AppsTold {
+    /// There is none that a workflow may use.
+    #[default]
+    NoneThere,
+    /// There are some, and this turn is about none of them.
+    NoneNamed,
+    /// What those that it is about can do: [`super::apps_in_words`]. With what an app says
+    /// of itself in it, so it stands with what is known of this chat and never among the
+    /// instructions.
+    Told(String),
+}
+
 /// What is true of a chat when a turn begins, for the helper's instruction.
 ///
 /// Earlier turns reach a model as words only: no card, no tool call and no
@@ -1529,10 +1543,8 @@ pub struct TurnFacts {
     /// Nobody asked for a plan, and the message sounds as if one will come of it
     /// ([`super::sounds_like_every_time`]).
     pub may_plan: bool,
-    /// What the connected apps can do that this turn is about, in words:
-    /// [`super::apps_in_words`]. With what an app says of itself in it, so it stands with
-    /// what is known of this chat and never among the instructions.
-    pub apps: Option<String>,
+    /// What this turn is told of the connected apps.
+    pub apps: AppsTold,
     /// What a step looks like in a call, for such a turn:
     /// [`super::easy_step_schema`].
     pub step_schema: Option<serde_json::Value>,
@@ -1612,14 +1624,14 @@ impl TurnFacts {
         if is.steps.is_empty() {
             return "The person approved the plan below by pressing Build it, and Sovra has made \
                     its workflow, which is empty. Your whole reply is one call of workflow_edit \
-                    that writes this workflow: \"name\" (a few plain words), \"when\" (what \
-                    starts it) and \"steps\" (every step, in order). Write what the plan says as \
-                    it stands below, and nothing more: no step, ending or question that is not in \
-                    it. Do not write the steps as text, and do not ask whether to go on: the \
-                    person has said yes. When the answer says that the change is made, tell the \
-                    person in one or two short sentences what the workflow does and what is still \
-                    blank. One that starts at a time is off until they turn it on, on the \
-                    Workflows page: say so."
+                    that writes this workflow: \"name\" (a few plain words), \"steps\" (every \
+                    step, in order) and, when the plan says what starts it, \"when\". Write what \
+                    the plan says as it stands below, and nothing more: no step, ending or \
+                    question that is not in it. Do not write the steps as text, and do not ask \
+                    whether to go on: the person has said yes. When the answer says that the \
+                    change is made, tell the person in one or two short sentences what the \
+                    workflow does and what is still blank. One that starts at a time is off until \
+                    they switch it on, on the Workflows page: say so."
                 .to_owned();
         }
         let mut words =
@@ -1633,7 +1645,7 @@ impl TurnFacts {
              again, do not write the steps out for the person, and do not ask whether to build \
              it. When the answer says that the change is made, tell the person in one or two \
              short sentences what the workflow does and what is still blank, and end your reply. \
-             One that starts at a time is off until they turn it on, on the Workflows page.",
+             One that starts at a time is off until they switch it on, on the Workflows page.",
         );
         words
     }
@@ -1706,6 +1718,10 @@ impl TurnFacts {
     /// model, a workflow or a person wrote is only ever inside a line of JSON
     /// under `quoted`, where a line break or a quotation mark in it cannot end
     /// the line.
+    ///
+    /// A turn that writes the steps of one workflow is told of its task beside the message,
+    /// and not among the instructions: those are then the same whether it makes, changes
+    /// or fills one, and an AI on the person's computer reads them once.
     pub fn told(&self) -> Told {
         let mut standing: Vec<String> = Vec::new();
         let mut now: Vec<String> = Vec::new();
@@ -1715,23 +1731,31 @@ impl TurnFacts {
                 .is
                 .as_ref()
                 .is_some_and(EasyWorkflow::is_written_again);
-            standing.push(Self::how_to_change(is.is_some(), short));
-            standing.extend(self.guide.as_ref().map(|guide| guide.words(!short)));
+            let mut task = Self::how_to_change(is.is_some(), short);
+            if let Some(guide) = self.guide.as_ref().filter(|_| !short) {
+                task = format!("{task}\n{}", guide.changes());
+            }
+            standing.extend(self.guide.as_ref().map(EasyGuide::words));
             let undone = if workflow.undone { UNDONE } else { "" };
-            now.push(format!("{ABOUT_THIS}\n{}{undone}", named(workflow, is)));
+            let is = if self.writes_it_whole() {
+                nameless(workflow, is).to_string()
+            } else {
+                named(workflow, is)
+            };
+            now.push(format!("{ABOUT_THIS}\n{is}{undone}"));
             now.extend(self.of_the_apps());
-            return Told::of(&standing, &now);
+            return Told::of(&standing, &now).with_a_task(&task);
         }
         if let Some(request) = self.makes() {
-            standing.push(MAKE_IT.to_owned());
-            standing.extend(self.guide.as_ref().map(|guide| guide.words(false)));
+            standing.extend(self.guide.as_ref().map(EasyGuide::words));
             now.push(format!(
                 "What the person asked for, in their own words:\n{}",
                 json!({ "asked_for": request })
             ));
             now.extend(self.of_the_apps());
-            return Told::of(&standing, &now);
+            return Told::of(&standing, &now).with_a_task(MAKE_IT);
         }
+        let mut task: Option<String> = None;
         match &self.plan {
             None => {}
             Some(PlanFact::Built {
@@ -1747,12 +1771,12 @@ impl TurnFacts {
                     json!({ "workflow": workflow, "quoted": content })
                 };
                 if let Some(is) = self.to_fill.as_ref().filter(|_| self.fills()) {
-                    standing.push(Self::filling(is));
-                    standing.extend(
-                        self.guide
-                            .as_ref()
-                            .map(|guide| guide.words(!is.steps.is_empty())),
-                    );
+                    let mut fills = Self::filling(is);
+                    if let Some(guide) = self.guide.as_ref().filter(|_| !is.steps.is_empty()) {
+                        fills = format!("{fills}\n{}", guide.changes());
+                    }
+                    task = Some(fills);
+                    standing.extend(self.guide.as_ref().map(EasyGuide::words));
                     now.push(format!(
                         "The approved plan, and the workflow Sovra made for it.{}\n{}",
                         left_by_the_person(approved),
@@ -1789,25 +1813,54 @@ impl TurnFacts {
         now.extend(self.which_workflow());
         let about_the_apps = self.of_the_apps();
         if let Some(guide) = self.guide.as_ref().filter(|_| !self.fills()) {
+            let whole = || format!("{}\n{}", guide.words(), guide.changes());
             if self.planning().is_some() && !self.is_made() {
                 standing.push(guide.can_do());
             } else if self.belongs_to.is_some() || self.only_workflows() {
-                standing.push(guide.words(true));
+                standing.push(whole());
             } else if !now.is_empty() {
-                now.push(guide.words(true));
+                now.push(whole());
             }
         }
         now.extend(about_the_apps);
-        Told::of(&standing, &now)
+        let told = Told::of(&standing, &now);
+        match task {
+            Some(task) => told.with_a_task(&task),
+            None => told,
+        }
+    }
+
+    /// Whether this turn writes every step of one workflow in one call, and everything it
+    /// needs for that is in front of it: how a step is written, and the workflow. It is
+    /// then given that one call, and what an app can do to look up where there are apps.
+    #[must_use]
+    pub fn writes_it_whole(&self) -> bool {
+        let named_none = match &self.apps {
+            AppsTold::NoneThere | AppsTold::NoneNamed => true,
+            AppsTold::Told(_) => false,
+        };
+        let is_told = named_none && self.guide.as_ref().is_some_and(EasyGuide::is_whole);
+        let whole = if self.fills() {
+            self.to_fill.as_ref().is_some_and(|is| is.steps.is_empty())
+        } else if let Some(workflow) = self.changes() {
+            let is = workflow.is.as_ref();
+            workflow.told().is_some()
+                && is.is_some_and(|is| is.is_written_again() && is.is_easy_throughout())
+        } else {
+            self.makes().is_some()
+        };
+        is_told && whole
     }
 
     /// How far the apps are, and what they can do on a turn that may write steps.
     fn of_the_apps(&self) -> impl Iterator<Item = String> {
         let plans = self.ends_with_a_plan() || self.may_plan;
         let needs = self.needs.for_the_helper(plans);
-        needs
-            .into_iter()
-            .chain(self.apps.clone().filter(|_| !plans))
+        let can_do = match &self.apps {
+            AppsTold::Told(words) if !plans => Some(words.clone()),
+            AppsTold::Told(_) | AppsTold::NoneNamed | AppsTold::NoneThere => None,
+        };
+        needs.into_iter().chain(can_do)
     }
 
     /// What a turn that changes a workflow is there for. A short one is written again as
@@ -1815,7 +1868,7 @@ impl TurnFacts {
     /// one only the changes are sent.
     fn how_to_change(is_told: bool, short: bool) -> String {
         const AGAIN: &str = "- For its steps, \"steps\": every step as the workflow is to be, in \
-             order. Copy the steps that stay, each with its \"id\" and everything in it. A step \
+             order. A step that stays as it is needs only its name, like {\"id\":\"say\"}. A step \
              that you leave out is taken out: when the person wants one gone, leave it out and \
              put nothing in its place.";
         const APART: &str = "- For new steps, \"steps\", with \"after\" or \"before\" and the id of \
@@ -1829,9 +1882,8 @@ impl TurnFacts {
         let how = if short { AGAIN } else { APART };
         format!(
             "The person's message is about the one workflow they have open beside this chat. \
-             Sovra tells you below which one that is, and what is in it now.{first} When they ask \
-             for a change, your whole reply is one call of \
-             workflow_edit, and in it is only what is to be different:\n\
+             It is below, as it is now.{first} When they ask for a change, your whole reply is \
+             one call of workflow_edit, and in it is only what is to be different:\n\
              {how}\n\
              - For what starts it, \"when\".\n\
              - For its name, \"name\".\n\
@@ -1840,11 +1892,11 @@ impl TurnFacts {
              Do not do the task yourself, do not plan, and do not ask whether to go on. When the \
              answer says that the change is made, tell the person in one or two short sentences \
              what the workflow does now. When they only ask something about the workflow, answer \
-             in one or two short sentences and call nothing. You cannot turn the workflow on or \
+             in one or two short sentences and call nothing. You cannot switch the workflow on or \
              off, try it or run it, so never offer to: the person does, with the buttons over \
-             the workflow beside this chat. When their message is about \
-             something else, say that this chat is about the workflow while the mark \"About\" is \
-             on at the message box in Sovra, and that they can take it off there."
+             the workflow. When their message is about something else, say that this chat is about \
+             the workflow while the mark \"About\" is on at the message box, and that they can \
+             take it off there."
         )
     }
 }
@@ -1882,10 +1934,11 @@ const NOT_NOW: &str = "The person pressed Not now on your last plan. Do not brin
 /// instructions made it read all of them again after every change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Told {
-    /// What a turn of this kind is there for and how it is done. It holds nothing of this
-    /// chat, so it reads the same the next time.
+    /// How what a turn of this kind does is done. It holds nothing of this chat, so it
+    /// reads the same the next time.
     pub standing: Option<String>,
-    /// The plan and the workflows of this chat, as they are now.
+    /// What this reply is for, where that is one thing, and the plan and the workflows of
+    /// this chat as they are now.
     pub now: Option<String>,
 }
 
@@ -1895,6 +1948,14 @@ impl Told {
             standing: (!standing.is_empty()).then(|| standing.join("\n\n")),
             now: (!now.is_empty()).then(|| known(now)),
         }
+    }
+
+    /// With what this one reply is there for, before what is known of the chat.
+    fn with_a_task(mut self, task: &str) -> Self {
+        let known = self.now.take().map(|now| format!("\n\n{now}"));
+        let known = known.unwrap_or_default();
+        self.now = Some(format!("What this reply is for. {task}{known}"));
+        self
     }
 }
 
@@ -1928,11 +1989,11 @@ const PLAN_IT: &str = "The person asked for a workflow in this chat: something S
 /// What a turn is there for that makes the workflow the person asks for.
 const MAKE_IT: &str = "The person asks for a new workflow: something Sovra does for them the same \
      way every time. Sovra makes it from your call, so your whole reply is one call of \
-     workflow_edit that writes it: \"name\" (a few plain words), \"when\" (what starts it) and \
-     \"steps\" (every step, in order).\n\
+     workflow_edit that writes it: \"name\" (a few plain words) and \"steps\" (every step, in \
+     order).\n\
      - Write what they asked for under asked_for, and nothing more: no step, time, ending or \
      question that is not in it.\n\
-     - \"when\" is \"by hand\", unless they said when.\n\
+     - \"when\" only when they said when it starts. Without it they start it themselves.\n\
      - What only they can know, such as a folder, is a blank with a question.\n\
      Do not do the task yourself, do not write the steps as text and do not ask whether to go \
      on. Only when you cannot tell what the workflow is to do, ask one short question instead. If \
@@ -1946,7 +2007,7 @@ const CHANGE_IT: &str = "The person asked for a change to the plan in this chat.
      change, ask one short question instead. If a workflow cannot do it, say so plainly.";
 
 /// Words that begin one more thing to do.
-const DOES: [&str; 46] = [
+pub(super) const DOES: [&str; 46] = [
     "add",
     "answer",
     "ask",
@@ -2078,14 +2139,20 @@ fn quoted(content: &serde_json::Value) -> String {
 }
 
 fn named(workflow: &NamedWorkflow, is: Option<serde_json::Value>) -> String {
+    let mut told = nameless(workflow, is);
+    told["workflow"] = json!(workflow.id);
+    told.to_string()
+}
+
+/// The same without its id, where the only call there is can be about no other: an AI
+/// copies an id it sees, letter by letter.
+fn nameless(workflow: &NamedWorkflow, is: Option<serde_json::Value>) -> serde_json::Value {
     let title: String = workflow.title.chars().take(MAX_LINE_CHARS).collect();
-    let mut told = json!({
-        "workflow": workflow.id, "on": workflow.on, "quoted": { "name": title }
-    });
+    let mut told = json!({ "on": workflow.on, "quoted": { "name": title } });
     if let Some(is) = is {
         told["quoted"]["as_it_is"] = is;
     }
-    told.to_string()
+    told
 }
 
 #[cfg(test)]

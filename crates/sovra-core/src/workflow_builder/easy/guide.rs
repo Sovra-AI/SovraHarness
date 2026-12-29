@@ -10,9 +10,10 @@ use serde_json::{Map, Value as Json, json};
 use super::super::guide::{chosen, plain_value};
 use super::apps::AppGuide;
 use super::read::{NOBODYS_HOME, may_be_left_out, short_name};
+use super::short::{SAY, short};
 use crate::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, PickableAction,
-    Shape, TextRule, Value, in_quotes,
+    ActionCatalogue, ActionName, ActionSpec, BuiltinAction, CallTest, EffectClass, InputSpec,
+    PickableAction, Shape, TextRule, Value, in_quotes,
 };
 
 /// What a workflow can be built from, in the easy form.
@@ -48,7 +49,7 @@ impl EasyLine {
     fn new(to: &str, write: Json, note: Option<&str>) -> Self {
         Self {
             to: to.to_owned(),
-            write,
+            write: short(write),
             note: note.map(str::to_owned),
         }
     }
@@ -63,10 +64,10 @@ impl EasyLine {
 const HOW: [&str; 3] = [
     "\"id\" is a short name for a step. A later text uses what the step gave by that name, like \
      \"There are {list.count} files\".",
-    "A folder is its full location, exactly as the person gave it. For what the person did not \
-     say, write {\"blank\":\"the question for them\"} as the value. Never make up a folder.",
-    "\"when\" stands beside \"steps\": \"by hand\", \"every day at 9:00\", \"every weekday at \
-     9:00\", \"every Monday at 9:00\", \"every 2 hours\" or \"every 30 minutes\".",
+    "A folder is its full location, exactly as the person gave it. What the person did not say \
+     is {\"blank\":\"the question for them\"}. Never make up a folder.",
+    "\"when\" stands beside \"steps\": \"every day at 9:00\", \"every weekday at 9:00\", \
+     \"every Monday at 9:00\", \"every 2 hours\", \"every 30 minutes\" or \"by hand\".",
 ];
 /// What starts a workflow, for a plan.
 const STARTS: &str = "Start by hand, every few minutes or hours, every day, every weekday or once \
@@ -75,6 +76,20 @@ const STARTS: &str = "Start by hand, every few minutes or hours, every day, ever
 /// What the person's own apps add, for a plan. Which ones there are is said with the plan.
 const IN_APPS: &str = "Look things up in an app the person has connected, such as Notion, and \
                        change one thing there after they say yes";
+
+/// What the AI is asked where the person wants something they said to be gone on with. It is
+/// a request to answer them: "Say more about this." alone got them a report on a text.
+pub(super) const EXPAND: &str = "Reply warmly and say more.";
+
+/// What the step for the AI is for. Called "Ask the AI about a text", with nothing in its
+/// example, it was never used for a file: the whole letter was said to the person.
+const FOR_THE_AI: &str = "Have the AI sum up a text, or find something in it";
+/// What comes after it, and what may not stand in it: what the AI is told to do is followed
+/// as it stands, so nothing that was read may be there.
+const AFTER_THE_AI: [&str; 2] = [
+    "Then {\"say\":\"{answer.answer}\"}, or nobody sees it.",
+    "What a file, a folder or an app gave goes in \"text\", never in \"question\".",
+];
 
 /// The steps that are no action.
 fn other_steps() -> Vec<EasyLine> {
@@ -91,8 +106,7 @@ fn other_steps() -> Vec<EasyLine> {
                 "yes": [
                     { "do": "chat.say", "text": "Good!" },
                     { "ask": "Why?", "id": "why", "answer": "text" },
-                    { "do": "ai.answer", "id": "more", "question": "Say more about this.",
-                      "text": "{why.answer}" },
+                    { "do": "ai.answer", "id": "more", "question": EXPAND, "text": "{why.answer}" },
                     { "do": "chat.say", "text": "{more.answer}" },
                 ],
             }),
@@ -145,9 +159,11 @@ fn edits() -> Vec<EasyLine> {
 }
 
 /// What stands for an input in an example, when its kind does not say it well.
-const EXAMPLES: [(&str, &str, &str); 2] = [
+const EXAMPLES: [(&str, &str, &str); 4] = [
     ("files.list", "ending", ".pdf"),
     ("files.make_folder", "name", "Letters"),
+    ("ai.answer", "question", "Sum it up in one line."),
+    ("ai.answer", "text", "{read.text}"),
 ];
 /// The words the examples here have for `input`, which may be left out of the action.
 pub(super) fn is_an_examples(action: &ActionName, input: &str, value: &str) -> bool {
@@ -247,6 +263,10 @@ fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
     if !others.is_empty() {
         notes.push(format!("May take {}.", others.join(" and ")));
     }
+    let asks_the_ai = pick.action == BuiltinAction::AiAnswer;
+    if asks_the_ai {
+        notes = AFTER_THE_AI.map(str::to_owned).to_vec();
+    }
     if spec.class() == EffectClass::Final {
         notes.push(format!("Careful: {ASK_FIRST}"));
     }
@@ -266,8 +286,8 @@ fn action_line(pick: &PickableAction, spec: &ActionSpec) -> EasyLine {
         }
     }
     EasyLine {
-        to: pick.title.to_owned(),
-        write: Json::Object(write),
+        to: if asks_the_ai { FOR_THE_AI } else { pick.title }.to_owned(),
+        write: short(Json::Object(write)),
         note: (!notes.is_empty()).then(|| notes.join(" ")),
     }
 }
@@ -315,27 +335,36 @@ impl EasyGuide {
         self
     }
 
-    /// The guide as plain text, for a turn that writes steps. `changes` adds
-    /// how a workflow is changed that is there.
-    pub fn words(&self, changes: bool) -> String {
+    /// The guide as plain text, for a turn that writes steps. It reads the same in every
+    /// such turn, and in every chat.
+    pub fn words(&self) -> String {
         let mut said = vec![
-            "How to write the steps. Each step is one flat JSON object, and \"steps\" is the list \
-             of them in the order they happen. These are all the steps there are. Take the one \
-             that does what is asked:"
+            "How to write the steps. Each is one flat JSON object, and \"steps\" is the list of \
+             them in the order they happen. These are all there are. Take the one that does what \
+             is asked:"
                 .to_owned(),
         ];
         said.extend(self.steps.iter().map(EasyLine::words));
         said.extend(self.more_actions.iter().map(|more| format!("- {more}")));
         said.extend(self.how.iter().map(|line| (*line).to_owned()));
-        if changes {
-            said.push(
-                "New steps go in \"steps\", with \"after\" or \"before\" beside it and the id of a \
-                 step that is there. In \"edits\" you can:"
-                    .to_owned(),
-            );
-            said.extend(self.edits.iter().map(EasyLine::words));
-        }
         said.join("\n")
+    }
+
+    /// How a workflow is changed that is there, where not every step is written again.
+    pub fn changes(&self) -> String {
+        let mut said = vec![
+            "New steps go in \"steps\", with \"after\" or \"before\" beside it and the id of a \
+             step that is there. In \"edits\" you can:"
+                .to_owned(),
+        ];
+        said.extend(self.edits.iter().map(EasyLine::words));
+        said.join("\n")
+    }
+
+    /// Whether this is all there is to know: no action and no app is only named or counted.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.more_actions.is_none() && self.more_apps.is_none() && self.apps.is_empty()
     }
 
     /// What a workflow can do at all, for a turn that plans one.
@@ -398,6 +427,7 @@ pub fn easy_step_schema(
         say(name, schema);
     }
     let text = |what: &str| json!({ "type": "string", "description": what });
+    say(SAY, text("Said to the person in the chat."));
     let steps =
         |what: &str| json!({ "type": "array", "items": { "type": "object" }, "description": what });
     say(

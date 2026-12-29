@@ -32,7 +32,7 @@ use sovra_core::{
 
 use crate::http::Request;
 use crate::workflow_chat_tools::{
-    Chat, FILLING, Says, change, folder, offered_in, persons_draft, top,
+    Chat, Says, WRITING, change, folder, offered_in, persons_draft, top,
 };
 
 const WORDS: &str = "Every weekday morning, tell me how many invoices I have.";
@@ -318,7 +318,7 @@ pub(crate) fn read_by_the_model(request: &Request) -> String {
 }
 
 /// What the last call of the last turn was answered.
-pub(crate) fn last_result(chat: &Chat) -> Value {
+fn last_result(chat: &Chat) -> Value {
     let requests = chat.requests();
     let messages = requests.last().unwrap().body["messages"]
         .as_array()
@@ -402,7 +402,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     assert!(told.contains("\"do\":\"files.list\""), "{told}");
     assert_eq!(
         offered_in(&requests[before]),
-        FILLING.map(str::to_owned).into()
+        WRITING.map(str::to_owned).into()
     );
 
     // The answer to the first call says what is left to do.
@@ -446,7 +446,7 @@ async fn words_become_a_plan_and_one_press_becomes_a_draft_that_fills_in() {
     assert!(told.contains("You made the workflow below in this chat."));
     assert!(told.contains(&format!("\"workflow\":\"{}\"", rows[0].id)));
     assert!(
-        told.contains("\"text\":\"Counting\""),
+        told.contains("\"say\":\"Counting\""),
         "as it is now: {told}"
     );
     chat.stop().await;
@@ -1059,19 +1059,17 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     let requests = chat.requests();
     let told = read_by_the_model(&requests[before]);
     assert!(told.contains("The workflow the person's message is about, as it is now:"));
-    assert!(
-        told.contains(id.as_str()) && told.contains("\"id\":\"tell\""),
-        "{told}"
-    );
+    assert!(told.contains("\"id\":\"tell\""), "{told}");
+    // The only call it has can be about no other, so there is no id to copy out.
+    assert!(!told.contains(id.as_str()), "{told}");
     assert!(
         told.contains("every step as the workflow is to be"),
         "how it is changed"
     );
     assert!(!told.contains(other.as_str()));
-    let given = ["workflow_actions", "workflow_edit", "workflow_read"];
     assert_eq!(
         offered_in(&requests[before]),
-        given.map(str::to_owned).into()
+        WRITING.map(str::to_owned).into()
     );
     let steps: Vec<String> = chat
         .open(&id)
@@ -1098,12 +1096,11 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
             vec![
                 change(json!({ "steps": is })),
                 change(json!({ "steps": is })),
-                Says::Words("Done."),
             ],
         )
         .await;
     let requests = chat.requests();
-    let told = read_by_the_model(&requests[requests.len() - 2]);
+    let told = read_by_the_model(requests.last().unwrap());
     assert!(told.contains("so it would be gone"), "{told}");
     assert!(told.contains("The person wrote: "), "{told}");
     let now = chat.open(&id).await.definition;
@@ -1125,12 +1122,11 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
             vec![
                 change(json!({ "steps": turned })),
                 change(json!({ "steps": without })),
-                Says::Words("Done."),
             ],
         )
         .await;
     let requests = chat.requests();
-    let told = read_by_the_model(&requests[requests.len() - 2]);
+    let told = read_by_the_model(requests.last().unwrap());
     assert!(
         told.contains("another one. It is: ")
             && told.contains("To take \\\"say\\\" out and change nothing else"),

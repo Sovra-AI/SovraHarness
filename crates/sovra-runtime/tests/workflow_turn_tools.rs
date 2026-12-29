@@ -20,7 +20,7 @@ use sovra_core::workflow_builder::{
 use sovra_core::{Command, Event};
 
 use crate::http::Request;
-use crate::workflow_chat_tools::{Chat, FILLING, Says, TOOLS, change, offered_in};
+use crate::workflow_chat_tools::{Chat, FILLING, Says, TOOLS, WRITING, change, offered_in};
 use crate::workflow_plan_card::{Window, create, plan, read_by_the_model};
 
 const CHAT: &str = "chat-1";
@@ -223,7 +223,7 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     // The press on Build it. Sovra has made the workflow, and the helper has
     // what fills it: no tool to make another or to plan again. It breaks off
     // after the first step.
-    let filling: BTreeSet<String> = FILLING.map(str::to_owned).into();
+    let writing: BTreeSet<String> = WRITING.map(str::to_owned).into();
     let before = chat.requests().len();
     *chat.script.lock().unwrap() = [
         look(),
@@ -247,7 +247,7 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
         .await;
     let asked = asked_since(&chat, before);
     assert_eq!(asked.len(), 5);
-    assert!(asked.iter().all(|request| offered_in(request) == filling));
+    assert!(asked.iter().all(|request| offered_in(request) == writing));
     let rows = chat.workflows().await;
     assert_eq!((rows.len(), rows[0].steps), (1, Some(1)), "{rows:?}");
 
@@ -260,6 +260,7 @@ async fn a_plan_is_built_and_gone_on_with_by_the_workflow_tools_alone() {
     assert!(told.is_empty(), "{told:?}");
     let asked = asked_since(&chat, before);
     assert_eq!(asked.len(), 1);
+    let filling: BTreeSet<String> = FILLING.map(str::to_owned).into();
     assert_eq!(offered_in(&asked[0]), filling);
     assert_eq!(chat.workflows().await.len(), 1);
 

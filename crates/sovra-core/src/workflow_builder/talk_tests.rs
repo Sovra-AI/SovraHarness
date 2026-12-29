@@ -500,6 +500,8 @@ fn only_a_question_that_is_the_persons_to_answer_goes_after_sovras_words() {
         ("It now asks \"Are you okay?\" and says good.", None),
         ("It now asks \u{201c}Why?\u{201d}", None),
         ("The change is made. Would you like to turn it on?", None),
+        ("The change is made. Would you like to switch it on?", None),
+        ("It is ready. Should it be switched on?", None),
         ("Is there anything else you would like to change?", None),
         ("Done.", None),
         ("", None),

@@ -428,9 +428,18 @@ impl ModelActor {
             ModelExecution::Selected { harness, .. } => Some(*harness),
             ModelExecution::Unavailable(_) => None,
         };
+        let active = self.saved.preferences.active.as_ref();
+        let connection = active.and_then(|active| {
+            let mut connections = self.saved.connections.iter();
+            connections.find(|connection| connection.id == active.connection_id)
+        });
+        // A server that wants no key is the person's own.
+        let is_their_own =
+            connection.is_some_and(|connection| connection.authentication == Authentication::None);
         self.memory_control.publish(
             self.saved.preferences.agent_settings.memory_enabled,
             harness,
+            is_their_own,
         );
     }
     async fn emit(&self, event: ModelEvent) {

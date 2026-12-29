@@ -2538,9 +2538,12 @@ impl sovra_core::workflow_files::WorkflowFiles for FourFolders {
     }
 }
 
-/// A runtime that was handed a file port, as the app hands one over, and the
-/// end that lets a slow look-up go.
-fn started_with_folders() -> (Client, Events, std::sync::mpsc::Sender<()>) {
+/// The actions Sovra has, over a file port that knows four folders and carries out nothing.
+pub(crate) fn with_the_built_in_actions() -> sovra_runtime::WorkflowServices {
+    with_four_folders().0
+}
+
+fn with_four_folders() -> (sovra_runtime::WorkflowServices, std::sync::mpsc::Sender<()>) {
     use crate::workflows::support::{Disk, Life, Store};
     let (let_go, slow) = std::sync::mpsc::channel();
     let files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> = Arc::new(FourFolders {
@@ -2548,14 +2551,22 @@ fn started_with_folders() -> (Client, Events, std::sync::mpsc::Sender<()>) {
     });
     let store: Arc<dyn sovra_core::workflows::WorkflowStore> =
         Arc::new(Store::on(&Arc::new(Disk::default()), &Life::long()));
+    let services = sovra_runtime::WorkflowServices::new(
+        sovra_runtime::WorkflowStoreTaker::ready(store),
+        sovra_runtime::WorkflowActions::BuiltIn { files },
+    );
+    (services, let_go)
+}
+
+/// A runtime that was handed a file port, as the app hands one over, and the
+/// end that lets a slow look-up go.
+fn started_with_folders() -> (Client, Events, std::sync::mpsc::Sender<()>) {
+    let (workflows, let_go) = with_four_folders();
     let client = sovra_runtime::start_with_services(
         "9.9.9",
         sovra_core::AgentConfig::default(),
         sovra_runtime::RuntimeServices {
-            workflows: Some(sovra_runtime::WorkflowServices::new(
-                sovra_runtime::WorkflowStoreTaker::ready(store),
-                sovra_runtime::WorkflowActions::BuiltIn { files },
-            )),
+            workflows: Some(workflows),
             ..sovra_runtime::RuntimeServices::default()
         },
     )

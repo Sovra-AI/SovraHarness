@@ -17,10 +17,13 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 
 use super::WorkflowError;
+use super::builtin::BuiltinAction;
 use super::connected::only_looks;
-use super::definition::{ConnectionKind, Value, WorkflowId};
+use super::definition::{ConnectionKind, Definition, StepId, Value, WorkflowId};
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass};
-use super::run::{Covered, RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted};
+use super::run::{
+    Covered, PersonSaid, RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted,
+};
 use super::seen::FilesSeen;
 use super::shown::in_quotes;
 use crate::Timestamp;
@@ -70,6 +73,10 @@ pub struct ActionCall {
     /// the run says is written there, and otherwise where its workflow last
     /// talked. Never part of what is sent anywhere.
     pub chat: Option<String>,
+    /// What the person said themselves, when that is all the text is that this step has the
+    /// AI look at. It is answered as one answers a person, and not reported on. Empty for
+    /// every other text and every other action.
+    pub said: Vec<PersonSaid>,
 }
 
 impl ActionCall {
@@ -99,7 +106,25 @@ impl ActionCall {
             leaves_computer: planned.leaves_computer,
             asked_about: state.asked_about(planned),
             chat: state.chat().map(str::to_owned),
+            said: Vec::new(),
         })
+    }
+
+    /// The same, with what the person said themselves in what it is given. Only the
+    /// workflow says where that comes from, so without it nothing counts as theirs.
+    #[must_use]
+    pub fn with_what_was_said(
+        mut self,
+        state: &RunState,
+        definition: Option<&Definition>,
+        step: &StepId,
+    ) -> Self {
+        if self.action.as_str() == BuiltinAction::AiAnswer.name()
+            && let Some(definition) = definition
+        {
+            self.said = state.said_by_the_person(definition, step, "text");
+        }
+        self
     }
 
     /// The call that puts a step back, as `undo` wrote it down. A driver gets
@@ -170,6 +195,7 @@ impl ActionCall {
             // An undo knows its file by what the step itself gave back.
             asked_about: None,
             chat: state.chat().map(str::to_owned),
+            said: Vec::new(),
         })
     }
 
@@ -655,6 +681,7 @@ mod tests {
                 trial: false,
                 asked_about: None,
                 chat: None,
+                said: Vec::new(),
             }
         );
         assert_eq!(call.action.as_str(), "message.send");
@@ -924,6 +951,7 @@ mod tests {
                 trial: false,
                 asked_about: None,
                 chat: None,
+                said: Vec::new(),
             }
         );
         assert!(call.connection.is_some());

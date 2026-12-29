@@ -44,7 +44,7 @@ pub(super) fn as_told(when: When, told: &str) -> When {
 
 /// Whether `told` can say when something is to happen. A number is enough, so that only
 /// words with nothing of the kind in them say no.
-pub(super) fn may_say_when(told: &str) -> bool {
+pub(in crate::workflow_builder) fn may_say_when(told: &str) -> bool {
     const WORDS: [&str; 34] = [
         "afternoon",
         "always",

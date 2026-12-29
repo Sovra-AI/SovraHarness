@@ -170,6 +170,7 @@ fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCal
         trial: false,
         asked_about: None,
         chat: None,
+        said: Vec::new(),
     }
 }
 

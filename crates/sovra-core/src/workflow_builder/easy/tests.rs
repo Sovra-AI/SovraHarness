@@ -253,6 +253,8 @@ fn the_same_step_written_in_other_ways_is_the_same_step() {
         json!([r#"{"do":"notify.show","title":"Hello","text":"Good morning"}"#]),
         // With one bracket too many, as qwen3-coder:30b sent it.
         json!("[{\"do\":\"notify.show\",\"title\":\"Hello\",\"text\":\"Good morning\"}]\n]"),
+        // With one that a list does not have.
+        json!("[{\"do\":\"notify.show\",\"title\":\"Hello\",\"text\":\"Good morning\"})\n]"),
         json!([{ "action": "notify.show", "title": "Hello", "text": "Good morning" }]),
         json!([{ "do": "notify.show", "inputs": { "title": "Hello", "text": "Good morning" } }]),
         json!([{ "step": { "do": "notify.show", "title": "Hello", "text": "Good morning" } }]),
@@ -271,6 +273,24 @@ fn the_same_step_written_in_other_ways_is_the_same_step() {
     ] {
         assert_eq!(steps(&way), vec![told.clone()], "{way}");
     }
+}
+
+/// qwen3-coder:30b sent steps as a text with a bracket in it that a list does not have, was
+/// shown a step that says "Good morning.", and sent the same four times more.
+#[test]
+fn steps_that_come_as_a_text_keep_every_word_or_are_told_to_be_a_list() {
+    let words = "Good (really); \\\"good\\\") morning";
+    let sent = format!("[{{\"say\":\"{words}\"}});]");
+    assert_eq!(
+        steps(&json!(sent)),
+        steps(&json!([{ "say": "Good (really); \"good\") morning" }]))
+    );
+    let refused = wrong(&json!("[{\"ask\":\"Okay?\",\"yes\":[{\"say\":\"Good!\"}]"));
+    assert!(
+        refused.why.contains("Send \"steps\" as a list"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.write, None);
 }
 
 #[test]
@@ -607,13 +627,21 @@ fn a_question_whose_answer_is_used_is_shown_with_answers_to_choose_from() {
         refused.write,
         Some(json!({ "id": "ask", "ask": "At home or in the office?", "choices": ["…", "…"] }))
     );
-    let refused = wrong(&json!([
-        { "ask": "Why is that?" },
-        { "do": "note.save", "text": "{ask.answer}", "title": "Why" },
-    ]));
+    // Nobody can answer this one with yes or no, so there is nothing to put right.
+    let why = |more: &Json| {
+        let mut ask = json!({ "ask": "Why is that?" });
+        for (part, value) in more.as_object().unwrap() {
+            ask[part] = value.clone();
+        }
+        let note = json!({ "do": "note.save", "text": "{ask.answer}", "title": "Why" });
+        json!([ask, note])
+    };
+    let in_words = steps(&why(&json!({ "answer": "text" })));
+    assert_eq!(steps(&why(&json!({}))), in_words);
+    let under_a_yes = |inner: Json| json!([{ "ask": "Okay?", "id": "okay", "yes": inner }]);
     assert_eq!(
-        refused.write,
-        Some(json!({ "id": "ask", "ask": "Why is that?", "answer": "text" }))
+        steps(&under_a_yes(why(&json!({ "id": "ask" })))),
+        steps(&under_a_yes(why(&json!({ "id": "ask", "answer": "text" }))))
     );
     let read = steps(&json!([
         { "ask": "At home or in the office?", "details": ["Where you are"] },
@@ -1355,7 +1383,7 @@ fn two_things_in_one_step_are_shown_as_two_steps() {
     ]));
     assert_eq!(
         refused.write,
-        Some(json!([{ "do": "chat.say", "text": "Hello" }, { "wait": "5 minutes" }]))
+        Some(json!([{ "say": "Hello" }, { "wait": "5 minutes" }]))
     );
 }
 
@@ -1384,6 +1412,38 @@ fn a_step_that_could_be_saved_and_never_run_is_a_mistake() {
         { "if": "{list.count}", "contains": "milk", "then": [{ "stop": "Done." }] },
     ]));
     assert_eq!(refused.at, "Step 2");
+}
+
+#[test]
+fn what_was_read_never_tells_the_ai_what_to_do() {
+    let list = json!({ "do": "files.list", "id": "list", "folder": "/home/sam/Letters" });
+    let read = json!({ "do": "files.read_text", "id": "read", "folder": "/home/sam/Letters",
+                       "file": "a.txt" });
+    let with = |asks: Json| json!([list, read, asks]);
+    // Where it is not plain what is meant, one more call is enough.
+    let asks = json!({ "do": "ai.yes_no", "question": "Does {read.text} name {list.count}?" });
+    let wrong = wrong(&with(asks));
+    assert_eq!(wrong.at, "Step 3");
+    let steps = steps(&with(wrong.write.expect("the step to send")));
+    let Some(Step::Do(last)) = steps.last() else {
+        panic!("{steps:#?}");
+    };
+    assert_eq!(
+        last.inputs["question"],
+        text("Does the text name the count?")
+    );
+
+    // A change is read the same way.
+    let plain = json!({ "do": "ai.answer", "id": "more", "question": "Sum it up.",
+                        "text": "{read.text}" });
+    let workflow = changed(&empty(), &json!({ "steps": with(plain) }));
+    let edits =
+        json!({ "edits": [{ "change": "more", "question": "Say it in French: {read.text}" }] });
+    let Some(Step::Do(more)) = changed(&workflow, &edits).find(&"more".into()).cloned() else {
+        panic!("the step is there");
+    };
+    assert_eq!(more.inputs["question"], text("Say it in French"));
+    assert_eq!(more.inputs["text"], from("read", "text"));
 }
 
 #[test]
@@ -2161,8 +2221,15 @@ fn every_action_a_person_may_pick_is_in_the_guide_with_its_inputs() {
         .iter()
         .filter(|line| line.write.get("do").is_some())
         .collect();
-    assert_eq!(actions.len(), catalogue.pickable().count());
-    for spec in catalogue.pickable() {
+    // What says something is written the short way.
+    let says = |spec: &&crate::workflows::ActionSpec| spec.name.as_str() == "chat.say";
+    let say = guide
+        .steps
+        .iter()
+        .find(|line| line.write.get("say").is_some());
+    assert_eq!(say.unwrap().write, json!({ "say": "…" }));
+    assert_eq!(actions.len() + 1, catalogue.pickable().count());
+    for spec in catalogue.pickable().filter(|spec| !says(spec)) {
         let line = actions
             .iter()
             .find(|line| line.write["do"] == json!(spec.name))
@@ -2209,8 +2276,8 @@ fn the_guide_is_short_enough_for_a_small_ai() {
     let whole = serde_json::to_string(&guide).unwrap();
     for (words, most) in [
         (whole, 4_200),
-        (guide.words(false), 3_600),
-        (guide.words(true), 4_000),
+        (guide.words(), 3_300),
+        (guide.changes(), 500),
         (guide.can_do(), 700),
     ] {
         assert!(words.len() < most, "{} letters:\n{words}", words.len());
@@ -2542,7 +2609,7 @@ fn a_sum_in_a_text_is_shown_as_its_parts() {
         "{refused:?}"
     );
     assert_eq!(
-        refused.wrong[0].write.as_ref().unwrap()["text"],
+        refused.wrong[0].write.as_ref().unwrap()["say"],
         "In all {list.count} and {paid.count} files."
     );
     // Part of a name is no minus.

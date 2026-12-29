@@ -46,6 +46,7 @@ fn step(service: &str, tool: &str, class: EffectClass, number: u8) -> ActionCall
         trial: false,
         asked_about: None,
         chat: None,
+        said: Vec::new(),
     }
 }
 

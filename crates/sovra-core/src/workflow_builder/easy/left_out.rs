@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value as Json, json};
 
 use super::clock::may_say_when;
+use super::guide::EXPAND;
 use super::read::{Fork, is_a_fork, listed, opened};
 use super::words::BY_HAND;
 use super::{ANSWERED_WITH, ChangeAsked, EditsAsked, On, Refused, Wrong, edits_asked};
@@ -370,7 +371,7 @@ fn refused(
             );
             if !then.uses_result_of(&asks.id) {
                 let more = json!({
-                    "do": "ai.answer", "id": "more", "question": "Say more about this.",
+                    "do": "ai.answer", "id": "more", "question": EXPAND,
                     "text": format!("{{{id}.answer}}"),
                 });
                 let _ = write!(
@@ -442,6 +443,7 @@ fn refused(
 
 #[cfg(test)]
 mod tests {
+    use super::super::short::long;
     use super::*;
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
@@ -451,7 +453,12 @@ mod tests {
                         respoonse, then if yes say good, ask why and expand";
 
     fn say(words: &str) -> Json {
-        json!({ "do": "chat.say", "text": words })
+        json!({ "say": words })
+    }
+
+    /// As the helper is shown it.
+    fn asks_what_to_say() -> Json {
+        super::super::short(after_a_no())
     }
 
     /// What is said of `steps`, sent to an empty workflow.
@@ -468,7 +475,7 @@ mod tests {
             told: Some(said),
         };
         let asked = ChangeAsked {
-            steps: steps.clone(),
+            steps: long(steps),
             ..ChangeAsked::default()
         };
         let made = edits_asked(&asked, &on).expect("the call is read");
@@ -551,7 +558,7 @@ mod tests {
             let asked = ChangeAsked {
                 name: json!("Hello"),
                 when: json!("every day at 8:00"),
-                steps: json!([say("Hello")]),
+                steps: long(&json!([say("Hello")])),
                 ..ChangeAsked::default()
             };
             let made = edits_asked(&asked, &on).expect("the call is read");
@@ -609,7 +616,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             write(&refused)["steps"],
-            json!([{ "ask": "Are you okay?", "yes": [say("Good!")], "no": after_a_no() }])
+            json!([{ "ask": "Are you okay?", "yes": [say("Good!")], "no": asks_what_to_say() }])
         );
         // One that only ends the workflow needs none.
         let stops = "ask if I'm okay, if yes say good, if no stop";
@@ -634,7 +641,7 @@ mod tests {
         assert_eq!(lacks, BTreeSet::from([LeftOut::AfterNo]));
         assert_eq!(
             write(&refused)["steps"],
-            json!([{ "ask": "Have you eaten?", "id": "eat", "yes": yes, "no": after_a_no() }])
+            json!([{ "ask": "Have you eaten?", "id": "eat", "yes": yes, "no": asks_what_to_say() }])
         );
         assert!(refused.reasons[1].contains("if no tell me to eat something"));
         assert!(of(&sent, said, &[LeftOut::AfterNo]).is_none());
