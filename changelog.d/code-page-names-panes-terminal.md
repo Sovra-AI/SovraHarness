@@ -1,6 +1,0 @@
-- **Name your coding sessions.** Give a session a name when you start it, change it over the conversation or with the pencil in the list, for Claude Code, Codex and other tools' sessions too. The name stays after a restart.
-- **Terminal opens at the bottom of a session.** It no longer covers the conversation: files, messages and the message box stay in view above it. Drag its edge for more lines, or give it the whole page and come back.
-- **Drag the panes to the size you want.** Projects, files, the conversation and the terminal have edges you can drag, or move with the arrow keys. Sovra remembers the sizes and keeps room for the conversation in a small window.
-- **Projects lists only projects.** Sessions are on the Sessions page, which is now one press away at every window size. Searching for a session's name still finds the project it is in.
-- **Refresh says what it did.** Looking for sessions again shows that Sovra is looking, then how many it found and whether any are new.
-- **The Code page's buttons stay together.** At every window width, Run, Files, Review and More share a row instead of breaking wherever the room runs out, and a long project name is cut to fit. A long message scrolls inside its box, so the button that sends it stays above the terminal. Dragging the box's edge in a very short window no longer closes Sovra.

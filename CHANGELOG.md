@@ -13,6 +13,22 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.73.0] — 2026-12-29
+
+- **See your app or website while you build it.** Press **Run** in a web project on the Code page and it starts in a terminal and opens beside the conversation. Reload it, view it as wide as a phone or a tablet, give it the full window, open it in your browser or stop it. **Run** names the exact command first, because pressing it is your go-ahead. If it does not start, Sovra shows why and can put the details in a message for the helper. When a helper starts the project, its page comes up beside the conversation too, unless it would cover something you opened or you closed it before; then **See it running** opens it. The page stays on your computer, and links elsewhere open only when you say so. Also on the Skills page and as `/see-it-running`.
+
+- **Name your coding sessions.** Give a session a name when you start it, change it over the conversation or with the pencil in the list, for Claude Code, Codex and other tools' sessions too. The name stays after a restart.
+- **Terminal opens at the bottom of a session.** It no longer covers the conversation: files, messages and the message box stay in view above it. Drag its edge for more lines, or give it the whole page and come back.
+- **Drag the panes to the size you want.** Projects, files, the conversation and the terminal have edges you can drag, or move with the arrow keys. Sovra remembers the sizes and keeps room for the conversation in a small window.
+- **Projects lists only projects.** Sessions are on the Sessions page, which is now one press away at every window size. Searching for a session's name still finds the project it is in.
+- **Refresh says what it did.** Looking for sessions again shows that Sovra is looking, then how many it found and whether any are new.
+- **The Code page's buttons stay together.** At every window width, Run, Files, Review and More share a row instead of breaking wherever the room runs out, and a long project name is cut to fit. A long message scrolls inside its box, so the button that sends it stays above the terminal. Dragging the box's edge in a very short window no longer closes Sovra.
+
+- **Find a session by provider.** See which sessions need you, open the main conversation and follow its subagents. Search across providers to go straight to a task. Live detection reads Claude Code background `claude agents` workers, session status and job state (including active worktree subagents and blocked/rate-limited jobs), Grok Dashboard titles, `subagents/*/meta.json` links and tool-call history, Google Antigravity `agentview` / server daemons, `not_fully_idle` / `has_waiting_steps` states and archived annotations, and Codex `resume` links and long-running `inProgress` turns. Raw internal XML envelopes are filtered out, session messages render as Markdown, and the reply or status bar stays pinned at the bottom.
+- **See how branches fit together.** In Code → Git, open a worktree to see its sessions, changes and remote status. Follow recent commits in History and review the source and destination before a pull or merge. Check incoming commit titles and see when changes can extend beyond your project folder.
+- **Open Terminal beside Git.** Start your computer’s shell in the project or a session’s own copy. See the shell and starting folder, switch tabs and confirm before stopping a running terminal. Long lines above a simple prompt wrap to fit the window. Sovra discards unfinished input when you end a shell. If the shell exits on its own, you can still read its output and exit status.
+- **Smoother folder creation, worktree cleanup, and Development MCP typing.** Typing a missing folder path and clicking **Open folder** on the empty Code screen now asks before creating it. Finished worktree sessions reconcile against Git on every refresh so **Bring into project** clears after a merge even following a no-op turn. Development MCP gives UI actions 12 seconds (within a 15-second request limit) so longer `sovra_type` inputs don't expire mid-animation.
+
 ## [0.72.1] — 2026-12-29
 
 - **Fixed extended-thinking errors on OpenRouter, Amazon Bedrock, and Anthropic tool calls.** Replayed assistant tool-call turns now preserve `reasoning_details` instead of turning thinking traces into plain message text, and follow-ups omit extended thinking when an assistant tool-call turn has no signed thinking block.
@@ -6110,7 +6126,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...HEAD
+[0.73.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...v0.73.0
 [0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
 [0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
