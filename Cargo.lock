@@ -16463,7 +16463,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sovra-core",
- "sysinfo 0.37.2",
+ "sysinfo 0.39.6",
  "thiserror 2.0.21",
  "tracing",
 ]

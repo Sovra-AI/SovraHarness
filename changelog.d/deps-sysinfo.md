@@ -1,0 +1,1 @@
+- **Updated `sysinfo` to `0.39.6`.**
