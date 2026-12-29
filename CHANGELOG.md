@@ -13,6 +13,15 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.74.0] — 2026-12-29
+
+- **Code tab OpenCode parity: `skill://` reads, fuzzy file finder, and `/sessions`.**
+  The Code helper's `read_file` tool now reads `skill://<id>` and
+  `skill://<id>/<path>` under the `skill` permission rule (blocking path
+  traversal), **Find a file…** (`⌘P`) now ranks fuzzy path matches (exact,
+  prefix, substring, boundary, and shorter path first), and `/sessions`
+  (`/resume`, `/continue`) opens the **Sessions** view.
+
 ## [0.73.0] — 2026-12-29
 
 - **See your app or website while you build it.** Press **Run** in a web project on the Code page and it starts in a terminal and opens beside the conversation. Reload it, view it as wide as a phone or a tablet, give it the full window, open it in your browser or stop it. **Run** names the exact command first, because pressing it is your go-ahead. If it does not start, Sovra shows why and can put the details in a message for the helper. When a helper starts the project, its page comes up beside the conversation too, unless it would cover something you opened or you closed it before; then **See it running** opens it. The page stays on your computer, and links elsewhere open only when you say so. Also on the Skills page and as `/see-it-running`.
@@ -6126,7 +6135,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...HEAD
+[0.74.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...v0.74.0
 [0.73.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...v0.73.0
 [0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
