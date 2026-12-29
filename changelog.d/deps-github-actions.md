@@ -1,0 +1,1 @@
+- **Updated GitHub Actions dependencies.** Bumped `taiki-e/install-action` from `v2.91.1` to `v2.91.5` and `azure/login` from `v3.1.0` to `v3.1.1` (both pinned by commit SHA).
